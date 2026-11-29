@@ -386,6 +386,10 @@ def parse_invoice_file(path: Path, filename: str | None = None) -> dict:
 
 
 def _extract(path: Path) -> ExtractedPdf:
+    from apps.engine.parsers.office import extract_office, is_office_path
+
+    if is_office_path(path):
+        return extract_office(path)
     if path.suffix.lower() in _IMAGE_SUFFIXES:
         return extract_image(path)
     return extract_pdf(path)

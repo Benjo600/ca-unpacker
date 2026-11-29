@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from apps.engine.kinds import IMAGE_SUFFIXES, SPREADSHEET_SUFFIXES, TALLY_SUFFIXES
+from apps.engine.parsers.office import OFFICE_SUFFIXES
 from apps.engine.parsers.sap.signatures import SapSignature, detect_sap, detect_sap_text
 from apps.engine.parsers.sap.tables import read_table_samples
 
@@ -107,14 +108,11 @@ def classify_path(path: Path) -> Classification:
     name = path.name.lower()
     suffix = path.suffix.lower()
 
-    # Legacy .xls is rejected outright, whatever its content: a real .xls is
-    # OLE binary, and a zip-content ".xls" is a renamed .xlsx at best.
-    if suffix == ".xls":
-        return Classification(
-            "unknown",
-            0.9,
-            "legacy .xls is not supported — export .xlsx or .csv",
-        )
+    # Office formats AnyDoc reads in-process: Word, PowerPoint, RTF,
+    # OpenDocument, EPUB and the legacy Excel family.  They are read and
+    # classified by their content instead of being refused for their extension.
+    if suffix in OFFICE_SUFFIXES and suffix not in SPREADSHEET_SUFFIXES:
+        return _classify_office(path, name, suffix)
 
     # Content first: a renamed file is classified by what it actually is.
     content = sniff_file_kind(path)
@@ -134,7 +132,10 @@ def classify_path(path: Path) -> Classification:
         )
     if content == "ole":
         return Classification(
-            "unknown", 0.9, f"legacy .xls/.doc binary is not supported — export .xlsx or .csv{mismatch}"
+            "unknown",
+            0.9,
+            f"a legacy Office binary carrying a {suffix or 'missing'} extension; "
+            f"save it as .doc/.xls or .docx/.xlsx{mismatch}",
         )
     if content in {"image", "webp"}:
         return _classify_image(path, name, mismatch)
@@ -397,6 +398,42 @@ def _classify_image(path: Path, name: str, mismatch: str = "") -> Classification
     if _filename_invoice_hint(name):
         return Classification("invoice", 0.6, f"image name looks like an invoice{mismatch}")
     return Classification("unknown", 0.4, f"image; cannot read GSTIN without OCR yet{mismatch}")
+
+
+def _classify_office(path: Path, name: str, suffix: str) -> Classification:
+    """Classify a spreadsheet-less office document by what it says.
+
+    AnyDoc converts it in-process, so the same wording rules used for PDFs and
+    scans decide the kind. Nothing is uploaded; a scanned page inside the file
+    fails here and the caller can offer the image path instead.
+    """
+    from apps.engine.parsers.office import anydoc_available, read_office_text
+
+    if not anydoc_available():
+        return Classification(
+            "unknown", 0.5, f"{suffix} needs the office-document reader, which is not installed"
+        )
+    read = read_office_text(path)
+    if read.needs_ocr:
+        return Classification(
+            "unknown",
+            0.7,
+            f"{suffix} holds scanned pages; import it as an image so the local recogniser reads it",
+        )
+    if read.error:
+        return Classification("unknown", 0.5, f"{suffix} could not be read: {read.error}")
+    result = classify_from_text(name, 1, read.text)
+    if result.kind == "unknown":
+        return Classification(
+            "unknown",
+            0.4,
+            f"{suffix} read locally, but nothing in it looks like a bank statement, invoice or books export",
+        )
+    return Classification(
+        result.kind,
+        min(result.confidence, 0.85),
+        f"{suffix} read locally · {result.reason}",
+    )
 
 
 def _classify_pdf(path: Path, name: str, mismatch: str = "") -> Classification:

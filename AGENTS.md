@@ -7,7 +7,7 @@ CA Unpacker: a **Windows-only, offline-first** desktop app that turns a CA clien
 ## Layout
 
 - `apps/engine/` — all parsing, validation, Excel writing, SQLite/SQLAlchemy, reconciliation. Pure Python, importable without the UI.
-  - `parsers/` — `bank/` (profiles, tables, OCR), `invoice.py`, `gstr.py`, `tally.py`, `zoho.py`
+  - `parsers/` — `bank/` (profiles, tables, OCR), `invoice.py`, `gstr.py`, `tally.py`, `zoho.py`, `office.py` (Word/PowerPoint/RTF/legacy Excel via Firecrawl AnyDoc, in-process)
   - `pack/` — xlsx writers; `validators/` — GSTIN/HSN/balance checks
 - `apps/desktop/` — pywebview shell. `app.py` exposes the JS bridge (`DesktopApi`); `protocol.py` = `caunpacker://`; `frozen_entry.py` = PyInstaller entry.
 - `apps/ui/` — the *desktop* UI (vanilla HTML/CSS/JS). `apps/ui/index.html` is the only surface the shell loads; it carries the sign-in screen and the practice desk.

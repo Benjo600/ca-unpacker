@@ -332,6 +332,12 @@ def _extract_source(path: Path, is_image: bool) -> ExtractedPdf:
         from apps.engine.ocr import extract_image
 
         return extract_image(path)
+    from apps.engine.parsers.office import extract_office, is_office_path
+
+    if is_office_path(path):
+        extracted = extract_office(path)
+        _guard_extracted(extracted)
+        return extracted
     _guard_pdf_pages(path)
     return extract_pdf(path)
 

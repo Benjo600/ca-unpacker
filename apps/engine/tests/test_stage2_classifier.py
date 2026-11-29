@@ -28,16 +28,16 @@ from apps.engine.periods import create_period, suggested_period_label
 
 
 class ClassifierTests(unittest.TestCase):
-    def test_legacy_xls_is_unknown(self) -> None:
+    def test_legacy_xls_is_read_by_the_office_reader(self) -> None:
+        # Firecrawl's AnyDoc reads legacy .xls locally, so the classifier tries
+        # the content instead of refusing the extension.  These bytes are not a
+        # real workbook, so the honest answer is "could not be read".
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "export.xls"
             path.write_bytes(b"PK\x03\x04fake")
             result = classify_path(path)
             self.assertEqual(result.kind, "unknown")
-            self.assertEqual(
-                result.reason,
-                "legacy .xls is not supported — export .xlsx or .csv",
-            )
+            self.assertIn("could not be read", result.reason)
 
     def test_gstr2b_filename_and_schema(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -237,19 +237,22 @@ class DumpCopyTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "no longer exists"):
             preflight_paths([str(missing)])
 
-    def test_preflight_rejects_legacy_xls_with_reexport_guidance(self) -> None:
+    def test_preflight_accepts_legacy_xls_for_the_office_reader(self) -> None:
         legacy = Path(self._tmp.name) / "legacy.xls"
         legacy.write_bytes(b"legacy spreadsheet")
 
-        with self.assertRaisesRegex(ValueError, r"\.xlsx or \.csv"):
-            preflight_paths([str(legacy)])
+        result = preflight_paths([str(legacy)])
 
-    def test_preflight_rejects_explicit_hidden_xls_with_reexport_guidance(self) -> None:
+        self.assertEqual(result.accepted_count, 1)
+        self.assertEqual(result.paths, [legacy])
+
+    def test_preflight_skips_explicit_hidden_xls(self) -> None:
         legacy = Path(self._tmp.name) / ".legacy.xls"
         legacy.write_bytes(b"legacy spreadsheet")
 
-        with self.assertRaisesRegex(ValueError, r"\.xlsx or \.csv"):
-            preflight_paths([str(legacy)])
+        result = preflight_paths([str(legacy)])
+
+        self.assertEqual(result.accepted_count, 0)
 
     def test_preflight_accepts_xlsx_and_csv(self) -> None:
         xlsx = Path(self._tmp.name) / "current.xlsx"

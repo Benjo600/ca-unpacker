@@ -1432,7 +1432,7 @@ class DesktopApi:
                 allow_multiple=True,
                 file_types=(
                     "All files (*.*)",
-                    "Client documents (*.pdf;*.json;*.xml;*.zip;*.txt;*.csv;*.xlsx;*.xls;*.jpg;*.jpeg;*.png;*.webp;*.tif;*.tiff;*.docx)",
+                    "Client documents (*.pdf;*.json;*.xml;*.zip;*.txt;*.csv;*.xlsx;*.xls;*.xlsm;*.xlsb;*.doc;*.docx;*.docm;*.rtf;*.odt;*.ods;*.odp;*.ppt;*.pptx;*.pptm;*.pps;*.ppsx;*.ppsm;*.pot;*.epub;*.jpg;*.jpeg;*.png;*.webp;*.tif;*.tiff)",
                 ),
             )
         except Exception as exc:
