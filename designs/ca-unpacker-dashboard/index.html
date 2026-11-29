@@ -1,0 +1,741 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CA Unpacker — Today’s settlement</title>
+<style>
+@font-face{font-family:"Archivo";src:url("fonts/archivo-latin.woff2") format("woff2");font-weight:400 600;font-display:swap}
+@font-face{font-family:"Archivo";src:url("fonts/archivo-latin-ext.woff2") format("woff2");font-weight:400 600;font-display:swap;unicode-range:U+0000-00FF,U+0100-024F,U+20A0-20CF}
+@font-face{font-family:"Spline Sans Mono";src:url("fonts/splinemono-latin.woff2") format("woff2");font-weight:400 600;font-display:swap}
+@font-face{font-family:"Spline Sans Mono";src:url("fonts/splinemono-latin-ext.woff2") format("woff2");font-weight:400 600;font-display:swap;unicode-range:U+0000-00FF,U+0100-024F,U+20A0-20CF}
+
+:root{
+  --pine:#0E2019;
+  --pine-2:#17352A;
+  --pine-3:#22503F;
+  --ground:#EEF1EC;
+  --sheet:#FFFFFF;
+  --ink:#141B18;
+  --ink-2:#46544D;
+  --ink-3:#5E6C65;
+  --rule:#D6DED8;
+  --rule-2:#B6C2B9;
+  --break:#B93B27;
+  --settled:#176B4A;
+  --focus:#1F4A3A;
+
+  --sans:"Archivo","Segoe UI",system-ui,sans-serif;
+  --mono:"Spline Sans Mono",ui-monospace,Consolas,monospace;
+
+  --row:40px;
+  --gut:28px;
+}
+
+*{box-sizing:border-box}
+html,body{margin:0;height:100%}
+body{
+  background:var(--ground);
+  color:var(--ink);
+  font-family:var(--sans);
+  font-size:13px;
+  line-height:1.45;
+  -webkit-font-smoothing:antialiased;
+  color-scheme:light;
+}
+body,.sheet{scrollbar-color:var(--rule-2) transparent;scrollbar-width:thin}
+.sheet::-webkit-scrollbar{width:10px}
+.sheet::-webkit-scrollbar-thumb{background:var(--rule-2);border:3px solid transparent;background-clip:content-box;border-radius:6px}
+::selection{background:#CFE3D6;color:var(--ink)}
+:focus-visible{outline:2px solid var(--focus);outline-offset:2px;border-radius:2px}
+input,button{font:inherit;color:inherit}
+button{background:none;border:0;cursor:pointer}
+.sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap;border:0}
+.num{font-family:var(--mono);font-variant-numeric:tabular-nums;font-feature-settings:"tnum" 1}
+
+/* ---------------------------------------------------------------- shell */
+.app{display:grid;grid-template-columns:236px minmax(0,1fr);height:100vh;min-height:600px}
+
+.rail{
+  display:flex;flex-direction:column;
+  background:var(--pine);color:#DCE6E0;
+  padding:18px 12px 14px;
+  min-width:0;
+}
+.brand{display:flex;align-items:center;gap:10px;padding:0 4px}
+.brand svg{width:26px;height:26px;flex:none}
+.brand span{font-size:15px;font-weight:600;letter-spacing:-.01em;color:#fff}
+.firm{
+  margin:16px 4px 0;padding-top:14px;border-top:1px solid rgba(255,255,255,.12);
+  font-size:12px;color:#A9BAB1;
+}
+.firm b{display:block;font-size:12.5px;font-weight:600;color:#E7EEE9;letter-spacing:-.005em}
+.rail-label{
+  margin:22px 4px 8px;font-size:11px;font-weight:600;letter-spacing:.12em;
+  text-transform:uppercase;color:#87A095;
+}
+.rail-nav{display:flex;flex-direction:column;gap:1px}
+.rail-nav a{
+  display:flex;align-items:center;justify-content:space-between;gap:8px;
+  padding:7px 8px;border-radius:3px;
+  color:#C6D4CC;text-decoration:none;font-size:13px;
+}
+.rail-nav a:hover{background:rgba(255,255,255,.06);color:#fff}
+.rail-nav a[aria-current="page"]{background:rgba(255,255,255,.1);color:#fff;font-weight:600}
+.rail-nav .n{font-family:var(--mono);font-size:11px;color:#8FA79B;font-variant-numeric:tabular-nums}
+.rail-nav a[aria-current="page"] .n{color:#D8E6DE}
+.rail-gap{flex:1 1 auto;min-height:24px}
+.rail-foot{border-top:1px solid rgba(255,255,255,.12);padding-top:12px}
+.licence{margin:0 4px 12px;font-size:12px;color:#8FA79B;line-height:1.5}
+.licence b{display:block;color:#C6D4CC;font-weight:500}
+.rail-links{display:flex;flex-direction:column;align-items:flex-start;gap:1px;margin-top:8px}
+.rail-links button{padding:4px 6px;border-radius:3px;color:#9FB4A8;font-size:12px;text-align:left}
+.rail-links button:hover{background:rgba(255,255,255,.06);color:#fff}
+
+.stage{display:flex;flex-direction:column;min-width:0;min-height:0}
+
+/* ------------------------------------------------------------- top bar */
+.topbar{
+  display:flex;align-items:center;gap:12px;
+  height:44px;padding:0 14px;flex:none;
+  background:var(--sheet);border-bottom:1px solid var(--rule);
+}
+.tb-left{display:flex;gap:2px;align-items:center;flex:none}
+.icon-btn{
+  display:grid;place-items:center;width:28px;height:28px;border-radius:3px;
+  color:var(--ink-3);
+}
+.icon-btn:hover:not(:disabled){background:#F1F4F1;color:var(--ink)}
+.icon-btn:disabled{color:#C3CCC6;cursor:default}
+.crumb{font-size:12px;color:var(--ink-3);white-space:nowrap;margin:0 auto}
+.crumb b{color:var(--ink);font-weight:600}
+.crumb i{font-style:normal;padding:0 6px;color:#5E6C65}
+.tb-right{display:flex;align-items:center;justify-content:flex-end;gap:10px;flex:none}
+.pill{
+  display:inline-flex;align-items:center;gap:6px;padding:3px 9px 3px 7px;
+  border:1px solid var(--rule);border-radius:3px;font-size:11px;color:var(--ink-2);
+  white-space:nowrap;
+}
+.pill svg{color:var(--settled)}
+.btn{
+  display:inline-flex;align-items:center;gap:7px;height:30px;padding:0 12px;
+  border-radius:3px;border:1px solid var(--rule-2);background:var(--sheet);
+  font-size:12.5px;font-weight:600;letter-spacing:-.005em;white-space:nowrap;flex:none;
+}
+.btn:hover{background:#F1F4F1}
+.btn-primary{background:var(--pine);border-color:var(--pine);color:#fff}
+.btn-primary:hover{background:var(--pine-2)}
+.btn-sm{height:26px;padding:0 9px;font-size:12px}
+
+/* --------------------------------------------------------- guide rule */
+.guide{
+  display:flex;align-items:center;justify-content:space-between;gap:16px;
+  height:36px;padding:0 14px;flex:none;
+  background:var(--ground);border-bottom:1px solid var(--rule);
+}
+.guide p{margin:0;font-size:12px;color:var(--ink-3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.guide p b{color:var(--ink);font-weight:600}
+.guide p .sep{padding:0 7px;color:#AEB9B3}
+.tools{display:flex;align-items:center;gap:10px;flex:none}
+.seg{display:inline-flex;gap:4px}
+.seg button{
+  height:24px;padding:0 9px;font-size:11.5px;color:var(--ink-2);
+  border:1px solid var(--rule-2);border-radius:3px;background:var(--sheet);
+  display:inline-flex;align-items:center;gap:5px;
+}
+.seg button:hover{background:#EEF2EE}
+.seg button[aria-pressed="true"]{background:var(--pine);border-color:var(--pine);color:#fff;font-weight:600}
+.seg .n{font-family:var(--mono);font-variant-numeric:tabular-nums;font-size:11px;opacity:.85}
+.search{position:relative}
+.search svg{position:absolute;left:7px;top:50%;transform:translateY(-50%);color:var(--ink-3)}
+.search input{
+  width:196px;height:24px;padding:0 8px 0 25px;
+  border:1px solid var(--rule-2);border-radius:3px;background:var(--sheet);
+  font-size:12px;caret-color:var(--focus);
+}
+.search input::placeholder{color:#66746D}
+.search input:focus{outline:none;border-color:var(--focus);box-shadow:0 0 0 2px rgba(31,74,58,.14)}
+.kbd{
+  font-family:var(--mono);font-size:11px;color:var(--ink-3);
+  background:#E4EAE5;border:1px solid var(--rule);border-radius:2px;padding:0 4px;
+}
+
+/* --------------------------------------------------------------- sheet */
+.sheet{
+  flex:1;min-height:0;overflow-y:auto;
+  padding:22px var(--gut) 40px;
+  background:var(--ground);
+}
+.page{max-width:1180px;margin:0 auto}
+
+.head{display:flex;align-items:baseline;justify-content:space-between;gap:20px;margin-bottom:16px}
+h1{margin:0;font-size:23px;font-weight:600;letter-spacing:-.028em;line-height:1.1}
+.stamp{margin:0;font-size:12px;color:var(--ink-3)}
+.stamp .num{color:var(--ink-2)}
+
+/* -------------------------------------------------------- tie-out head */
+.tieout{
+  background:var(--sheet);border:1px solid var(--rule-2);border-radius:4px;
+  overflow:hidden;margin-bottom:26px;
+}
+.tieout table{width:100%;border-collapse:collapse;table-layout:fixed}
+.tieout col.c-line{width:42%}
+.tieout col.c-a{width:19%}
+.tieout col.c-b{width:19%}
+.tieout col.c-d{width:20%}
+.tieout th{
+  padding:8px 14px;text-align:left;font-size:11px;font-weight:600;letter-spacing:.1em;
+  text-transform:uppercase;color:var(--ink-3);background:#F4F7F4;
+  border-bottom:1px solid var(--rule);
+}
+.tieout th.r,.tieout td.r{text-align:right}
+.tieout td{
+  padding:11px 14px;border-bottom:1px solid var(--rule);vertical-align:baseline;
+  font-size:13px;
+}
+.tieout td.line{color:var(--ink-2)}
+.tieout td.line b{display:block;color:var(--ink);font-weight:600;letter-spacing:-.005em}
+.tieout td.line span{display:block;margin-top:1px;font-size:12px;color:var(--ink-3)}
+.tieout tr:last-child td{border-bottom:0}
+.tieout .v{font-size:13px}
+.tieout .v.diff{color:var(--break);font-weight:600}
+.tieout .v.nil{color:var(--settled)}
+
+.plate{
+  display:flex;align-items:center;justify-content:space-between;gap:18px;
+  padding:14px;background:var(--pine);color:#EAF2EC;
+  border-top:1px solid var(--pine);
+}
+.plate .left{display:flex;align-items:baseline;gap:16px;min-width:0;flex-wrap:wrap}
+.plate .label{
+  font-size:11px;font-weight:600;letter-spacing:.12em;text-transform:uppercase;
+  color:#A7C0B4;
+}
+.plate .amount{font-size:19px;font-weight:600;letter-spacing:-.02em;color:#fff;line-height:1}
+.plate .scope{font-size:12px;color:#B4CCBF}
+.plate .btn{
+  background:transparent;border-color:#3E6453;color:#EAF2EC;flex:none;
+}
+.plate .btn:hover{background:#1B3B2E;border-color:#4E7864}
+
+/* -------------------------------------------------------------- columns */
+.columns{display:grid;grid-template-columns:minmax(0,1fr) 324px;gap:26px;align-items:start}
+
+.section-head{
+  display:flex;align-items:baseline;justify-content:space-between;gap:14px;
+  padding-bottom:9px;border-bottom:1px solid var(--ink);
+}
+.section-head h2{margin:0;font-size:14px;font-weight:600;letter-spacing:-.012em}
+.section-head .count{font-size:12px;color:var(--ink-3)}
+.section-head .count b{color:var(--break);font-weight:600;font-family:var(--mono)}
+
+/* -------------------------------------------------------------- breaks */
+.breaks{min-width:0}
+.breaks table{width:100%;border-collapse:collapse;table-layout:fixed}
+.breaks col.c-n{width:34px}
+.breaks col.c-client{width:31%}
+.breaks col.c-why{width:auto}
+.breaks col.c-money{width:96px}
+.breaks col.c-act{width:58px}
+.breaks th{
+  padding:7px 8px;text-align:left;font-size:11px;font-weight:600;letter-spacing:.1em;
+  text-transform:uppercase;color:var(--ink-3);border-bottom:1px solid var(--rule);
+}
+.breaks th.r,.breaks td.r{text-align:right}
+.breaks th:first-child,.breaks td:first-child{padding-left:0}
+.breaks th:last-child,.breaks td:last-child{padding-right:0}
+.breaks tbody tr{height:var(--row);border-bottom:1px solid var(--rule);transition:background-color .14s ease,box-shadow .14s ease,opacity .14s ease}
+.breaks tbody:hover tr:not(:hover),.breaks:focus-within tbody tr:not(:focus-within){opacity:.58}
+.breaks tbody tr:hover,.breaks tbody tr:focus-within{background:#fff;box-shadow:0 6px 16px -10px rgba(20,27,24,.45)}
+.breaks td{padding:8px;vertical-align:middle;font-size:12.5px}
+.breaks td.serial{font-family:var(--mono);font-size:11px;color:var(--ink-3);font-variant-numeric:tabular-nums}
+.breaks td.serial.hot{color:var(--break);font-weight:600}
+.client{min-width:0}
+.client b{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:600;font-size:12.5px}
+.client span{display:block;margin-top:1px;font-family:var(--mono);font-size:11px;color:var(--ink-3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.why{color:var(--ink-2);line-height:1.35}
+.why b{color:var(--ink);font-weight:600}
+.why .flag{
+  display:inline-block;margin-right:6px;padding:0 4px;
+  border:1px solid currentColor;border-radius:2px;
+  font-size:11px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;line-height:16px;
+  color:var(--break);vertical-align:1px;
+}
+.why .flag.hold{color:var(--ink-3)}
+.money{color:var(--break);font-weight:500;font-size:12.5px;white-space:nowrap}
+.money.none{color:var(--ink-3);font-weight:400}
+.open-link{
+  font-size:12px;font-weight:500;color:var(--ink-3);text-decoration:none;
+  padding:3px 6px;border-radius:2px;
+}
+.breaks tbody tr:hover .open-link{color:var(--pine-3);font-weight:600;background:#E6EDE7}
+.open-link:hover{color:var(--pine)!important;background:#E1E9E3!important}
+.tie-foot{
+  display:flex;align-items:center;justify-content:space-between;gap:14px;
+  padding:10px 0 0;font-size:12px;color:var(--ink-3);
+}
+.tie-foot .num{color:var(--ink-2)}
+
+/* ------------------------------------------------------------------ side */
+.side{display:flex;flex-direction:column;gap:24px;min-width:0}
+.side section{min-width:0}
+.side .section-head{border-bottom-color:var(--rule-2)}
+.defs{margin:0;padding:0;list-style:none}
+.defs li{
+  display:flex;align-items:baseline;justify-content:space-between;gap:12px;
+  padding:7px 0;border-bottom:1px solid var(--rule);font-size:12.5px;
+}
+.defs li:last-child{border-bottom:0}
+.defs .k{color:var(--ink-2)}
+.defs .v{font-family:var(--mono);font-variant-numeric:tabular-nums;font-size:12.5px;color:var(--ink);white-space:nowrap}
+.defs .v.break{color:var(--break);font-weight:600}
+.defs .v.nil{color:var(--settled)}
+.side .who{margin:11px 0 0;font-size:12.5px;font-weight:600}
+.side .when{margin:1px 0 9px;font-size:12px;color:var(--ink-3)}
+.side .when .num{color:var(--ink-2)}
+.side .foot{margin:9px 0 0;font-size:12px;color:var(--ink-3);line-height:1.45}
+.side .foot .num{color:var(--ink-2)}
+.side .btn{margin-top:10px}
+
+/* -------------------------------------------------------------- status */
+.status{
+  display:flex;align-items:center;gap:8px;
+  height:30px;padding:0 14px;flex:none;
+  background:var(--sheet);border-top:1px solid var(--rule);
+  font-size:11px;color:var(--ink-3);white-space:nowrap;overflow:hidden;
+}
+.status .dot{width:5px;height:5px;border-radius:50%;background:var(--settled);flex:none}
+.status .grow{flex:1}
+.status .sample{
+  padding:0 5px;border:1px solid var(--rule-2);border-radius:2px;color:var(--ink-2);
+  font-size:11px;letter-spacing:.04em;text-transform:uppercase;line-height:16px;
+}
+
+/* ----------------------------------------------------------- responsive */
+@media (max-width:1240px){
+  .columns{grid-template-columns:minmax(0,1fr) 296px}
+}
+@media (max-width:1080px){
+  .app{grid-template-columns:208px minmax(0,1fr)}
+  :root{--gut:20px}
+  .search input{width:150px}
+}
+@media (max-width:1024px){
+  .columns{grid-template-columns:minmax(0,1fr)}
+  .side{flex-direction:row;gap:32px}
+  .side section{flex:1;min-width:0}
+}
+@media (max-width:960px){
+  .status .hide-sm{display:none}
+  .tieout table,.tieout tbody,.tieout tr,.tieout td{display:block}
+  .tieout thead{display:none}
+  .tieout tbody tr{padding:11px 14px;border-bottom:1px solid var(--rule)}
+  .tieout tbody tr:last-child{border-bottom:0}
+  .tieout td{padding:1px 0;border:0;text-align:left}
+  .tieout td.r{text-align:left}
+  .tieout td.line span{display:block}
+  .tieout td.v{display:inline-block;margin-right:18px;font-size:12.5px}
+  .tieout td.v::before{content:attr(data-k) " ";font-family:var(--sans);font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:var(--ink-3)}
+  .breaks table{table-layout:auto}
+  .breaks th:first-child,.breaks td.serial{display:none}
+  .breaks col.c-act{width:48px}
+}
+@media (max-width:860px){
+  .guide{height:auto;flex-wrap:wrap;gap:8px 14px;padding:8px 14px}
+  .guide p{white-space:normal;flex:1 1 100%}
+  .tools{width:100%;justify-content:space-between}
+  .kbd{display:none}
+  .plate{flex-wrap:wrap;gap:10px}
+  .plate .left{width:100%}
+  .plate .btn{margin-left:auto}
+  .side{flex-direction:column;gap:22px}
+}
+@media (max-width:720px){
+  .app{grid-template-columns:minmax(0,1fr)}
+  .rail{
+    display:block;padding:10px 12px;border-right:0;border-bottom:1px solid #0A1812;
+  }
+  .brand{margin-bottom:8px}
+  .brand span{font-size:14px}
+  .firm,.rail-label,.rail-gap,.rail-foot{display:none}
+  .rail-nav{flex-direction:row;gap:4px;overflow-x:auto}
+  .rail-nav a{padding:5px 9px;white-space:nowrap;font-size:12.5px}
+  .rail-nav .n{display:none}
+  .crumb,.pill{display:none}
+  .topbar{height:40px;padding:0 10px;gap:8px}
+  .tb-right{margin-left:auto}
+  .btn{height:28px;padding:0 10px;font-size:12px}
+  .sheet{padding:16px 14px 32px}
+  .columns{gap:20px}
+  .head{flex-direction:column;gap:4px;align-items:flex-start}
+  h1{font-size:20px}
+  .stamp{white-space:nowrap}
+  .breaks{overflow-x:visible}
+  .breaks table,.breaks tbody,.breaks tr,.breaks td{display:block}
+  .breaks table{min-width:0}
+  .breaks thead{display:none}
+  .breaks tbody tr{padding:10px 0;border-bottom:1px solid var(--rule);height:auto}
+  .breaks td{padding:0}
+  .breaks td.why{margin-top:4px}
+  .breaks td.money{margin-top:4px}
+  .breaks td.money.none{display:none}
+  .breaks td.money::before{content:"At stake ";font-family:var(--sans);font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:var(--ink-3)}
+  .breaks td:last-child{display:none}
+  .tools{flex-wrap:wrap;gap:8px}
+  .search{flex:1 1 150px}
+  .search input{width:100%}
+  .tieout table,.tieout tbody,.tieout tr,.tieout td{display:block}
+  .tieout thead{display:none}
+  .tieout tbody tr{padding:10px 12px;border-bottom:1px solid var(--rule)}
+  .tieout td{padding:1px 0;border:0;text-align:left}
+  .tieout td.r{text-align:left}
+  .tieout td.line b{font-size:12.5px}
+  .tieout td.line span{display:block}
+  .tieout td.v{display:inline-block;margin-right:18px;font-size:12.5px}
+  .tieout td.v::before{content:attr(data-k) " ";font-family:var(--sans);font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:var(--ink-3)}
+  .plate{padding:12px}
+  .plate .left{flex-direction:column;align-items:flex-start;gap:6px}
+  .plate .scope{font-size:11px}
+  .status{gap:6px}
+  .status .held{display:none}
+  .status .sample{font-size:11px}
+}
+@media (max-width:560px){
+  .search{flex:1 1 100%}
+  .guide p{font-size:11px}
+  .tools{gap:6px}
+  .seg button{padding:0 7px}
+}
+@media (prefers-reduced-motion:reduce){
+  *{animation:none!important;transition:none!important}
+}
+</style>
+</head>
+<body>
+<div class="app">
+
+  <!-- rail -->
+  <aside class="rail" aria-label="Practice">
+    <div class="brand">
+      <svg viewBox="0 0 32 32" aria-hidden="true">
+        <rect width="32" height="32" rx="3" fill="#EAF2EC"/>
+        <rect x="7.5" y="8" width="2" height="16" fill="#0E2019"/>
+        <rect x="12" y="8" width="12.5" height="2.5" fill="#0E2019"/>
+        <rect x="12" y="14.75" width="9.25" height="2.5" fill="#0E2019"/>
+        <rect x="12" y="21.5" width="6" height="2.5" fill="#0E2019"/>
+      </svg>
+      <span>CA Unpacker</span>
+    </div>
+
+    <div class="firm">
+      <b>K. R. Rao &amp; Co.</b>
+      Chartered Accountants
+    </div>
+
+    <p class="rail-label" id="nav-label">Practice</p>
+    <nav class="rail-nav" aria-labelledby="nav-label">
+      <a href="#">Documents <span class="n">421</span></a>
+      <a href="#" aria-current="page">Dashboard</a>
+      <a href="#">Reconciliation <span class="n">3</span></a>
+      <a href="#">Reports</a>
+    </nav>
+
+    <div class="rail-gap"></div>
+
+    <div class="rail-foot">
+      <p class="licence"><b>Practice licence</b>9 clients · 421 documents</p>
+      <div class="rail-links">
+        <button type="button">Help / How to use</button>
+        <button type="button">Licence</button>
+        <button type="button">Change output folder</button>
+        <button type="button">Delete library</button>
+      </div>
+    </div>
+  </aside>
+
+  <div class="stage">
+
+    <!-- top bar -->
+    <header class="topbar">
+      <div class="tb-left">
+        <button class="icon-btn" aria-label="Back" title="Back (Alt+Left)">
+          <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" d="M10.2 2.3 4.5 8l5.7 5.7 1.1-1.1L6.7 8l4.6-4.6z"/></svg>
+        </button>
+        <button class="icon-btn" aria-label="Forward" title="Forward (Alt+Right)" disabled>
+          <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" d="M5.8 2.3 4.7 3.4 9.3 8l-4.6 4.6 1.1 1.1L11.5 8z"/></svg>
+        </button>
+        <button class="icon-btn" aria-label="Refresh" title="Refresh (Ctrl+R)">
+          <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" d="M13.5 8A5.5 5.5 0 1 1 8 2.5V1l3 2.5L8 6V4.5A3.5 3.5 0 1 0 11.5 8h2z"/></svg>
+        </button>
+      </div>
+
+      <p class="crumb"><b>Practice</b><i>/</i>Dashboard</p>
+
+      <div class="tb-right">
+        <span class="pill">
+          <svg width="11" height="11" viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" d="M8 1a3.5 3.5 0 0 0-3.5 3.5V6H4a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1V7a1 1 0 0 0-1-1h-.5V4.5A3.5 3.5 0 0 0 8 1zm2 5H6V4.5a2 2 0 1 1 4 0V6z"/></svg>
+          Local only
+        </span>
+        <button class="btn btn-primary">
+          <svg width="13" height="13" viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" d="M2 3.5A1.5 1.5 0 0 1 3.5 2h9A1.5 1.5 0 0 1 14 3.5v9a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 2 12.5v-9zm2 0v9h8v-9H4zM5 4.5h6V6H5V4.5z"/></svg>
+          Open workspace
+        </button>
+      </div>
+    </header>
+
+    <!-- guide rule: the span you are inside -->
+    <div class="guide">
+      <p id="guide-span">
+        <b>8</b> of <b>13</b> open breaks shown<span class="sep">·</span>all clients<span class="sep">·</span>all periods<span class="sep">·</span>read <span class="num">29 Nov, 07:42</span>
+      </p>
+      <div class="tools">
+        <div class="seg" role="group" aria-label="Filter breaks">
+          <button type="button" aria-pressed="false">All <span class="n">13</span></button>
+          <button type="button" aria-pressed="true">Breaks <span class="n">8</span></button>
+          <button type="button" aria-pressed="false">Held <span class="n">5</span></button>
+        </div>
+        <label class="search">
+          <svg width="12" height="12" viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" d="M10.6 11.4a5 5 0 1 1 .8-.8l3 3-.8.8-3-3zM7 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8z"/></svg>
+          <input type="text" placeholder="Client, GSTIN or period" aria-label="Filter by client, GSTIN or period">
+        </label>
+        <span class="kbd" title="Focus the filter">Ctrl F</span>
+      </div>
+    </div>
+
+    <!-- sheet -->
+    <main class="sheet">
+      <div class="page">
+
+        <div class="head">
+          <h1>Today’s settlement</h1>
+          <p class="stamp">Sunday, 29 November 2026<span class="num">　·　run 07:42</span></p>
+        </div>
+
+        <!-- settlement head -->
+        <section class="tieout" aria-labelledby="tieout-h">
+          <table>
+            <caption class="sr-only" id="tieout-h">Settlement: what came in against what the books show</caption>
+            <colgroup><col class="c-line"><col class="c-a"><col class="c-b"><col class="c-d"></colgroup>
+            <thead>
+              <tr>
+                <th scope="col">Paired totals</th>
+                <th scope="col" class="r">In</th>
+                <th scope="col" class="r">Out</th>
+                <th scope="col" class="r">Difference</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td class="line">
+                  <b>Files received → read cleanly</b>
+                  <span>Bank statements, invoices, returns and books, all clients</span>
+                </td>
+                <td class="r num v" data-k="In">421</td>
+                <td class="r num v" data-k="Out">408</td>
+                <td class="r num v diff" data-k="Difference">13</td>
+              </tr>
+              <tr>
+                <td class="line">
+                  <b>Rows expected → extracted</b>
+                  <span>Declared inside the files that were read</span>
+                </td>
+                <td class="r num v" data-k="In">8,914</td>
+                <td class="r num v" data-k="Out">8,914</td>
+                <td class="r num v nil" data-k="Difference">nil</td>
+              </tr>
+              <tr>
+                <td class="line">
+                  <b>Taxable value on documents → value in books</b>
+                  <span>November 2026, after the four reconciled periods</span>
+                </td>
+                <td class="r num v" data-k="In">6,42,18,400</td>
+                <td class="r num v" data-k="Out">6,39,73,200</td>
+                <td class="r num v diff" data-k="Difference">₹2,45,200</td>
+              </tr>
+            </tbody>
+          </table>
+
+          <div class="plate">
+            <div class="left">
+              <p class="label">Carried into today</p>
+              <span class="amount num">₹2,45,200</span>
+              <span class="scope">across 13 files · 0.4% of the month’s value</span>
+            </div>
+            <button class="btn btn-sm">
+              Work the 13
+              <svg width="12" height="12" viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" d="M6 3.5 10.5 8 6 12.5l-1-1L8.5 8 5 4.5z"/></svg>
+            </button>
+          </div>
+        </section>
+
+        <div class="columns">
+
+          <!-- breaks -->
+          <section class="breaks" aria-labelledby="breaks-h">
+            <div class="section-head">
+              <h2 id="breaks-h">Breaks in the tie-out</h2>
+              <span class="count"><b>13</b> open · <span class="num">₹2,45,200</span> at stake</span>
+            </div>
+
+            <table>
+              <colgroup>
+                <col class="c-n"><col class="c-client"><col class="c-why"><col class="c-money"><col class="c-act">
+              </colgroup>
+              <thead>
+                <tr>
+                  <th scope="col"><span class="sr-only">Serial</span></th>
+                  <th scope="col">Client · period</th>
+                  <th scope="col">Why it breaks</th>
+                  <th scope="col" class="r">At stake</th>
+                  <th scope="col"><span class="sr-only">Open</span></th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td class="serial hot">01</td>
+                  <td class="client">
+                    <b>Sunrise Chemicals LLP</b>
+                    <span>29AAGCS7890K1Z9 · Sep 2026</span>
+                  </td>
+                  <td class="why"><span class="flag">ITC</span>Six invoices sit in <b>GSTR-2B</b> and not in the books.</td>
+                  <td class="r num money">₹1,84,620</td>
+                  <td class="r"><a class="open-link" href="#">Open</a></td>
+                </tr>
+                <tr>
+                  <td class="serial">02</td>
+                  <td class="client">
+                    <b>Kaveri Textiles</b>
+                    <span>29AAFCK2345M1Z4 · Sep 2026</span>
+                  </td>
+                  <td class="why"><span class="flag">Short</span>Register short by <b>₹42,180</b> across nine rows.</td>
+                  <td class="r num money">₹42,180</td>
+                  <td class="r"><a class="open-link" href="#">Open</a></td>
+                </tr>
+                <tr>
+                  <td class="serial">03</td>
+                  <td class="client">
+                    <b>Surya Industries Pvt Ltd</b>
+                    <span>29ABCDE1234F1Z5 · Aug 2026</span>
+                  </td>
+                  <td class="why"><span class="flag">Duplicate</span><b>INV-2291</b> appears twice at different values.</td>
+                  <td class="r num money">₹18,400</td>
+                  <td class="r"><a class="open-link" href="#">Open</a></td>
+                </tr>
+                <tr>
+                  <td class="serial">04</td>
+                  <td class="client">
+                    <b>Ganesh Packaging</b>
+                    <span>29AACCG4567H1Z2 · Aug 2026</span>
+                  </td>
+                  <td class="why"><span class="flag hold">Read</span>Read at <b>71% confidence</b>; twelve rows want a second look.</td>
+                  <td class="r num money none">–</td>
+                  <td class="r"><a class="open-link" href="#">Open</a></td>
+                </tr>
+                <tr>
+                  <td class="serial">05</td>
+                  <td class="client">
+                    <b>Meridian Infra</b>
+                    <span>29AABCM6789N1Z7 · Oct 2026</span>
+                  </td>
+                  <td class="why"><span class="flag hold">Type</span><b>Three files</b> could not be recognised.</td>
+                  <td class="r num money none">–</td>
+                  <td class="r"><a class="open-link" href="#">Open</a></td>
+                </tr>
+                <tr>
+                  <td class="serial">06</td>
+                  <td class="client">
+                    <b>Priya Traders</b>
+                    <span>29AAJPP3456Q1Z1 · Oct 2026</span>
+                  </td>
+                  <td class="why"><span class="flag hold">Locked</span><b>Two files</b> are password-protected.</td>
+                  <td class="r num money none">–</td>
+                  <td class="r"><a class="open-link" href="#">Open</a></td>
+                </tr>
+                <tr>
+                  <td class="serial">07</td>
+                  <td class="client">
+                    <b>Nadia Exports</b>
+                    <span>29AAACN1122P1Z8 · Oct 2026</span>
+                  </td>
+                  <td class="why"><span class="flag">Period</span>The books export in this folder is for <b>Sep 2026</b>.</td>
+                  <td class="r num money none">–</td>
+                  <td class="r"><a class="open-link" href="#">Open</a></td>
+                </tr>
+                <tr>
+                  <td class="serial">08</td>
+                  <td class="client">
+                    <b>Ashok Enterprises</b>
+                    <span>29AADCA3321R1Z6 · Jul 2026</span>
+                  </td>
+                  <td class="why"><span class="flag hold">Missing</span>No <b>GSTR-2B</b> in this period; the comparison cannot run.</td>
+                  <td class="r num money none">–</td>
+                  <td class="r"><a class="open-link" href="#">Open</a></td>
+                </tr>
+              </tbody>
+            </table>
+
+            <div class="tie-foot">
+              <span><span class="num">8</span> shown<span class="sep">·</span><span class="num">5</span> hidden by this filter<span class="sep">·</span><span class="num">13</span> open</span>
+              <span>Nothing is sent anywhere</span>
+            </div>
+          </section>
+
+          <!-- side -->
+          <aside class="side" aria-label="Settlement context">
+
+            <section aria-labelledby="last-h">
+              <div class="section-head">
+                <h2 id="last-h">Last settlement</h2>
+                <span class="count">27 Nov, 19:40</span>
+              </div>
+              <p class="who">Surya Industries Pvt Ltd</p>
+              <p class="when">Aug 2026<span class="sep">·</span>purchase register against <span class="num">GSTR-2B</span></p>
+              <ul class="defs">
+                <li><span class="k">Rows compared</span><span class="v">1,206</span></li>
+                <li><span class="k">Matched</span><span class="v">1,182</span></li>
+                <li><span class="k">Amount differences</span><span class="v break">14</span></li>
+                <li><span class="k">Only in books</span><span class="v">6</span></li>
+                <li><span class="k">Only in GSTR-2B</span><span class="v">4</span></li>
+              </ul>
+              <p class="foot">Difference <span class="num" style="color:var(--break);font-weight:600">₹12,480</span>. The run did not tie, so the period stays open.</p>
+              <button class="btn btn-sm">Open the run</button>
+            </section>
+
+            <section aria-labelledby="done-h">
+              <div class="section-head">
+                <h2 id="done-h">Handed over</h2>
+                <span class="count">November 2026</span>
+              </div>
+              <ul class="defs">
+                <li><span class="k">Excel packs built</span><span class="v">7</span></li>
+                <li><span class="k">Periods reconciled</span><span class="v">18 of 22</span></li>
+                <li><span class="k">Last pack</span><span class="v">26 Nov, 18:05</span></li>
+                <li><span class="k">Longest single file</span><span class="v">4 m 12 s</span></li>
+              </ul>
+              <p class="foot">Kaveri Textiles · scanned bank statement, read locally.</p>
+              <button class="btn btn-sm">Open reports</button>
+            </section>
+
+          </aside>
+        </div>
+      </div>
+    </main>
+
+    <!-- status -->
+    <footer class="status">
+      <span class="dot" aria-hidden="true"></span>
+      Read locally · nothing leaves this PC
+      <span class="grow"></span>
+      <span class="hide-sm"><span class="num">421</span> files</span>
+      <span class="hide-sm">·</span>
+      <span class="hide-sm"><span class="num">8,914</span> rows</span>
+      <span class="hide-sm">·</span>
+      <span class="held"><span class="num">13</span> held</span>
+      <span class="grow"></span>
+      <span class="sample">Sample data, fictional clients</span>
+    </footer>
+
+  </div>
+</div>
+</body>
+</html>

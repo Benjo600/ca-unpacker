@@ -41,3 +41,7 @@ stress-dump/
 .pytest-full.log
 tmp[0-9a-z]*/
 
+
+# Design-tool review artifacts (local only)
+.impeccable/
+
