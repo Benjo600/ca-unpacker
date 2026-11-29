@@ -28,7 +28,7 @@ from apps.engine.clients import (
 )
 from apps.engine.currency import currency_options
 from apps.engine.dashboard import get_dashboard as dashboard_state
-from apps.engine.db import ExtractedRow, Period, StoredFile, get_engine, get_session
+from apps.engine.db import Client, ExtractedRow, Period, StoredFile, get_engine, get_session
 from apps.engine.firm import get_firm, save_firm
 from apps.engine.kinds import KIND_LABELS, KINDS
 from apps.desktop.protocol import ensure_registered, is_registered
@@ -757,6 +757,19 @@ def _clients_payload() -> list[dict]:
         client["document_count"] = int(info.get("document_count") or 0)
         client["latest_period"] = info.get("latest_period") or ""
     return clients
+
+
+def _profile_extras(profile_json: str | None) -> dict:
+    """The free-form extras in a client's profile_json.
+
+    The column also carries ``books``, ``banks``, ``broker`` and ``notes``; the
+    pack answers are stored beside them and must not remove any of them.
+    """
+    try:
+        parsed = json.loads(profile_json or "{}")
+    except (TypeError, ValueError, json.JSONDecodeError):
+        return {}
+    return parsed if isinstance(parsed, dict) else {}
 
 
 class DesktopApi:
@@ -1497,6 +1510,93 @@ class DesktopApi:
             elif isinstance(item, str) and item:
                 paths.append(item)
         return {"ok": True, "paths": paths}
+
+    # -- folder health ---------------------------------------------------
+
+    def analyse_folder(self, path: str, answers: dict | None = None) -> dict:
+        """Read a folder and explain how its documents fit together.
+
+        The bridge runs a call off the window thread (the preview pane relies on
+        the same), so the folder is analysed inline and the finished report goes
+        back in one answer rather than a job the window has to poll.
+        """
+        folder = Path(str(path or "").strip())
+        if not folder.exists():
+            return {"ok": False, "error": "That folder was not found. Choose it again."}
+        if not folder.is_dir():
+            return {
+                "ok": False,
+                "error": "That is a file, not a folder. Choose the folder that holds the documents.",
+            }
+        if not answers or not isinstance(answers, dict):
+            answers = None
+        try:
+            from apps.engine.folder_health import analyse, format_report
+
+            report = analyse(folder, answers)
+            text = format_report(report)
+        except PermissionError:
+            return {
+                "ok": False,
+                "error": "That folder cannot be opened. Check that you are allowed to read it.",
+            }
+        except OSError as exc:
+            return {"ok": False, "error": f"Could not read that folder. {exc}"}
+        except Exception:  # noqa: BLE001 - the pane needs a message, not a traceback
+            return {"ok": False, "error": "Could not read that folder. Nothing was changed."}
+        return {"ok": True, "report": report, "text": text}
+
+    def get_folder_answers(self, client_id: int) -> dict:
+        """The answers this client gave last time, so the questions are asked once."""
+        try:
+            client_pk = int(client_id)
+        except (TypeError, ValueError):
+            return {"ok": False, "error": "Client was not found."}
+        session = get_session()
+        try:
+            row = session.get(Client, client_pk)
+            if row is None:
+                return {"ok": False, "error": "Client was not found."}
+            extras = _profile_extras(row.profile_json)
+            answers = extras.get("pack_answers")
+            return {
+                "ok": True,
+                "pack_key": str(extras.get("pack_key") or ""),
+                "answers": answers if isinstance(answers, dict) else {},
+            }
+        finally:
+            session.close()
+
+    def save_folder_answers(
+        self,
+        client_id: int,
+        answers: dict,
+        pack_key: str | None = None,
+    ) -> dict:
+        """Remember this client's answers without touching the rest of the profile."""
+        try:
+            client_pk = int(client_id)
+        except (TypeError, ValueError):
+            return {"ok": False, "error": "Client was not found."}
+        if not isinstance(answers, dict):
+            return {"ok": False, "error": "Those answers were not understood."}
+        session = get_session()
+        try:
+            row = session.get(Client, client_pk)
+            if row is None:
+                return {"ok": False, "error": "Client was not found."}
+            extras = _profile_extras(row.profile_json)
+            extras["pack_answers"] = dict(answers)
+            if pack_key:
+                extras["pack_key"] = str(pack_key)
+            row.profile_json = json.dumps(extras)
+            session.commit()
+        except Exception:  # noqa: BLE001 - a failed save must not reach the window
+            session.rollback()
+            return {"ok": False, "error": "Could not save those answers. Nothing was changed."}
+        finally:
+            session.close()
+        return {"ok": True}
 
     def start_dump(self, period_id: int, paths: list[str]) -> dict:
         try:

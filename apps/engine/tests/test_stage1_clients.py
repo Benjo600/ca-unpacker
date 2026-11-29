@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import os
 import sys
 import tempfile
@@ -44,6 +45,36 @@ class Stage1PersistenceTests(unittest.TestCase):
         reset_engine()
         names = [row["name"] for row in list_clients()]
         self.assertEqual(names, ["Acme Traders"])
+
+    def test_saving_the_profile_keeps_folder_answers(self) -> None:
+        from apps.engine.clients import create_client, get_client, update_client_profile
+        from apps.engine.db import Client, get_session
+        from apps.engine.firm import save_firm
+
+        save_firm("Mehta & Associates")
+        created = create_client("Acme Traders", "27AAPFU0939F1ZV")
+
+        session = get_session()
+        try:
+            row = session.get(Client, created["id"])
+            row.profile_json = json.dumps(
+                {"notes": "old note", "pack_key": "company_regular", "pack_answers": {"cash": True}}
+            )
+            session.commit()
+        finally:
+            session.close()
+
+        update_client_profile(created["id"], {"notes": "new note"})
+
+        session = get_session()
+        try:
+            stored = json.loads(session.get(Client, created["id"]).profile_json)
+        finally:
+            session.close()
+        self.assertEqual(stored["notes"], "new note")
+        self.assertEqual(stored["pack_key"], "company_regular")
+        self.assertEqual(stored["pack_answers"], {"cash": True})
+        self.assertIsNotNone(get_client(created["id"]))
 
     def test_reject_empty_client_name(self) -> None:
         from apps.engine.clients import create_client
