@@ -12,6 +12,7 @@ CA Unpacker: a **Windows-only, offline-first** desktop app that turns a CA clien
   - `canonical.py` — folder inventory: hash, read, collapse duplicates, pick one canonical copy, originals untouched
   - `packs.py` — `PACKS` rule packs (tolerances per client type), traits inferred from documents, per-client answers
   - `folder_health.py` — cross-document checks over an inventoried folder; findings and links with evidence
+  - `tax_rules.py` — thresholds as data (registration, composition, e-invoicing, s.17(5)) and advisory tax flags per profile
 - `apps/desktop/` — pywebview shell. `app.py` exposes the JS bridge (`DesktopApi`); `protocol.py` = `caunpacker://`; `frozen_entry.py` = PyInstaller entry.
 - `apps/ui/` — the *desktop* UI (vanilla HTML/CSS/JS). `apps/ui/index.html` is the only surface the shell loads; it carries the sign-in screen and the practice desk.
 - `apps/web/` — separate React 19 + Vite SPA (signup/login/admin), deployed to Netlify. Not bundled in the app.

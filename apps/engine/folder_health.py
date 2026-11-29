@@ -13,6 +13,7 @@ from datetime import date
 from pathlib import Path
 
 from apps.engine import packs as packs_module
+from apps.engine import tax_rules
 from apps.engine.canonical import FileItem, FolderPlan, plan_folder
 from apps.engine.pack.formatting import plural
 from apps.engine.parsers.bank.parser import parse_bank_statement
@@ -99,7 +100,16 @@ def _parse_invoices(item: FileItem) -> list[dict]:
     except Exception:
         return []
     records = parsed.get("rows") or []
-    for record in records:
+    by_record: dict[int, list[str]] = {}
+    for line in parsed.get("line_items") or []:
+        index = line.get("record_index")
+        if index is None:
+            continue
+        if line.get("description"):
+            by_record.setdefault(int(index), []).append(str(line["description"]))
+    for position, record in enumerate(records, start=1):
+        index = record.get("record_index", position)
+        record["_descriptions"] = by_record.get(int(index), [])
         record["_item"] = item
     return records
 
@@ -456,6 +466,37 @@ def _facts(plan: FolderPlan, invoices: list[dict], banks: list[dict], gstr_rows:
         for row in rows
         if row.get("place_of_supply")
     }
+    gstins = {
+        str(record.get("supplier_gstin")).upper()
+        for record in invoices
+        if record.get("supplier_gstin")
+    }
+    supplier_totals: dict[str, float] = {}
+    for record in invoices:
+        gstin = str(record.get("supplier_gstin") or "").upper()
+        if gstin:
+            supplier_totals[gstin] = supplier_totals.get(gstin, 0.0) + _money(
+                record.get("invoice_value")
+            )
+
+    blocked_tax = 0.0
+    blocked_heads: list[str] = []
+    reverse_charge_tax = 0.0
+    irn_present = 0
+    for record in invoices:
+        descriptions = [str(text) for text in record.get("_descriptions") or []]
+        heads = tax_rules.blocked_credit_heads(descriptions)
+        tax = _tax_amount(record) or 0.0
+        if heads and tax:
+            blocked_tax += tax
+            for head in heads:
+                if head not in blocked_heads:
+                    blocked_heads.append(head)
+        if tax and any(tax_rules.looks_like_reverse_charge(text) for text in descriptions):
+            reverse_charge_tax += tax
+        if record.get("irn"):
+            irn_present += 1
+
     return {
         "names": names,
         "invoice_total": invoice_total,
@@ -467,6 +508,14 @@ def _facts(plan: FolderPlan, invoices: list[dict], banks: list[dict], gstr_rows:
         "bank_rows": bank_rows,
         "cash_bank_rows": cash_rows,
         "state_count": len(states),
+        "registered": bool(gstins),
+        "interstate": len(states) > 1,
+        "irn_present": irn_present,
+        "purchase_tax": sum(tax for tax in taxes if tax),
+        "blocked_credit_tax": blocked_tax,
+        "blocked_credit_heads": blocked_heads,
+        "reverse_charge_tax": reverse_charge_tax,
+        "largest_supplier_total": max(supplier_totals.values(), default=0.0),
         "kinds": sorted(plan.by_kind()),
     }
 
@@ -517,11 +566,16 @@ def analyse(paths: list[Path | str] | Path | str, answers: dict | None = None) -
     coverage_findings, missing = _check_coverage(plan, pack, months)
     findings.extend(coverage_findings)
 
+    tax_profile = tax_rules.profile_for(pack, traits, answers)
+    for finding in tax_rules.assess(tax_profile, facts):
+        findings.append(Finding(**finding))
+
     conclusion = _conclusion(plan, traits, pack, findings, missing, months)
     return {
         "summary": plan.summary(),
         "traits": traits.to_dict(),
         "pack": pack.to_dict(),
+        "tax": tax_profile.to_dict(),
         "questions": open_questions,
         "months": sorted(months),
         "links": links,

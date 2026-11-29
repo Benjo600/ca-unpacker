@@ -240,6 +240,42 @@ folder. The month list itself comes from bank row dates, invoice dates and each
 GSTR file's first period (`_first_period()`), so an empty month inside the range
 is not invented.
 
+## Tax rules (`tax_rules.py`)
+
+The pack decides how strictly documents are checked; `tax_rules.py` decides what
+the law expects of that client. The two are deliberately separate, so a change in
+matching tolerance never changes a tax threshold and vice versa.
+
+`analyse()` builds a `TaxProfile` from the resolved pack, the inferred traits and
+the CA's answers — scheme, registration threshold (goods or services, state),
+composition limit and rate, whether e-invoicing applies — and reports it under
+the result's `tax` key with `rules_as_of` and its sources.
+
+Every number is data, dated:
+
+| Constant | Value | Basis |
+| --- | --- | --- |
+| `REGISTRATION["goods"]` | ₹40 lakh | s.22, Notification 10/2019-Central Tax |
+| `REGISTRATION["goods_low_state"]` | ₹20 lakh | states that did not adopt the ₹40 lakh exemption |
+| `REGISTRATION["services"]` | ₹20 lakh (₹10 lakh in four states) | s.22 and its proviso |
+| `COMPOSITION["limit"]` | ₹1.5 crore (₹75 lakh in eight states) | s.10, Notification 14/2019 |
+| `COMPOSITION["service_limit"]` | ₹50 lakh, 6% | s.10(2A), Notification 2/2019 (Rate) |
+| composition rates | 1% goods/traders, 5% restaurants, 6% services | Rule 7 |
+| `E_INVOICING["threshold"]` | ₹5 crore, any year since 2017-18 | Notification 13/2020 as amended by 10/2023 |
+| `PURCHASE_TDS` | ₹50 lakh, 0.1% | s.194Q |
+
+Advisory findings `assess()` can return: `composition_charges_tax` (high),
+`composition_interstate` (high), `composition_over_limit` (high),
+`composition_no_credit` (medium), `registration_likely_required` (high),
+`tax_charged_below_threshold` (low), `e_invoicing_missing` (medium),
+`blocked_credit` (medium, matched against `BLOCKED_CREDIT_WORDS` for s.17(5)
+heads), `reverse_charge` (medium, matched against `REVERSE_CHARGE_WORDS`),
+`purchase_tds` (low), and `mixed_tax_treatment` (info).
+
+None of them rewrites an amount, changes a status or blocks a pack. `RULES_AS_OF`
+is printed with every result; when a notification changes a figure, update the
+constant and the test that pins it in the same commit.
+
 ## Honest limits
 
 - **Matching is by amount and date only.** A payment match never looks at the

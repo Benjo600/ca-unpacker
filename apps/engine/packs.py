@@ -95,6 +95,7 @@ class Traits:
     cash_heavy: bool | None = None
     state_count: int = 0
     invoice_count: int = 0
+    turnover: float = 0.0
     evidence: dict[str, str] = field(default_factory=dict)
 
     def to_dict(self) -> dict:
@@ -106,6 +107,7 @@ class Traits:
             "cash_heavy": self.cash_heavy,
             "state_count": self.state_count,
             "invoice_count": self.invoice_count,
+            "turnover": self.turnover,
             "evidence": dict(self.evidence),
         }
 
@@ -138,6 +140,7 @@ def infer_traits(facts: dict) -> Traits:
             break
 
     turnover = float(facts.get("invoice_total") or 0.0)
+    traits.turnover = turnover
     traits.turnover_band = _turnover_band(turnover)
     if traits.turnover_band != "unknown":
         notes["turnover"] = (
