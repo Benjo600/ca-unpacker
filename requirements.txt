@@ -5,6 +5,7 @@ pypdf==7.1.1
 pypdfium2==5.15.2
 pdfplumber==0.11.11
 pdf-inspector==1.18.0
+firecrawl-anydoc==0.2.5
 pymupdf==2.1
 rapidocr==3.10.0
 onnxruntime==1.32.0

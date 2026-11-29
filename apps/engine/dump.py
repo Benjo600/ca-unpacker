@@ -278,9 +278,13 @@ def preflight_paths(raw_paths: list[str]) -> IntakePreflight:
 
     def reject_legacy_xls(path: Path) -> None:
         if path.suffix.lower() == ".xls":
-            raise ValueError(
-                "Legacy .xls files are not supported. Export the file as .xlsx or .csv and try again."
-            )
+            from apps.engine.parsers.office import anydoc_available
+
+            if not anydoc_available():
+                raise ValueError(
+                    "Legacy .xls files need the office-document reader, which is not "
+                    "installed. Export the file as .xlsx or .csv and try again."
+                )
 
     def add_path(path: Path) -> None:
         nonlocal discovered_count
