@@ -80,11 +80,21 @@ def _apply_profile(row: Client, profile: dict | None) -> dict:
     row.gst_registered = (
         None if normalized["gst_registered"] is None else int(normalized["gst_registered"])
     )
-    extras = {
-        name: normalized[name]
-        for name in EXTRA_FIELDS
-        if normalized[name] not in (None, "", [])
-    }
+    # profile_json also carries settings this screen does not edit (folder-health
+    # rule-pack answers).  Merge instead of replacing, or saving the profile
+    # would silently wipe them.
+    try:
+        existing = json.loads(row.profile_json or "{}")
+    except (TypeError, json.JSONDecodeError):
+        existing = {}
+    if not isinstance(existing, dict):
+        existing = {}
+    extras = dict(existing)
+    for name in EXTRA_FIELDS:
+        if normalized[name] in (None, "", []):
+            extras.pop(name, None)
+        else:
+            extras[name] = normalized[name]
     row.profile_json = json.dumps(extras)
     return normalized
 
