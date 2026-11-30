@@ -92,6 +92,53 @@ class PrintedMarkerTests(unittest.TestCase):
         self.assertEqual(rows["2026-07-08"]["description"], "Cheque Paid")
 
 
+class SuffixMarkerTests(unittest.TestCase):
+    """``2,563.50 Cr 453,250.50``: the marker sits between amount and balance.
+
+    Reading the annotation by the marker's position made the *balance* look
+    like the annotated transaction, so each row carried the balance as its
+    amount and the gap repair then invented a second row per transaction: 8
+    rows, credit 18,13,417.75 for a statement whose real credit was 5,420.00.
+    """
+
+    def test_the_amount_before_the_marker_is_the_transaction(self) -> None:
+        from apps.engine.parsers.bank.money import annotated_txn_direction
+
+        direction, value = annotated_txn_direction(
+            "01/07/2026 NEFT CR ACME TRADERS INV/9000 2563.50 Cr 453250.50"
+        )
+        self.assertEqual(direction, "cr")
+        self.assertEqual(float(value), 2563.5, "the balance is not the transaction")
+
+    def test_a_suffix_marker_statement_produces_one_row_per_transaction(self) -> None:
+        from apps.engine.parsers.bank.parser import parse_bank_statement
+
+        lines = [
+            "State Bank of India Account Statement",
+            "Account Number 84437358177619",
+            "IFSC SBIN0000789",
+            "Statement Period 01/07/2026 to 31/07/2026",
+            "Opening Balance 450687.00",
+            "Date Narration Withdrawal Deposit Balance",
+            "01/07/2026 NEFT CR ACME TRADERS INV/9000 2563.50 Cr 453250.50",
+            "04/07/2026 UPI merchant LAKSHMI PRINTERS ref 610000000037 486.25 Dr 452764.25",
+            "07/07/2026 UPI merchant NORTH RETAIL ref 610000000074 165.25 Dr 452599.00",
+            "10/07/2026 NEFT CR SHREE STEELS INV/9003 2856.50 Cr 455455.50",
+            "Closing Balance 455455.50",
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "sbi.pdf"
+            path.write_bytes(pdf_with_text(lines))
+            parsed = parse_bank_statement(path)
+
+        self.assertEqual(len(parsed["rows"]), 4, "no invented gap rows")
+        self.assertEqual(parsed["inferred_count"], 0)
+        debit = sum(row["debit"] or 0 for row in parsed["rows"])
+        credit = sum(row["credit"] or 0 for row in parsed["rows"])
+        self.assertAlmostEqual(debit, 651.50, places=2)
+        self.assertAlmostEqual(credit, 5420.00, places=2)
+
+
 class EmptyStatementTests(unittest.TestCase):
     def test_a_month_with_no_transactions_is_still_a_statement(self) -> None:
         from apps.engine.classifier import classify_path
