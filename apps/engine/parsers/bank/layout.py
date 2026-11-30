@@ -106,6 +106,37 @@ def _y_bands(words: list[WordBox]) -> list[list[WordBox]]:
     return bands
 
 
+_CARD_DIRECTION = re.compile(r"^\(?(dr|cr)\.?\)?$", re.I)
+
+
+def _card_direction_columns(band: list[WordBox]) -> dict[str, float]:
+    """Read a card table's header: ``Amount (Dr)`` and ``Amount (Cr)``.
+
+    A card statement has two amount columns and no running balance, and its
+    header names them "(Dr)" / "(Cr)" beside the word "Amount" instead of
+    "Withdrawal" / "Deposit". Without this the column detector finds nothing and
+    every amount falls back to "first number is a debit".
+    """
+
+    ordered = sorted(band, key=lambda word: word.x)
+    found: dict[str, float] = {}
+    for index, word in enumerate(ordered):
+        match = _CARD_DIRECTION.match((word.text or "").strip())
+        if match is None or index == 0:
+            continue
+        left = ordered[index - 1]
+        label = (left.text or "").strip().lower().rstrip(":.")
+        if not label.startswith(("amount", "amt")):
+            continue
+        key = "debit" if match.group(1).lower() == "dr" else "credit"
+        if key in found:
+            continue
+        # Centre of the printed header block: "Amount" starts the column and
+        # "(Dr)" ends it, so the numbers below sit between the two.
+        found[key] = (left.x + word.x + word.width) / 2.0
+    return found
+
+
 def _detect_columns(words: list[WordBox]) -> dict[str, float]:
     bands = []
     by_page: dict[int, list[WordBox]] = {}
@@ -133,10 +164,19 @@ def _detect_columns(words: list[WordBox]) -> dict[str, float]:
         if hits > best_hits and hits >= 3:
             best_hits = hits
             best = found
-    if "balance" not in best and "debit" in best and "credit" in best:
-        diff = best["credit"] - best["debit"]
-        if diff > 20:
-            best["balance"] = best["credit"] + diff
+    if len({"debit", "credit"}.intersection(best)) == 2:
+        if "balance" not in best:
+            diff = best["credit"] - best["debit"]
+            if diff > 20:
+                best["balance"] = best["credit"] + diff
+        return best
+
+    # Nothing looked like a ledger header, so try a card table's header. A card
+    # statement has no balance column and must not be given a made-up one.
+    for band in bands:
+        card = _card_direction_columns(band)
+        if len(card) == 2:
+            return card
     return best
 
 
@@ -179,7 +219,11 @@ def _words_to_row(
     balance: Decimal | None = None
     used_columns = False
     repairs: list[str] = []
-    if "balance" in columns and ("debit" in columns or "credit" in columns):
+    has_direction_columns = "debit" in columns and "credit" in columns
+    if has_direction_columns and ("balance" in columns or len(columns) == 2):
+        # Two named amount columns decide the direction of a number by where it
+        # sits. A card statement has these and no balance column; a ledger has
+        # them plus a running balance.
         used_columns = True
         debit, debit_evidence = _first_amount(_words_in_column(words, columns, "debit"))
         credit, credit_evidence = _first_amount(_words_in_column(words, columns, "credit"))
@@ -193,7 +237,7 @@ def _words_to_row(
             credit = None
 
     amounts = amounts_in(text)
-    if not used_columns or balance is None or (debit is None and credit is None):
+    if not used_columns or (debit is None and credit is None):
         if len(amounts) < 2:
             return None
         balance = amounts[-1]
@@ -328,7 +372,24 @@ def _debit_credit(
         word in lowered for word in profile.debit_words
     ):
         return None, amount
-    if any(word in lowered for word in ("deposit", "neft inward", "imps credit", "salary", "refund")):
+    if any(
+        word in lowered
+        for word in (
+            "deposit",
+            "neft inward",
+            "imps credit",
+            "salary",
+            "refund",
+            # What a card statement calls money coming back in.
+            "payment received",
+            "payment thank you",
+            "payment credited",
+            "received with thanks",
+            "cashback",
+            "reversal",
+            "credit received",
+        )
+    ):
         return None, amount
     return amount, None
 

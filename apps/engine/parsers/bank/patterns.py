@@ -11,12 +11,22 @@ SKIP_LINE = re.compile(
     r"^summary\b|debits\s+\d+|opening\s+[\d,]+|this statement is system|"
     r"deposit insurance|credit guarantee|positive pay|circular\b|guidelines pertaining|"
     r"goods and services tax \(gst\)|toll-free|commonly used narrati|tax invoice under the goods|"
-    r"tds is deducted|form 15g|form 15h|form 121|complimentary insurance",
+    r"tds is deducted|form 15g|form 15h|form 121|complimentary insurance|"
+    # Credit-card statements put a summary block above the table; every one of
+    # these lines carries an amount, and one of them carries the statement
+    # period's dates, so without this they read as transactions.
+    r"statement period|payment due date|total amount due|minimum amount due|"
+    r"total due|amount due|previous balance|previous statement|"
+    r"available credit|credit limit|total spends|total purchases|"
+    r"reward points|finance charge|cash advance limit|opening balance|"
+    r"balance outstanding|outstanding balance|closing balance as",
     re.I,
 )
 HEADERISH = re.compile(
     r"txn date|narration|withdrawal|transaction remarks|closing balance|"
-    r"debit credit|chq / ref|description|particulars|withdrawals|deposits",
+    r"debit credit|chq / ref|description|particulars|withdrawals|deposits|"
+    # A card table's header names its two amount columns this way.
+    r"amount\s*\(?dr\)?|amount\s*\(?cr\)?|amt\s*\(?dr\)?|amt\s*\(?cr\)?",
     re.I,
 )
 OPENING_RE = re.compile(r"opening\s+balance", re.I)

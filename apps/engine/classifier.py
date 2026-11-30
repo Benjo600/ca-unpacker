@@ -65,6 +65,13 @@ BANK_HINTS = (
     "credit",
     "account number",
     "ifsc",
+    # A card statement shares almost no wording with a bank ledger: no
+    # "withdrawal", no "closing balance", only Dr/Cr columns and an amount due.
+    "credit card statement",
+    "credit card",
+    "total amount due",
+    "minimum amount due",
+    "payment due date",
 )
 
 INVOICE_HINTS = (
@@ -181,6 +188,11 @@ def classify_from_text(name: str, page_count: int, text: str) -> Classification:
     has_gstin = bool(GSTIN_RE.search(text.upper()))
     filename = name.lower()
     filename_text = filename.replace("_", " ").replace("-", " ")
+
+    if "credit card" in lowered and (
+        "amount due" in lowered or "card statement" in lowered or "card no" in lowered
+    ):
+        return Classification("bank", 0.85, "credit-card statement wording")
 
     if any(hint in filename_text for hint in VENDOR_STATEMENT_HINTS):
         return Classification(
