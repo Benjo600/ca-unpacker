@@ -347,6 +347,7 @@ def datasets_for_period(period_id: int) -> dict[str, list[dict]]:
         row for row in rows if row.get("_ca_kind") == "invoice" and _is_invoice_header(row)
     ]
     gstr_2b = [row for row in rows if row.get("_ca_kind") == "gstr_2b"]
+    gstr_2a = [row for row in rows if row.get("_ca_kind") == "gstr_2a"]
     gstr_1 = [row for row in rows if row.get("_ca_kind") == "gstr_1"]
     books = [row for row in rows if row.get("_ca_kind") in {"tally", "zoho", "sap"}]
     bank = [row for row in rows if row.get("_ca_kind") == "bank"]
@@ -364,6 +365,7 @@ def datasets_for_period(period_id: int) -> dict[str, list[dict]]:
     return {
         "invoices": invoice_headers,
         "gstr_2b": gstr_2b,
+        "gstr_2a": gstr_2a,
         "gstr_1": gstr_1,
         "purchase_register": purchase_register,
         "sales_register": sales_register,

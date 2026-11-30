@@ -186,6 +186,8 @@ def classify_from_text(name: str, page_count: int, text: str) -> Classification:
         return Classification(
             "vendor_statement", 0.85, "filename looks like a vendor/supplier statement"
         )
+    if _filename_says_gstr(filename, "2a"):
+        return Classification("gstr_2a", 0.8, "filename looks like GSTR-2A")
     if _filename_says_gstr(filename, "2b"):
         return Classification("gstr_2b", 0.8, "filename looks like GSTR-2B")
     if _filename_says_gstr(filename, "3b"):
@@ -214,6 +216,8 @@ def _filename_says_gstr(name: str, token: str) -> bool:
 
 
 def _classify_json(path: Path, name: str) -> Classification:
+    if _filename_says_gstr(name, "2a"):
+        return Classification("gstr_2a", 0.95, "filename is GSTR-2A JSON")
     if _filename_says_gstr(name, "2b"):
         return Classification("gstr_2b", 0.95, "filename is GSTR-2B JSON")
     if _filename_says_gstr(name, "3b"):
@@ -230,6 +234,19 @@ def _classify_json(path: Path, name: str) -> Classification:
         return Classification("unknown", 0.2, "JSON is not an object")
 
     data = payload.get("data") if isinstance(payload.get("data"), dict) else payload
+    # 2A and 2B share the b2b/inv shape. 2B (the portal's settled statement) is
+    # the one that carries itcsum and docdata; 2A also carries cdnra, impg, isd,
+    # tds or tcs. Call 2A only when one of those inward markers is present, so a
+    # GSTR-1 outward file keeps its own name.
+    inward_only = {"cdnra", "impg", "impgsez", "isd", "tds", "tcs"}
+    outward_markers = {"b2cl", "b2cs", "hsn", "gtstrp"}
+    if (
+        isinstance(data, dict)
+        and "b2b" in data
+        and inward_only.intersection(data)
+        and not outward_markers.intersection(data)
+    ):
+        return Classification("gstr_2a", 0.9, "JSON schema looks like GSTR-2A")
     if any(key in data for key in ("docdata", "itcsum", "impsum")) or "docdata" in payload:
         return Classification("gstr_2b", 0.92, "JSON schema looks like GSTR-2B")
     if any(key in payload for key in ("sup_details", "inter_sup", "inward_sup")):

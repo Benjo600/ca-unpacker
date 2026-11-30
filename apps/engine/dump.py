@@ -7,11 +7,12 @@ import mimetypes
 import re
 import shutil
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from apps.engine import archives
 from apps.engine.currency import currency_label, is_known
 from apps.engine.db import Job, Period, StoredFile, get_session, utcnow
 from apps.engine.license import assert_can_ingest, record_ingested
@@ -68,6 +69,9 @@ class IntakePreflight:
     paths: list[Path]
     discovered_count: int
     accepted_count: int
+    # One entry per archive that was opened: name, files inside, and every member
+    # that was deliberately not taken (hidden, nested, oversized, encrypted).
+    archives: list[dict] = field(default_factory=list)
 
 
 def _file_dict(row: StoredFile) -> dict:
@@ -318,10 +322,24 @@ def preflight_paths(raw_paths: list[str]) -> IntakePreflight:
             raise ValueError(f"Selected path is not a regular file or folder: {path}")
         reject_legacy_xls(path)
         add_path(path)
+
+    # A client dump often arrives as one archive. Replace each archive with the
+    # documents inside it, so the count the person sees is documents, not one
+    # unreadable .zip. Members that are unsafe or unreadable stay in the report.
+    archive_reports: list[dict] = []
+    if any(archives.is_archive(path) for path in collected):
+        collected, archive_reports = archives.expand_paths(collected)
+        if len(collected) > MAX_FOLDER_FILES:
+            raise ValueError(
+                f"This selection holds more than {MAX_FOLDER_FILES} documents once its "
+                "archives are opened. Add them in smaller batches."
+            )
+        discovered_count = max(discovered_count, len(collected))
     return IntakePreflight(
         paths=collected,
         discovered_count=discovered_count,
         accepted_count=len(collected),
+        archives=archive_reports,
     )
 
 

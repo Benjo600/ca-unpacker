@@ -354,6 +354,7 @@ def parse_period(period_id: int, job_id: int | None = None) -> dict | None:
         books_rows: list[dict] = []
         sap_rows: list[dict] = []
         gstr_1: list[dict] = []
+        gstr_2a: list[dict] = []
         gstr_2b: list[dict] = []
         gstr_3b: list[dict] = []
 
@@ -473,7 +474,18 @@ def parse_period(period_id: int, job_id: int | None = None) -> dict | None:
                         )
             if (
                 not rows
-                and kind in {"bank", "gstr_1", "gstr_2b", "gstr_3b", "tally", "zoho", "sap", "vendor_statement"}
+                and kind
+                in {
+                    "bank",
+                    "gstr_1",
+                    "gstr_2a",
+                    "gstr_2b",
+                    "gstr_3b",
+                    "tally",
+                    "zoho",
+                    "sap",
+                    "vendor_statement",
+                }
                 and "password" not in (stored.classify_reason or "").lower()
             ):
                 stored.classify_reason = (
@@ -522,6 +534,8 @@ def parse_period(period_id: int, job_id: int | None = None) -> dict | None:
                     purchase_rows.extend(rows)
             elif kind == "gstr_1":
                 gstr_1.extend(rows)
+            elif kind == "gstr_2a":
+                gstr_2a.extend(rows)
             elif kind == "gstr_2b":
                 gstr_2b.extend(rows)
             elif kind == "gstr_3b":
@@ -534,7 +548,11 @@ def parse_period(period_id: int, job_id: int | None = None) -> dict | None:
                         purchase_rows.append(_as_register_row(row))
                     elif register == "sales":
                         sales_rows.append(_as_register_row(row))
-            elif kind == "sap":
+            elif kind in {"sap", "vendor_statement"}:
+                # A vendor statement is a ledger extract: its rows are real
+                # financial rows, so they must count as usable material. They
+                # were parsed and then dropped, which blocked the whole pack
+                # with "no usable rows" and left nothing for reconciliation.
                 sap_rows.extend(rows)
             session.commit()
 
@@ -560,6 +578,7 @@ def parse_period(period_id: int, job_id: int | None = None) -> dict | None:
             purchase_rows=purchase_rows,
             sales_rows=sales_rows,
             gstr_1=gstr_1,
+            gstr_2a=gstr_2a,
             gstr_2b=gstr_2b,
             gstr_3b=gstr_3b,
             books_rows=books_rows,
@@ -710,6 +729,25 @@ def parse_period(period_id: int, job_id: int | None = None) -> dict | None:
                 write_gstr_2b(dest, gstr_2b, gstr_meta, identity=pack_identity)
                 outputs.append(_simple_out("gstr_2b", dest.name, dest, len(gstr_2b)))
 
+            if gstr_2a:
+                # 2A is the portal's provisional list: it changes until the
+                # supplier files. It gets its own workbook, named 2A, so a CA
+                # never reads a provisional figure as a settled 2B one.
+                dest = dest_dir / "GSTR_2A_Provisional.xlsx"
+                write_gstr_2b(
+                    dest,
+                    gstr_2a,
+                    gstr_meta,
+                    identity=pack_identity,
+                    title="GSTR-2A pack (provisional)",
+                    note=(
+                        "GSTR-2A is provisional: a supplier can still change or "
+                        "withdraw these lines. Reconcile against GSTR-2B once it "
+                        "is available."
+                    ),
+                )
+                outputs.append(_simple_out("gstr_2a", dest.name, dest, len(gstr_2a)))
+
             if gstr_1:
                 dest = dest_dir / "GSTR_1_Formatted.xlsx"
                 write_gstr_1(dest, gstr_1, gstr_meta, identity=pack_identity)
@@ -823,6 +861,10 @@ def parse_period(period_id: int, job_id: int | None = None) -> dict | None:
                 }
             elif gstr_2b or purchase_rows:
                 summary["recon_missing"] = "no_purchase_rows" if gstr_2b else "no_gstr_2b"
+            if gstr_2a and not gstr_2b:
+                # Say out loud why the portal side is missing even though a
+                # portal file was imported.
+                summary["portal_provisional_only"] = len(gstr_2a)
             if treatment is not None:
                 summary["treatment"] = treatment
             if file_review is not None:
@@ -1378,7 +1420,7 @@ def _dispatch(path: Path, kind: str, filename: str, client_id: int | None = None
     if kind == "invoice":
         parsed = parse_invoice_file(path, filename)
         return parsed["rows"], parsed
-    if kind in {"gstr_1", "gstr_2b", "gstr_3b"}:
+    if kind in {"gstr_1", "gstr_2a", "gstr_2b", "gstr_3b"}:
         parsed = parse_gstr_file(path, kind, filename)
         return parsed["rows"], parsed
     if kind == "tally":

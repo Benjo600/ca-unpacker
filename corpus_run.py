@@ -184,7 +184,7 @@ def _sum_totals(entry: dict, actual_rows: list[dict]) -> dict:
         except (TypeError, ValueError):
             return 0.0
 
-    if kind in {"bank", "sap"}:
+    if kind in {"bank", "sap", "vendor_statement"}:
         return {
             "debit": sum(number(row, "debit") for row in actual_rows),
             "credit": sum(number(row, "credit") for row in actual_rows),

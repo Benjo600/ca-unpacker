@@ -1,0 +1,292 @@
+"""Generate one shard at a time, with truth known by construction.
+
+A shard is written into a staging folder and renamed into place only after the
+manifest, the file sizes and (optionally) the hashes agree.  That is what makes
+``--continue`` safe: a folder that exists is a folder that finished.
+"""
+
+from __future__ import annotations
+
+import csv
+import hashlib
+import json
+import os
+import shutil
+import time
+from datetime import datetime, timezone
+from pathlib import Path
+
+from . import GENERATOR_VERSION
+from .plan import ShardSpec, category_for, shard_dir, split_counts
+from .state import MARKER_NAME, marker_path, shard_marker, write_json
+
+# Conservative per-document size estimates used only for the free-space guard.
+ESTIMATED_BYTES = {
+    "bank_statements": 60_000,
+    "invoices": 30_000,
+    "gst_returns": 25_000,
+    "sap_accounting": 35_000,
+    "registers": 45_000,
+    "vendor_statements": 15_000,
+}
+
+
+class NotEnoughSpace(RuntimeError):
+    pass
+
+
+def _utc() -> str:
+    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+def _sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def check_space(root: Path, count: int, category: str, *, min_free_bytes: int) -> None:
+    root.mkdir(parents=True, exist_ok=True)
+    free = shutil.disk_usage(root).free
+    needed = count * ESTIMATED_BYTES.get(category, 40_000)
+    if free - needed < min_free_bytes:
+        raise NotEnoughSpace(
+            f"{root} has {free / 1024**3:.1f} GB free; this shard needs about "
+            f"{needed / 1024**2:.0f} MB and the reserve is {min_free_bytes / 1024**3:.1f} GB"
+        )
+
+
+def build_vendor_statements(corpus, plan: list[tuple[str, int]]) -> None:
+    """Vendor statements as CSV/XLSX: the format the engine's SAP table reader reads.
+
+    No generator covered this parser before, so the rows and the running balance
+    are written from the same source values that go into the ground truth.
+    """
+    from build_corpus import VENDORS, Entry, money, plain, write_xlsx
+
+    rng = corpus.rng
+    index = 0
+    for kind, count in plan:
+        for _ in range(count):
+            index += 1
+            party = VENDORS[(index * 3) % len(VENDORS)]
+            rows = rng.choice((3, 4, 6, 8, 12, 20))
+            opening = money(rng.randrange(0, 900_000))
+            balance = opening
+            debit_total = money(0)
+            credit_total = money(0)
+            records: list[list] = [
+                ["Invoice No", "Invoice Date", "Party Name", "Debit", "Credit", "Balance", "Particulars"]
+            ]
+            for position in range(rows):
+                day = 1 + (position * 4 + index) % 28
+                date = f"{day:02d}/07/2026"
+                invoice = f"VINV/{index:04d}/{position + 1:02d}"
+                if (position + index) % 3 == 0:
+                    credit = money(rng.randrange(500, 90_000) + 0.25)
+                    debit = money(0)
+                    balance = money(balance - credit)
+                    credit_total += credit
+                else:
+                    debit = money(rng.randrange(800, 120_000) + 0.5)
+                    credit = money(0)
+                    balance = money(balance + debit)
+                    debit_total += debit
+                records.append(
+                    [invoice, date, party, plain(debit), plain(credit), plain(balance), "Purchase invoice"]
+                )
+            name = f"Vendor_Statement_{index:04d}.{kind}"
+            target = corpus.path(f"vendors/{name}")
+            if kind == "csv":
+                with target.open("w", newline="", encoding="utf-8") as handle:
+                    writer = csv.writer(handle, lineterminator="\n")
+                    writer.writerows(records)
+            else:
+                write_xlsx(target, "Statement", records)
+            corpus.add(
+                f"vendors/{name}",
+                Entry(
+                    path=f"vendors/{name}",
+                    family="vendors",
+                    kind="vendor_statement",
+                    rows=rows,
+                    totals={"debit": float(debit_total), "credit": float(credit_total)},
+                    notes=f"vendor statement, opening balance {plain(opening)}",
+                ),
+            )
+
+
+def _build(corpus, category, count: int) -> None:
+    from build_corpus import build_banks, build_books, build_gst, build_invoices
+
+    builder = category.builder
+    if builder == "banks":
+        # The builder always appends two statements that matter for the balance
+        # rules: no printed closing (must stay unverified) and a valid empty one.
+        extras = 2
+        planned = max(0, count - extras)
+        build_banks(corpus, plan=split_counts(planned, category.variants), extras=True)
+    elif builder == "invoices":
+        extras = 1  # impossible invoice date
+        planned = max(0, count - extras)
+        build_invoices(corpus, plan=split_counts(planned, category.variants), extras=True)
+    elif builder == "gst":
+        build_gst(corpus, plan=split_counts(count, category.variants), large=False)
+    elif builder == "books":
+        build_books(corpus, plan=split_counts(count, category.variants), large=False)
+    elif builder == "vendor_statements":
+        build_vendor_statements(corpus, split_counts(count, category.variants))
+    else:  # pragma: no cover - guarded by config.validate()
+        raise ValueError(f"no builder for {category.key}")
+
+
+def _promote_manifest(docs: Path, staging: Path, spec: ShardSpec) -> dict:
+    """Move the truth out of the input folder and add document IDs."""
+    manifest = json.loads((docs / "manifest.json").read_text(encoding="utf-8"))
+    documents = []
+    for position, entry in enumerate(sorted(manifest["files"], key=lambda item: item["path"])):
+        entry = dict(entry)
+        entry["path"] = f"docs/{entry['path']}"
+        entry["doc_id"] = f"{spec.name}-{position:06d}"
+        entry["seed"] = spec.seed_for(position)
+        entry["category"] = spec.category
+        documents.append(entry)
+    manifest["files"] = documents
+    manifest["profile"] = f"shard:{spec.category}"
+    manifest["category"] = spec.category
+    manifest["shard"] = spec.name
+    manifest["shard_seed"] = spec.seed
+    manifest["generator_version"] = GENERATOR_VERSION
+    write_json(staging / "manifest.json", manifest)
+
+    with (staging / "manifest.csv").open("w", newline="", encoding="utf-8") as handle:
+        writer = csv.writer(handle)
+        writer.writerow(
+            [
+                "doc_id", "path", "category", "kind", "outcome", "rows", "line_items",
+                "debit", "credit", "value", "taxable", "balance_status", "flags", "size", "sha256",
+            ]
+        )
+        for entry in documents:
+            totals = entry.get("totals") or {}
+            writer.writerow(
+                [
+                    entry["doc_id"], entry["path"], entry["category"], entry["kind"],
+                    entry["outcome"], entry.get("rows") if entry.get("rows") is not None else "",
+                    entry.get("line_items") if entry.get("line_items") is not None else "",
+                    totals.get("debit", ""), totals.get("credit", ""),
+                    totals.get("value", ""), totals.get("taxable", ""),
+                    entry.get("balance_status") or "", " ".join(entry.get("flags") or []),
+                    entry["size"], entry["sha256"],
+                ]
+            )
+    for leftover in ("manifest.json", "manifest.csv", "index.html"):
+        (docs / leftover).unlink(missing_ok=True)
+    return manifest
+
+
+def verify_shard(directory: Path, *, hashes: bool = False, limit: int | None = None) -> list[str]:
+    """Return a list of problems; empty means the shard agrees with its manifest."""
+    problems: list[str] = []
+    manifest_path = Path(directory) / "manifest.json"
+    if not manifest_path.exists():
+        return [f"{directory.name}: no manifest.json"]
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    files = manifest.get("files") or []
+    if manifest.get("file_count") != len(files):
+        problems.append(f"{directory.name}: file_count {manifest.get('file_count')} != {len(files)}")
+    checked = 0
+    for entry in files:
+        if limit is not None and checked >= limit:
+            break
+        checked += 1
+        path = Path(directory) / entry["path"]
+        if not path.is_file():
+            problems.append(f"{directory.name}: missing {entry['path']}")
+            continue
+        if path.stat().st_size != entry["size"]:
+            problems.append(f"{directory.name}: size changed for {entry['path']}")
+            continue
+        if hashes and _sha256(path) != entry["sha256"]:
+            problems.append(f"{directory.name}: hash changed for {entry['path']}")
+    return problems
+
+
+def generate_shard(
+    root: Path,
+    spec: ShardSpec,
+    *,
+    min_free_bytes: int,
+    force: bool = False,
+    verify_hashes: bool = False,
+) -> dict:
+    root = Path(root)
+    final = shard_dir(root, spec)
+    existing = shard_marker(final)
+    if existing and not force:
+        return existing
+    if final.exists():
+        if not force:
+            raise FileExistsError(
+                f"{final} exists without a completion marker; inspect it, then rerun with --force"
+            )
+        shutil.rmtree(final)
+
+    category = category_for(spec)
+    check_space(root, spec.count, spec.category, min_free_bytes=min_free_bytes)
+    staging = final.parent / f".{spec.name}.staging-{os.getpid()}"
+    if staging.exists():
+        shutil.rmtree(staging)
+    docs = staging / "docs"
+    docs.mkdir(parents=True)
+
+    started = time.perf_counter()
+    from build_corpus import Corpus
+
+    corpus = Corpus(docs, seed=spec.seed, profile=f"shard:{spec.category}", write_gallery=False)
+    _build(corpus, category, spec.count)
+    corpus.write_manifest()
+    manifest = _promote_manifest(docs, staging, spec)
+
+    actual = len(manifest["files"])
+    if actual != spec.count:
+        shutil.rmtree(staging, ignore_errors=True)
+        raise RuntimeError(
+            f"{spec.name}: generator wrote {actual} files, the plan expected {spec.count}"
+        )
+    if verify_hashes:
+        problems = verify_shard(staging, hashes=True)
+        if problems:
+            shutil.rmtree(staging, ignore_errors=True)
+            raise RuntimeError("; ".join(problems[:5]))
+
+    total_bytes = sum(entry["size"] for entry in manifest["files"])
+    marker = {
+        "factory": "ca-unpacker-synthetic-documents",
+        "generator_version": GENERATOR_VERSION,
+        "status": "complete",
+        "shard": spec.name,
+        "index": spec.index,
+        "category": spec.category,
+        "count": actual,
+        "seed": spec.seed,
+        "bytes": total_bytes,
+        "manifest_sha256": _sha256(staging / "manifest.json"),
+        "generated_at": _utc(),
+        "duration_s": round(time.perf_counter() - started, 3),
+        "path": spec.relative_dir(),
+    }
+    write_json(staging / MARKER_NAME, marker)
+    os.replace(staging, final)
+    return marker
+
+
+def worker_job(job: tuple[str, ShardSpec, int]) -> dict:
+    """One shard in a worker process; never raises, so a pool cannot die."""
+    root, spec, min_free_bytes = job
+    try:
+        return {"ok": True, "marker": generate_shard(Path(root), spec, min_free_bytes=min_free_bytes)}
+    except Exception as exc:  # noqa: BLE001 - reported to the parent, not swallowed
+        return {"ok": False, "shard": spec.name, "error": f"{type(exc).__name__}: {exc}"}

@@ -101,6 +101,8 @@ def write_gstr_2b(
     rows: list[dict],
     meta: dict | None = None,
     identity: dict | None = None,
+    title: str = "GSTR-2B pack",
+    note: str | None = None,
 ) -> Path:
     identity = cover_identity(identity or {}, meta or {}, folder_identity(path))
     b2b = [row for row in rows if not _is_cdn(row)]
@@ -115,7 +117,7 @@ def write_gstr_2b(
     entries.append(("Flags", "Only the rows that carry a flag.", len(flagged)))
     _write_cover(
         book.active,
-        "GSTR-2B pack",
+        title,
         rows,
         meta,
         [
@@ -124,7 +126,7 @@ def write_gstr_2b(
             ("Flagged rows", len(flagged)),
             ("Total rows", len(rows)),
         ],
-        note=_match_note(rows),
+        note=note if note is not None else _match_note(rows),
         entries=entries,
         path=path,
         identity=identity,

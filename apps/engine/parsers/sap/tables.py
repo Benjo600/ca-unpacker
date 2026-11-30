@@ -8,6 +8,7 @@ from datetime import date, datetime
 from pathlib import Path
 from typing import Any
 
+from apps.engine import csvio
 from apps.engine.parsers.bank.money import MONEY_TOKEN_RE
 from apps.engine.parsers.sap.signatures import (
     CORE_FIELDS,
@@ -253,22 +254,14 @@ def _read_csv_matrix(path: Path, max_rows: int | None = None) -> list[list[str]]
 
 
 def _read_text(path: Path) -> str:
-    for encoding in ("utf-8-sig", "utf-16", "cp1252"):
-        try:
-            return path.read_text(encoding=encoding)
-        except (UnicodeError, UnicodeDecodeError):
-            continue
-    return path.read_text(encoding="utf-8", errors="replace")
+    # One shared reader decides encoding and delimiter, so a Tally or Zoho
+    # export is read the same way whichever parser opens it (see csvio.py).
+    text = csvio.decode(path, strict=False)
+    return text if text is not None else ""
 
 
 def _choose_delimiter(text: str) -> str:
-    sample_lines = text.splitlines()[:8]
-    counts = {
-        delimiter: sum(line.count(delimiter) for line in sample_lines)
-        for delimiter in (",", ";", "\t", "|")
-    }
-    delimiter = max(counts, key=counts.get)
-    return delimiter if counts[delimiter] else ","
+    return csvio.choose_delimiter(text)
 
 
 def _read_xlsx_samples(

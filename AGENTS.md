@@ -9,6 +9,7 @@ CA Unpacker: a **Windows-only, offline-first** desktop app that turns a CA clien
 - `apps/engine/` — all parsing, validation, Excel writing, SQLite/SQLAlchemy, reconciliation. Pure Python, importable without the UI.
   - `parsers/` — `bank/` (profiles, tables, OCR), `invoice.py`, `gstr.py`, `tally.py`, `zoho.py`, `office.py` (Word/PowerPoint/RTF/legacy Excel via Firecrawl AnyDoc, in-process)
   - `pack/` — xlsx writers; `validators/` — GSTIN/HSN/balance checks
+  - `archives.py` — safe ZIP/TAR/GZ expansion at intake: flat names, member/count/size caps, no nested archives
   - `canonical.py` — folder inventory: hash, read, collapse duplicates, pick one canonical copy, originals untouched
   - `packs.py` — `PACKS` rule packs (tolerances per client type), traits inferred from documents, per-client answers
   - `folder_health.py` — cross-document checks over an inventoried folder; findings and links with evidence
@@ -45,6 +46,7 @@ build_installer.bat                                   # PyInstaller + Inno Setup
 
 ## Project contracts
 
+- `docs/COVERAGE-MATRIX.md` is the audited answer to "which document types and features do we actually support", with the file that proves each line. Update it in the same commit as any change to a format or a feature; a support claim without a line there and a test behind it is not a claim.
 - `STAGES.md` is the build-order gate list. Do not start Stage N+1 until Stage N's gate is checked and recorded in its gate log.
 - `DESIGN.md` is the canonical design system for the `apps/ui` shell ("Practice Desk"). UI edits trigger the impeccable design hook (`.claude/settings.local.json`, `.codex/hooks.json`).
 - `BUILD-PLAN.md` is the whole-product spec; `docs/superpowers/plans/` and `specs/` hold per-task plans.

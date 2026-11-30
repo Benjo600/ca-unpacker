@@ -414,13 +414,16 @@ class Entry:
 
 
 class Corpus:
-    def __init__(self, root: Path, seed: int, profile: str) -> None:
+    def __init__(self, root: Path, seed: int, profile: str, write_gallery: bool = True) -> None:
         self.root = root
         self.seed = seed
         self.profile = profile
         self.rng = random.Random(seed)
         self.entries: list[Entry] = []
         self._duplicate_bytes: dict[str, str] = {}
+        # Shard builds skip the HTML gallery: one file per shard is enough, and a
+        # 20-million-document run would otherwise write tens of thousands of them.
+        self.write_gallery = write_gallery
 
     # -- paths ---------------------------------------------------------
     def path(self, relative: str) -> Path:
@@ -508,7 +511,8 @@ class Corpus:
                         item["sha256"],
                     ]
                 )
-        (self.root / "index.html").write_text(self._gallery(manifest), encoding="utf-8")
+        if self.write_gallery:
+            (self.root / "index.html").write_text(self._gallery(manifest), encoding="utf-8")
 
     def _gallery(self, manifest: dict) -> str:
         rows = []
@@ -1654,6 +1658,13 @@ def build_books(corpus: Corpus, plan: list[tuple[str, int]] | None = None, scale
                 doc = pymupdf.open()
                 page = doc.new_page(width=PAGE_W, height=PAGE_H)
                 page.insert_text((40, 56), title, fontsize=10, fontname="cour")
+                # The visible columns below do not carry the file's reference, so
+                # without this line every PDF with the same row count was byte
+                # identical and the intake correctly skipped them as duplicates.
+                page.insert_text(
+                    (40, 70), f"Reference REF-{1000 + index:03d}   Line items {rows}",
+                    fontsize=9, fontname="cour",
+                )
                 columns = (40, 140, 230, 320, 420, 510)
                 labels = ("Company Code", "GL Account", "Posting Date", "Document Number", "Debit", "Credit")
                 y = 84.0

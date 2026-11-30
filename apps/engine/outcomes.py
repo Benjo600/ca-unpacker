@@ -23,11 +23,15 @@ _PARSERS: dict[str, tuple[str, str]] = {
     "bank": ("bank_pdf", "1"),
     "invoice": ("invoice", "1"),
     "gstr_1": ("gstr", "1"),
+    "gstr_2a": ("gstr", "1"),
     "gstr_2b": ("gstr", "1"),
     "gstr_3b": ("gstr", "1"),
     "tally": ("tally", "1"),
     "zoho": ("zoho", "1"),
     "sap": ("sap", "1"),
+    # The classifier and the pipeline both handle vendor statements; without an
+    # entry here a successfully parsed statement was reported as "unclassified".
+    "vendor_statement": ("vendor_statement", "1"),
 }
 
 
