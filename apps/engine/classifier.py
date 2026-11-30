@@ -193,6 +193,19 @@ def classify_from_text(name: str, page_count: int, text: str) -> Classification:
         "amount due" in lowered or "card statement" in lowered or "card no" in lowered
     ):
         return Classification("bank", 0.85, "credit-card statement wording")
+    if re.search(r"no transactions? (?:were |have been )?(?:posted|recorded|found)", lowered) and (
+        "account number" in lowered or "statement" in lowered or "account no" in lowered
+    ):
+        # An empty month is still a statement. Refusing it as "unknown" made a
+        # clean, valid file look like a format the app cannot read.
+        return Classification("bank", 0.75, "the statement says no transactions were posted")
+
+    if any(token in lowered for token in ("fixed deposit", "recurring deposit", "term deposit")) and (
+        "maturity" in lowered or "rate of interest" in lowered
+    ):
+        # A deposit advice is not a ledger: it has no transactions. It is still
+        # a bank document, and the parser reads its facts instead of rows.
+        return Classification("bank", 0.8, "deposit-advice wording")
 
     if any(hint in filename_text for hint in VENDOR_STATEMENT_HINTS):
         return Classification(
@@ -242,7 +255,9 @@ def _classify_json(path: Path, name: str) -> Classification:
         return Classification("unknown", 0.2, "JSON is not an object")
 
     data = payload.get("data") if isinstance(payload.get("data"), dict) else payload
-    if any(key in data for key in ("docdata", "itcsum", "impsum")) or "docdata" in payload:
+    if isinstance(data, dict) and (
+        any(key in data for key in ("docdata", "itcsum", "impsum")) or "docdata" in payload
+    ):
         return Classification("gstr_2b", 0.92, "JSON schema looks like GSTR-2B")
     if any(key in payload for key in ("sup_details", "inter_sup", "inward_sup")):
         return Classification("gstr_3b", 0.92, "JSON schema looks like GSTR-3B")

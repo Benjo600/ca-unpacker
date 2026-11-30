@@ -476,9 +476,15 @@ def parse_period(period_id: int, job_id: int | None = None) -> dict | None:
                 and kind in {"bank", "gstr_1", "gstr_2b", "gstr_3b", "tally", "zoho", "sap", "vendor_statement"}
                 and "password" not in (stored.classify_reason or "").lower()
             ):
+                # A parser that explains itself is believed: "the statement says
+                # no transactions were posted", "a deposit advice, not a
+                # transaction statement". The generic sentence is only the
+                # fallback, and it used to replace the real reason for every
+                # kind except SAP.
+                explained = str(extra.get("reason") or "").strip()
                 stored.classify_reason = (
-                    str(extra.get("reason") or "").strip()[:300]
-                    if kind == "sap" and extra.get("reason")
+                    explained[:300]
+                    if explained
                     else (
                         f"This looks like a {KIND_LABELS.get(kind, kind)} "
                         "but no rows could be read"

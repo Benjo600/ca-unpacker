@@ -495,6 +495,12 @@ def drcr_amounts_in(text: str) -> list[tuple[int, Decimal, str]]:
 
 
 _DRCR_GLUED_RE = re.compile(r"(?P<marker>[Dd][Rr]|[Cc][Rr])\.?(?=\s|$|[),;])")
+# Indian statements print the marker *before* the amount at least as often as
+# after it ("Dr 5,000.00", "Cr 25,000.00"). The number must be a real money
+# token, so "Dr. Smith" and "REF 12345 CR" still never match.
+_DRCR_PREFIX_RE = re.compile(
+    r"(?P<marker>[Dd][Rr]|[Cc][Rr])\.?\s*:?\s*(?P<number>%s)(?![\d])" % _NUMBER_BODY
+)
 
 
 def annotated_directions(text: str) -> list[tuple[Decimal, str, int]]:
@@ -521,6 +527,10 @@ def annotated_directions(text: str) -> list[tuple[Decimal, str, int]]:
             # override the real positional evidence.
             continue
         value = parse_amount(f"{token} {match.group('marker')}.", decimal_separator=hint)
+        if value is not None:
+            out.append((value.copy_abs(), match.group("marker").lower(), match.start()))
+    for match in _DRCR_PREFIX_RE.finditer(body):
+        value = parse_amount(match.group("number"), decimal_separator=hint)
         if value is not None:
             out.append((value.copy_abs(), match.group("marker").lower(), match.start()))
     return out

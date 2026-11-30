@@ -58,6 +58,46 @@ CARD_SUMMARY_RE = re.compile(
 )
 
 
+LEDGER_HEADER_RE = re.compile(
+    r"withdrawal|deposit\s+balance|narration|particulars\s+debit|transaction details|"
+    r"debit\s+credit\s+balance",
+    re.I,
+)
+
+DEPOSIT_ADVICE_RE = re.compile(
+    r"fixed\s*deposit|term\s*deposit|recurring\s*deposit|deposit\s*(?:advice|receipt)", re.I
+)
+
+
+def deposit_advice_facts(text: str) -> dict:
+    """The numbers on a fixed/recurring-deposit advice, as printed.
+
+    An advice carries a principal, a rate and a maturity, and no transactions at
+    all. Returning them lets the app say what the document is instead of
+    "unknown", and stops a caller waiting for rows that will never exist.
+    """
+
+    if not DEPOSIT_ADVICE_RE.search(text or ""):
+        return {}
+    facts: dict[str, str] = {}
+
+    def grab(pattern: str, key: str) -> None:
+        match = re.search(pattern, text, re.I)
+        if match:
+            value = clean_text(match.group(1))
+            if value:
+                facts[key] = value
+
+    grab(r"principal\s*(?:amount)?\s*[:\-]?\s*([\d,.]+)", "principal")
+    grab(r"(?:rate\s*of\s*interest|interest\s*rate|roi)\s*[:\-]?\s*([\d.]+\s*%?)", "rate")
+    grab(
+        r"maturity\s*date\s*[:\-]?\s*(\d{1,2}[-/. ]\d{1,2}[-/. ]\d{2,4}|\d{1,2}[-/. ]?[A-Za-z]{3,9}[-/. ]?\d{2,4})",
+        "maturity_date",
+    )
+    grab(r"maturity\s*(?:amount|value)\s*[:\-]?\s*([\d,.]+)", "maturity_amount")
+    return facts
+
+
 def looks_like_card_statement(header: str) -> bool:
     """A card statement is a ledger with no running balance and two amount columns.
 
@@ -110,6 +150,36 @@ def parse_bank_statement(
     )
     period_ym = _detect_period_ym(header)
     card_statement = looks_like_card_statement(header)
+
+    document_text = "\n".join(page.text or "" for page in extracted.pages)
+    advice = deposit_advice_facts(document_text)
+    if advice and not LEDGER_HEADER_RE.search(document_text):
+        # A deposit advice is a certificate, not a statement: no transactions
+        # exist to extract, so it is answered from its own facts instead of
+        # being reported as a bank statement with no rows.
+        described = [
+            f"{label} {advice[key]}"
+            for key, label in (
+                ("principal", "principal"),
+                ("rate", "rate"),
+                ("maturity_date", "matures"),
+                ("maturity_amount", "maturity value"),
+            )
+            if advice.get(key)
+        ]
+        result = _empty_bank_result(extracted, profile, name, is_image, "advice")
+        result.update(
+            {
+                "valid_empty": True,
+                "document_type": "fd_advice",
+                "account_number": account,
+                "ifsc": ifsc,
+                "reason": "a deposit advice, not a transaction statement",
+                "warnings": list(getattr(extracted, "warnings", None) or [])
+                + ["deposit_advice: " + ", ".join(described)],
+            }
+        )
+        return result
 
     separator = detect_decimal_separator(currency_text)
     with decimal_convention(separator):
@@ -289,7 +359,12 @@ def parse_bank_statement(
             "credit_card_statement: a card statement prints no running balance, so "
             "each amount's side comes from the Dr/Cr column it was printed in"
         )
-    if plumber_skipped:
+    if plumber_skipped and strategy == "pdfplumber":
+        # Only say rows were skipped when the table reader is the one we used.
+        # Every statement has the same transactions read twice — once as lines,
+        # once as table rows — and the table copy is "skipped" the moment the
+        # line copy wins. Reporting that as a warning made a clean statement
+        # look like it had lost rows.
         warnings.append(
             f"table_rows_skipped: {plural(len(plumber_skipped), 'incomplete or repeated table row')} "
             "recorded but not treated as transactions"
