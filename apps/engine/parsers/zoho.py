@@ -1,10 +1,12 @@
 from __future__ import annotations
 
 import csv
+import io
 import re
 from pathlib import Path
 from typing import Any
 
+from apps.engine import csvio
 from apps.engine.parsers.bank.money import normalize_date
 from apps.engine.validators.gstin import gstin_flags, pos_state_code
 from apps.engine.validators.hsn_rates import hsn_rate_flags
@@ -150,17 +152,18 @@ def _parse(path: Path, filename: str | None) -> dict:
 
 
 def _read_csv(path: Path) -> tuple[list[str], list[dict[str, Any]]] | None:
+    # A Zoho or Tally export can be UTF-16 or a Windows code page, and it can be
+    # semicolon-separated. Read it with the shared reader so the answer does not
+    # depend on which parser opened the same file (see apps/engine/csvio.py).
+    text = csvio.decode(path)
+    if text is None or not text.strip():
+        return None
     try:
-        with path.open(encoding="utf-8-sig", newline="") as handle:
-            sample = handle.read(4096)
-            if not sample.strip():
-                return None
-            handle.seek(0)
-            reader = csv.DictReader(handle)
-            headers = [str(name) for name in (reader.fieldnames or []) if name]
-            if not headers:
-                return None
-            records = [dict(line) for line in reader]
+        reader = csv.DictReader(io.StringIO(text), delimiter=csvio.choose_delimiter(text))
+        headers = [str(name) for name in (reader.fieldnames or []) if name]
+        if not headers:
+            return None
+        records = [dict(line) for line in reader]
     except (OSError, UnicodeError, csv.Error):
         return None
     return headers, records
