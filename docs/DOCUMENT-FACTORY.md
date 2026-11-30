@@ -76,7 +76,10 @@ Reasons:
 * `grade` through the real pipeline: **500/500 pass** (banks 110, invoices 100,
   GST 70, SAP 140, registers 60, vendor statements 50).
 * Single-worker throughput ≈ 15 documents/second; the SAP PDF variant is the
-  slowest at ~5/second.
+  slowest at ~5/second. With `--workers 4` a second, independent batch of 500
+  documents took 14.5 s (≈ 34/second) and also passed 500/500 when graded.
+* Re-running `generate` on a finished root reports "Nothing to do" and leaves
+  the existing shards untouched.
 * Projection at that rate: 20,000,000 documents ≈ 370 CPU-hours and ≈ 200 GB,
   before accounting for OCR-heavy variants.
 
