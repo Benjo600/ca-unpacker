@@ -17,7 +17,7 @@ Statuses:
 | **Not implemented** | Nothing reads it. The app reports it as unsupported rather than pretending. |
 | **Depends** | Needs a component or a decision we do not have (licence, Windows, model). |
 
-**The number:** of the 107 items checked, **42 are fully supported and tested, 42 are partial, 21 are not implemented**, 2 are refused by design, and 0 depend on a component we do not ship. That is the honest position on 30 Nov 2026.
+**The number:** of the 108 items checked, **45 are fully supported and tested, 42 are partial, 19 are not implemented**, 2 are refused by design, and 0 depend on a component we do not ship. Updated 30 Nov 2026 after the bank, date and currency fixes.
 
 Two hard rules for this table:
 
@@ -63,8 +63,9 @@ sample of that shape exists.
 |---|---|---|
 | Bank statement (savings / current) | Tested | `parser.py`, `profiles.py`; HDFC/ICICI/SBI fixtures + scans |
 | Cash credit / overdraft | Partial | Same parser; balance semantics (drawing power) are not modelled |
-| Credit card statement | Not implemented | No sample, no profile; a card statement is usually classified `unknown` |
-| Loan / FD / RD statements | Not implemented | No schedule/interest extraction |
+| Credit card statement | Tested | Dr/Cr columns read as two amount columns, no balance column invented; summary block skipped (`fix/credit-card-statements`) |
+| Loan statement | Partial | Reads as a ledger; a split "EMI / interest" printout becomes one row per printed line, which double-counts if the statement prints both |
+| FD / RD advice | Tested (as a certificate) | No transactions exist; principal, rate, maturity date and value are reported and the file is `processed`, not refused |
 | Demat / mutual fund statements | Not implemented | No holdings model |
 | Payment gateway / UPI statements | Partial | Reads as a bank statement if it has date + amount + balance columns; a settlement report without a running balance is not repaired |
 | Forex statements | Partial | Multi-currency detection exists (`currency.py`); no FX rate or conversion |
@@ -256,7 +257,7 @@ Ordered by what a CA hits in a real month, not by how interesting it is to build
 4. **Credit card, loan, FD statements** (2). Common enough to matter; each needs a profile
    and a sample, not a new engine.
 5. **Credit/debit notes, receipts** (3). A month's books usually contain them, and today
-   they land as `unknown`.
+   they land as `unknown`. Credit-card, loan and FD/RD statements are done (30 Nov).
 6. **Balance sheet / P&L / trial balance** (3, 22). Needed before the app can claim any
    "financial statement" work; today it stops at transaction level.
 7. **Tally / Zoho / SAP export** (30–32). Every CA wants the numbers back in their
