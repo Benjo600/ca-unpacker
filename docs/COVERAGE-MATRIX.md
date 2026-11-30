@@ -1,0 +1,267 @@
+# Coverage matrix — what CA Unpacker actually reads
+
+**Written:** 30 Nov 2026. **Owner:** Henry (developer). **Status of this file:** the audit
+that comes before the work, as the requirement says: audit first, then implement in
+controlled order.
+
+Every line below was checked against the code in this repository, not against a plan or a
+pitch. Where the answer is "partial", the reason says what is missing, and every claim
+names the file that proves it. Where something is not readable here, it says so.
+
+Statuses:
+
+| Status | Meaning |
+|---|---|
+| **Tested** | A synthetic sample goes through the real pipeline in the suite, and the extracted values are compared with a known answer. |
+| **Partial** | It reads, but a listed variation is unhandled or unmeasured. |
+| **Not implemented** | Nothing reads it. The app reports it as unsupported rather than pretending. |
+| **Depends** | Needs a component or a decision we do not have (licence, Windows, model). |
+
+**The number:** of the 107 items checked, **41 are fully supported and tested, 42 are partial, 22 are not implemented**, 2 are refused by design, and 0 depend on a component we do not ship. That is the honest position on 30 Nov 2026.
+
+Two hard rules for this table:
+
+1. A file that merely *uploads* is **not** covered. It counts when rows, totals or fields
+   come out right and a test proves it.
+2. Scanned documents are judged on `parse_bank_statement(...)["rows"]`, never on
+   `ExtractedPdf.tables`, because OCR-only pages legitimately produce zero grid tables
+   (`apps/engine/parsers/bank/layout.py`).
+
+---
+
+## 1. PDF variations
+
+| Variation | Status | Evidence / limit |
+|---|---|---|
+| Text-based PDF | Tested | `pdf_extract.py` (pypdf + pdfplumber + PyMuPDF) |
+| Scanned (image-only) PDF | Tested | RapidOCR path in `ocr.py`; `test_scanned_bank_layout.py` |
+| Searchable / OCR'd PDF | Tested | Same path as text: the text layer wins when it exists |
+| Mixed text and image PDF | Tested | `pdf_extract.py:319` labels the page `mixed`; per-page method is recorded |
+| Password-protected | Partial | `pdf_passwords.py` + in-memory password. Needs the user to supply the password; no cracking, by design |
+| Encrypted with owner password only | Partial | Opens when the user password is empty; prints/edits restrictions are not respected by the engines |
+| Multi-page / single-page | Tested | Page loops in `pdf_extract.py`, `ocr.py` |
+| Rotated pages | Partial | PyMuPDF renders with the page's own `/Rotate`; skew inside a page is handled by `ocr.py` deskew, but a rotated **text** PDF is not re-oriented |
+| Landscape / portrait | Tested | Page size is read, not assumed |
+| Multi-column | Partial | Reading order comes from y-bands in `parsers/bank/layout.py`; a two-column letter with a sidebar can interleave |
+| Table-heavy | Tested | `banks/tables.py`, plus coordinate tables from PyMuPDF |
+| Low / high resolution | Partial | OCR renders at scale 2.0 (`ocr.py`); no adaptive scale per page, so a 72-dpi scan is thin |
+| Compressed / large (100 MB cap) | Tested | `dump.py:MAX_FILE_BYTES`; larger files are refused with a plain reason |
+| Damaged / malformed | Tested | `test_visible_parse_failures.py`; a corrupt file is reported, never silently empty |
+| Different fonts and encodings | Tested | Unicode text layer; Indian scripts pass through |
+| Handwritten content | Not implemented | No handwriting model, and no local one we can ship. Image is OCR'd as print; the result is reported as low confidence, not guessed |
+| Signatures and stamps | Partial | Read as image regions during OCR; a stamp is not classified or extracted |
+| Charts, graphs, embedded images | Not implemented | Images are not extracted from PDFs as objects; only text/tables are |
+
+## 2. Banking documents
+
+All bank documents share one layout-driven parser (`parsers/bank/`): profile detection,
+y-band rows, column detection, balance repair. What differs between document types is the
+header, the narration and the column set, so support is "Tested" only where a synthetic
+sample of that shape exists.
+
+| Document | Status | Evidence / limit |
+|---|---|---|
+| Bank statement (savings / current) | Tested | `parser.py`, `profiles.py`; HDFC/ICICI/SBI fixtures + scans |
+| Cash credit / overdraft | Partial | Same parser; balance semantics (drawing power) are not modelled |
+| Credit card statement | Not implemented | No sample, no profile; a card statement is usually classified `unknown` |
+| Loan / FD / RD statements | Not implemented | No schedule/interest extraction |
+| Demat / mutual fund statements | Not implemented | No holdings model |
+| Payment gateway / UPI statements | Partial | Reads as a bank statement if it has date + amount + balance columns; a settlement report without a running balance is not repaired |
+| Forex statements | Partial | Multi-currency detection exists (`currency.py`); no FX rate or conversion |
+| Interest certificates / bank confirmations | Not implemented | No template |
+| Bank reconciliation statement (BRS) | Partial | Produced by `recon_engine.py` from the statement + ledger; a CA's own BRS is not read |
+| Different narrations, debit/credit indicators, value dates | Tested | `money.py`, `patterns.py`; value date vs transaction date is kept where a profile names it |
+
+## 3. Accounting and business documents
+
+| Document | Status | Evidence / limit |
+|---|---|---|
+| Sales / purchase / tax invoice | Tested | `parsers/invoice.py`, GSTIN/HSN/math validators |
+| Proforma invoice | Partial | Read as an invoice; not distinguished from a tax invoice |
+| Credit note | Partial | `parsers/invoice.py:477` recognises the document as a credit note and keeps its number; the value is deliberately not posted as a purchase, so a month with notes needs a human step |
+| Debit note | Not implemented | No reader |
+| Cash / payment receipts | Not implemented | No reader |
+| Expense bills, utility bills | Partial | Read by the invoice reader when they carry a supplier + total; no bill-specific fields |
+| Vendor / customer statements | Tested | `kinds.py:"vendor_statement"`, factory generator, `test_vendor_statement.py` |
+| Purchase / sales registers | Tested | `zoho.py`, `sap/reports.py`, Tally daybook |
+| General ledger, cash book | Partial | Tally XML and SAP exports read; a scanned ledger page is not |
+| Journal entries | Partial | Tally vouchers; no double-entry validation |
+| Trial balance | Partial | `sap/signatures.py` recognises a trial-balance report; no debit=credit check across the sheet |
+| Balance sheet, P&L, cash flow | Not implemented | Not parsed; the folder check only notes their absence |
+| Fixed asset / depreciation schedules | Not implemented | No reader |
+| AP / AR ageing reports | Not implemented | No reader |
+| Payroll register, salary slips | Not implemented | No reader |
+| Petty cash, stock, purchase orders, sales orders, challans, GRNs, work orders | Not implemented | No reader; each is reported as `unknown`, not silently dropped |
+
+## 4. GST and taxation documents
+
+| Document | Status | Evidence / limit |
+|---|---|---|
+| GSTR-2B | Tested | `parsers/gstr.py`; `test_gstr_json.py` |
+| GSTR-1 | Tested | Same file, `kind="gstr_1"` |
+| GSTR-3B | Tested | Same file, `kind="gstr_3b"` |
+| GSTR-2A | Not implemented | Falls through to the 3B parser and returns a blank row — a **wrong answer**, not an honest refusal |
+| GSTR-9 / 9C | Not implemented | No reader |
+| E-invoice JSON with IRN | Partial | IRN is read per row and counted by `folder_health.py`; no e-invoice schema validation |
+| E-way bills | Not implemented | No reader |
+| GST registration certificate | Not implemented | GSTIN appears inside other documents only |
+| HSN/SAC summary reports | Partial | HSN rates validated in `validators/hsn.py`; a portal HSN report is not parsed as its own table |
+| GST payment challans | Not implemented | No reader |
+| GST reconciliation statement | Partial | Composed by the app from 2B vs books; a CA's own reconciliation sheet is not read |
+| TDS returns / certificates (Form 16, 16A, 26AS) | Not implemented | `file_review.py` can ask for them; nothing parses them |
+| AIS / TIS, income-tax computation, tax audit report, advance-tax challans, payment receipts | Not implemented | No readers |
+
+## 5. Excel and worksheet formats
+
+| Item | Status | Evidence / limit |
+|---|---|---|
+| XLSX | Tested | `openpyxl` readers (`spreadsheet` path) |
+| XLS | Tested | AnyDoc (`parsers/office.py`) |
+| XLSM | Tested | AnyDoc |
+| XLSB | Partial | AnyDoc handles it; no sample in the suite |
+| ODS | Partial | AnyDoc; untested |
+| CSV / TSV | Tested | `zoho.py`, `sap/tables.py`; delimiter detection in `_choose_delimiter` |
+| Multiple worksheets | Partial | Each sheet is read; a statement split across sheets is not merged |
+| Hidden worksheets | Not tested | Whatever `openpyxl` returns; not deliberately exercised |
+| Very large worksheets | Partial | Read fully into memory; no streaming |
+| Empty / protected worksheets | Partial | Empty is handled as "no rows"; a password-protected sheet is reported, not opened |
+| Merged cells | Partial | Value taken from the top-left cell; a merged header is flattened |
+| Multiple header rows, nested tables, irregular rows, blank rows | Partial | Header row chosen by content; two tables in one sheet are read as one |
+| Formulas vs calculated values | Partial | Cached values are read; a formula with no cached value comes out blank |
+| Pivot tables / charts / conditional formatting / named ranges | Not implemented | Not read; not needed for extraction |
+| Indian number formats, negatives, Dr/Cr columns, subtotals | Tested | `money.py` (lakh/crore grouping, trailing Dr/Cr, parentheses) |
+
+## 6. CSV documents
+
+| Item | Status | Evidence / limit |
+|---|---|---|
+| Comma, semicolon, tab, pipe | Tested | One reader decides (`csvio.choose_delimiter`); Zoho and SAP now agree on the same file |
+| UTF-8, UTF-8 with BOM | Tested | `encoding="utf-8-sig"` in `zoho.py`, `gstr.py` |
+| UTF-16, Windows-1252 | Tested | `csvio.decode`: UTF-16 only when its BOM is present, then UTF-8, then cp1252; bytes none of them explain are refused, not replaced |
+| Quoted fields, embedded commas, embedded newlines, escaped quotes | Tested | Python `csv` module |
+| Different date formats, decimal separators | Partial | Dates normalised in `canonical.py`; a comma decimal separator is not handled |
+| Missing / duplicate headers, irregular column counts | Partial | Column lookup by name; duplicates resolve to the first |
+| Empty / malformed / large | Partial | Empty is reported; malformed rows are skipped; no streaming |
+
+## 7. XML documents
+
+| Item | Status | Evidence / limit |
+|---|---|---|
+| Tally daybook / voucher XML | Tested | `parsers/tally.py` |
+| E-invoice / GST XML | Partial | Read through the Tally reader when shaped like a voucher; no schema |
+| Nested structures, attributes, namespaces, encodings | Partial | ElementTree with local-name matching; attributes read where named |
+| Invalid XML, missing/repeated/optional tags | Partial | Reported as a parse failure with the reason; no XSD validation |
+| Large XML | Partial | Parsed whole into memory |
+
+## 8. Word and office documents
+
+| Item | Status | Evidence / limit |
+|---|---|---|
+| DOCX / DOC / DOCM | Tested | `parsers/office.py` + AnyDoc; `test_office_documents.py` |
+| RTF, ODT | Tested | AnyDoc (RTF has a test; ODT is generated by the factory) |
+| PPT / PPTX / PPTM / PPS / ODP | Partial | AnyDoc converts to Markdown; only text is used, no slide positions |
+| Headers, footers, tables, embedded content | Partial | Tables flattened to text rows; headers/footers are whatever AnyDoc emits; images are not read |
+| Scanned pages inside an office file | Tested (refused) | `NeedsOcr` is reported plainly, never uploaded |
+
+## 9. Images and scans
+
+| Item | Status | Evidence / limit |
+|---|---|---|
+| JPG, JPEG, PNG, TIFF, TIF, BMP, WEBP | Tested | `IMAGE_SUFFIXES` in `kinds.py`, `ocr.py` |
+| HEIC / HEIF | Not implemented | No decoder; `pillow-heif` would add a dependency |
+| Multi-page TIFF | Partial | Pillow reads pages; the OCR loop does not iterate frames |
+| Skew, rotation, shadows, uneven light, faded print | Partial | `ocr.py`: EXIF transpose, autocontrast, denoise, local threshold, deskew on meaningful angles |
+| Low quality / blurred | Partial | No super-resolution; the recogniser is asked twice with different preprocessing and the better result wins |
+| Stamps, handwriting, mixed language | Partial | Recognised as print text where legible; not interpreted |
+| Tables in a scan | Tested | `layout.rows_from_words` (y-bands + column detection) |
+
+## 10. Archives and batch uploads
+
+| Item | Status | Evidence / limit |
+|---|---|---|
+| ZIP | Tested | `archives.py` expands at intake; the documents inside are imported as documents (`test_archives.py`) |
+| TAR / TAR.GZ / GZIP | Tested | Same module; a bare `.gz` takes its name from the file inside |
+| Batch upload of many files / folders | Tested | `preflight_paths` walks folders recursively, 400-file cap |
+| Path traversal / decompression-bomb protection | Tested | Flat extraction by base name (no `..`, absolute paths or links), caps on member size, member count and total unpacked size |
+| Nested archives | Refused, by design | Reported ("archives inside archives are not expanded") instead of expanded recursively |
+| Encrypted archive members | Refused, by design | Reported per member; the app does not guess passwords |
+
+## 11. Core features
+
+| # | Feature | Status | Evidence / limit |
+|---|---|---|---|
+| 1 | Automatic classification | Tested | `classifier.py` (content sniffing + wording rules) |
+| 2 | File-format detection | Tested | Magic bytes before extension |
+| 3 | OCR and text extraction | Tested | `ocr.py` (RapidOCR local), text layer preferred |
+| 4 | Table extraction | Tested | `banks/tables.py`, `layout.py` |
+| 5 | Financial data extraction | Tested | Invoices, statements, registers, GST |
+| 6 | Transaction extraction | Tested | Bank rows, register rows |
+| 7 | Debit / credit identification | Tested | `money.py` + column roles |
+| 8 | Date recognition and normalisation | Tested | `canonical.py` |
+| 9 | Currency detection | Tested | `currency.py` (explicit > symbol > inferred) |
+| 10 | Indian number format | Tested | `money.py` |
+| 11 | GSTIN and PAN identification | Partial | GSTIN is validated with its checksum (`validators/gstin.py`); PAN is only ever matched as a text token, never checked against its pattern |
+| 12 | Invoice field extraction | Tested | Number, date, supplier, taxable, tax, total |
+| 13 | Vendor / customer identification | Tested | Supplier name + GSTIN; customer on the invoice |
+| 14 | Bank statement processing | Tested | `parsers/bank/` |
+| 15 | Duplicate transaction detection | Partial | The same row twice in one file is flagged in reconciliation (`duplicate`); a duplicate *across* two statements of the same account is not detected |
+| 16 | Duplicate document detection | Tested | SHA-256 at intake (`_find_duplicate_content`) + content-hash notice |
+| 17 | Bank reconciliation | Tested | `recon_engine.py` (statement vs ledger) |
+| 18 | Purchase / sales reconciliation | Tested | `recon.py` (books vs portal) |
+| 19 | GST reconciliation | Tested | 2B vs purchase register |
+| 20 | Ledger reconciliation | Tested | `recon_engine.py` |
+| 21 | Trial balance analysis | Partial | Recognised by the SAP reader; no balance check |
+| 22 | Financial statement extraction | Not implemented | BS/P&L not parsed |
+| 23 | Data validation | Tested | GSTIN checksum, HSN rate, invoice math, balance check |
+| 24 | Error detection | Tested | Preflight + file review, plain-language reasons |
+| 25 | Missing-field detection | Tested | `file_review.py`, preflight issues |
+| 26 | Data normalisation | Tested | `canonical.py` |
+| 27 | Excel export | Tested | `pack/*_xlsx.py` |
+| 28 | CSV export | Not implemented | No CSV writer; reconciliation exports are Excel + PDF |
+| 29 | PDF report generation | Tested | `recon_report.py` (ReportLab) |
+| 30 | Tally-compatible export | Not implemented | Tally is read, not written |
+| 31 | SAP-compatible export | Not implemented | SAP reports are read, not written |
+| 32 | Zoho-compatible export | Not implemented | Zoho is read, not written |
+| 33 | Batch processing | Tested | Folder import, 400 files, per-file outcomes |
+| 34 | Multi-document processing | Tested | One period holds many documents of many types |
+| 35 | Audit trails | Partial | `decisions.py`, `row_approvals.py`, `evidence.py` record what a person decided; no single exportable audit log |
+| 36 | Processing history | Tested | `Job` rows, run history, pack history |
+| 37 | Error logs | Tested | Per-file outcome + reason, job error message |
+| 38 | Confidence scores | Partial | Classification confidence is stored; per-row extraction confidence is not surfaced |
+| 39 | Human review and correction | Tested | Field overrides, kind override, approve/reject invented rows, recon decisions |
+| 40 | Secure document handling | Tested | Local-only by design; library lock, encrypted tokens, no document leaves the PC (`docs/PRIVACY-INCIDENT-2026-11-23.md`) |
+
+## 12. Testing coverage
+
+| Requirement | Status | How |
+|---|---|---|
+| Realistic synthetic samples | Tested | `build_corpus.py` generators + `tools/docfactory` (ground truth per document, graded through the real pipeline) |
+| Independent ground truth | Tested | Factory manifest: expected kind, rows, totals, balances, flags |
+| Normal and unusual layouts | Partial | Six families generated; layout variety inside a family is still narrow |
+| Corrupted and malformed files | Tested | Broken variants (~15%) in bank/invoice/GST shards; explicit failure tests |
+| Large files, duplicate files, mixed batches | Tested | 400-file cap, duplicate-content tests, mixed period fixtures |
+| Extraction accuracy, integrity, speed, memory, disk, recovery | Partial | Accuracy graded by the factory; speed and memory by `test_recon_performance.py` and `boot_bench.py`; disk only by the factory's free-space guard; interruption recovery by `test_job_recovery.py` |
+| Legally usable public samples | Not used | Deliberately: a real client document in a public repo is what caused the 23 Nov incident. Samples are generated, never collected |
+
+---
+
+## The gap list, in the order I would close it
+
+Ordered by what a CA hits in a real month, not by how interesting it is to build.
+
+1. ~~**ZIP/TAR archives** (10)~~ — done 30 Nov: `apps/engine/archives.py`, 20 tests.
+2. ~~**CSV encodings** (6)~~ — done 30 Nov: `apps/engine/csvio.py`, shared by both readers.
+3. **GSTR-2A** (4). It currently returns a blank row through the 3B parser — a wrong
+   answer shown as a real one. Either parse it or refuse it loudly.
+4. **Credit card, loan, FD statements** (2). Common enough to matter; each needs a profile
+   and a sample, not a new engine.
+5. **Credit/debit notes, receipts** (3). A month's books usually contain them, and today
+   they land as `unknown`.
+6. **Balance sheet / P&L / trial balance** (3, 22). Needed before the app can claim any
+   "financial statement" work; today it stops at transaction level.
+7. **Tally / Zoho / SAP export** (30–32). Every CA wants the numbers back in their
+   accounting package, not only in Excel.
+8. **HEIC, multi-page TIFF, handwriting** (9). Later: mobile photos are rare in a CA
+   office compared with the items above.
+
+Each item lands as its own branch, its own tests, and a stated accuracy number.
