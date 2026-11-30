@@ -17,7 +17,7 @@ Statuses:
 | **Not implemented** | Nothing reads it. The app reports it as unsupported rather than pretending. |
 | **Depends** | Needs a component or a decision we do not have (licence, Windows, model). |
 
-**The number:** of the 107 items checked, **41 are fully supported and tested, 42 are partial, 22 are not implemented**, 2 are refused by design, and 0 depend on a component we do not ship. That is the honest position on 30 Nov 2026.
+**The number:** of the 107 items checked, **42 are fully supported and tested, 42 are partial, 21 are not implemented**, 2 are refused by design, and 0 depend on a component we do not ship. That is the honest position on 30 Nov 2026.
 
 Two hard rules for this table:
 
@@ -100,8 +100,8 @@ sample of that shape exists.
 | GSTR-2B | Tested | `parsers/gstr.py`; `test_gstr_json.py` |
 | GSTR-1 | Tested | Same file, `kind="gstr_1"` |
 | GSTR-3B | Tested | Same file, `kind="gstr_3b"` |
-| GSTR-2A | Not implemented | Falls through to the 3B parser and returns a blank row — a **wrong answer**, not an honest refusal |
-| GSTR-9 / 9C | Not implemented | No reader |
+| GSTR-2A | Tested | `parsers/gstr.py:_parse_2a` reads b2b/b2ba/cdnr/cdnra; written to `GSTR_2A_Provisional.xlsx`, never substituted for a settled 2B |
+| GSTR-9 / 9C | Not implemented | No reader; an unrecognised GSTR kind is now refused with a reason instead of returning a blank 3B row |
 | E-invoice JSON with IRN | Partial | IRN is read per row and counted by `folder_health.py`; no e-invoice schema validation |
 | E-way bills | Not implemented | No reader |
 | GST registration certificate | Not implemented | GSTIN appears inside other documents only |
@@ -251,8 +251,8 @@ Ordered by what a CA hits in a real month, not by how interesting it is to build
 
 1. ~~**ZIP/TAR archives** (10)~~ — done 30 Nov: `apps/engine/archives.py`, 20 tests.
 2. ~~**CSV encodings** (6)~~ — done 30 Nov: `apps/engine/csvio.py`, shared by both readers.
-3. **GSTR-2A** (4). It currently returns a blank row through the 3B parser — a wrong
-   answer shown as a real one. Either parse it or refuse it loudly.
+3. ~~**GSTR-2A** (4)~~ — done 30 Nov: parsed into its own provisional workbook, and any
+   unknown GSTR kind is refused with a reason instead of a blank row.
 4. **Credit card, loan, FD statements** (2). Common enough to matter; each needs a profile
    and a sample, not a new engine.
 5. **Credit/debit notes, receipts** (3). A month's books usually contain them, and today

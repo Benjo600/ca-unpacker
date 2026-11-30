@@ -29,10 +29,21 @@ def parse_gstr_file(path: Path, kind: str, filename: str | None = None) -> dict:
         return {"kind": kind, "rows": [], "error": "not valid JSON"}
     if kind == "gstr_2b":
         rows = _parse_2b(payload, name)
+    elif kind == "gstr_2a":
+        rows = _parse_2a(payload, name)
     elif kind == "gstr_1":
         rows = _parse_1(payload, name)
-    else:
+    elif kind == "gstr_3b":
         rows = _parse_3b(payload, name)
+    else:
+        # Anything else used to fall through to the 3B parser and come back as a
+        # single blank "outward" row — a wrong answer that looked like a real
+        # ₹0 return. Refuse it with a reason instead.
+        return {
+            "kind": kind,
+            "rows": [],
+            "error": f"{kind} is not a GSTR return this app can read",
+        }
     return {
         "kind": kind,
         "gstin": payload.get("gstin"),
@@ -66,6 +77,57 @@ def _parse_2b(payload: dict, filename: str) -> list[dict]:
                     supplier_gstin=party.get("ctin"),
                 )
             )
+    return rows
+
+
+def _parse_2a(payload: dict, filename: str) -> list[dict]:
+    """GSTR-2A: the portal's inward list, before the supplier files their return.
+
+    Its JSON keeps the parties at the top level (``b2b``, ``b2ba``, ``cdnr``,
+    ``cdnra``) instead of inside ``docdata``, and a 2A file has no
+    ``itcavl``; everything else is shaped like 2B, so the invoice row builder
+    is shared. The rows are marked ``2A`` in their source so a pack can say
+    where a number came from.
+    """
+
+    root = payload.get("data") if isinstance(payload.get("data"), dict) else payload
+    if isinstance(root.get("docdata"), dict):
+        root = root["docdata"]
+    rows: list[dict] = []
+    for pi, party in enumerate(_list(root.get("b2b"))):
+        for ii, inv in enumerate(_party_docs(party, ("inv",))):
+            rows.append(
+                _invoice_row(
+                    party,
+                    inv,
+                    document_type="B2B",
+                    source=f"{filename}#2a.b2b[{pi}].inv[{ii}]",
+                    supplier_gstin=party.get("ctin"),
+                )
+            )
+    for pi, party in enumerate(_list(root.get("b2ba"))):
+        for ii, inv in enumerate(_party_docs(party, ("inv",))):
+            rows.append(
+                _invoice_row(
+                    party,
+                    inv,
+                    document_type="B2BA",
+                    source=f"{filename}#2a.b2ba[{pi}].inv[{ii}]",
+                    supplier_gstin=party.get("ctin"),
+                )
+            )
+    for section in ("cdnr", "cdnra"):
+        for pi, party in enumerate(_list(root.get(section))):
+            for ii, note in enumerate(_party_docs(party, ("nt", "inv"))):
+                rows.append(
+                    _invoice_row(
+                        party,
+                        note,
+                        document_type=_cdn_type(note),
+                        source=f"{filename}#2a.{section}[{pi}].nt[{ii}]",
+                        supplier_gstin=party.get("ctin"),
+                    )
+                )
     return rows
 
 

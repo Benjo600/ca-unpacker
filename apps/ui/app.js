@@ -3752,7 +3752,8 @@ function renderPreview(preview) {
     table.className = "preview-table";
     const isBank = file.kind === "bank";
     const isInvoice = file.kind === "invoice";
-    const isGstrInv = file.kind === "gstr_2b" || file.kind === "gstr_1";
+    const isGstrInv =
+      file.kind === "gstr_2b" || file.kind === "gstr_2a" || file.kind === "gstr_1";
     const isGstr3b = file.kind === "gstr_3b";
     const isBooks = file.kind === "tally" || file.kind === "zoho";
     const isSap = file.kind === "sap";
