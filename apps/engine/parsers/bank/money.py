@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import contextvars
+import datetime
 import re
 from contextlib import contextmanager
 from decimal import Decimal, InvalidOperation
@@ -361,7 +362,11 @@ def strip_amount_tokens(text: str) -> str:
 
 def normalize_date(raw: str, default_year: int | str | None = None) -> str:
     text = (raw or "").strip()
-    named = re.fullmatch(r"(\d{1,2})[.\s]*([A-Za-z]{3,9})\.?\s*(\d{2,4})?", text)
+    # "05-Jul-2026" and "05.Jul.2026" are as common as "05 Jul 2026"; the dash
+    # used to fall through and leave the raw text un-normalised.
+    named = re.fullmatch(
+        r"(\d{1,2})[-./\s]*([A-Za-z]{3,9})\.?[-./,\s]*(\d{2,4})?", text
+    )
     if named:
         day, month_raw, year = named.groups()
         month = _MONTHS.get(month_raw.lower()[:3])
@@ -371,7 +376,7 @@ def normalize_date(raw: str, default_year: int | str | None = None) -> str:
             if year:
                 if len(year) == 2:
                     year = f"20{year}"
-                return f"{int(year):04d}-{month:02d}-{int(day):02d}"
+                return _iso_or_raw(f"{int(year):04d}-{month:02d}-{int(day):02d}", text)
         return text
     if is_plausible_iso_date(text):
         return text
@@ -380,13 +385,23 @@ def normalize_date(raw: str, default_year: int | str | None = None) -> str:
         return text
     if len(parts[0]) == 4 and parts[0].isdigit() and parts[1].isdigit() and parts[2].isdigit():
         year, month, day = parts
-        return f"{int(year):04d}-{int(month):02d}-{int(day):02d}"
+        return _iso_or_raw(f"{int(year):04d}-{int(month):02d}-{int(day):02d}", text)
     day, month, year = parts
     if not month.isdigit() or not day.isdigit() or not year.isdigit():
         return text
     if len(year) == 2:
         year = f"20{year}"
-    return f"{int(year):04d}-{int(month):02d}-{int(day):02d}"
+    return _iso_or_raw(f"{int(year):04d}-{int(month):02d}-{int(day):02d}", text)
+
+
+def _iso_or_raw(candidate: str, raw: str) -> str:
+    """The ISO date only when it exists on a calendar; otherwise the raw text.
+
+    "31/02/2026" used to come back as "2026-02-31" and pass the plausibility
+    check, which only looks at ranges — so an impossible date reached a row.
+    """
+
+    return candidate if is_plausible_iso_date(candidate) else raw
 
 
 def is_plausible_iso_date(value: str) -> bool:
@@ -395,7 +410,13 @@ def is_plausible_iso_date(value: str) -> bool:
         year, month, day = int(year_s), int(month_s), int(day_s)
     except (TypeError, ValueError):
         return False
-    return 1990 <= year <= 2100 and 1 <= month <= 12 and 1 <= day <= 31
+    if not (1990 <= year <= 2100 and 1 <= month <= 12 and 1 <= day <= 31):
+        return False
+    try:
+        datetime.date(year, month, day)
+    except ValueError:
+        return False
+    return True
 
 
 def repair_ocr_digits(text: str) -> str | None:
@@ -495,6 +516,12 @@ def drcr_amounts_in(text: str) -> list[tuple[int, Decimal, str]]:
 
 
 _DRCR_GLUED_RE = re.compile(r"(?P<marker>[Dd][Rr]|[Cc][Rr])\.?(?=\s|$|[),;])")
+# Indian statements print the marker *before* the amount at least as often as
+# after it ("Dr 5,000.00", "Cr 25,000.00"). The number must be a real money
+# token, so "Dr. Smith" and "REF 12345 CR" still never match.
+_DRCR_PREFIX_RE = re.compile(
+    r"(?P<marker>[Dd][Rr]|[Cc][Rr])\.?\s*:?\s*(?P<number>%s)(?![\d])" % _NUMBER_BODY
+)
 
 
 def annotated_directions(text: str) -> list[tuple[Decimal, str, int]]:
@@ -511,7 +538,13 @@ def annotated_directions(text: str) -> list[tuple[Decimal, str, int]]:
     hint = detect_decimal_separator(body)
     for match in _DRCR_GLUED_RE.finditer(body):
         prefix = body[: match.start()].rstrip()
-        number = re.search(r"(\d[\d,.\u00a0\u202f ']*)$", prefix)
+        # Take the number immediately before the marker, without swallowing a
+        # reference number that happens to precede it: in
+        # "INV/9000 2563.50 Cr", the greedy space pattern used to match
+        # "9000 2563.50", fail the money check, and drop the annotation.
+        number = re.search(r"(\d[\d,.']*)$", prefix) or re.search(
+            r"(\d[\d,.\u00a0\u202f ']*)$", prefix
+        )
         if not number:
             continue
         token = number.group(1).strip()
@@ -522,7 +555,20 @@ def annotated_directions(text: str) -> list[tuple[Decimal, str, int]]:
             continue
         value = parse_amount(f"{token} {match.group('marker')}.", decimal_separator=hint)
         if value is not None:
-            out.append((value.copy_abs(), match.group("marker").lower(), match.start()))
+            # The annotation is keyed to the *number* it marks, so the caller can
+            # tell a balance annotation ("453,250.50 Cr" at the end of the line)
+            # from a transaction one by position alone.
+            # ``prefix`` starts at index 0 of the body, so the number's index
+            # inside it is its index in the line.
+            out.append(
+                (value.copy_abs(), match.group("marker").lower(), number.start(1))
+            )
+    for match in _DRCR_PREFIX_RE.finditer(body):
+        value = parse_amount(match.group("number"), decimal_separator=hint)
+        if value is not None:
+            out.append(
+                (value.copy_abs(), match.group("marker").lower(), match.start("number"))
+            )
     return out
 
 

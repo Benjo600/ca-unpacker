@@ -2026,6 +2026,12 @@ def _build_row(
     flags.extend(hsn_rate_flags(hsn, taxable=taxable, tax=tax))
 
     currency, currency_ambiguous = _detect_currency(text)
+    if currency is None and gstin:
+        # A GST invoice is a domestic Indian supply: the GSTIN only exists for
+        # one, so rupees are a fact about the document, not a guess from where
+        # the app happens to run. Without this every domestic invoice carried
+        # "currency not stated" and the Flags column was noise.
+        currency = "INR"
     if currency is None:
         flags.append("currency_unknown")
     elif currency_ambiguous:
@@ -2384,7 +2390,9 @@ def _detect_currency(text: str) -> tuple[str | None, bool]:
     best_code, best_score = ordered[0]
     if not best_score:
         return None, False
-    ambiguous = len(ordered) > 1 and ordered[1][1] >= best_score - 1
+    # A currency with no hits at all is not a competing candidate: only a
+    # second currency that was actually printed can make the reading unclear.
+    ambiguous = len(ordered) > 1 and ordered[1][1] > 0 and ordered[1][1] >= best_score - 1
     return best_code, ambiguous
 
 

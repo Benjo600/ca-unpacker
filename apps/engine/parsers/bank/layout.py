@@ -219,8 +219,21 @@ def _words_to_row(
     balance: Decimal | None = None
     used_columns = False
     repairs: list[str] = []
+    # A printed Dr/Cr beside the amount is the strongest evidence there is; it
+    # outranks any column guess made from word positions.
+    annotated = annotated_txn_direction(text)
+    if annotated is not None:
+        direction, value = annotated
+        debit = value if direction == "dr" else None
+        credit = value if direction == "cr" else None
+        remaining = [amount for amount in amounts_in(text) if amount != value]
+        balance = remaining[-1] if remaining else None
+        used_columns = True
+
     has_direction_columns = "debit" in columns and "credit" in columns
-    if has_direction_columns and ("balance" in columns or len(columns) == 2):
+    if annotated is None and has_direction_columns and (
+        "balance" in columns or len(columns) == 2
+    ):
         # Two named amount columns decide the direction of a number by where it
         # sits. A card statement has these and no balance column; a ledger has
         # them plus a running balance.
@@ -237,6 +250,13 @@ def _words_to_row(
             credit = None
 
     amounts = amounts_in(text)
+    if used_columns and balance is None and len(amounts) >= 2:
+        # Columns named the direction but the running balance sits outside the
+        # detected band: the last amount on the line is the balance, exactly as
+        # the line reader assumes.
+        tail = amounts[-1]
+        if tail not in {debit, credit}:
+            balance = tail
     if not used_columns or (debit is None and credit is None):
         if len(amounts) < 2:
             return None
@@ -263,6 +283,9 @@ def _words_to_row(
             continue
         description_words.append(word.text)
     description = clean_text(" ".join(description_words)) or text
+    if annotated is not None:
+        # The marker decided the direction; it is not part of the narration.
+        description = re.sub(r"\s*\(?\b(?:dr|cr)\b\)?\s*$", "", description, flags=re.I).strip()
 
     cheque = None
     chq = re.search(r"\b(?:chq|cheque|ref)[^\d]{0,6}(\d{4,})\b", text, re.I)
