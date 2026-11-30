@@ -86,7 +86,7 @@ sample of that shape exists.
 | Purchase / sales registers | Tested | `zoho.py`, `sap/reports.py`, Tally daybook |
 | General ledger, cash book | Partial | Tally XML and SAP exports read; a scanned ledger page is not |
 | Journal entries | Partial | Tally vouchers; no double-entry validation |
-| Trial balance | Partial | `sap/signatures.py` recognises a trial-balance report; no debit=credit check across the sheet |
+| Trial balance | Tested | `sap/signatures.py` recognises it; opening/closing balances are kept and total debit against total credit is checked (`sap_debit_credit_mismatch`) with and without a totals row |
 | Balance sheet, P&L, cash flow | Not implemented | Not parsed; the folder check only notes their absence |
 | Fixed asset / depreciation schedules | Not implemented | No reader |
 | AP / AR ageing reports | Not implemented | No reader |
@@ -210,7 +210,7 @@ sample of that shape exists.
 | 18 | Purchase / sales reconciliation | Tested | `recon.py` (books vs portal) |
 | 19 | GST reconciliation | Tested | 2B vs purchase register |
 | 20 | Ledger reconciliation | Tested | `recon_engine.py` |
-| 21 | Trial balance analysis | Partial | Recognised by the SAP reader; no balance check |
+| 21 | Trial balance analysis | Tested | Opening/closing kept; debit vs credit checked row-summed when the report has no totals line (`test_sap_parser.py`) |
 | 22 | Financial statement extraction | Not implemented | BS/P&L not parsed |
 | 23 | Data validation | Tested | GSTIN checksum, HSN rate, invoice math, balance check |
 | 24 | Error detection | Tested | Preflight + file review, plain-language reasons |
