@@ -534,7 +534,11 @@ def parse_period(period_id: int, job_id: int | None = None) -> dict | None:
                         purchase_rows.append(_as_register_row(row))
                     elif register == "sales":
                         sales_rows.append(_as_register_row(row))
-            elif kind == "sap":
+            elif kind in {"sap", "vendor_statement"}:
+                # A vendor statement is a ledger extract: its rows are real
+                # financial rows, so they must count as usable material. They
+                # were parsed and then dropped, which blocked the whole pack
+                # with "no usable rows" and left nothing for reconciliation.
                 sap_rows.extend(rows)
             session.commit()
 

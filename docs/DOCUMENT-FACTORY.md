@@ -1,0 +1,105 @@
+# Synthetic document factory
+
+The factory builds the 20-million-document test corpus in **independent shards**,
+each with its expected extraction result written from the same source values.
+It is test tooling, not part of the shipped app.
+
+```
+python -m tools.docfactory plan     --target 500
+python -m tools.docfactory generate --target 500 --shard-size 100 --workers 4
+python -m tools.docfactory status
+python -m tools.docfactory verify   --hashes
+python -m tools.docfactory grade    --limit 5
+python -m tools.docfactory export
+```
+
+The default root is `%LOCALAPPDATA%\CAUnpackerTestFactory` (override with
+`--root` or `CA_FACTORY_ROOT`). Generated documents are never written into the
+repository and are never committed.
+
+## Shard layout
+
+```
+02_GENERATED_DOCUMENTS/shard-000123/
+    docs/                # only documents; this is the app's input
+    manifest.json        # ground truth: expected rows, totals, balances, flags
+    manifest.csv         # the same rows for a human in Excel
+    _factory.json        # completion marker: count, bytes, seed, hashes
+```
+
+The app is only ever pointed at `docs/`. The manifest sits outside it, so
+expected answers cannot be ingested as input.
+
+## Truth by construction
+
+`tools/docfactory` imports the generators in `build_corpus.py`; it does not
+re-implement them. Every document is written from values the generator already
+knows, and the shard manifest records `doc_id`, path, category, seed, SHA-256,
+size, expected kind, outcome, rows, line items, debit/credit/value/taxable,
+balance status and flags.
+
+A shard is built in a staging folder and renamed into place only after the file
+count, sizes and (optionally) hashes agree. `--continue` behaviour is therefore
+simple: a folder that exists is a folder that finished.
+
+## Allocation
+
+| Category | Planned | Status |
+|---|---:|---|
+| Bank statements | 4,000,000 | supported |
+| Sales and purchase invoices | 3,600,000 | supported |
+| GST invoices and returns | 2,400,000 | supported |
+| SAP and accounting exports | 4,000,000 | supported |
+| Sales and purchase registers | 2,000,000 | supported |
+| Vendor and customer statements | 1,600,000 | supported (new generator) |
+| Receipts, credit/debit notes, expenses | 1,400,000 | **unsupported** |
+| Supporting documents | 600,000 | **unsupported** |
+| Malformed and edge cases | 400,000 | **partial** |
+
+Supported allocation is 17,600,000 of the 20,000,000 target. The shortfall is
+reported, never padded: `allocate()` caps each category at its planned target
+and leaves unsupported categories at zero.
+
+Reasons:
+
+* **Receipts and notes** — the invoice parser deliberately ignores credit notes
+  (`credit_note_ignored`) and there is no receipt or debit-note writer.
+* **Supporting documents** — only fixed-size hand-written fixtures exist; they
+  are not a per-document generator.
+* **Malformed** — partly covered: broken variants are about 15% of bank, invoice
+  and GST shards. A dedicated malformed generator does not exist yet.
+
+## Measured on 2026-11-30 (this machine)
+
+* 500 documents in 8 shards: **32.7 s** generation, 5.2 MB, ~10 KB per document.
+* `verify --hashes`: 500/500 files match their manifest.
+* `grade` through the real pipeline: **500/500 pass** (banks 110, invoices 100,
+  GST 70, SAP 140, registers 60, vendor statements 50).
+* Single-worker throughput ≈ 15 documents/second; the SAP PDF variant is the
+  slowest at ~5/second.
+* Projection at that rate: 20,000,000 documents ≈ 370 CPU-hours and ≈ 200 GB,
+  before accounting for OCR-heavy variants.
+
+## Defects found by the first batch
+
+1. **Vendor statements were reported as "unclassified".** `outcomes._PARSERS`
+   had no `vendor_statement` entry, so a successfully parsed statement carried
+   the unclassified outcome. Fixed; regression test in `test_outcomes.py`.
+2. **Vendor statement rows were dropped before the pack.** They were parsed but
+   never added to a register, so preflight blocked the whole period with
+   "no usable rows" and no extracted rows were persisted. Fixed in
+   `pipeline.py`; regression test in `test_vendor_statement.py`.
+3. **SAP PDFs were byte-identical within a shard.** The PDF layout omitted the
+   reference column, so files with the same row count had the same bytes and the
+   intake correctly skipped them as duplicates. Fixed in `build_corpus.py`;
+   regression test in `test_docfactory.py`.
+
+## Limitations
+
+* Generation is single-process by default; `--workers` parallelises whole shards
+  but the master index is still written by one parent process.
+* The free-space guard uses a conservative per-document estimate and refuses to
+  start a shard when the reserve would be eaten.
+* `verify` re-hashes only when asked; the default check compares sizes, which is
+  what makes verifying 20 million files practical.
+* Office documents (`.docx`, `.xls`, `.pptx`) are not generated here yet.

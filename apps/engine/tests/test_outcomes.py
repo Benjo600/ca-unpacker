@@ -27,6 +27,21 @@ class OutcomeContractTests(unittest.TestCase):
         self.assertEqual(result.parser_id, "bank_pdf")
         self.assertTrue(result.parser_version)
 
+    def test_vendor_statement_rows_are_processed_not_unclassified(self) -> None:
+        """Regression: a parsed vendor statement used to end as "unclassified"."""
+        from apps.engine.outcomes import FileOutcome, evaluate_file_outcome
+
+        result = evaluate_file_outcome(
+            kind="vendor_statement",
+            rows=[{"invoice_number": "VINV/1", "debit": 100.0, "credit": 0.0}],
+            parser_metadata={},
+        )
+
+        self.assertEqual(result.outcome, FileOutcome.PROCESSED)
+        self.assertEqual(result.reason_code, "rows_extracted")
+        self.assertEqual(result.row_count, 1)
+        self.assertEqual(result.parser_id, "vendor_statement")
+
     def test_only_positive_valid_empty_evidence_is_processed(self) -> None:
         from apps.engine.outcomes import FileOutcome, evaluate_file_outcome
 

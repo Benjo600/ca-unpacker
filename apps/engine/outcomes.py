@@ -28,6 +28,9 @@ _PARSERS: dict[str, tuple[str, str]] = {
     "tally": ("tally", "1"),
     "zoho": ("zoho", "1"),
     "sap": ("sap", "1"),
+    # The classifier and the pipeline both handle vendor statements; without an
+    # entry here a successfully parsed statement was reported as "unclassified".
+    "vendor_statement": ("vendor_statement", "1"),
 }
 
 
