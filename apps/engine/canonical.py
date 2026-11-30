@@ -1,0 +1,374 @@
+"""Folder inventory: what is really in the folder, what repeats, what cannot be read.
+
+Every file is identified by its bytes, not its name.  Identical files collapse
+to one canonical copy; near-duplicates (a rescan, a re-download, a photograph of
+a printout) are grouped by the facts printed on them.  A file in a format the
+engine cannot read directly is converted locally where possible and reported
+where not.  Originals are never modified or deleted: a converted copy points
+back at the original's fingerprint.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from apps.engine.classifier import Classification, classify_path
+from apps.engine.kinds import IMAGE_SUFFIXES, SPREADSHEET_SUFFIXES, TALLY_SUFFIXES
+
+#: Reading methods, best first.  A file with a real text layer outranks a scan
+#: of the same document when one copy has to be chosen.
+_READ_RANK = {"native": 3, "office": 2, "ocr": 1, "none": 0}
+
+GSTIN_RE = re.compile(r"\b[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][A-Z0-9]Z[A-Z0-9]\b")
+#: The label is mandatory: without it the pattern happily reads the word after
+#: "Invoice Date" and treats it as the invoice number.
+INVOICE_NO_RE = re.compile(
+    r"(?:invoice|inv|bill)\s*(?:no\.?|number|#)\s*[:\-]?\s*([A-Z0-9][A-Z0-9/\-]{2,20})",
+    re.I,
+)
+AMOUNT_RE = re.compile(r"\b\d[\d,]*\.\d{2}\b")
+
+#: Containers the engine has no local reader for.  Named so the report can ask
+#: the client for a specific export instead of saying "unsupported".
+_KNOWN_UNREADABLE = {
+    ".pages": "Apple Pages file — ask the client to export it as PDF",
+    ".key": "Apple Keynote file — ask the client to export it as PDF",
+    ".numbers": "Apple Numbers file — ask the client to export it as XLSX",
+    ".msg": "saved Outlook email — ask the client to save the attachment instead",
+    ".eml": "saved email — ask the client to save the attachment instead",
+    ".heic": "Apple photo format — ask the client for a JPG or the original PDF",
+    ".heif": "Apple photo format — ask the client for a JPG or the original PDF",
+    ".7z": "7-Zip archive — ask for a ZIP or the extracted files",
+    ".rar": "RAR archive — ask for a ZIP or the extracted files",
+}
+
+_TEXT_SUFFIXES = frozenset({".json", ".xml", ".txt", ".csv"})
+
+
+@dataclass
+class FileItem:
+    path: Path
+    sha256: str
+    size: int
+    suffix: str
+    kind: str
+    confidence: float
+    read_via: str = "none"
+    text: str = ""
+    line_count: int = 0
+    error: str | None = None
+    converted: bool = False
+    duplicate_of: str | None = None
+    duplicate_reason: str | None = None
+
+    @property
+    def usable(self) -> bool:
+        return self.error is None
+
+    @property
+    def key(self) -> str:
+        return str(self.path)
+
+    def quality(self) -> tuple:
+        """Canonical-copy ranking.  Bigger is better, ties broken by path."""
+        return (
+            _READ_RANK.get(self.read_via, 0),
+            self.line_count,
+            self.size,
+        )
+
+    def to_dict(self) -> dict:
+        return {
+            "path": str(self.path),
+            "name": self.path.name,
+            "sha256": self.sha256,
+            "size": self.size,
+            "suffix": self.suffix,
+            "kind": self.kind,
+            "confidence": self.confidence,
+            "read_via": self.read_via,
+            "line_count": self.line_count,
+            "converted": self.converted,
+            "duplicate_of": self.duplicate_of,
+            "duplicate_reason": self.duplicate_reason,
+            "error": self.error,
+        }
+
+
+@dataclass
+class FolderPlan:
+    items: list[FileItem] = field(default_factory=list)
+
+    @property
+    def canonical(self) -> list[FileItem]:
+        return [item for item in self.items if item.duplicate_of is None and item.usable]
+
+    @property
+    def duplicates(self) -> list[FileItem]:
+        return [item for item in self.items if item.duplicate_of is not None]
+
+    @property
+    def unreadable(self) -> list[FileItem]:
+        return [item for item in self.items if not item.usable]
+
+    @property
+    def converted(self) -> list[FileItem]:
+        return [item for item in self.items if item.converted]
+
+    def by_kind(self) -> dict[str, list[FileItem]]:
+        grouped: dict[str, list[FileItem]] = {}
+        for item in self.canonical:
+            grouped.setdefault(item.kind, []).append(item)
+        return grouped
+
+    def summary(self) -> dict:
+        return {
+            "files": len(self.items),
+            "usable": len(self.canonical),
+            "duplicates": len(self.duplicates),
+            "unreadable": len(self.unreadable),
+            "converted": len(self.converted),
+            "kinds": {kind: len(items) for kind, items in self.by_kind().items()},
+        }
+
+
+def hash_file(path: Path) -> str:
+    digest = hashlib.sha256()
+    with open(path, "rb") as handle:
+        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _read_text(path: Path, kind: str) -> tuple[str, str, str | None]:
+    """Return (text, read_via, error).  Never raises for a broken file."""
+    suffix = path.suffix.lower()
+    try:
+        if kind == "unknown" and suffix in _KNOWN_UNREADABLE:
+            return "", "none", _KNOWN_UNREADABLE[suffix]
+        from apps.engine.parsers.office import is_office_path
+
+        if is_office_path(path):
+            from apps.engine.parsers.office import read_office_text
+
+            read = read_office_text(path)
+            if read.needs_ocr:
+                return "", "none", "scanned pages inside an office document"
+            if read.error:
+                return "", "none", read.error
+            return read.text, "office", None
+        if suffix in _TEXT_SUFFIXES or suffix in TALLY_SUFFIXES:
+            if suffix == ".xlsx":
+                raise ValueError("spreadsheet")
+            return path.read_text(encoding="utf-8", errors="ignore"), "native", None
+        if suffix in SPREADSHEET_SUFFIXES:
+            from apps.engine.parsers.sap.tables import read_table_samples
+
+            samples = read_table_samples(path)
+            if not samples:
+                return "", "none", "spreadsheet could not be read"
+            lines = []
+            for sheet, matrix in samples:
+                if sheet:
+                    lines.append(str(sheet))
+                for row in matrix:
+                    lines.append(" ".join(str(cell) for cell in row if cell not in (None, "")))
+            return "\n".join(lines), "native", None
+        if suffix in IMAGE_SUFFIXES:
+            from apps.engine.ocr import extract_image
+
+            extracted = extract_image(path)
+            text = "\n".join(page.text or "" for page in extracted.pages)
+            if not text.strip():
+                return "", "none", "no text could be recognised in this image"
+            return text, "ocr", None
+        from apps.engine.pdf_extract import extract_pdf
+
+        extracted = extract_pdf(path)
+        text = "\n".join(page.text or "" for page in extracted.pages)
+        if text.strip():
+            return text, "native" if extracted.engine != "none" else "ocr", None
+        return "", "none", "no text layer and no local OCR result"
+    except Exception as exc:  # broken file: report it, keep scanning
+        return "", "none", f"{type(exc).__name__}: {exc}"
+
+
+def inspect_file(path: Path) -> FileItem:
+    path = Path(path)
+    suffix = path.suffix.lower()
+    try:
+        size = path.stat().st_size
+        digest = hash_file(path)
+    except OSError as exc:
+        return FileItem(
+            path=path,
+            sha256="",
+            size=0,
+            suffix=suffix,
+            kind="unknown",
+            confidence=0.0,
+            error=f"file could not be opened: {exc}",
+        )
+
+    classification: Classification = classify_path(path)
+    converted = suffix in {
+        ".doc", ".docx", ".docm", ".rtf", ".odt", ".ods", ".odp",
+        ".ppt", ".pptx", ".pptm", ".pps", ".ppsx", ".ppsm", ".pot",
+        ".epub", ".xls", ".xlsm", ".xlsb",
+    }
+    text, read_via, error = _read_text(path, classification.kind)
+
+    if converted and error is None:
+        read_via = "office"
+
+    item = FileItem(
+        path=path,
+        sha256=digest,
+        size=size,
+        suffix=suffix,
+        kind=classification.kind,
+        confidence=classification.confidence,
+        read_via=read_via,
+        text=text,
+        line_count=sum(1 for line in text.splitlines() if line.strip()),
+        error=error,
+    )
+    if error is None and classification.kind == "unknown":
+        item.error = classification.reason
+        item.read_via = "none"
+    return item
+
+
+def _invoice_identity(text: str) -> tuple[str, ...] | None:
+    gstins = sorted(set(GSTIN_RE.findall(text.upper())))
+    numbers = sorted({match.upper().strip() for match in INVOICE_NO_RE.findall(text)})
+    if not numbers:
+        return None
+    # The money printed on the page is part of the identity: two copies that
+    # disagree about the total are not the same document, and collapsing them
+    # would hide the disagreement instead of reporting it.
+    amounts = sorted({match.replace(",", "") for match in AMOUNT_RE.findall(text)})
+    return ("invoice", *(gstins or ["?"]), *numbers, *amounts)
+
+
+def _words(text: str) -> set[str]:
+    cleaned = re.sub(r"[^a-z0-9]+", " ", text.lower())
+    return {word for word in cleaned.split() if len(word) > 2}
+
+
+def _similar(a: str, b: str, threshold: float) -> bool:
+    left, right = _words(a), _words(b)
+    if not left or not right:
+        return False
+    overlap = len(left & right)
+    return overlap / len(left | right) >= threshold
+
+
+def _identity(item: FileItem) -> tuple[str, ...] | None:
+    if not item.text:
+        return None
+    if item.kind in {"invoice", "vendor_statement"}:
+        found = _invoice_identity(item.text)
+        if found:
+            return found
+    return None
+
+
+def _choose_canonical(group: list[FileItem]) -> FileItem:
+    return sorted(group, key=lambda item: (item.quality(), item.path.name), reverse=True)[0]
+
+
+def plan_folder(paths: list[Path | str]) -> FolderPlan:
+    """Inventory a folder: read, hash, group duplicates, pick one copy each."""
+    plan = FolderPlan()
+    for raw in paths:
+        path = Path(raw)
+        if path.is_dir():
+            for child in sorted(path.rglob("*"), key=lambda p: str(p).lower()):
+                if child.is_file() and not child.name.startswith("."):
+                    plan.items.append(inspect_file(child))
+        elif path.is_file():
+            plan.items.append(inspect_file(path))
+
+    # Exact duplicates: same bytes, whatever the names say.
+    by_hash: dict[str, list[FileItem]] = {}
+    for item in plan.items:
+        if item.sha256:
+            by_hash.setdefault(item.sha256, []).append(item)
+    for group in by_hash.values():
+        if len(group) < 2:
+            continue
+        keeper = _choose_canonical(group)
+        for item in group:
+            if item is keeper:
+                continue
+            item.duplicate_of = str(keeper.path)
+            item.duplicate_reason = f"identical file content (same fingerprint) as {keeper.path.name}"
+
+    # Near-duplicates: different bytes, same facts on the page.
+    remaining = [item for item in plan.items if item.duplicate_of is None and item.usable]
+    identities: dict[tuple[str, ...], list[FileItem]] = {}
+    for item in remaining:
+        key = _identity(item)
+        if key:
+            identities.setdefault(key, []).append(item)
+    for group in identities.values():
+        if len(group) < 2:
+            continue
+        keeper = _choose_canonical(group)
+        for item in group:
+            if item is keeper:
+                continue
+            item.duplicate_of = str(keeper.path)
+            item.duplicate_reason = (
+                f"same invoice identity (tax number, invoice number and amount) as "
+                f"{keeper.path.name}; kept the copy with the better text"
+            )
+
+    # Text-similarity near-duplicates for kinds with no identity key.
+    pool = [item for item in plan.items if item.duplicate_of is None and item.usable and item.text]
+    for index, item in enumerate(pool):
+        if item.duplicate_of:
+            continue
+        for other in pool[index + 1 :]:
+            if other.duplicate_of or other.kind != item.kind:
+                continue
+            if item.kind == "invoice" and _identity(item) and _identity(other):
+                continue
+            if _similar(item.text, other.text, 0.97):
+                keeper = _choose_canonical([item, other])
+                loser = other if keeper is item else item
+                loser.duplicate_of = str(keeper.path)
+                loser.duplicate_reason = (
+                    f"almost the same text as {keeper.path.name} (same document, different copy)"
+                )
+    return plan
+
+
+def report(plan: FolderPlan) -> dict:
+    return {
+        "summary": plan.summary(),
+        "duplicates": [
+            {
+                "path": str(item.path),
+                "duplicate_of": item.duplicate_of,
+                "reason": item.duplicate_reason,
+            }
+            for item in plan.duplicates
+        ],
+        "unreadable": [
+            {"path": str(item.path), "reason": item.error} for item in plan.unreadable
+        ],
+        "converted": [
+            {"path": str(item.path), "from": item.suffix, "read_via": item.read_via}
+            for item in plan.converted
+        ],
+        "files": [item.to_dict() for item in plan.items],
+    }
+
+
+def dump_report(plan: FolderPlan, path: Path) -> None:
+    path.write_text(json.dumps(report(plan), indent=2), encoding="utf-8")
