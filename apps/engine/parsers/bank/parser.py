@@ -52,6 +52,24 @@ MAX_BANK_IMAGE_PIXELS = 80_000_000
 MAX_BANK_SOURCE_BYTES = 100 * 1024 * 1024
 
 
+CARD_STATEMENT_RE = re.compile(r"credit\s*card", re.I)
+CARD_SUMMARY_RE = re.compile(
+    r"amount\s*due|card\s*(?:no|number)|statement\s*period|card\s*statement", re.I
+)
+
+
+def looks_like_card_statement(header: str) -> bool:
+    """A card statement is a ledger with no running balance and two amount columns.
+
+    Decided from the document itself: it says "credit card" somewhere in the
+    letterhead, and carries one of the phrases only a card statement prints
+    ("total amount due", a card number, the statement period).
+    """
+
+    text = header or ""
+    return bool(CARD_STATEMENT_RE.search(text)) and bool(CARD_SUMMARY_RE.search(text))
+
+
 def parse_bank_pdf(
     path: Path,
     filename: str | None = None,
@@ -91,6 +109,7 @@ def parse_bank_statement(
         },
     )
     period_ym = _detect_period_ym(header)
+    card_statement = looks_like_card_statement(header)
 
     separator = detect_decimal_separator(currency_text)
     with decimal_convention(separator):
@@ -171,6 +190,12 @@ def parse_bank_statement(
                 ("lines", finished_lines, line_candidates),
             )
 
+    if card_statement and len(finished_words) >= 2:
+        # A card statement has no running balance, so the balance-based
+        # ranking has nothing to prefer; the column rows are the only ones
+        # that know which side of Dr/Cr a number was printed on.
+        rows, candidate_count, strategy = finished_words, len(word_rows), "columns"
+
     if len(rows) > MAX_BANK_TRANSACTIONS:
         raise ValueError(
             f"This statement produced {len(rows):,} transaction rows. "
@@ -214,7 +239,13 @@ def parse_bank_statement(
     # header totals accepted as a transaction and reported as processed.
     # Without printed statement context — no opening and no closing balance —
     # a handful of candidates is not a verified ledger: refuse it honestly.
-    if len(rows) <= 2 and opening is None and closing is None and not is_image:
+    if (
+        len(rows) <= 2
+        and opening is None
+        and closing is None
+        and not is_image
+        and not card_statement
+    ):
         for row in rows:
             flags = list(row.get("flags") or [])
             flags.append("no_statement_context")
@@ -253,6 +284,11 @@ def parse_bank_statement(
             f"ocr_digit_repair: {plural(repair_count, 'amount')} needed OCR digit "
             "repairs; check them"
         )
+    if card_statement:
+        warnings.append(
+            "credit_card_statement: a card statement prints no running balance, so "
+            "each amount's side comes from the Dr/Cr column it was printed in"
+        )
     if plumber_skipped:
         warnings.append(
             f"table_rows_skipped: {plural(len(plumber_skipped), 'incomplete or repeated table row')} "
@@ -262,6 +298,7 @@ def parse_bank_statement(
     return {
         "profile": profile.key,
         "profile_label": profile.label,
+        "document_type": "credit_card" if card_statement else "",
         "engine": extracted.engine,
         "pdf_type": extracted.pdf_type,
         "input_type": "image" if is_image else "pdf",
