@@ -1973,6 +1973,10 @@ function renderPack(pack) {
   if (!pack || (!pack.exists && !blocked)) {
     packBlock.classList.add("hidden");
     updateReviewNote();
+    // The reconciliation panel has to be re-evaluated here too. Returning
+    // early left the previous period's totals on screen under this period's
+    // heading, so an empty month appeared to show another client's money.
+    renderRecon(pack);
     return;
   }
   packBlock.classList.remove("hidden");

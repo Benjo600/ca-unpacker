@@ -631,6 +631,13 @@ def parse_period(period_id: int, job_id: int | None = None) -> dict | None:
                 )
 
             if bank_files:
+                bank_row_count = sum(item["check"]["row_count"] for item in bank_files)
+            else:
+                bank_row_count = 0
+            # A statement that yielded no rows leaves nothing to hand over, and
+            # an empty workbook reads to a CA as a result they still have to
+            # open. The rule below (no zero-row deliverable) applies to it too.
+            if bank_files and bank_row_count:
                 dest = dest_dir / "Bank_Statement_Cleaned.xlsx"
                 apply_decisions(period_id, bank_files)
                 write_bank_workbook(dest, bank_files, identity=pack_identity)
@@ -646,7 +653,7 @@ def parse_period(period_id: int, job_id: int | None = None) -> dict | None:
                         "key": "bank",
                         "label": "Bank_Statement_Cleaned.xlsx",
                         "path": str(dest),
-                        "rows": sum(item["check"]["row_count"] for item in bank_files),
+                        "rows": bank_row_count,
                         "status": bank_pack_status,
                         "files": [
                             {
@@ -745,7 +752,7 @@ def parse_period(period_id: int, job_id: int | None = None) -> dict | None:
                 )
                 outputs.append(_simple_out("sap", dest.name, dest, len(sap_rows)))
 
-            if recon_result is not None:
+            if recon_result is not None and (recon_result.get("rows") or []):
                 dest = dest_dir / "Master_Reconciliation_Grid.xlsx"
                 write_master_grid(dest, recon_result, identity=pack_identity)
                 outputs.append(
@@ -778,11 +785,16 @@ def parse_period(period_id: int, job_id: int | None = None) -> dict | None:
                         line_item_rows=line_item_rows,
                         gstr_1_rows=gstr_1,
                     )
-                    dest = dest_dir / "Treatment_Review.xlsx"
-                    write_treatment_workbook(dest, treatment, identity=pack_identity)
-                    outputs.append(
-                        _simple_out("treatment", dest.name, dest, len(treatment["flags"]))
-                    )
+                    # A month with no flags is a good month, not a workbook: a
+                    # zero-row Treatment_Review.xlsx was still offered as a
+                    # deliverable, so the CA opened an empty sheet to find out
+                    # there was nothing in it.
+                    if treatment["flags"]:
+                        dest = dest_dir / "Treatment_Review.xlsx"
+                        write_treatment_workbook(dest, treatment, identity=pack_identity)
+                        outputs.append(
+                            _simple_out("treatment", dest.name, dest, len(treatment["flags"]))
+                        )
 
                     file_review = evaluate_file_review(
                         profile=resolved,
@@ -797,11 +809,19 @@ def parse_period(period_id: int, job_id: int | None = None) -> dict | None:
                         recon_rows=(recon_result or {}).get("rows") if recon_result else None,
                         treatment_flags=treatment["flags"],
                     )
+                    # The review is always kept: its checklist names the
+                    # documents the month still needs, so the workbook carries
+                    # rows even when the cross-checks found nothing.
                     dest = dest_dir / "File_Review.xlsx"
                     write_file_review_workbook(dest, file_review, identity=pack_identity)
                     outputs.append(
                         _simple_out("file_review", dest.name, dest, len(file_review["checks"]))
                     )
+
+            # Everything is written; drop last run's copy of any workbook this
+            # run did not produce, so a sheet that shrank to nothing cannot sit
+            # in the folder looking current.
+            _prune_unwritten_workbooks(dest_dir, outputs)
 
             summary = {
                 "outputs": outputs,
@@ -961,6 +981,31 @@ def _simple_out(key: str, label: str, dest: Path, rows: int) -> dict:
         "status": "ready",
         "files": [],
     }
+
+
+def _prune_unwritten_workbooks(dest_dir: Path, outputs: list[dict]) -> None:
+    """Remove last run's workbook when this run no longer produces it.
+
+    The pack folder is rewritten in place, so a workbook that is skipped this
+    time (a Treatment_Review that shrank to zero rows, a grid whose
+    reconciliation no longer ran) would otherwise stay on disk looking like
+    part of this pack. Only files the summary lists are kept — the same rule
+    ``removal._prune_stale_outputs`` applies after a file is removed.
+    """
+    keep = {
+        Path(str(item.get("path") or "")).resolve()
+        for item in outputs
+        if str(item.get("path") or "").lower().endswith(".xlsx")
+    }
+    for path in dest_dir.glob("*.xlsx"):
+        if path.resolve() in keep:
+            continue
+        try:
+            path.unlink()
+        except OSError:
+            # A workbook open in Excel cannot be replaced or removed; the pack
+            # summary is already written without it, so leave the file alone.
+            pass
 
 
 def _write_gstr_upload_files(
@@ -1651,6 +1696,13 @@ def open_pack_path(period_id: int, key: str | None = None) -> str:
             if item["key"] == key:
                 return item["path"]
         raise ValueError("That Excel is not in this pack.")
+    # "Open in Excel" used to hand the CA the bank statement sheet when the
+    # grid they work from was sitting beside it. The grid wins, the bank sheet
+    # backs it up, and any pack without either opens its first workbook.
+    for wanted in ("master", "bank"):
+        for item in outputs:
+            if item.get("key") == wanted:
+                return item["path"]
     if outputs:
         return outputs[0]["path"]
     raise ValueError("No pack for this period yet.")

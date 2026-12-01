@@ -263,3 +263,59 @@ def remove_period_file(file_id: int) -> dict:
         "job": job,
         "pruned_outputs": pruned,
     }
+
+
+def remove_duplicate_files(period_id: int) -> dict:
+    """Delete the extra copies of documents stored twice in one period.
+
+    Duplicate detection only stops a *new* import from adding the same bytes
+    twice. Periods imported before it shipped still hold two copies, and the
+    reconciliation then counts every record twice — it reports duplicates and
+    matches nothing. Keep the earliest file (the copy the period was built
+    around) and remove the rest through the normal removal path, so the rows,
+    the stored copies and the rebuilt packs all stay in step.
+    """
+    period_key = int(period_id)
+    if get_period(period_key) is None:
+        raise FileRemovalError("Period was not found.")
+    if _active_job(period_key):
+        raise FileRemovalError(
+            "This period is still being processed. Wait for it to finish, "
+            "then remove the duplicates."
+        )
+
+    session = get_session()
+    try:
+        rows = (
+            session.query(StoredFile)
+            .filter(StoredFile.period_id == period_key)
+            .order_by(StoredFile.id.asc())
+            .all()
+        )
+        # Ascending id is the order the documents arrived, so the first file of
+        # a group is the copy the period was originally built around.
+        fingerprint = [
+            (row.id, row.original_name, (row.content_sha256 or "").strip())
+            for row in rows
+        ]
+    finally:
+        session.close()
+
+    seen: set[str] = set()
+    extras: list[int] = []
+    for file_id, _name, digest in fingerprint:
+        if not digest:
+            # Files imported before hashing shipped have no fingerprint; two of
+            # those cannot be proven identical, so they are left alone.
+            continue
+        if digest in seen:
+            extras.append(file_id)
+        else:
+            seen.add(digest)
+
+    names: list[str] = []
+    for file_id in extras:
+        removed = remove_period_file(file_id)
+        names.append(str(removed.get("original_name") or ""))
+
+    return {"ok": True, "removed": len(names), "names": names}

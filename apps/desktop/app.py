@@ -24,11 +24,20 @@ from apps.engine.clients import (
     get_client,
     list_clients,
     set_client_tolerances,
+    update_client_identity,
     update_client_profile,
 )
 from apps.engine.currency import currency_options
 from apps.engine.dashboard import get_dashboard as dashboard_state
-from apps.engine.db import Client, ExtractedRow, Period, StoredFile, get_engine, get_session
+from apps.engine.db import (
+    Client,
+    ExtractedRow,
+    Period,
+    StoredFile,
+    get_engine,
+    get_session,
+    reset_engine,
+)
 from apps.engine.firm import get_firm, save_firm
 from apps.engine.kinds import KIND_LABELS, KINDS
 from apps.desktop.protocol import ensure_registered, is_registered
@@ -71,6 +80,7 @@ from apps.engine.recon_workflows import (
 from apps.engine.reports import list_reports as report_packs
 from apps.engine import decisions
 from apps.engine.settings import (
+    get_last_import_folder,
     get_output_root,
     get_snapshot_retention_days,
     get_ui_location,
@@ -78,6 +88,7 @@ from apps.engine.settings import (
     path_sync_warnings,
     save_ui_location,
     set_guide_dismissed,
+    set_last_import_folder,
     set_output_root,
     set_snapshot_retention_days,
 )
@@ -225,6 +236,12 @@ def remove_period_file(file_id: int) -> dict:
     from apps.engine.removal import remove_period_file as run
 
     return run(file_id)
+
+
+def remove_duplicate_files(period_id: int) -> dict:
+    from apps.engine.removal import remove_duplicate_files as run
+
+    return run(period_id)
 
 
 def export_reconciliation(run_id: int) -> dict:
@@ -691,6 +708,57 @@ def _dialog_folder():
     return getattr(webview, "FileDialog", None).FOLDER if hasattr(webview, "FileDialog") else webview.FOLDER_DIALOG
 
 
+def _picker_start_dir() -> str:
+    """Where a file or folder picker should open.
+
+    Windows remembers the last folder per dialog, which was a test fixture
+    directory on the build machine and can be anywhere on a CA's PC. Start at
+    the output root (where the packs land), else the folder the last import
+    came from, else the user's home.
+    """
+    output = get_output_root()
+    if output is not None and output.exists():
+        return str(output)
+    last = get_last_import_folder()
+    if last is not None:
+        return str(last)
+    return str(Path.home())
+
+
+def _pick_paths(dialog_type, start: str, **options) -> list[str]:
+    """Open one picker at *start*, tolerating older pywebview builds.
+
+    ``directory`` only exists in newer pywebview releases; dropping it (and
+    then ``allow_multiple``) keeps the dialog opening instead of raising
+    TypeError on an older install.
+    """
+    last_error: Exception | None = None
+    for attempt in ({"directory": start, **options}, dict(options), {}):
+        try:
+            return list(_WINDOW.create_file_dialog(dialog_type, **attempt) or [])
+        except TypeError as exc:
+            last_error = exc
+            continue
+    raise last_error if last_error is not None else TypeError("The picker could not open.")
+
+
+def _remember_import_folder(paths: list[str]) -> None:
+    """Remember where an import came from, so the next picker starts there."""
+    for raw in paths:
+        path = Path(str(raw or "").strip())
+        if not path.exists():
+            continue
+        folder = path if path.is_dir() else path.parent
+        if not folder.exists():
+            continue
+        try:
+            set_last_import_folder(folder)
+        except OSError:
+            # A read-only settings file must never stop the import itself.
+            pass
+        return
+
+
 _MONTH_NUMBERS = {
     "jan": 1, "feb": 2, "mar": 3, "apr": 4, "may": 5, "jun": 6,
     "jul": 7, "aug": 8, "sep": 9, "oct": 10, "nov": 11, "dec": 12,
@@ -757,6 +825,47 @@ def _clients_payload() -> list[dict]:
         client["document_count"] = int(info.get("document_count") or 0)
         client["latest_period"] = info.get("latest_period") or ""
     return clients
+
+
+def _remembered_ids(entry: dict) -> tuple[int, int] | None:
+    """The client and period a saved screen points at, or None if it is junk."""
+    try:
+        return (int(entry.get("clientId") or 0), int(entry.get("periodId") or 0))
+    except (TypeError, ValueError):
+        return None
+
+
+def _live_ui_location(entry: dict | None) -> dict | None:
+    """The remembered screen, only while the rows it names still exist.
+
+    The pointer is saved on the way out, so deleting that client (or month)
+    left it naming a row that was gone. Restoring it produced a red "Client was
+    not found." on every launch, and a page reload could not clear it because
+    the pointer was still saved. A pointer with nothing behind it is forgotten
+    silently here instead of surfaced as an error.
+    """
+    if not isinstance(entry, dict):
+        return None
+    ids = _remembered_ids(entry)
+    if ids is None:
+        save_ui_location(None)
+        return None
+    client_id, period_id = ids
+    session = get_session()
+    try:
+        if client_id and session.get(Client, client_id) is None:
+            stale = True
+        elif period_id:
+            period = session.get(Period, period_id)
+            stale = period is None or bool(client_id and period.client_id != client_id)
+        else:
+            stale = False
+    finally:
+        session.close()
+    if not stale:
+        return entry
+    save_ui_location(None)
+    return None
 
 
 def _profile_extras(profile_json: str | None) -> dict:
@@ -966,7 +1075,7 @@ class DesktopApi:
             "path_warnings": path_sync_warnings(
                 str(library), str(output) if output else ""
             ),
-            "ui_last_nav": get_ui_location(),
+            "ui_last_nav": _live_ui_location(get_ui_location()),
         }
 
     def get_dashboard(self) -> dict:
@@ -1346,6 +1455,22 @@ class DesktopApi:
         except ValueError as exc:
             return {"ok": False, "error": str(exc)}
 
+    def update_client_identity(
+        self, client_id: int, name: str, gstin: str = ""
+    ) -> dict:
+        """Correct a client's legal name or GSTIN in place.
+
+        Deleting and recreating the client was the only way to fix a typo,
+        which also threw away its months and packs.
+        """
+        try:
+            client = update_client_identity(int(client_id), name, gstin)
+            return {"ok": True, "client": client, "clients": _clients_payload()}
+        except (TypeError, ValueError) as exc:
+            return {"ok": False, "error": str(exc)}
+        except Exception:
+            return {"ok": False, "error": "Could not save this client. Nothing was changed."}
+
     def get_profile_options(self) -> dict:
         return {"ok": True, **profile_options()}
 
@@ -1440,8 +1565,9 @@ class DesktopApi:
         if _WINDOW is None:
             return {"ok": False, "paths": [], "error": "Window is not ready."}
         try:
-            picked = _WINDOW.create_file_dialog(
+            picked = _pick_paths(
                 _dialog_open(),
+                _picker_start_dir(),
                 allow_multiple=True,
                 file_types=(
                     "All files (*.*)",
@@ -1486,12 +1612,9 @@ class DesktopApi:
         if _WINDOW is None:
             return {"ok": False, "paths": [], "error": "Window is not ready."}
         try:
-            picked = _WINDOW.create_file_dialog(_dialog_folder(), allow_multiple=True)
-        except TypeError:
-            try:
-                picked = _WINDOW.create_file_dialog(_dialog_folder())
-            except Exception as exc:
-                return {"ok": False, "paths": [], "error": str(exc)}
+            picked = _pick_paths(
+                _dialog_folder(), _picker_start_dir(), allow_multiple=True
+            )
         except Exception as exc:
             return {"ok": False, "paths": [], "error": str(exc)}
         return {"ok": True, "paths": list(picked or [])}
@@ -1611,6 +1734,7 @@ class DesktopApi:
             job = start_job(int(period_id))
         except ValueError as exc:
             return {"ok": False, "error": str(exc)}
+        _remember_import_folder(list(paths))
         _run_job_thread(job["id"], lambda: ingest_paths(job["id"], list(paths)))
         return {"ok": True, "job_id": job["id"]}
 
@@ -1646,6 +1770,24 @@ class DesktopApi:
             # The file is gone; let the caller refresh rather than claim failure.
             return {"ok": True, "removed_file_id": removed["file_id"], "refresh": True}
         return {**desk, "removed_file_id": removed["file_id"]}
+
+    def remove_duplicate_files(self, period_id: int) -> dict:
+        """Remove the extra copies of documents stored twice in this month.
+
+        Everything after the earliest copy is removed and the pack is rebuilt
+        once per removal, so the month stops counting each record twice.
+        """
+        try:
+            return remove_duplicate_files(int(period_id))
+        except (TypeError, ValueError) as exc:
+            return {"ok": False, "removed": 0, "names": [], "error": str(exc)}
+        except Exception:
+            return {
+                "ok": False,
+                "removed": 0,
+                "names": [],
+                "error": "Could not remove the duplicate files. Nothing was changed.",
+            }
 
     def reparse_period(self, period_id: int) -> dict:
         try:
@@ -2406,6 +2548,21 @@ def _on_window_shown(api: DesktopApi) -> None:
             pass
 
 
+def _release_library_for_shutdown() -> None:
+    """Give the library lock back when the window closes.
+
+    ``webview.start()`` returns when the last window closes, and the lock file
+    still named this (now finishing) process. The next launch had to work out
+    whether the library was really in use. The engine may never have been built
+    — a crash before the first read — so a failure here is logged and never
+    raised: closing the app must not end in an error dialog.
+    """
+    try:
+        reset_engine()
+    except Exception as exc:  # noqa: BLE001 - exit must not fail on cleanup
+        _log.warning("Could not release the library lock on exit: %s", exc)
+
+
 def main() -> None:
     import traceback
 
@@ -2495,3 +2652,8 @@ def main() -> None:
             f"Details were written to:\n{get_library_path() / 'app.log'}"
         )
         raise
+    finally:
+        # webview.start() returns when the window closes, and startup can fail
+        # before it is reached; either way this process no longer writes to the
+        # library, so the lock must not be left naming it.
+        _release_library_for_shutdown()

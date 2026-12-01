@@ -130,7 +130,11 @@ def delete_period(period_id: int) -> dict:
 
     from apps.engine.db import DataPack, ExtractedRow, Job, ReconDecision, StoredFile
     from apps.engine.library import get_library_path
-    from apps.engine.settings import get_output_root, safe_folder_name
+    from apps.engine.settings import (
+        forget_ui_location,
+        get_output_root,
+        safe_folder_name,
+    )
 
     session = get_session()
     try:
@@ -163,6 +167,9 @@ def delete_period(period_id: int) -> dict:
     disk = get_library_path() / "files" / str(client_id) / str(period_id)
     if disk.exists():
         shutil.rmtree(disk, ignore_errors=True)
+    # Same reason as delete_client: a pointer at this month would reopen a row
+    # that no longer exists on the next launch.
+    forget_ui_location(period_ids=[period_id])
     root = get_output_root()
     if root is not None and client.get("name"):
         dest = root / safe_folder_name(client["name"]) / safe_folder_name(label)

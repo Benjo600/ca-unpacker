@@ -3,6 +3,10 @@
 .recon-sheet {
   background: var(--paper);
   padding: 24px 28px 44px;
+  /* The sheet is a fixed pane: it scrolls down only. Anything wider than the
+     pane belongs in its own scroll container (`.rc-table-wrap`), so a wide
+     table can never turn the page sideways on a laptop. */
+  overflow-x: clip;
 }
 
 .rc-head {
@@ -87,7 +91,10 @@
 }
 
 .rc-block { display: block; }
-.rc-wrap { overflow-wrap: anywhere; }
+/* Wraps only when a single word is wider than its column. `anywhere` (the old
+   value) also collapsed the cell's min-content width to one character, which is
+   what let a table squeeze "Purchase" into "Purc / hase". */
+.rc-wrap { overflow-wrap: break-word; }
 .rc-mono {
   font-family: var(--font-mono);
   font-size: 11.5px;
@@ -276,6 +283,7 @@
 }
 
 .rc-table-wrap {
+  min-width: 0;
   overflow-x: auto;
   border: 1px solid var(--line);
   background: #fff;
@@ -289,10 +297,79 @@
   background: #fff;
   font-size: 12px;
 }
-.rc-panel-runs .rc-table { min-width: 760px; }
-.rc-panel-exceptions .rc-table { min-width: 480px; }
-.rc-workbench-table { min-width: 1240px; }
-.rc-exception-table { min-width: 980px; }
+.rc-panel-runs .rc-table { min-width: 700px; }
+.rc-panel-exceptions .rc-table { min-width: 460px; }
+
+/* Pinned column widths. The working tables carry 9-12 columns of financial
+   data, so they use `table-layout: fixed`: the percentages below are the
+   contract. Without it the browser squeezes whichever column it likes down to
+   one character ("GST / R-2B / vs / Purc / hase") and lets the last column —
+   the action link — hang past the scroll container. Each table keeps a floor
+   so its figures stay readable; below that floor the table scrolls inside
+   `.rc-table-wrap`, never across the page. */
+.rc-workbench-table,
+.rc-exception-table,
+.rc-run-history-table,
+.rc-panel-runs .rc-table,
+.rc-panel-exceptions .rc-table {
+  table-layout: fixed;
+}
+
+.rc-workbench-table { min-width: 960px; }
+.rc-workbench-table th:nth-child(1) { width: 9%; }    /* Status */
+.rc-workbench-table th:nth-child(2) { width: 9%; }    /* Confidence */
+.rc-workbench-table th:nth-child(3) { width: 10.25%; } /* Source A */
+.rc-workbench-table th:nth-child(4) { width: 10.25%; } /* Source B */
+.rc-workbench-table th:nth-child(5) { width: 9.5%; }  /* Party / counterparty */
+.rc-workbench-table th:nth-child(6) { width: 9.5%; }  /* Amount A */
+.rc-workbench-table th:nth-child(7) { width: 9.5%; }  /* Amount B */
+.rc-workbench-table th:nth-child(8) { width: 9.5%; }  /* Difference */
+.rc-workbench-table th:nth-child(9) { width: 8.5%; }  /* Exception */
+.rc-workbench-table th:nth-child(10) { width: 7.5%; } /* Source evidence */
+.rc-workbench-table th:nth-child(11) { width: 7.5%; } /* Investigate */
+
+.rc-exception-table { min-width: 900px; }
+.rc-exception-table th:nth-child(1) { width: 7%; }    /* ID */
+.rc-exception-table th:nth-child(2) { width: 10%; }   /* Category */
+.rc-exception-table th:nth-child(3) { width: 21%; }   /* Exception */
+.rc-exception-table th:nth-child(4) { width: 15%; }   /* Client / period / type */
+.rc-exception-table th:nth-child(5) { width: 11%; }   /* Amount */
+.rc-exception-table th:nth-child(6) { width: 10%; }   /* Status */
+.rc-exception-table th:nth-child(7) { width: 8%; }    /* Severity */
+.rc-exception-table th:nth-child(8) { width: 9%; }    /* Assigned */
+.rc-exception-table th:nth-child(9) { width: 9%; }    /* Investigate */
+
+.rc-run-history-table { min-width: 900px; }
+/* Twelve columns need a tighter header than the other tables: at 9.5px with the
+   full tracking "MATCHED" alone is wider than its column. */
+.rc-table.rc-run-history-table th { font-size: 9px; letter-spacing: 0.05em; }
+.rc-run-history-table th:nth-child(1) { width: 3%; }    /* compare */
+.rc-run-history-table th:nth-child(2) { width: 7.5%; }  /* Run */
+.rc-run-history-table th:nth-child(3) { width: 14%; }   /* Client / period */
+.rc-run-history-table th:nth-child(4) { width: 12%; }   /* Type */
+.rc-run-history-table th:nth-child(5) { width: 11%; }   /* Status */
+.rc-run-history-table th:nth-child(6) { width: 6.5%; }  /* Rules */
+.rc-run-history-table th:nth-child(7) { width: 6.7%; }  /* Records */
+.rc-run-history-table th:nth-child(8) { width: 6.8%; }  /* Matched */
+.rc-run-history-table th:nth-child(9) { width: 8.5%; }  /* Unmatched */
+.rc-run-history-table th:nth-child(10) { width: 8%; }   /* Exceptions */
+.rc-run-history-table th:nth-child(11) { width: 9%; }   /* Created */
+.rc-run-history-table th:nth-child(12) { width: 7%; }   /* Open / Audit / Export */
+
+.rc-panel-runs .rc-table th:nth-child(1) { width: 9%; }   /* Run */
+.rc-panel-runs .rc-table th:nth-child(2) { width: 24%; }  /* Client / period / type */
+.rc-panel-runs .rc-table th:nth-child(3) { width: 13%; }  /* Status */
+.rc-panel-runs .rc-table th:nth-child(4) { width: 8%; }   /* Records */
+.rc-panel-runs .rc-table th:nth-child(5) { width: 8%; }   /* Matched */
+.rc-panel-runs .rc-table th:nth-child(6) { width: 11%; }  /* Unmatched */
+.rc-panel-runs .rc-table th:nth-child(7) { width: 11%; }  /* Match rate */
+.rc-panel-runs .rc-table th:nth-child(8) { width: 16%; }  /* Open / Export / Re-run */
+
+.rc-panel-exceptions .rc-table th:nth-child(1) { width: 46%; }  /* Exception */
+.rc-panel-exceptions .rc-table th:nth-child(2) { width: 16%; }  /* Amount */
+.rc-panel-exceptions .rc-table th:nth-child(3) { width: 14%; }  /* Status */
+.rc-panel-exceptions .rc-table th:nth-child(4) { width: 12%; }  /* Severity */
+.rc-panel-exceptions .rc-table th:nth-child(5) { width: 12%; }  /* Investigate */
 
 .rc-table th {
   position: sticky;
@@ -311,17 +388,46 @@
   white-space: nowrap;
 }
 
+/* The pinned tables carry long labels ("Client / period / type"). Let them wrap
+   instead of spending the first 150px of a column on a header. */
+.rc-workbench-table th,
+.rc-exception-table th,
+.rc-run-history-table th,
+.rc-panel-runs .rc-table th,
+.rc-panel-exceptions .rc-table th {
+  white-space: normal;
+}
+
 .rc-table td {
   padding: 7px 8px;
   border-bottom: 1px solid var(--line);
   vertical-align: top;
   line-height: 1.35;
+  overflow-wrap: break-word;
+  word-break: normal;
 }
 
 .rc-table tbody tr:last-child td { border-bottom: 0; }
 .rc-table tbody tr:hover { background: #f7f3e9; }
 .rc-table .rc-clickable { cursor: pointer; }
 .rc-table .rc-clickable:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+
+/* The run-comparison tick box keeps its native square; the global `input` rule
+   would otherwise stretch it across the cell with a text-field underline. */
+.rc-table input[type="checkbox"] {
+  flex: 0 0 auto;
+  width: 15px;
+  height: 15px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  accent-color: var(--tab);
+}
+
+/* A status pill may be two words ("Reversal candidates"). Inside a pinned
+   column it wraps onto a second line rather than spilling into the next cell. */
+.rc-table td .rc-pill { white-space: normal; }
 .rc-table-compact th,
 .rc-table-compact td { padding: 5px 7px; }
 
@@ -332,6 +438,10 @@
   white-space: nowrap;
   text-align: right;
 }
+
+/* Inside a table the action links wrap rather than run past the cell, so a
+   control is never half-hidden behind the scroll edge. */
+.rc-table .rc-actions { white-space: normal; }
 
 .rc-link-btn {
   margin: 0 0 0 7px;
@@ -588,7 +698,7 @@
   display: flex;
   align-items: center;
   gap: 6px;
-  min-width: 86px;
+  min-width: 0;
 }
 .rc-confidence-inline { margin-left: 8px; }
 .rc-confidence-bar {
@@ -604,7 +714,15 @@
   background: var(--ink);
 }
 
-.rc-source-cell { min-width: 145px; }
+.rc-source-cell { min-width: 0; }
+/* A filename is one long token: wrapping it turns a row into six lines. One
+   ellipsised line per source keeps the row scannable — the drawer carries the
+   full name and page. */
+.rc-source-cell .rc-wrap {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .rc-explanation { margin: 8px 0 2px; color: var(--ink); font-size: 12.5px; line-height: 1.5; }
 
 .rc-pagination {
@@ -942,8 +1060,21 @@
   gap: 4px 10px;
   margin: 6px 0;
 }
-.rc-toggle { display: flex; align-items: center; gap: 6px; font-size: 11.5px; }
-.rc-toggle input { margin: 0; }
+.rc-toggle { display: flex; align-items: flex-start; gap: 7px; font-size: 11.5px; line-height: 1.35; }
+/* The global `input` rule styles text fields (full width, bottom rule). A tick
+   box has to stay a 15px square and sit beside its own label, otherwise it
+   floats to the top of the form and the label looks like the next column. */
+.rc-toggle input[type="checkbox"] {
+  flex: 0 0 auto;
+  width: 15px;
+  height: 15px;
+  margin: 1px 0 0;
+  padding: 0;
+  border: 1px solid var(--mute);
+  border-radius: 2px;
+  background: #fff;
+  accent-color: var(--tab);
+}
 .rc-rule-weights {
   margin-top: 8px;
   padding-top: 10px;
@@ -993,6 +1124,8 @@
 
 /* Toast */
 
+/* A transient notice is never a click target, so it must not swallow the retry
+   click on whatever sits underneath it. */
 .rc-toast {
   position: fixed;
   right: 22px;
@@ -1006,9 +1139,23 @@
   font-size: 12px;
   line-height: 1.4;
   box-shadow: 0 10px 30px #00000040;
+  pointer-events: none;
 }
 .rc-toast-bad { border-left-color: #e07b7b; }
 .rc-toast-ok { border-left-color: #7bc49a; }
+
+/* A drawer or modal keeps its primary action in the bottom-right corner — the
+   corner this notice normally occupies — so while one is open the message docks
+   under the title bar instead, clear of every button and still in view while the
+   form behind it scrolls. */
+body.rc-modal-open .rc-toast {
+  top: 14px;
+  right: auto;
+  bottom: auto;
+  left: 50%;
+  transform: translateX(-50%);
+  max-width: min(460px, calc(100vw - 160px));
+}
 
 /* Responsive */
 

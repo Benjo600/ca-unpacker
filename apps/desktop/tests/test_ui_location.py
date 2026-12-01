@@ -52,13 +52,83 @@ class UiLocationTests(unittest.TestCase):
 
     def test_get_state_exposes_the_saved_location(self) -> None:
         from apps.desktop.app import DesktopApi
+        from apps.engine.clients import create_client
+        from apps.engine.firm import save_firm
         from apps.engine.settings import save_ui_location
 
-        save_ui_location({"pane": "periods", "clientId": 2})
+        save_firm("Test firm")
+        client = create_client("Acme Traders")
+        save_ui_location({"pane": "periods", "clientId": client["id"]})
 
         state = DesktopApi().get_state()
 
-        self.assertEqual(state["ui_last_nav"], {"pane": "periods", "clientId": 2})
+        self.assertEqual(state["ui_last_nav"], {"pane": "periods", "clientId": client["id"]})
+
+    def test_deleting_the_client_forgets_the_remembered_screen(self) -> None:
+        from apps.desktop.app import DesktopApi
+        from apps.engine.clients import create_client, delete_client
+        from apps.engine.firm import save_firm
+        from apps.engine.periods import create_period
+        from apps.engine.settings import get_ui_location, save_ui_location
+
+        save_firm("Test firm")
+        client = create_client("Acme Traders")
+        period = create_period(client["id"], "Jul 2026")
+        save_ui_location({"pane": "dump", "clientId": client["id"], "periodId": period["id"]})
+
+        delete_client(client["id"])
+
+        self.assertIsNone(get_ui_location())
+        self.assertIsNone(DesktopApi().get_state()["ui_last_nav"])
+
+    def test_deleting_the_month_forgets_the_remembered_screen(self) -> None:
+        from apps.engine.clients import create_client
+        from apps.engine.firm import save_firm
+        from apps.engine.periods import create_period, delete_period
+        from apps.engine.settings import get_ui_location, save_ui_location
+
+        save_firm("Test firm")
+        client = create_client("Acme Traders")
+        period = create_period(client["id"], "Jul 2026")
+        save_ui_location({"pane": "dump", "clientId": client["id"], "periodId": period["id"]})
+
+        delete_period(period["id"])
+
+        self.assertIsNone(get_ui_location())
+
+    def test_a_pointer_at_a_deleted_row_is_ignored_not_reported(self) -> None:
+        """A settings file from an older build can still name a row that is gone."""
+        from apps.desktop.app import DesktopApi
+        from apps.engine.clients import create_client
+        from apps.engine.firm import save_firm
+        from apps.engine.settings import get_ui_location, save_ui_location
+
+        save_firm("Test firm")
+        client = create_client("Acme Traders")
+        # Written straight to settings, as an already-deleted client would be.
+        save_ui_location({"pane": "periods", "clientId": client["id"] + 90})
+
+        state = DesktopApi().get_state()
+
+        self.assertIsNone(state["ui_last_nav"])
+        self.assertIsNone(get_ui_location())
+
+    def test_a_pointer_at_a_deleted_month_is_ignored(self) -> None:
+        from apps.desktop.app import DesktopApi
+        from apps.engine.clients import create_client
+        from apps.engine.firm import save_firm
+        from apps.engine.periods import create_period
+        from apps.engine.settings import get_ui_location, save_ui_location
+
+        save_firm("Test firm")
+        client = create_client("Acme Traders")
+        period = create_period(client["id"], "Jul 2026")
+        save_ui_location({"pane": "dump", "clientId": client["id"], "periodId": period["id"] + 90})
+
+        state = DesktopApi().get_state()
+
+        self.assertIsNone(state["ui_last_nav"])
+        self.assertIsNone(get_ui_location())
 
     def test_saving_through_the_bridge_stores_the_entry(self) -> None:
         from apps.desktop.app import DesktopApi
