@@ -155,6 +155,14 @@ const removeFileModal = document.getElementById("remove-file-modal");
 const removeFileCopyEl = document.getElementById("remove-file-copy");
 const removeFileErrorEl = document.getElementById("remove-file-error");
 const removeFileConfirmBtn = document.getElementById("remove-file-confirm");
+const removeDuplicatesBtn = document.getElementById("remove-duplicates");
+const duplicateNoteEl = document.getElementById("duplicate-note");
+const clientIdentityModal = document.getElementById("client-identity-modal");
+const clientIdentityForm = document.getElementById("client-identity-form");
+const clientIdentityNameEl = document.getElementById("client-identity-name");
+const clientIdentityGstinEl = document.getElementById("client-identity-gstin");
+const clientIdentityErrorEl = document.getElementById("client-identity-error");
+const editClientIdentityBtn = document.getElementById("edit-client-identity");
 const authGateEl = document.getElementById("auth-gate");
 const quotaBannerEl = document.getElementById("profile");
 const quotaTextEl = document.getElementById("quota-text");
@@ -711,8 +719,17 @@ function readProfile(professionEl, entityEl, gstEl, customEl) {
   return profile;
 }
 
+// A GSTIN typed on the create form infers GST registration, and the engine
+// counts that alone as a set profile. The badge promises treatment checks, and
+// those need a profession or an entity, so it follows what was actually chosen.
+function profileIsChosen(client) {
+  const profile = (client && client.profile) || {};
+  return Boolean(profile.profession_key || profile.entity_type);
+}
+
 function fillProfileForm(client) {
   const profile = (client && client.profile) || {};
+  const chosen = profileIsChosen(client);
   if (profileProfessionEl) profileProfessionEl.value = profile.profession_key || "";
   if (profileEntityEl) profileEntityEl.value = profile.entity_type || "";
   if (profileGstEl) {
@@ -725,13 +742,13 @@ function fillProfileForm(client) {
   }
   syncProfileCustomFields();
   if (profileSummaryEl) {
-    profileSummaryEl.textContent = client && client.profile_is_set
+    profileSummaryEl.textContent = chosen
       ? client.profile_summary || "Profile set"
       : "No profile set. Pick a profession to turn on treatment checks.";
   }
   if (profileStateEl) {
-    profileStateEl.textContent = client && client.profile_is_set ? "Profile set" : "Not set";
-    profileStateEl.className = "pill" + (client && client.profile_is_set ? " match" : "");
+    profileStateEl.textContent = chosen ? "Profile set" : "Not set";
+    profileStateEl.className = "pill" + (chosen ? " match" : "");
   }
   if (profileNoteEl) profileNoteEl.textContent = "";
 }
@@ -993,8 +1010,9 @@ function renderClientRows() {
     name.textContent = client.name;
     name.title = client.name;
     const profile = document.createElement("span");
-    profile.className = "client-profile" + (client.profile_is_set ? "" : " muted");
-    profile.textContent = client.profile_is_set
+    const profileChosen = profileIsChosen(client);
+    profile.className = "client-profile" + (profileChosen ? "" : " muted");
+    profile.textContent = profileChosen
       ? client.profile_summary || "Profile set"
       : "No profile";
     profile.title = profile.textContent;
@@ -1236,10 +1254,41 @@ function setDumpBusy(busy) {
   addFolderBtn.disabled = busy || authLocked;
   const cancelBtn = document.getElementById("dump-cancel");
   if (cancelBtn) cancelBtn.classList.toggle("hidden", !busy);
+  updateDuplicateCleanup();
+}
+
+// The engine refuses to touch a period while it is still importing, so the
+// control says the same thing before the click instead of after it.
+function updateDuplicateCleanup() {
+  if (!removeDuplicatesBtn) return;
+  removeDuplicatesBtn.disabled = activeJobId !== null;
+  removeDuplicatesBtn.classList.toggle("hidden", lastFiles.length === 0);
+}
+
+function setDuplicateNote(text) {
+  if (!duplicateNoteEl) return;
+  if (!text) {
+    duplicateNoteEl.hidden = true;
+    duplicateNoteEl.textContent = "";
+    return;
+  }
+  duplicateNoteEl.hidden = false;
+  duplicateNoteEl.textContent = text;
+}
+
+// status-summary.js prints the count and the label next to each other, so two
+// files read as "2 needs review". The label has to stay "Needs review" because
+// it is also a standalone pill, so the agreement is fixed on the sentence, at
+// the one place every import summary reaches the screen.
+function summaryText(summary) {
+  const text = (summary && summary.text) || "";
+  return text.replace(/(\d+)\s+needs review/g, (match, count) =>
+    count === "1" ? match : `${count} need review`
+  );
 }
 
 function setDumpStatus(summary) {
-  dumpStatusEl.textContent = summary.text;
+  dumpStatusEl.textContent = summaryText(summary);
   dumpStatusEl.classList.remove("status-success", "status-warning", "status-failure");
   if (summary.tone === "success") dumpStatusEl.classList.add("status-success");
   if (summary.tone === "warning") dumpStatusEl.classList.add("status-warning");
@@ -1388,6 +1437,7 @@ function renderFiles(files) {
   for (const file of rest) {
     appendFileRow(fileListEl, file, "file-row");
   }
+  updateDuplicateCleanup();
   updateScanNote();
 }
 
@@ -1905,6 +1955,7 @@ async function openClient(clientId) {
 async function openPeriod(periodId) {
   showError(dumpErrorEl, "");
   setSkippedNotice([]);
+  setDuplicateNote("");
   // The pack renderer needs the preflight helper. Start that load alongside the
   // bridge call rather than before it, so opening a period is not serialised
   // behind a script fetch. An early click still waits for the module below.
@@ -2176,6 +2227,31 @@ function renderPackHistory() {
   }
 }
 
+function renderReconFilters(pack) {
+  if (!reconFiltersEl) return;
+  const api = window.CAReconSummary;
+  const rows = (pack && pack.recon && pack.recon.rows) || [];
+  const groups = api && api.reconFilterGroups ? api.reconFilterGroups(rows) : [];
+  // Only categories the run actually contains become chips, so a chip can
+  // never open an empty table. A remembered filter that no longer has rows
+  // would strand the user with no chip to click back from.
+  if (reconFilter !== "all" && !groups.some((group) => group.key === reconFilter)) {
+    reconFilter = "all";
+  }
+  reconFiltersEl.innerHTML = "";
+  const addChip = (key, label, count) => {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.setAttribute("data-recon-filter", key);
+    btn.textContent = `${label} ${count}`;
+    btn.title = `${label}: ${count} ${count === 1 ? "row" : "rows"}`;
+    if (key !== reconFilter) btn.classList.add("ghost");
+    reconFiltersEl.append(btn);
+  };
+  addChip("all", "All", rows.length);
+  for (const group of groups) addChip(group.key, group.label, group.count);
+}
+
 function renderRecon(pack) {
   lastPack = pack;
   if (!reconBlock) return;
@@ -2187,12 +2263,7 @@ function renderRecon(pack) {
   }
   reconBlock.classList.remove("hidden");
   if (reconCountsEl) reconCountsEl.textContent = api.reconCountsText(pack.recon.counts);
-  if (reconFiltersEl) {
-    for (const btn of reconFiltersEl.querySelectorAll("[data-recon-filter]")) {
-      const active = btn.getAttribute("data-recon-filter") === reconFilter;
-      btn.classList.toggle("ghost", !active);
-    }
-  }
+  renderReconFilters(pack);
   if (!reconTableEl) return;
   reconTableEl.innerHTML = "";
   const table = document.createElement("table");
@@ -4909,6 +4980,80 @@ async function confirmRemoveFile() {
   if (currentPeriod) await openPeriod(currentPeriod.id);
 }
 
+function openRemoveDuplicatesModal() {
+  const modal = document.getElementById("remove-duplicates-modal");
+  const errorEl = document.getElementById("remove-duplicates-error");
+  const confirmBtn = document.getElementById("remove-duplicates-confirm");
+  if (!modal || !confirmBtn) return;
+  // An empty period has nothing to collapse, and the button is hidden then.
+  if (!currentPeriod || !lastFiles.length) return;
+  if (activeJobId !== null) {
+    showError(
+      dumpErrorEl,
+      "This period is still being processed. Wait for it to finish, then remove the duplicates."
+    );
+    return;
+  }
+  showError(errorEl, "");
+  confirmBtn.disabled = false;
+  modal.classList.remove("hidden");
+  confirmBtn.focus();
+}
+
+function closeRemoveDuplicatesModal() {
+  const modal = document.getElementById("remove-duplicates-modal");
+  const errorEl = document.getElementById("remove-duplicates-error");
+  if (modal) modal.classList.add("hidden");
+  if (errorEl) showError(errorEl, "");
+  // Escape used to drop focus onto the page body; put it back on the control
+  // that opened the dialog so the keyboard path stays continuous.
+  if (removeDuplicatesBtn) removeDuplicatesBtn.focus();
+}
+
+async function confirmRemoveDuplicates() {
+  const api = desktopApi();
+  const modal = document.getElementById("remove-duplicates-modal");
+  const errorEl = document.getElementById("remove-duplicates-error");
+  const confirmBtn = document.getElementById("remove-duplicates-confirm");
+  if (!currentPeriod || !modal || !confirmBtn) return;
+  if (!api || !api.remove_duplicate_files) {
+    showError(errorEl, "Update the app to remove duplicate files.");
+    return;
+  }
+  const periodId = currentPeriod.id;
+  showError(errorEl, "");
+  confirmBtn.disabled = true;
+  confirmBtn.textContent = "Removing…";
+  let result;
+  try {
+    result = await api.remove_duplicate_files(periodId);
+  } catch {
+    result = { ok: false, error: "Could not remove the duplicate files. Nothing was changed." };
+  }
+  confirmBtn.disabled = false;
+  confirmBtn.textContent = "Remove extra copies";
+  if (!result || !result.ok) {
+    // Stay open and report the failure; never claim a removal that did not happen.
+    showError(
+      errorEl,
+      (result && result.error) || "Could not remove the duplicate files. Nothing was changed."
+    );
+    return;
+  }
+  const removed = Number(result.removed) || 0;
+  closeRemoveDuplicatesModal();
+  // The pack and the reconciliation both counted the extra copies, so re-read
+  // the whole period rather than patching the screen by hand.
+  if (currentPeriod && currentPeriod.id === periodId) await openPeriod(periodId);
+  // Nothing duplicated is an answer, not a failure: say so plainly.
+  setDuplicateNote(
+    removed
+      ? `${removed} ${removed === 1 ? "extra copy was" : "extra copies were"} removed. ` +
+        "The Excels were rebuilt from the files that remain."
+      : "No duplicate documents in this period. Nothing was removed."
+  );
+}
+
 let pendingClientDelete = null;
 
 function closeDeleteClientModal() {
@@ -4964,6 +5109,69 @@ async function confirmClientDelete() {
   }
   renderClients(result.clients || []);
   syncGuide();
+}
+
+function openClientIdentityModal() {
+  if (!currentClient || !clientIdentityModal) return;
+  if (!clientIdentityNameEl || !clientIdentityGstinEl) return;
+  clientIdentityNameEl.value = currentClient.name || "";
+  clientIdentityGstinEl.value = currentClient.gstin || "";
+  showError(clientIdentityErrorEl, "");
+  clientIdentityModal.classList.remove("hidden");
+  clientIdentityNameEl.focus();
+  clientIdentityNameEl.select();
+}
+
+function closeClientIdentityModal() {
+  if (clientIdentityModal) clientIdentityModal.classList.add("hidden");
+  showError(clientIdentityErrorEl, "");
+  // Escape used to drop focus onto the page body; put it back on the control
+  // that opened the dialog so the keyboard path stays continuous.
+  if (editClientIdentityBtn) editClientIdentityBtn.focus();
+}
+
+async function saveClientIdentity(event) {
+  event.preventDefault();
+  if (!currentClient) return;
+  const api = desktopApi();
+  if (!api || !api.update_client_identity) {
+    showError(clientIdentityErrorEl, "Update the app to change a client's details.");
+    return;
+  }
+  // The engine runs the create screen's own checks, so a name or GSTIN refused
+  // here is refused there too, with the same wording.
+  showError(clientIdentityErrorEl, "");
+  const submitBtn = document.getElementById("client-identity-submit");
+  if (submitBtn) submitBtn.disabled = true;
+  let result;
+  try {
+    result = await api.update_client_identity(
+      currentClient.id,
+      clientIdentityNameEl.value,
+      clientIdentityGstinEl.value
+    );
+  } catch {
+    result = { ok: false, error: "Could not save this client. Nothing was changed." };
+  }
+  if (submitBtn) submitBtn.disabled = false;
+  if (!result || !result.ok) {
+    showError(
+      clientIdentityErrorEl,
+      (result && result.error) || "Could not save this client. Nothing was changed."
+    );
+    return;
+  }
+  const previousName = currentClient.name;
+  currentClient = result.client;
+  closeClientIdentityModal();
+  // Rename in place: the header, the breadcrumb and the rail row follow without
+  // reopening the client, so the periods below keep their scroll position.
+  if (periodClientNameEl) periodClientNameEl.textContent = currentClient.name;
+  if (dumpEyebrowEl && dumpEyebrowEl.textContent === previousName) {
+    dumpEyebrowEl.textContent = currentClient.name;
+  }
+  renderClients(result.clients || []);
+  updateDeskContext();
 }
 
 async function boot(prefetched) {
@@ -5705,6 +5913,38 @@ if (removeFileModal) {
 document.getElementById("remove-file-cancel").addEventListener("click", closeRemoveFileModal);
 removeFileConfirmBtn.addEventListener("click", confirmRemoveFile);
 
+const removeDuplicatesModal = document.getElementById("remove-duplicates-modal");
+const removeDuplicatesConfirmBtn = document.getElementById("remove-duplicates-confirm");
+const removeDuplicatesCancelBtn = document.getElementById("remove-duplicates-cancel");
+if (removeDuplicatesBtn) removeDuplicatesBtn.addEventListener("click", openRemoveDuplicatesModal);
+if (removeDuplicatesModal) {
+  removeDuplicatesModal.addEventListener("click", (event) => {
+    if (event.target === removeDuplicatesModal) closeRemoveDuplicatesModal();
+  });
+}
+if (removeDuplicatesConfirmBtn) {
+  removeDuplicatesConfirmBtn.addEventListener("click", confirmRemoveDuplicates);
+}
+if (removeDuplicatesCancelBtn) {
+  removeDuplicatesCancelBtn.addEventListener("click", closeRemoveDuplicatesModal);
+}
+
+if (editClientIdentityBtn) {
+  editClientIdentityBtn.addEventListener("click", openClientIdentityModal);
+}
+if (clientIdentityForm) {
+  clientIdentityForm.addEventListener("submit", saveClientIdentity);
+}
+const clientIdentityCancelBtn = document.getElementById("client-identity-cancel");
+if (clientIdentityCancelBtn) {
+  clientIdentityCancelBtn.addEventListener("click", closeClientIdentityModal);
+}
+if (clientIdentityModal) {
+  clientIdentityModal.addEventListener("click", (event) => {
+    if (event.target === clientIdentityModal) closeClientIdentityModal();
+  });
+}
+
 const deleteClientConfirmBtn = document.getElementById("delete-client-confirm");
 const deleteClientCancelBtn = document.getElementById("delete-client-cancel");
 if (deleteClientConfirmBtn) deleteClientConfirmBtn.addEventListener("click", confirmClientDelete);
@@ -5765,6 +6005,14 @@ document.addEventListener("keydown", (event) => {
   if (event.key === "Escape") {
     if (removeFileModal && !removeFileModal.classList.contains("hidden")) {
       closeRemoveFileModal();
+      return;
+    }
+    if (removeDuplicatesModal && !removeDuplicatesModal.classList.contains("hidden")) {
+      closeRemoveDuplicatesModal();
+      return;
+    }
+    if (clientIdentityModal && !clientIdentityModal.classList.contains("hidden")) {
+      closeClientIdentityModal();
       return;
     }
     if (cropModal && !cropModal.classList.contains("hidden")) {

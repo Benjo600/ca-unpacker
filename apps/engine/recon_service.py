@@ -273,6 +273,32 @@ def _audit(
 # Rules
 # ---------------------------------------------------------------------------
 
+# The name used by defaults generated before defaults were workflow-specific.
+# Kept so existing libraries still load and can be relabelled, never crashed on.
+LEGACY_DEFAULT_RULE_SET_NAME = "Default reconciliation rules"
+
+
+def default_rule_set_name(workflow_id: str | None) -> str:
+    """Name a generated default so two workflows' defaults are distinguishable.
+
+    A rule set belongs to one workflow.  Two auto-created defaults used to be
+    called "Default reconciliation rules", which told a reader nothing about
+    which reconciliation they applied to.
+    """
+
+    workflow = WORKFLOW_BY_ID.get(str(workflow_id or ""))
+    label = str((workflow or {}).get("label") or "").strip()
+    if label:
+        return f"Default rules for {label}"
+    return LEGACY_DEFAULT_RULE_SET_NAME
+
+
+def _is_legacy_system_default(row: ReconRuleSet) -> bool:
+    return (
+        str(row.name or "") == LEGACY_DEFAULT_RULE_SET_NAME
+        and str(row.created_by or "") == "system"
+    )
+
 
 def _latest_rule_set(session, workflow_id: str, client_id: int | None = None):
     query = session.query(ReconRuleSet)
@@ -311,9 +337,14 @@ def get_ruleset(ruleset_id: int) -> dict:
 
 
 def _decode_ruleset(row: ReconRuleSet) -> dict:
+    name = row.name
+    if _is_legacy_system_default(row):
+        # Presentation-only relabel: the row is untouched, but a CA sees which
+        # workflow each old default belongs to.
+        name = default_rule_set_name(row.workflow_id)
     return {
         "id": row.id,
-        "name": row.name,
+        "name": name,
         "workflow_id": row.workflow_id,
         "client_id": row.client_id,
         "version": row.version,
@@ -422,7 +453,7 @@ def _resolve_rules(
         row = _latest_rule_set(session, workflow_id, client_id)
     if row is None:
         row = ReconRuleSet(
-            name="Default reconciliation rules",
+            name=default_rule_set_name(workflow_id),
             workflow_id=workflow_id,
             client_id=None,
             version=1,
@@ -433,6 +464,11 @@ def _resolve_rules(
             created_at=_now(),
         )
         session.add(row)
+        session.flush()
+    elif _is_legacy_system_default(row):
+        # Idempotent relabel of an auto-created default from an older library.
+        # The config, version and history are untouched.
+        row.name = default_rule_set_name(row.workflow_id)
         session.flush()
     config = normalise_rules(_json_load(row.config_json, {}))
     return row, config
@@ -1445,6 +1481,8 @@ def control_centre(filters: Mapping[str, Any] | None = None) -> dict:
         amount_discrepancies = 0
         debit_total = 0.0
         credit_total = 0.0
+        undirected_total = 0.0
+        records_amount_total = 0.0
         for run in scope_runs:
             totals = _json_load(run.totals_json, {})
             records_processed += int(
@@ -1462,6 +1500,26 @@ def control_centre(filters: Mapping[str, Any] | None = None) -> dict:
             amount_discrepancies += int(totals.get("amount_discrepancies") or 0)
             debit_total += float(totals.get("debit_total") or 0)
             credit_total += float(totals.get("credit_total") or 0)
+            # Older persisted runs predate the undirected bucket; treat what is
+            # left over after debit and credit as undirected so the aggregate
+            # still adds up to the money actually present in the run.
+            run_undirected = totals.get("undirected_total")
+            if run_undirected is None:
+                run_undirected = max(
+                    0.0,
+                    float(totals.get("left_amount") or 0)
+                    + float(totals.get("right_amount") or 0)
+                    - float(totals.get("debit_total") or 0)
+                    - float(totals.get("credit_total") or 0),
+                )
+            undirected_total += float(run_undirected)
+            records_amount_total += float(
+                totals.get("records_amount_total")
+                or (
+                    float(totals.get("left_amount") or 0)
+                    + float(totals.get("right_amount") or 0)
+                )
+            )
         match_rate = (
             round(matched_records / records_processed * 100.0, 2)
             if records_processed
@@ -1491,6 +1549,8 @@ def control_centre(filters: Mapping[str, Any] | None = None) -> dict:
                 "match_rate": match_rate,
                 "debit_total": debit_total,
                 "credit_total": credit_total,
+                "undirected_total": undirected_total,
+                "records_amount_total": records_amount_total,
                 "unresolved_exception_value": unresolved_value,
                 "open_exceptions": open_count,
                 "completion_counts": completion_counts,

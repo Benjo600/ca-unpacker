@@ -328,33 +328,49 @@
 .rc-workbench-table th:nth-child(10) { width: 7.5%; } /* Source evidence */
 .rc-workbench-table th:nth-child(11) { width: 7.5%; } /* Investigate */
 
-.rc-exception-table { min-width: 900px; }
-.rc-exception-table th:nth-child(1) { width: 7%; }    /* ID */
-.rc-exception-table th:nth-child(2) { width: 10%; }   /* Category */
-.rc-exception-table th:nth-child(3) { width: 21%; }   /* Exception */
-.rc-exception-table th:nth-child(4) { width: 15%; }   /* Client / period / type */
-.rc-exception-table th:nth-child(5) { width: 11%; }   /* Amount */
-.rc-exception-table th:nth-child(6) { width: 10%; }   /* Status */
-.rc-exception-table th:nth-child(7) { width: 8%; }    /* Severity */
-.rc-exception-table th:nth-child(8) { width: 9%; }    /* Assigned */
+/* The exception queue is nine columns wide. The floor is the width at which a
+   1366px laptop (at 125% scaling) still shows every column without scrolling
+   inside the panel; below it the table scrolls in `.rc-table-wrap`, never
+   across the page. The percentages are measured, not guessed: Amount holds a
+   ₹1,23,456.78 figure, Client holds "Nov 2026 · FY 2026-27" on one line,
+   Severity holds the MEDIUM pill, and Investigate holds its link unbroken. */
+.rc-exception-table { min-width: 770px; }
+.rc-exception-table th:nth-child(1) { width: 5%; }    /* ID */
+.rc-exception-table th:nth-child(2) { width: 9.5%; }  /* Category */
+.rc-exception-table th:nth-child(3) { width: 13.4%; } /* Exception */
+.rc-exception-table th:nth-child(4) { width: 16.4%; } /* Client / period / type */
+.rc-exception-table th:nth-child(5) { width: 14.5%; } /* Amount */
+.rc-exception-table th:nth-child(6) { width: 13.7%; } /* Status */
+.rc-exception-table th:nth-child(7) { width: 9%; }    /* Severity */
+.rc-exception-table th:nth-child(8) { width: 9.5%; }  /* Assigned */
 .rc-exception-table th:nth-child(9) { width: 9%; }    /* Investigate */
 
-.rc-run-history-table { min-width: 900px; }
+.rc-run-history-table { min-width: 770px; }
 /* Twelve columns need a tighter header than the other tables: at 9.5px with the
    full tracking "MATCHED" alone is wider than its column. */
 .rc-table.rc-run-history-table th { font-size: 9px; letter-spacing: 0.05em; }
-.rc-run-history-table th:nth-child(1) { width: 3%; }    /* compare */
-.rc-run-history-table th:nth-child(2) { width: 7.5%; }  /* Run */
+/* Twelve columns also need tighter gutters: 2px off each side of each cell
+   returns 48px to the figures without moving a single hairline. */
+.rc-table.rc-run-history-table th,
+.rc-table.rc-run-history-table td { padding-left: 6px; padding-right: 6px; }
+/* Status and Created used to take 11% and 9%, which forced the status pill
+   onto three lines and the timestamp onto three more — a 79px row of
+   whitespace. They now own the width their content actually needs (the pill
+   breaks only between words, the stamp is date over time). Type must stay
+   wide enough for "Purchase Invoices" on two lines: at 6.7% it wrapped to
+   four and made the row tall again. */
+.rc-run-history-table th:nth-child(1) { width: 3.4%; }  /* compare */
+.rc-run-history-table th:nth-child(2) { width: 8%; }    /* Run */
 .rc-run-history-table th:nth-child(3) { width: 14%; }   /* Client / period */
-.rc-run-history-table th:nth-child(4) { width: 12%; }   /* Type */
-.rc-run-history-table th:nth-child(5) { width: 11%; }   /* Status */
-.rc-run-history-table th:nth-child(6) { width: 6.5%; }  /* Rules */
-.rc-run-history-table th:nth-child(7) { width: 6.7%; }  /* Records */
-.rc-run-history-table th:nth-child(8) { width: 6.8%; }  /* Matched */
-.rc-run-history-table th:nth-child(9) { width: 8.5%; }  /* Unmatched */
-.rc-run-history-table th:nth-child(10) { width: 8%; }   /* Exceptions */
-.rc-run-history-table th:nth-child(11) { width: 9%; }   /* Created */
-.rc-run-history-table th:nth-child(12) { width: 7%; }   /* Open / Audit / Export */
+.rc-run-history-table th:nth-child(4) { width: 10.4%; } /* Type */
+.rc-run-history-table th:nth-child(5) { width: 13.6%; } /* Status */
+.rc-run-history-table th:nth-child(6) { width: 4.1%; }  /* Rules */
+.rc-run-history-table th:nth-child(7) { width: 5.6%; }  /* Records */
+.rc-run-history-table th:nth-child(8) { width: 5.6%; }  /* Matched */
+.rc-run-history-table th:nth-child(9) { width: 7%; }    /* Unmatched */
+.rc-run-history-table th:nth-child(10) { width: 7%; }   /* Exceptions */
+.rc-run-history-table th:nth-child(11) { width: 11%; }  /* Created */
+.rc-run-history-table th:nth-child(12) { width: 10.3%; } /* Open / Audit / Export */
 
 .rc-panel-runs .rc-table th:nth-child(1) { width: 9%; }   /* Run */
 .rc-panel-runs .rc-table th:nth-child(2) { width: 24%; }  /* Client / period / type */

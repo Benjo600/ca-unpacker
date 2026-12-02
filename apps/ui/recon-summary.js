@@ -37,6 +37,38 @@
     { code: "other", label: "Something else" },
   ];
 
+  // Every category a reviewer can filter to, in the order they work them.
+  // The screen used to hard-code five chips, so a run dominated by duplicates
+  // offered no way to isolate them even though the counts named them.
+  const FILTER_GROUPS = [
+    { key: "matched", label: "Matched" },
+    { key: "portal_only", label: "Only in 2B" },
+    { key: "books_only", label: "Only in books" },
+    { key: "amount_mismatch", label: "Amount mismatch" },
+    { key: "likely", label: "Likely" },
+    { key: "tax_mismatch", label: "Tax differs" },
+    { key: "duplicate", label: "Duplicate" },
+    { key: "split_merged", label: "Split or merged" },
+    { key: "credit_note", label: "Credit note" },
+    { key: "same_bill", label: "Same bill, other source" },
+  ];
+
+  /** Categories actually present in these rows, with their counts. */
+  function reconFilterGroups(rows) {
+    const counts = new Map();
+    for (const row of rows || []) {
+      const key = row && row.status ? String(row.status) : "";
+      if (!key) continue;
+      counts.set(key, (counts.get(key) || 0) + 1);
+    }
+    const groups = [];
+    for (const group of FILTER_GROUPS) {
+      const count = counts.get(group.key) || 0;
+      if (count > 0) groups.push({ key: group.key, label: group.label, count });
+    }
+    return groups;
+  }
+
   const DECISION_LABELS = {
     accepted: "Accepted",
     rejected: "Rejected",
@@ -141,6 +173,8 @@
     else if (filter === "unmatched") {
       list = list.filter((row) => UNMATCHED_STATUSES.includes(row.status));
     } else if (
+      filter === "books_only" ||
+      filter === "portal_only" ||
       filter === "amount_mismatch" ||
       filter === "likely" ||
       filter === "tax_mismatch" ||
@@ -261,6 +295,7 @@
     reconInvoiceDisplay,
     toleranceText,
     filterReconRows,
+    reconFilterGroups,
     sortReconRows,
     reconReason,
     formatINR,

@@ -76,6 +76,38 @@ def _money(value: Any):
         return None
 
 
+def _direction_summary(totals: Mapping) -> list[tuple[str, float]]:
+    """Money lines that account for every record, exactly once.
+
+    Debit and credit are shown only when they carry money.  Rows with a single
+    unsigned amount and no debit/credit direction (GSTR-2B, purchase and sales
+    registers) are reported as their own line, never as a zero that reads like
+    "no money".  Older persisted runs have no undirected key: their remainder
+    after debit and credit is shown instead, so the totals still add up.
+    """
+
+    debit = _money(totals.get("debit_total")) or 0.0
+    credit = _money(totals.get("credit_total")) or 0.0
+    total = _money(totals.get("records_amount_total"))
+    if total is None:
+        total = (
+            (_money(totals.get("left_amount")) or 0.0)
+            + (_money(totals.get("right_amount")) or 0.0)
+        )
+    undirected = _money(totals.get("undirected_total"))
+    if undirected is None:
+        undirected = max(0.0, round(total - debit - credit, 2))
+    lines: list[tuple[str, float]] = []
+    if debit:
+        lines.append(("Total debit value", debit))
+    if credit:
+        lines.append(("Total credit value", credit))
+    if undirected:
+        lines.append(("Total value with no debit/credit direction", undirected))
+    lines.append(("Total value of all records", total))
+    return lines
+
+
 def _status_label(status: str) -> str:
     return str(status or "").replace("_", " ").title()
 
@@ -333,8 +365,7 @@ def _write_summary(
         ("Open exceptions", int(totals.get("open_exceptions") or 0)),
         ("Total exceptions", int(totals.get("total_exceptions") or 0)),
         ("Match rate %", float(totals.get("match_rate") or 0)),
-        ("Total debit value", _money(totals.get("debit_total"))),
-        ("Total credit value", _money(totals.get("credit_total"))),
+        *_direction_summary(totals),
         ("Unresolved exception value", _money(totals.get("unresolved_amount"))),
     ]
     for label, value in metrics:
@@ -347,15 +378,13 @@ def _write_summary(
     row += 1
     sheet.cell(row, 1, "Source totals").font = SECTION_FONT
     row += 1
-    row = _write_header(sheet, row, ["Side", "Rows", "Amount", "Debit", "Credit"])
+    row = _write_header(sheet, row, ["Side", "Rows", "Value"])
     for side_key, label in (("left", "Source A"), ("right", "Source B")):
         amount = _money(totals.get(f"{side_key}_amount"))
         values = [
             label,
             int(totals.get(f"{side_key}_rows") or 0),
             amount,
-            None,
-            None,
         ]
         for column, value in enumerate(values, start=1):
             cell = sheet.cell(row, column, value)
@@ -899,10 +928,11 @@ def _write_pdf_summary(
         ("Open exceptions", int(totals.get("open_exceptions") or 0)),
         ("Match rate", f"{float(totals.get('match_rate') or 0):.2f}%"),
         ("Unresolved exception value", f"Rs. {float(totals.get('unresolved_amount') or 0):,.2f}"),
-        ("Debit total", f"Rs. {float(totals.get('debit_total') or 0):,.2f}"),
-        ("Credit total", f"Rs. {float(totals.get('credit_total') or 0):,.2f}"),
-        ("Completion", _status_label(run.completion_status)),
     ]
+    metrics.extend(
+        (label, f"Rs. {value:,.2f}") for label, value in _direction_summary(totals)
+    )
+    metrics.append(("Completion", _status_label(run.completion_status)))
     for label, value in metrics:
         line(f"{label:<30} {value}", 9.5)
     line("", 4, rule=True)

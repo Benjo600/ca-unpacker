@@ -715,7 +715,7 @@
       metricCard("Matched records", fmtInt(metrics.matched_records), "Exact, strong and reviewed matches", "ok"),
       metricCard("Unmatched records", fmtInt(metrics.unmatched_records), "Still visible, never discarded", "bad"),
       metricCard("Requires investigation", fmtInt(metrics.requires_investigation), "Open exception positions", "warn"),
-      metricCard("Duplicate records", fmtInt(metrics.duplicate_records), "Never paired arbitrarily", metrics.duplicate_records ? "bad" : ""),
+      metricCard("Duplicate records", fmtInt(metrics.duplicate_records), metrics.duplicate_records ? "Identical copies — remove them to reconcile" : "None found", metrics.duplicate_records ? "bad" : ""),
       metricCard("Amount discrepancies", fmtInt(metrics.amount_discrepancies), "Amount and partial-settlement exceptions", metrics.amount_discrepancies ? "warn" : ""),
       metricCard(
         "Match rate",
@@ -725,6 +725,20 @@
       ),
       metricCard("Total debit value", fmtMoney(metrics.debit_total), "From stored source values"),
       metricCard("Total credit value", fmtMoney(metrics.credit_total), "From stored source values"),
+      // Rows that carry one unsigned amount (GST 2B, purchase and sales
+      // registers) have no debit/credit direction. They used to disappear from
+      // both totals, which is why two screens could report different money for
+      // the same run. Show them as their own figure instead of losing them.
+      ...(Number(metrics.undirected_total) > 0
+        ? [
+            metricCard(
+              "No debit or credit",
+              fmtMoney(metrics.undirected_total),
+              "One unsigned amount — GST 2B, registers",
+              "warn"
+            ),
+          ]
+        : []),
       metricCard(
         "Unresolved exception value",
         fmtMoney(metrics.unresolved_exception_value),
@@ -1296,12 +1310,22 @@
       metricCard("Matched", fmtInt(totals.matched_records), "Confirmed or reviewed", "ok"),
       metricCard("Unmatched", fmtInt(totals.unmatched_records), "Both sides retained", "bad"),
       metricCard("Requires review", fmtInt(totals.proposed_records), "Proposed, partial and reversal positions", "warn"),
-      metricCard("Duplicate records", fmtInt(totals.duplicate_records), "Not paired automatically", totals.duplicate_records ? "bad" : ""),
+      metricCard("Duplicate records", fmtInt(totals.duplicate_records), totals.duplicate_records ? "Identical copies — remove them to reconcile" : "None found", totals.duplicate_records ? "bad" : ""),
       metricCard("Amount discrepancies", fmtInt(totals.amount_discrepancies), "Exception count"),
       metricCard("Open exceptions", fmtInt(totals.open_exceptions), `${fmtInt(totals.total_exceptions)} total`),
       metricCard("Match rate", `${Number(totals.match_rate || 0).toFixed(1)}%`, "Matched records ÷ processed", Number(totals.match_rate || 0) >= 80 ? "ok" : "warn"),
       metricCard("Debit value", fmtMoney(totals.debit_total), "Stored source values"),
       metricCard("Credit value", fmtMoney(totals.credit_total), "Stored source values"),
+      ...(Number(totals.undirected_total) > 0
+        ? [
+            metricCard(
+              "No debit or credit",
+              fmtMoney(totals.undirected_total),
+              `${fmtInt(totals.undirected_records)} row(s) with one unsigned amount`,
+              "warn"
+            ),
+          ]
+        : []),
       metricCard("Unresolved value", fmtMoney(totals.unresolved_amount), "Open exception value", totals.unresolved_amount ? "warn" : "ok"),
       statusCard
     );
@@ -2335,7 +2359,7 @@
       ["investigating", "Start investigating"],
       ["resolved", "Resolve"],
       ["timing_difference", "Mark timing difference"],
-      ["approved_adjustment", "Approved adjustment"],
+      ["approved_adjustment", "Approve adjustment"],
       ["reopened", "Reopen"],
     ];
     for (const [status, label] of quick) {
@@ -2788,7 +2812,7 @@
           node("p", { class: "rc-eyebrow", text: "Configuration" }),
           node("h2", { text: selected ? `${selected.name} · v${selected.version}` : "Create a rule set" })
         ),
-        node("button", { type: "button", class: "rc-link-btn", text: "Use built-in defaults", onclick: () => { state.rulesDraft = null; renderRules(); } })
+        node("button", { type: "button", class: "rc-link-btn", text: "Use the built-in defaults", onclick: () => { state.rulesDraft = null; renderRules(); } })
       )
     );
     const name = node("input", { class: "rc-input", value: selected ? selected.name : "Firm reconciliation rules" });
