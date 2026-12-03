@@ -68,6 +68,26 @@ Reasons:
 * **Malformed** — partly covered: broken variants are about 15% of bank, invoice
   and GST shards. A dedicated malformed generator does not exist yet.
 
+## Measured on 2026-12-03 (this machine)
+
+* Validation batch of 2,000 documents (24 shards, all families): generation
+  62 s with `--workers 4`, ~20.8 MB; `verify --hashes` 2,000/2,000 match.
+* Continuous run with `--workers 8` sustained ≈ 1,100 documents/minute
+  (≈ 1 GB per 66,000 documents); no failed shards after 665 shards.
+* Grading throughput (engine processing, one worker) ≈ 34 documents/second,
+  so full-corpus grading is sampled by shard rather than run over every file.
+* `factory_report.py` (repo root) rolls the per-shard grade CSVs into
+  module-wise accuracy, keeps a baseline in `08_REGRESSION` and writes
+  `11_REPORTS/latest.md`; skipped cases stay out of the accuracy denominator
+  and are always printed. Covered by `test_factory_report.py` (19 tests).
+* First aggregated sample: 314 bank documents graded, 314 pass (100.00%).
+* Disk arithmetic at the observed ~15 KB per document: the full 20,000,000
+  target needs ≈ 300 GB, more than this machine holds free, and three
+  categories (receipts, supporting documents beyond certificates, and part of
+  the malformed edge cases) have no generator yet. The plan reports the
+  shortfall instead of padding; the honest ceiling for one day of generation
+  is set by disk and CPU, not by the allocation table.
+
 ## Measured on 2026-11-30 (this machine)
 
 * 500 documents in 8 shards: **32.7 s** generation, 5.2 MB, ~10 KB per document.
