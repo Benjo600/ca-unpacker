@@ -145,6 +145,13 @@ class ClassifierTests(unittest.TestCase):
         result = classify_from_text("doc.pdf", 1, text)
         self.assertEqual(result.kind, "invoice")
 
+    def test_igst_invoice_name_is_not_read_as_gstr_1(self) -> None:
+        # "Invoice_igst_115.pdf" matched "gst" + "1" and was stored as GSTR-1,
+        # so a real bill disappeared from the invoices.
+        text = "TAX INVOICE\nInvoice No INV/115\nGSTIN 27AAPFU0939F1ZV\nHSN 9983\nTaxable value 67911.00"
+        result = classify_from_text("Invoice_igst_115.pdf", 1, text)
+        self.assertEqual(result.kind, "invoice")
+
     def test_gst_registration_certificate_is_not_a_bill(self) -> None:
         # A GSTIN on a certificate made the app call it a bill with no line
         # items, so the CA was told to fix a document that had been understood.

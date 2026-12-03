@@ -254,8 +254,15 @@ def _supporting_document(text: str) -> str | None:
 
 
 def _filename_says_gstr(name: str, token: str) -> bool:
-    compact = name.replace(" ", "").replace("_", "").replace("-", "")
-    return f"gstr{token}" in compact or f"gst{token}" in compact
+    """True when the file name names a GSTR form, not when it merely contains it.
+
+    ``Invoice_igst_115.pdf`` used to match "gst" + "1" and was argued into
+    GSTR-1, so an IGST bill vanished from the invoices.  "gstr" is distinctive
+    enough to match anywhere; a bare "gst" must not be the tail of "igst",
+    "cgst" or "sgst".
+    """
+    pattern = rf"(?:gstr|(?<![a-z])gst)[\s._-]*{re.escape(token)}(?![0-9])"
+    return re.search(pattern, name.lower()) is not None
 
 
 def _classify_json(path: Path, name: str) -> Classification:
