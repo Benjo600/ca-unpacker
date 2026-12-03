@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import sys
 import tempfile
 import unittest
@@ -72,6 +73,25 @@ class PlanTests(unittest.TestCase):
             if not seen or seen[-1] != shard.category:
                 seen.append(shard.category)
         self.assertEqual(len(seen), len(set(seen)))
+
+
+class GradeResumeTests(unittest.TestCase):
+    def test_a_finished_report_counts_as_done(self) -> None:
+        from tools.docfactory.__main__ import report_is_current
+
+        with tempfile.TemporaryDirectory(prefix="docfactory-grade-") as tmp:
+            destination = Path(tmp) / "shard-000000.csv"
+            marker = Path(tmp) / "_factory.json"
+            marker.write_text("{}", encoding="utf-8")
+            self.assertFalse(report_is_current(destination, marker))
+
+            destination.write_text("path,result\n", encoding="utf-8")
+            os.utime(destination, (marker.stat().st_atime + 30, marker.stat().st_mtime + 30))
+            self.assertTrue(report_is_current(destination, marker))
+
+            # A shard rebuilt after the report is not covered by that report.
+            os.utime(marker, (destination.stat().st_atime + 60, destination.stat().st_mtime + 60))
+            self.assertFalse(report_is_current(destination, marker))
 
 
 class GenerationTests(unittest.TestCase):
@@ -150,6 +170,27 @@ class GenerationTests(unittest.TestCase):
             self.assertEqual(parsed["rows"], [], entry["path"])
             self.assertEqual(len(parsed["ignored_documents"]), 1, entry["path"])
             self.assertEqual(entry["rows"], 0)
+
+    def test_supporting_documents_are_left_out_of_the_books(self) -> None:
+        from apps.engine.classifier import classify_path
+
+        spec = ShardSpec(index=0, category="supporting_documents", count=7, seed=11)
+        self._generate(spec)
+        directory = shard_dir(self.root, spec)
+        manifest = json.loads((directory / "manifest.json").read_text(encoding="utf-8"))
+
+        kinds = set()
+        for entry in manifest["files"]:
+            path = directory / entry["path"]
+            classification = classify_path(path)
+            self.assertEqual(classification.kind, "unknown", entry["path"])
+            self.assertIn("on purpose", classification.reason, entry["path"])
+            self.assertEqual(entry["kind"], "unknown", entry["path"])
+            self.assertEqual(entry["outcome"], "unclassified", entry["path"])
+            self.assertIsNone(entry["rows"], entry["path"])
+            kinds.add(path.name.split("_")[0])
+        # A shard mixes document types instead of repeating one layout.
+        self.assertGreater(len(kinds), 1)
 
     def test_vendor_statement_truth_matches_the_parser(self) -> None:
         from apps.engine.parsers.vendor_statement import parse_vendor_statement_file

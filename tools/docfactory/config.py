@@ -171,10 +171,14 @@ CATEGORIES: tuple[Category, ...] = (
         label="Supporting documents",
         family="support",
         target=600_000,
-        status="unsupported",
-        limitation=(
-            "Only the fixed-size hand-written junk fixtures exist; they are not a "
-            "per-document generator and cannot be scaled to 600,000 files."
+        builder="supporting_documents",
+        variants=(
+            ("gst_certificate", 25),
+            ("tds_certificate", 20),
+            ("rent_agreement", 20),
+            ("insurance_policy", 15),
+            ("pan_card", 10),
+            ("bank_letter", 10),
         ),
     ),
     Category(

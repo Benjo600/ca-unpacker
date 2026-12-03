@@ -54,10 +54,10 @@ simple: a folder that exists is a folder that finished.
 | Vendor and customer statements | 1,600,000 | supported (new generator) |
 | Credit and debit notes | 700,000 | supported (new generator) |
 | Receipts and expense documents | 700,000 | **unsupported** |
-| Supporting documents | 600,000 | **unsupported** |
+| Supporting documents | 600,000 | supported (new generator) |
 | Malformed and edge cases | 400,000 | **partial** |
 
-Supported allocation is 18,300,000 of the 20,000,000 target. The shortfall is
+Supported allocation is 18,900,000 of the 20,000,000 target. The shortfall is
 reported, never padded: `allocate()` caps each category at its planned target
 and leaves unsupported categories at zero.
 
@@ -65,8 +65,6 @@ Reasons:
 
 * **Receipts and expenses** — no parser contract exists for them yet, so there
   is nothing honest to assert against.
-* **Supporting documents** — only fixed-size hand-written fixtures exist; they
-  are not a per-document generator.
 * **Malformed** — partly covered: broken variants are about 15% of bank, invoice
   and GST shards. A dedicated malformed generator does not exist yet.
 
@@ -97,6 +95,14 @@ Reasons:
    reference column, so files with the same row count had the same bytes and the
    intake correctly skipped them as duplicates. Fixed in `build_corpus.py`;
    regression test in `test_docfactory.py`.
+4. **A GST registration certificate was reported as an unreadable bill.** The
+   classifier treated any short PDF carrying a GSTIN as an invoice, so a
+   certificate with no line items came back as "nothing could be read" and the
+   CA was sent looking for a fault. Certificates, TDS forms, agreements, policy
+   schedules, PAN cards and general bank letters are now recognised by their
+   printed title and left out on purpose. Regression test in
+   `test_stage2_classifier.py`; the new supporting-document generator graded
+   60/60 through the real pipeline.
 
 ## Limitations
 

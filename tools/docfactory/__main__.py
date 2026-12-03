@@ -37,6 +37,7 @@ from .state import (
     DOCUMENTS_INDEX,
     FactoryBusy,
     FactoryLock,
+    MARKER_NAME,
     initial_state,
     load_state,
     read_index,
@@ -246,6 +247,18 @@ def cmd_export(args: argparse.Namespace) -> int:
     return 0
 
 
+def report_is_current(destination: Path, marker: Path) -> bool:
+    """True when a shard already has a report newer than its completion marker.
+
+    Re-grading a long batch must pick up where it stopped, not start over, so a
+    finished report counts as done unless the shard itself changed afterwards.
+    """
+    try:
+        return destination.stat().st_mtime >= marker.stat().st_mtime
+    except OSError:
+        return False
+
+
 def cmd_grade(args: argparse.Namespace) -> int:
     root = _root(args)
     records = read_index(root)
@@ -260,27 +273,59 @@ def cmd_grade(args: argparse.Namespace) -> int:
     results = root / "07_RESULTS"
     results.mkdir(parents=True, exist_ok=True)
     failures = 0
+    graded = 0
+    skipped = 0
     for record in records:
         directory = root / record["path"]
-        completed = subprocess.run(
-            [sys.executable, str(REPO_ROOT / "corpus_run.py"), "--out", str(directory)],
-            cwd=str(REPO_ROOT),
-            capture_output=True,
-            text=True,
-            timeout=args.timeout,
-        )
-        report = directory / "corpus_report.csv"
         destination = results / f"{record['shard']}.csv"
+        marker = directory / MARKER_NAME
+        if (
+            not args.force
+            and destination.exists()
+            and marker.exists()
+            and report_is_current(destination, marker)
+        ):
+            # A finished report is as good as a finished shard: re-grading a
+            # long batch must pick up where it stopped, not start over.
+            skipped += 1
+            continue
+        # ``--timeout`` is the per-folder ceiling inside corpus_run, which
+        # records a hang against that folder and moves on.  Reusing it as the
+        # ceiling for the whole shard killed the run before the report was
+        # written, so one slow OCR-heavy folder lost every other shard too.
+        command = [
+            sys.executable,
+            str(REPO_ROOT / "corpus_run.py"),
+            "--out",
+            str(directory),
+            "--timeout",
+            str(args.timeout),
+        ]
+        try:
+            completed = subprocess.run(
+                command, cwd=str(REPO_ROOT), capture_output=True, text=True
+            )
+            stdout = completed.stdout or ""
+            stderr = completed.stderr or ""
+            code = completed.returncode
+        except OSError as error:  # the interpreter itself could not start
+            stdout, stderr, code = "", f"{type(error).__name__}: {error}", 1
+        report = directory / "corpus_report.csv"
         if report.exists():
             shutil.move(str(report), destination)
         # corpus_run also writes an HTML gallery into the folder it graded; the
         # shard folder should hold documents and truth, nothing else.
         (directory / "corpus_report.html").unlink(missing_ok=True)
-        tail = (completed.stdout or "").strip().splitlines()[-1:] or [completed.stderr.strip()[-200:]]
-        print(f"{record['shard']}: exit {completed.returncode} {tail[0] if tail else ''}")
-        if completed.returncode != 0:
+        tail = stdout.strip().splitlines()[-1:] or [stderr.strip()[-200:]]
+        print(f"{record['shard']}: exit {code} {tail[0] if tail else ''}", flush=True)
+        graded += 1
+        if code != 0:
             failures += 1
-    print(f"Graded {len(records)} shard(s); {failures} reported a failure")
+    print(
+        f"Graded {graded} shard(s); {failures} reported a failure; "
+        f"{skipped} already had a report",
+        flush=True,
+    )
     return 1 if failures else 0
 
 
@@ -328,6 +373,9 @@ def build_parser() -> argparse.ArgumentParser:
     grade_parser.add_argument("--shard", action="append", default=[])
     grade_parser.add_argument("--limit", type=int, default=0)
     grade_parser.add_argument("--timeout", type=float, default=900.0)
+    grade_parser.add_argument(
+        "--force", action="store_true", help="re-grade shards that already have a report"
+    )
     grade_parser.set_defaults(func=cmd_grade)
     return parser
 
