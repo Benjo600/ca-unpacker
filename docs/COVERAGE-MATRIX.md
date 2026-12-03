@@ -78,10 +78,11 @@ sample of that shape exists.
 |---|---|---|
 | Sales / purchase / tax invoice | Tested | `parsers/invoice.py`, GSTIN/HSN/math validators |
 | Proforma invoice | Partial | Read as an invoice; not distinguished from a tax invoice |
-| Credit note | Partial | `parsers/invoice.py:477` recognises the document as a credit note and keeps its number; the value is deliberately not posted as a purchase, so a month with notes needs a human step |
-| Debit note | Not implemented | No reader |
+| Credit note | Partial | `parsers/invoice.py` recognises the note, keeps its number and reports it as `credit_note_ignored`; the value is deliberately not posted as a purchase, so a month with notes needs a human step (`test_invoice_general.py`, `test_outcomes.py`) |
+| Debit note | Partial | Same reader, reported as `debit_note_ignored`; nothing is posted from it |
 | Cash / payment receipts | Not implemented | No reader |
 | Expense bills, utility bills | Partial | Read by the invoice reader when they carry a supplier + total; no bill-specific fields |
+| Registration certificates, TDS forms, agreements, policy schedules, PAN cards, general letters | Recognised, not read | `classifier.py:_supporting_document` matches the printed title and leaves the file out of the packs on purpose, with its name in the reason; no fields are extracted (`test_stage2_classifier.py`, factory category `supporting_documents`) |
 | Vendor / customer statements | Tested | `kinds.py:"vendor_statement"`, factory generator, `test_vendor_statement.py` |
 | Purchase / sales registers | Tested | `zoho.py`, `sap/reports.py`, Tally daybook |
 | General ledger, cash book | Partial | Tally XML and SAP exports read; a scanned ledger page is not |
@@ -104,11 +105,11 @@ sample of that shape exists.
 | GSTR-9 / 9C | Not implemented | No reader; an unrecognised GSTR kind is now refused with a reason instead of returning a blank 3B row |
 | E-invoice JSON with IRN | Partial | IRN is read per row and counted by `folder_health.py`; no e-invoice schema validation |
 | E-way bills | Not implemented | No reader |
-| GST registration certificate | Not implemented | GSTIN appears inside other documents only |
+| GST registration certificate | Recognised, not read | `classifier.py:_supporting_document` names it and leaves it out on purpose; no fields are extracted (`test_stage2_classifier.py`) |
 | HSN/SAC summary reports | Partial | HSN rates validated in `validators/hsn.py`; a portal HSN report is not parsed as its own table |
 | GST payment challans | Not implemented | No reader |
 | GST reconciliation statement | Partial | Composed by the app from 2B vs books; a CA's own reconciliation sheet is not read |
-| TDS returns / certificates (Form 16, 16A, 26AS) | Not implemented | `file_review.py` can ask for them; nothing parses them |
+| TDS returns / certificates (Form 16, 16A, 26AS) | Recognised, not read | `file_review.py` can ask for them; `classifier.py:_supporting_document` names Form 16/16A/26AS and keeps them out of the books, but no field is extracted |
 | AIS / TIS, income-tax computation, tax audit report, advance-tax challans, payment receipts | Not implemented | No readers |
 
 ## 5. Excel and worksheet formats
