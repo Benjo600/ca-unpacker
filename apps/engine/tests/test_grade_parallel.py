@@ -22,6 +22,8 @@ class PendingSelectionTests(unittest.TestCase):
             specs = plan(400, shard_size=100, seed=2026)
             results = root / "07_RESULTS"
             results.mkdir()
+            archive = root / "08_REGRESSION"
+            archive.mkdir()
             for spec in specs[:2]:
                 directory = shard_dir(root, spec)
                 directory.mkdir(parents=True)
@@ -30,6 +32,12 @@ class PendingSelectionTests(unittest.TestCase):
             directory.mkdir(parents=True)
             marker_path(directory).write_text("{}", encoding="utf-8")
             (results / f"{specs[2].name}.csv").write_text("x", encoding="utf-8")
+            # A shard graded long ago lives in the archive, not in results;
+            # it must not be picked again either.
+            directory = shard_dir(root, specs[3])
+            directory.mkdir(parents=True)
+            marker_path(directory).write_text("{}", encoding="utf-8")
+            (archive / f"{specs[3].name}.csv").write_text("x", encoding="utf-8")
 
             pending = _pending(root, 400, 100, 2026, 0)
             self.assertEqual([path.name for path in pending], [specs[0].name, specs[1].name])

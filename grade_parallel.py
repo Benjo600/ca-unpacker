@@ -39,19 +39,25 @@ except ImportError:
 
 
 RESULTS_DIR = "07_RESULTS"
+REGRESSION_DIR = "08_REGRESSION"
 REPORT_NAME = "corpus_report.csv"
 HTML_NAME = "corpus_report.html"
 
 
 def _pending(root: Path, target: int, shard_size: int, seed: int, limit: int, offset: int = 0) -> list[Path]:
     results = root / RESULTS_DIR
+    archived = root / REGRESSION_DIR
     chosen: list[Path] = []
     for spec in plan(target, shard_size=shard_size, seed=seed):
         directory = shard_dir(root, spec)
         if shard_marker(directory) is None:
             continue  # not generated yet
+        # Already graded now, or graded earlier and rotated into the archive:
+        # re-grading either would spend the machine's time on the same answer.
         if (results / f"{spec.name}.csv").exists():
-            continue  # already graded
+            continue
+        if (archived / f"{spec.name}.csv").exists():
+            continue
         chosen.append(directory)
     # The first shards in the plan may be inside a grade that is already
     # running elsewhere; --offset walks past them instead of racing it.
