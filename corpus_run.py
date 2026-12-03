@@ -280,6 +280,23 @@ def grade(entry: dict, actual: dict | None, skipped_names: set[str], ocr_availab
             row["detail"] = "the folder failed for a different reason; see the crash section"
         return row
 
+    if expected["outcome"] == "dropped_archive":
+        # An archive the intake opened but deliberately did not import (only
+        # nested archives, hidden files or unusable members inside). The case
+        # passes when the engine stored nothing under this name.
+        if actual is None:
+            row["actual_outcome"] = "dropped_archive"
+            row["result"] = PASS
+            row["detail"] = "archive opened but held nothing importable; deliberately not imported"
+        else:
+            row["actual_kind"] = actual.get("kind") or ""
+            row["actual_outcome"] = actual.get("outcome") or ""
+            row["detail"] = (
+                "expected the archive to be dropped, but it was stored with "
+                f"kind {row['actual_kind']!r} outcome {row['actual_outcome']!r}"
+            )
+        return row
+
     if actual is None:
         row["detail"] = "the engine stored no file with this name"
         return row
@@ -492,8 +509,12 @@ def execute(
         )
         for entry in entries:
             name = Path(entry["path"]).name
+            # Archive members are stored under their own flat base name, so an
+            # entry that declares one is graded against that member, not the
+            # archive's file name.
+            lookup_name = entry.get("stored_name") or name
             graded.append(
-                grade(entry, by_name.get(name), skipped, bool(result.get("ocr_available")), refused)
+                grade(entry, by_name.get(lookup_name), skipped, bool(result.get("ocr_available")), refused)
             )
     return graded, crashes, capabilities
 

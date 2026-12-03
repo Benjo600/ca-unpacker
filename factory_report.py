@@ -67,10 +67,16 @@ def load_all_rows(root: Path) -> list[dict]:
             if row["shard"] not in newest:
                 merged.append(row)
     # Guard against the same document appearing twice under one shard key.
-    seen: set[tuple[str, str]] = set()
+    # The notes join the key: one archive can honestly yield two members
+    # described under the same path ("member 1 of 2", "member 2 of 2").
+    seen: set[tuple[str, str, str]] = set()
     unique = []
     for row in merged:
-        key = (row["shard"], row.get("path") or row.get("file") or "")
+        key = (
+            row["shard"],
+            row.get("path") or row.get("file") or "",
+            row.get("notes") or "",
+        )
         if key in seen:
             continue
         seen.add(key)

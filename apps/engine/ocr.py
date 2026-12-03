@@ -69,7 +69,22 @@ def _rapidocr_engine():
 
 
 def ocr_available() -> bool:
-    return _rapidocr_engine() is not None or find_tesseract() is not None
+    """A cheap availability answer: is an OCR engine *installed*?
+
+    Building the RapidOCR engine loads its models and costs seconds, so
+    asking "is OCR available?" never builds it — a module lookup answers
+    that.  A broken engine fails loudly at OCR time instead of silently
+    downgrading a batch to "not asserted".
+    """
+
+    try:
+        from importlib.util import find_spec
+
+        if find_spec("rapidocr") is not None:
+            return True
+    except (ImportError, ValueError):
+        pass
+    return find_tesseract() is not None
 
 
 def _frozen_roots() -> list[Path]:
