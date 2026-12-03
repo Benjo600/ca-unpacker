@@ -102,9 +102,23 @@ Reasons:
 * Projection at that rate: 20,000,000 documents ≈ 370 CPU-hours and ≈ 200 GB,
   before accounting for OCR-heavy variants.
 
-## Defects found by the first batch
+## Defects found on 2026-12-03 and closed the same day
 
-1. **Vendor statements were reported as "unclassified".** `outcomes._PARSERS`
+5. **Archive truths predated archive expansion.** The intake opens zip/tar/gz
+   dumps and stores each member under its own flat name; the truth still
+   expected the archive's own name, so 32 graded Tally backups and the junk
+   archive cases failed as "the engine stored no file with this name". The
+   truth now names the stored member (unique inner names per backup), and the
+   grader looks members up through `stored_name` and accepts the deliberate
+   `dropped_archive` outcome. The three affected shards were regenerated with
+   the corrected truth (same index, category, count and seed) and re-graded:
+   the aggregate went from 99.18% (32 fails) to **3,900/3,900 pass**.
+6. **Grading paid for OCR availability it did not use.** Asking
+   `ocr_available()` built the whole RapidOCR engine (~14 s) every fresh
+   process; a module lookup answers in ~2 ms and a broken engine now fails
+   loudly at OCR time instead of downgrading a batch to "not asserted".
+
+## Defects found by the first batch1. **Vendor statements were reported as "unclassified".** `outcomes._PARSERS`
    had no `vendor_statement` entry, so a successfully parsed statement carried
    the unclassified outcome. Fixed; regression test in `test_outcomes.py`.
 2. **Vendor statement rows were dropped before the pack.** They were parsed but
