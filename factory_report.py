@@ -50,6 +50,34 @@ def load_rows(results_dir: Path) -> list[dict]:
     return rows
 
 
+def load_all_rows(root: Path) -> list[dict]:
+    """Every graded document exactly once, fresh results winning.
+
+    Graded CSVs are rotated into ``08_REGRESSION`` after each report, and a
+    shard can be graded again later (older tooling did).  Merging both
+    folders keeps the cumulative picture honest: one row per document, with
+    the newest grade of its shard standing in when a shard was graded twice.
+    """
+    fresh = load_rows(root / RESULTS_DIR)
+    newest = {row["shard"] for row in fresh}
+    merged = list(fresh)
+    archive = root / REGRESSION_DIR
+    if archive.exists():
+        for row in load_rows(archive):
+            if row["shard"] not in newest:
+                merged.append(row)
+    # Guard against the same document appearing twice under one shard key.
+    seen: set[tuple[str, str]] = set()
+    unique = []
+    for row in merged:
+        key = (row["shard"], row.get("path") or row.get("file") or "")
+        if key in seen:
+            continue
+        seen.add(key)
+        unique.append(row)
+    return unique
+
+
 def summarise(rows: list[dict], key: str) -> list[dict]:
     groups: dict[str, list[dict]] = {}
     for row in rows:
@@ -229,7 +257,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"No graded shards in {results}; run 'python -m tools.docfactory grade' first.")
         return 2
 
-    rows = load_rows(results)
+    rows = load_all_rows(root)
     snapshot = build_snapshot(rows)
     regression = root / REGRESSION_DIR
     regression.mkdir(parents=True, exist_ok=True)

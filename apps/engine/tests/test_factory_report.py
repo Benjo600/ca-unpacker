@@ -32,8 +32,11 @@ def write_shard(results_dir: Path, name: str, rows: list[dict]) -> None:
             writer.writerow({column: row.get(column, "") for column in HEADER})
 
 
-def make_row(result: str, family: str = "bank_statements", kind: str = "bank_statement", detail: str = "") -> dict:
-    return {"path": "shard-001", "file": "doc.pdf", "family": family, "expected_kind": kind, "result": result, "detail": detail}
+_row_counter = iter(__import__("itertools").count())
+
+
+def make_row(result: str, family: str = "bank_statements", kind: str = "bank_statement", detail: str = "", path: str | None = None) -> dict:
+    return {"path": path or f"docs/{family}/doc-{next(_row_counter)}.pdf", "file": "doc.pdf", "family": family, "expected_kind": kind, "result": result, "detail": detail}
 
 
 class LoadRowsTests(unittest.TestCase):
