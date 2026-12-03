@@ -51,6 +51,20 @@ Run-to-run variance ≈ 15% on a busy machine. Profiled run inflates absolute ti
 Non-engine parts are noise: `get_period_preview` 0.63 s, `get_period_pack` 0.07 s,
 `write_reports` 0.01 s, grading ≈ 0.01 s.
 
+### Follow-up measurement (same day): the cheap fix is a dead end
+
+A micro-benchmark (16,000 cells, same shared Font/Border/Alignment objects)
+measured "skip assignments when the cell already holds that style" at
+**0.61× the speed of always assigning** — reading the current style through
+openpyxl's descriptors costs more than the interning assignment does. So the
+hypothesis "guard each assignment" is rejected; a real win needs to bypass the
+per-cell style API (for example a `StyleArray` fast path or write-only
+sheets), which touches the pack's design system and should be done as its own
+reviewed change, not as a drive-by. The GSTR "cannot include" workbook is
+likewise by design: it tells the CA why nothing could be filed, even in a
+pack with no GST documents; its cost is the same per-cell styling, not
+pointless work.
+
 **Reading:** ~68% of the parse stage, and ~44% of the whole run, is *Excel pack
 writing*, not parsing. Actual document parsing is only 8%. The OCR availability probe
 costs 17% for a shard that needs no OCR. Import taxes are spread everywhere
