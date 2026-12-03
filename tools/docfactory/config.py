@@ -148,14 +148,22 @@ CATEGORIES: tuple[Category, ...] = (
         variants=(("csv", 60), ("xlsx", 40)),
     ),
     Category(
-        key="receipts_notes",
-        label="Receipts, credit notes, debit notes and expenses",
+        key="credit_debit_notes",
+        label="Credit and debit notes",
         family="notes",
-        target=1_400_000,
+        target=700_000,
+        builder="credit_notes",
+        variants=(("credit_note", 70), ("debit_note", 30)),
+    ),
+    Category(
+        key="receipts_expenses",
+        label="Receipts and expense documents",
+        family="expenses",
+        target=700_000,
         status="unsupported",
         limitation=(
-            "No scalable generator exists: the invoice parser deliberately ignores "
-            "credit notes and there is no receipt/debit-note writer yet."
+            "No generator yet: receipts and expense documents need a layout the "
+            "engine can assert against, and no parser contract exists for them."
         ),
     ),
     Category(

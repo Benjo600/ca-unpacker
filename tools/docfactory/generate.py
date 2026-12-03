@@ -14,6 +14,7 @@ import os
 import shutil
 import time
 from datetime import datetime, timezone
+from decimal import Decimal
 from pathlib import Path
 
 from . import GENERATOR_VERSION
@@ -118,6 +119,57 @@ def build_vendor_statements(corpus, plan: list[tuple[str, int]]) -> None:
             )
 
 
+def build_credit_notes(corpus, plan: list[tuple[str, int]]) -> None:
+    """Credit and debit notes in the layout the invoice parser recognises.
+
+    The parser deliberately sets these documents aside so their lines cannot
+    contaminate a tax invoice.  The truth therefore says "no invoice rows" and
+    leaves the outcome to the engine, which must still record that it saw one.
+    """
+    from build_corpus import BUYERS, Entry, make_gstin, money, plain, write_pdf
+
+    rng = corpus.rng
+    index = 0
+    for kind, count in plan:
+        for _ in range(count):
+            index += 1
+            label = "Credit Note" if kind == "credit_note" else "Debit Note"
+            number = f"{'CR' if kind == 'credit_note' else 'DN'}/2026/{index:05d}"
+            date = f"{(index % 27) + 1:02d}/07/2026"
+            gstin = make_gstin(rng)
+            taxable = money(rng.randrange(500, 60_000))
+            tax = money(taxable * Decimal("18") / 100)
+            total = money(taxable + tax)
+            lines = [
+                label.upper(),
+                f"{label} Number {number}",
+                f"{label} Date {date}",
+                "Supplier Synthetic Traders Pvt Ltd",
+                f"Supplier GSTIN {gstin}",
+                f"Customer Name {BUYERS[index % len(BUYERS)]}",
+                "HSN Qty Rate Taxable Amount",
+                f"Returned goods 998314 1 {plain(taxable)} {plain(taxable)} {plain(total)}",
+                f"Taxable value {plain(taxable)}",
+                f"CGST {plain(money(tax / 2))}  SGST {plain(money(tax / 2))}",
+                f"{label} value {plain(total)}",
+            ]
+            name = f"{label.replace(' ', '_')}_{index:04d}.pdf"
+            write_pdf(corpus.path(f"notes/{name}"), [lines])
+            corpus.add(
+                f"notes/{name}",
+                Entry(
+                    path=f"notes/{name}",
+                    family="notes",
+                    kind="invoice",
+                    outcome="needs_review",
+                    rows=0,
+                    line_items=0,
+                    totals={},
+                    notes=f"{label.lower()} set aside by design; no invoice rows expected",
+                ),
+            )
+
+
 def _build(corpus, category, count: int) -> None:
     from build_corpus import build_banks, build_books, build_gst, build_invoices
 
@@ -138,6 +190,8 @@ def _build(corpus, category, count: int) -> None:
         build_books(corpus, plan=split_counts(count, category.variants), large=False)
     elif builder == "vendor_statements":
         build_vendor_statements(corpus, split_counts(count, category.variants))
+    elif builder == "credit_notes":
+        build_credit_notes(corpus, split_counts(count, category.variants))
     else:  # pragma: no cover - guarded by config.validate()
         raise ValueError(f"no builder for {category.key}")
 

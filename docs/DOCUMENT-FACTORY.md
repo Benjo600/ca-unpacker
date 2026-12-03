@@ -52,18 +52,19 @@ simple: a folder that exists is a folder that finished.
 | SAP and accounting exports | 4,000,000 | supported |
 | Sales and purchase registers | 2,000,000 | supported |
 | Vendor and customer statements | 1,600,000 | supported (new generator) |
-| Receipts, credit/debit notes, expenses | 1,400,000 | **unsupported** |
+| Credit and debit notes | 700,000 | supported (new generator) |
+| Receipts and expense documents | 700,000 | **unsupported** |
 | Supporting documents | 600,000 | **unsupported** |
 | Malformed and edge cases | 400,000 | **partial** |
 
-Supported allocation is 17,600,000 of the 20,000,000 target. The shortfall is
+Supported allocation is 18,300,000 of the 20,000,000 target. The shortfall is
 reported, never padded: `allocate()` caps each category at its planned target
 and leaves unsupported categories at zero.
 
 Reasons:
 
-* **Receipts and notes** — the invoice parser deliberately ignores credit notes
-  (`credit_note_ignored`) and there is no receipt or debit-note writer.
+* **Receipts and expenses** — no parser contract exists for them yet, so there
+  is nothing honest to assert against.
 * **Supporting documents** — only fixed-size hand-written fixtures exist; they
   are not a per-document generator.
 * **Malformed** — partly covered: broken variants are about 15% of bank, invoice

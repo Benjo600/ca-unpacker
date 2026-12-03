@@ -443,9 +443,18 @@ def parse_period(period_id: int, job_id: int | None = None) -> dict | None:
                     stored.classify_reason = ""
             if kind == "invoice":
                 items = extra.get("line_items") or []
+                notes = extra.get("ignored_documents") or []
                 if extra.get("unreadable") or not rows or not items:
                     reason = stored.classify_reason or ""
-                    if "password" not in reason.lower():
+                    if notes and not rows:
+                        # A credit/debit note is read on purpose and left out of
+                        # the invoices. Saying "nothing could be read" sent the
+                        # CA looking for a fault that does not exist.
+                        note_type = str(notes[0].get("document_type") or "note")
+                        label = note_type.replace("_", " ").capitalize()
+                        stored.classify_reason = f"{label} set aside; not counted as a tax invoice."
+                        extra["ignored_document_type"] = note_type
+                    elif "password" not in reason.lower():
                         if extra.get("unreadable") or not items:
                             stored.classify_reason = (
                                 "This looks like a bill but no line items could be read"

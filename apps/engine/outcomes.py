@@ -99,6 +99,17 @@ def evaluate_file_outcome(
             parser_id=parser_id,
             parser_version=parser_version,
         )
+    ignored = str(metadata.get("ignored_document_type") or "").strip().lower()
+    if row_count == 0 and ignored in {"credit_note", "debit_note"}:
+        label = "Credit note" if ignored == "credit_note" else "Debit note"
+        return FileOutcomeResult(
+            outcome=FileOutcome.NEEDS_REVIEW,
+            reason_code=f"{ignored}_ignored",
+            reason_message=f"{label} set aside; not counted as a tax invoice.",
+            warnings=warnings,
+            parser_id=parser_id,
+            parser_version=parser_version,
+        )
     if metadata.get("valid_empty") is True:
         return FileOutcomeResult(
             outcome=FileOutcome.PROCESSED,

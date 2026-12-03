@@ -134,6 +134,23 @@ class GenerationTests(unittest.TestCase):
         hashes = {sha256(path) for path in (docs / "books").glob("*.pdf")}
         self.assertEqual(len(hashes), 6)
 
+    def test_credit_notes_are_recognised_and_kept_out_of_invoice_rows(self) -> None:
+        from apps.engine.classifier import classify_path
+        from apps.engine.parsers.invoice import parse_invoice_file
+
+        spec = ShardSpec(index=0, category="credit_debit_notes", count=6, seed=9)
+        self._generate(spec)
+        directory = shard_dir(self.root, spec)
+        manifest = json.loads((directory / "manifest.json").read_text(encoding="utf-8"))
+
+        for entry in manifest["files"]:
+            path = directory / entry["path"]
+            self.assertEqual(classify_path(path).kind, "invoice", entry["path"])
+            parsed = parse_invoice_file(path)
+            self.assertEqual(parsed["rows"], [], entry["path"])
+            self.assertEqual(len(parsed["ignored_documents"]), 1, entry["path"])
+            self.assertEqual(entry["rows"], 0)
+
     def test_vendor_statement_truth_matches_the_parser(self) -> None:
         from apps.engine.parsers.vendor_statement import parse_vendor_statement_file
 
