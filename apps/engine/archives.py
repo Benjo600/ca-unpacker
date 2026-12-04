@@ -25,9 +25,12 @@ from __future__ import annotations
 import atexit
 import gzip
 import hashlib
-import shutil
+import json
+import os
+import stat
 import tarfile
 import tempfile
+import time
 import zipfile
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
@@ -36,6 +39,9 @@ MAX_ARCHIVE_ENTRIES = 200
 MAX_MEMBER_BYTES = 100 * 1024 * 1024
 MAX_EXPANDED_BYTES = 400 * 1024 * 1024
 KEEP_DAYS = 7
+CACHE_NAME = "ca-unpacker-archives"
+MANIFEST_NAME = ".complete"
+CLEANUP_EVERY_S = 6 * 60 * 60
 
 _ZIP_MAGIC = (b"PK\x03\x04", b"PK\x05\x06", b"PK\x07\x08")
 _GZIP_MAGIC = b"\x1f\x8b"
@@ -91,24 +97,124 @@ def is_archive(path: Path) -> bool:
     return name.endswith(_ARCHIVE_SUFFIXES) and (zipfile.is_zipfile(path) or tarfile.is_tarfile(path))
 
 
+def _is_reparse_point(path: Path) -> bool:
+    """True for a symlink, a junction or any other reparse point.
+
+    Deleting one of these deletes the link, not what it points at — but only
+    if the caller knows which it is dealing with, so every path that is about
+    to be read or removed is checked first.
+    """
+
+    try:
+        info = os.lstat(path)
+    except OSError:
+        return False
+    flag = getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0)
+    if flag and getattr(info, "st_file_attributes", 0) & flag:
+        return True
+    return path.is_symlink()
+
+
+def _unlink_itself(path: Path) -> None:
+    """Remove a link itself, never the folder or file behind it."""
+
+    for action in (path.unlink, path.rmdir):
+        try:
+            action()
+            return
+        except OSError:
+            continue
+
+
+def _discard_tree(directory: Path) -> bool:
+    """Delete a folder, removing any link as a link and never following one."""
+
+    finished = True
+    try:
+        children = list(directory.iterdir())
+    except OSError:
+        return False
+    for child in children:
+        if _is_reparse_point(child):
+            _unlink_itself(child)
+            finished = finished and not child.exists()
+        elif child.is_dir():
+            finished = _discard_tree(child) and finished
+        else:
+            try:
+                child.unlink()
+            except OSError:
+                finished = False
+    try:
+        directory.rmdir()
+    except OSError:
+        finished = False
+    return finished
+
+
+def _discard(directory: Path) -> bool:
+    """Delete one cache entry. False when something in it could not be removed.
+
+    A planted junction inside the entry would turn a plain recursive delete
+    into a delete somewhere else entirely, so the walk removes a link itself
+    (never what it points at) and only then deletes the folders around it.
+    """
+
+    if not directory.exists():
+        return True
+    if _is_reparse_point(directory):
+        _unlink_itself(directory)
+        return not directory.exists()
+    if not directory.is_dir():
+        try:
+            directory.unlink()
+            return True
+        except OSError:
+            return False
+    return _discard_tree(directory)
+
+
 def _root() -> Path:
-    base = Path(tempfile.gettempdir()) / "ca-unpacker-archives"
+    base = Path(tempfile.gettempdir()) / CACHE_NAME
+    if _is_reparse_point(base):
+        # Someone has pointed "our" cache folder somewhere else; a private
+        # throw-away folder costs one expansion and cannot be redirected.
+        return Path(tempfile.mkdtemp(prefix=f"{CACHE_NAME}-"))
     base.mkdir(parents=True, exist_ok=True)
+    if _is_reparse_point(base):
+        return Path(tempfile.mkdtemp(prefix=f"{CACHE_NAME}-"))
     return base
 
 
-def _cache_dir(archive: Path) -> Path:
+def _sha256(path: Path) -> str:
     digest = hashlib.sha256()
-    with archive.open("rb") as handle:
+    with path.open("rb") as handle:
         for chunk in iter(lambda: handle.read(1024 * 1024), b""):
             digest.update(chunk)
-    directory = _root() / digest.hexdigest()[:16]
+    return digest.hexdigest()
+
+
+def _cache_dir(archive: Path) -> Path:
+    directory = _root() / _sha256(archive)[:32]
     if not directory.exists():
         _created.append(directory)
     return directory
 
 
-def _safe_name(raw: str, used: set[str]) -> str | None:
+# Win32 opens these names as devices whatever the extension is: a member
+# called ``CON`` hangs a read, and ``CON.xlsx`` opens the console instead of a
+# file.  A trailing dot or space is dropped by Win32 too, so two members that
+# look different can land on one file.
+_RESERVED_DEVICE_NAMES = {"con", "prn", "aux", "nul"} | {
+    f"{device}{index}" for device in ("com", "lpt") for index in range(1, 10)
+}
+
+
+def _is_device_name(name: str) -> bool:
+    return name.split(".")[0].strip().lower() in _RESERVED_DEVICE_NAMES
+
+
+def _sanitise(raw: str) -> str | None:
     """A flat, harmless file name for a member, or None when it is unusable."""
 
     name = PurePosixPath(raw.replace("\\", "/")).name
@@ -120,8 +226,20 @@ def _safe_name(raw: str, used: set[str]) -> str | None:
         return None
     if "__MACOSX" in raw:
         return None
+    name = name.rstrip(" .")
+    if not name or name.startswith(".") or _is_device_name(name):
+        return None
     if name.lower().endswith(_ARCHIVE_SUFFIXES):
         return f"~nested~{name}"
+    return name
+
+
+def _safe_name(raw: str, used: set[str]) -> str | None:
+    """A unique, flat name for a member, or None when it is unusable."""
+
+    name = _sanitise(raw)
+    if name is None:
+        return None
     stem, dot, suffix = name.rpartition(".")
     candidate = name
     index = 2
@@ -249,7 +367,11 @@ def _expand_gzip(archive: Path, destination: Path) -> Expansion:
     if stem.lower().endswith(_ARCHIVE_SUFFIXES):
         result.skipped.append("archives inside archives are not expanded")
         return result
-    target = destination / stem
+    safe = _sanitise(stem)
+    if safe is None:
+        result.skipped.append(f"skipped {stem}: hidden or unusable name")
+        return result
+    target = destination / safe
     try:
         with gzip.open(archive, "rb") as source:
             problem = _write_member(source, target, MAX_MEMBER_BYTES, running)
@@ -257,9 +379,121 @@ def _expand_gzip(archive: Path, destination: Path) -> Expansion:
         result.error = f"the archive could not be opened: {exc}"
         return result
     if problem:
-        result.skipped.append(f"skipped {stem}: {problem}")
+        result.skipped.append(f"skipped {safe}: {problem}")
     else:
         result.paths.append(target)
+    return result
+
+
+def _write_manifest(destination: Path, archive: Path, paths: list[Path]) -> None:
+    """Record what the expansion produced, file by file.
+
+    The marker is written last, after every member and its hash: a folder is
+    only complete when its marker says which files belong in it.
+    """
+
+    entries = []
+    for path in paths:
+        try:
+            entries.append(
+                {"name": path.name, "size": path.stat().st_size, "sha256": _sha256(path)}
+            )
+        except OSError:
+            return
+    marker = destination / MANIFEST_NAME
+    marker.write_text(
+        json.dumps({"archive": archive.name, "files": entries}, ensure_ascii=False),
+        encoding="utf-8",
+    )
+
+
+def _cached_problem(destination: Path, manifest: dict) -> str:
+    """Why a cached entry cannot be trusted, or "" when it can."""
+
+    entries = manifest.get("files")
+    if not isinstance(entries, list):
+        return "the cache marker does not describe its files"
+    expected: dict[str, dict] = {}
+    for entry in entries:
+        if not isinstance(entry, dict):
+            return "the cache marker is malformed"
+        name = entry.get("name")
+        if not isinstance(name, str) or not name or "/" in name or "\\" in name:
+            return "the cache marker names an unusable file"
+        expected[name.lower()] = entry
+    present = {
+        path.name.lower(): path
+        for path in destination.iterdir()
+        if path.name != MANIFEST_NAME
+    }
+    if set(present) != set(expected):
+        return "the cache folder does not hold the files it claims"
+    for name, path in present.items():
+        entry = expected[name]
+        if _is_reparse_point(path) or not path.is_file():
+            return "a cached file is a link or not a file"
+        try:
+            size = path.stat().st_size
+        except OSError:
+            return "a cached file cannot be read"
+        if size != entry.get("size"):
+            return "a cached file is not the size it was"
+        if _sha256(path) != entry.get("sha256"):
+            return "a cached file has changed since it was expanded"
+    return ""
+
+
+def _cached_paths(destination: Path, archive: Path) -> list[Path] | None:
+    """The files in a verified cache entry, or None when it must be rebuilt."""
+
+    if _is_reparse_point(destination):
+        return None
+    marker = destination / MANIFEST_NAME
+    if not marker.is_file() or _is_reparse_point(marker):
+        return None
+    try:
+        manifest = json.loads(marker.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(manifest, dict):
+        return None
+    if _cached_problem(destination, manifest):
+        _discard(destination)
+        return None
+    return [destination / entry["name"] for entry in manifest["files"]]
+
+
+def _promote(staging: Path, destination: Path) -> Path:
+    """Move a finished expansion into its cache slot in one step."""
+
+    if destination.exists() and not _discard(destination):
+        return staging
+    try:
+        os.replace(staging, destination)
+        return destination
+    except OSError:
+        return staging
+
+
+def _expand_fresh(archive: Path, kind: str, destination: Path) -> Expansion:
+    """Expand into a private folder, then publish it only when it is complete."""
+
+    staging = Path(tempfile.mkdtemp(prefix=f".new-{destination.name}-", dir=destination.parent))
+    if kind == "zip":
+        result = _expand_zip(archive, staging)
+    elif kind == "tar":
+        result = _expand_tar(archive, staging)
+    else:
+        result = _expand_gzip(archive, staging)
+    if not result.ok:
+        _discard(staging)
+        return result
+    _write_manifest(staging, archive, result.paths)
+    final = _promote(staging, destination)
+    if final == destination and destination not in _created:
+        _created.append(destination)
+    names = [path.name for path in result.paths]
+    result.paths = [final / name for name in names]
     return result
 
 
@@ -278,23 +512,10 @@ def expand(archive: Path) -> Expansion:
         return Expansion(archive, error="the archive format is not recognised")
 
     destination = _cache_dir(archive)
-    marker = destination / ".complete"
-    if marker.exists():
-        paths = sorted(
-            path for path in destination.iterdir() if path.is_file() and path.name != ".complete"
-        )
-        return Expansion(archive, paths=paths)
-
-    destination.mkdir(parents=True, exist_ok=True)
-    if kind == "zip":
-        result = _expand_zip(archive, destination)
-    elif kind == "tar":
-        result = _expand_tar(archive, destination)
-    else:
-        result = _expand_gzip(archive, destination)
-    if result.ok:
-        marker.write_text(f"{archive.name}\n", encoding="utf-8")
-    return result
+    cached = _cached_paths(destination, archive)
+    if cached is not None:
+        return Expansion(archive, paths=cached)
+    return _expand_fresh(archive, kind, destination)
 
 
 def expand_paths(paths: list[Path]) -> tuple[list[Path], list[dict]]:
@@ -304,6 +525,7 @@ def expand_paths(paths: list[Path]) -> tuple[list[Path], list[dict]]:
     a person what came from where instead of silently changing the count.
     """
 
+    _maybe_cleanup()
     flattened: list[Path] = []
     reports: list[dict] = []
     for path in paths:
@@ -332,20 +554,58 @@ def expand_paths(paths: list[Path]) -> tuple[list[Path], list[dict]]:
     return flattened, reports
 
 
-def _cleanup_cache(max_age_days: int = KEEP_DAYS) -> None:
-    import time
+def cleanup_cache(max_age_days: int = KEEP_DAYS) -> int:
+    """Delete old expansion folders. Returns how many were removed.
 
-    base = Path(tempfile.gettempdir()) / "ca-unpacker-archives"
-    if not base.is_dir():
-        return
+    Deliberately narrow: only direct children of the cache base whose names are
+    a cache key (hex) or an unfinished staging folder, never a link, and never
+    a tree that holds a link inside it. Nothing calls this at import time any
+    more — the app schedules it, and :func:`expand_paths` runs it at most every
+    few hours.
+    """
+
+    base = Path(tempfile.gettempdir()) / CACHE_NAME
+    if _is_reparse_point(base) or not base.is_dir():
+        return 0
     deadline = time.time() - max_age_days * 86400
+    removed = 0
     for child in base.iterdir():
+        if child.name == ".last-cleanup" or not _looks_like_entry(child.name):
+            continue
         try:
-            if child.is_dir() and child.stat().st_mtime < deadline:
-                shutil.rmtree(child, ignore_errors=True)
+            if child.stat().st_mtime >= deadline:
+                continue
         except OSError:
             continue
+        if _discard(child):
+            removed += 1
+    return removed
 
 
-_cleanup_cache()
-atexit.register(lambda: [shutil.rmtree(path, ignore_errors=True) for path in _created])
+def _looks_like_entry(name: str) -> bool:
+    if name.startswith(".new-"):
+        return True
+    stem = name.lower().replace("-", "")
+    return 8 <= len(stem) <= 64 and all(character in "0123456789abcdef" for character in stem)
+
+
+def _maybe_cleanup() -> None:
+    """Run the cleanup at most once every few hours, without ever blocking."""
+
+    try:
+        base = _root()
+        stamp = base / ".last-cleanup"
+        if stamp.is_file() and time.time() - stamp.stat().st_mtime < CLEANUP_EVERY_S:
+            return
+        stamp.write_text(str(int(time.time())), encoding="utf-8")
+    except OSError:
+        return
+    cleanup_cache()
+
+
+def _remove_created() -> None:
+    for path in _created:
+        _discard(path)
+
+
+_remove_created_on_exit = atexit.register(_remove_created)

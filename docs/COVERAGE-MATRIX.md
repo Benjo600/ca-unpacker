@@ -17,7 +17,7 @@ Statuses:
 | **Not implemented** | Nothing reads it. The app reports it as unsupported rather than pretending. |
 | **Depends** | Needs a component or a decision we do not have (licence, Windows, model). |
 
-**The number:** of the 108 items checked, **43 are fully supported and tested, 42 are partial, 21 are not implemented**, 2 are refused by design, and 0 depend on a component we do not ship. That is the honest position on 4 Dec 2026.
+**The number:** of the 109 items checked, **44 are fully supported and tested, 42 are partial, 21 are not implemented**, 2 are refused by design, and 0 depend on a component we do not ship. That is the honest position on 4 Dec 2026.
 
 Two hard rules for this table:
 
@@ -46,6 +46,7 @@ Two hard rules for this table:
 | Table-heavy | Tested | `banks/tables.py`, plus coordinate tables from PyMuPDF |
 | Low / high resolution | Partial | OCR renders at scale 2.0 (`ocr.py`); no adaptive scale per page, so a 72-dpi scan is thin |
 | Compressed / large (100 MB cap) | Tested | `dump.py:MAX_FILE_BYTES`; larger files are refused with a plain reason |
+| Archives inside a dump (ZIP/TAR/GZ) | Tested | `archives.py`: flat names, member/count/size caps, no nested archives. A cached expansion is trusted only against a per-file SHA-256 manifest and is rebuilt when it disagrees; device names (`CON`, `NUL`, `COM1`…) and trailing dots/spaces are refused. `test_archives.py` |
 | Damaged / malformed | Tested | `test_visible_parse_failures.py`; a corrupt file is reported, never silently empty |
 | Different fonts and encodings | Tested | Unicode text layer; Indian scripts pass through |
 | Handwritten content | Not implemented | No handwriting model, and no local one we can ship. Image is OCR'd as print; the result is reported as low confidence, not guessed |

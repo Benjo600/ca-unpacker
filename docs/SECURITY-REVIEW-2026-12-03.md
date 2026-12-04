@@ -196,3 +196,23 @@ observable, so no concrete exploit; noted for completeness. Optional: use
   junctions (relevant to M-1b); the hazard is real on 3.11 and earlier at minimum.
 - That no other installed software re-registers `caunpacker://` — out of scope.
 - No dynamic/pentest testing was performed; findings are from code reading only.
+
+## Status (4 Dec 2026)
+
+- **H-1 — fixed** (`16869c8`). Dev keys and the sign-in bypass now require an unfrozen build.
+- **M-1 — fixed**. Expansion happens in a private staging folder and is published with one
+  rename; `.complete` is a JSON manifest of names, sizes and SHA-256s (verified by streaming
+  hash on every reuse), so a pre-created or tampered cache folder is discarded and rebuilt
+  instead of being believed. Cache entries are keyed by the full digest, a symlink or
+  junction is detected on the base, the entry and every returned file
+  (`st_file_attributes & FILE_ATTRIBUTE_REPARSE_POINT`), and deletion walks the tree itself,
+  removing a link as a link so a planted junction cannot redirect it. The import-time
+  cleanup is gone; `cleanup_cache()` is explicit, narrow (only cache-key and staging names
+  directly under the base) and rate-limited inside `expand_paths` (once per 6 hours).
+  Tests: `test_archives.py` — prepared cache folder, planted manifest, tampered file, extra
+  file, junction inside an entry, cleanup through a junction.
+- **L-3 — fixed**. `_sanitise` rejects `CON`/`PRN`/`AUX`/`NUL`/`COM1-9`/`LPT1-9` with or
+  without an extension and strips trailing dots and spaces before the duplicate-name loop,
+  so `statement.csv`, `statement.csv ` and `statement.csv.` stay three separate files; the
+  `.gz` inner name goes through the same rule. Rejected members are reported in `skipped`.
+- Open: M-2 (updater signing — needs a key decision), M-3, M-4, L-1, L-2, L-4.

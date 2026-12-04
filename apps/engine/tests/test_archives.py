@@ -26,6 +26,25 @@ def _zip(path: Path, members: dict[str, bytes]) -> Path:
     return path
 
 
+def _make_dir_link(link: Path, target: Path) -> bool:
+    """A directory link for a test: a symlink, or a junction where allowed."""
+
+    try:
+        link.symlink_to(target, target_is_directory=True)
+        return True
+    except (OSError, NotImplementedError):
+        pass
+    try:
+        finished = __import__("subprocess").run(
+            ["cmd", "/c", "mklink", "/J", str(link), str(target)],
+            capture_output=True,
+            text=True,
+        )
+    except OSError:
+        return False
+    return finished.returncode == 0 and link.exists()
+
+
 class ArchiveDetectionTests(unittest.TestCase):
     def test_zip_is_detected_even_when_it_is_named_like_a_pdf(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -279,6 +298,173 @@ class IntakeIntegrationTests(unittest.TestCase):
             second = preflight_paths([str(source)]).paths
             self.assertEqual([str(path) for path in first], [str(path) for path in second])
             self.assertEqual(len(list(Path(first[0]).parent.iterdir())), 2, "one member and the marker")
+
+
+class UnsafeMemberNameTests(unittest.TestCase):
+    """Names Win32 silently rewrites must never reach the disk as given."""
+
+    def test_a_windows_device_name_is_skipped_and_reported(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            source = _zip(
+                Path(tmp) / "dump.zip",
+                {"CON.txt": b"a,b\n", "NUL": b"a,b\n", "LPT3.csv": b"a,b\n", "fine.csv": b"a,b\n"},
+            )
+            paths, reports = archives.expand_paths([source])
+            self.assertEqual([Path(path).name for path in paths], ["fine.csv"])
+            reasons = " ".join(reports[0]["skipped"])
+            self.assertIn("CON.txt", reasons)
+            self.assertIn("NUL", reasons)
+            self.assertIn("LPT3.csv", reasons)
+            self.assertFalse(any(Path(path).name.upper().startswith(("CON", "NUL", "LPT")) for path in paths))
+
+    def test_a_device_name_with_an_extension_is_still_a_device(self) -> None:
+        # ``CON.backup.xlsx`` opens the console device on Windows, not a file.
+        with tempfile.TemporaryDirectory() as tmp:
+            source = _zip(Path(tmp) / "dump.zip", {"COM1.backup.csv": b"a,b\n"})
+            paths, reports = archives.expand_paths([source])
+            self.assertEqual(paths, [])
+            self.assertTrue(reports[0]["skipped"])
+
+    def test_a_trailing_dot_or_space_cannot_collapse_two_members(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            bundle_path = Path(tmp) / "dump.zip"
+            with zipfile.ZipFile(bundle_path, "w") as bundle:
+                bundle.writestr("statement.csv.", b"first\n")
+                bundle.writestr("statement.csv ", b"second\n")
+                bundle.writestr("statement.csv", b"third\n")
+            paths, _reports = archives.expand_paths([bundle_path])
+            self.assertEqual(len(paths), 3, "no member may overwrite another")
+            self.assertEqual(len({path.name.lower() for path in paths}), 3)
+            bodies = sorted(Path(path).read_bytes() for path in paths)
+            self.assertEqual(bodies, [b"first\n", b"second\n", b"third\n"])
+
+    def test_a_gzip_whose_name_is_a_device_is_refused(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            source = Path(tmp) / "CON.csv.gz"
+            with gzip.open(source, "wb") as handle:
+                handle.write(b"a,b\n")
+            paths, reports = archives.expand_paths([source])
+            self.assertEqual(paths, [])
+            self.assertTrue(reports[0]["skipped"] or reports[0]["error"])
+
+
+class CacheIntegrityTests(unittest.TestCase):
+    """The cache is keyed by content; reuse must not trust a bare marker."""
+
+    def _cache_entry(self, archive: Path) -> Path:
+        entry = archives._cache_dir(archive)
+        archives._discard(entry)  # the test owns this slot; start it empty
+        return entry
+
+    def test_a_prepared_cache_folder_cannot_supply_its_own_files(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            source = _zip(Path(tmp) / "dump.zip", {"statement.csv": b"Date,Amount\n"})
+            poisoned = self._cache_entry(source)
+            poisoned.mkdir(parents=True, exist_ok=True)
+            (poisoned / "planted.csv").write_text("evil\n", encoding="utf-8")
+            (poisoned / ".complete").write_text('{"files": []}', encoding="utf-8")
+            paths, _reports = archives.expand_paths([source])
+            self.assertEqual([Path(path).name for path in paths], ["statement.csv"])
+            self.assertFalse(
+                any(Path(path).name == "planted.csv" for path in paths),
+                "a file the cache folder invented is never handed to intake",
+            )
+
+    def test_a_tampered_cached_file_is_replaced_from_the_archive(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            source = _zip(Path(tmp) / "dump.zip", {"statement.csv": b"Date,Amount\n"})
+            first = archives.expand_paths([source])[0]
+            Path(first[0]).write_text("tampered\n", encoding="utf-8")
+            second = archives.expand_paths([source])[0]
+            self.assertEqual(Path(second[0]).read_bytes(), b"Date,Amount\n")
+            self.assertEqual(
+                Path(second[0]).parent, Path(first[0]).parent, "the same entry is reused, repaired"
+            )
+
+    def test_an_extra_file_in_a_cached_folder_discards_the_entry(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            source = _zip(Path(tmp) / "dump.zip", {"statement.csv": b"Date,Amount\n"})
+            first = archives.expand_paths([source])[0]
+            entry = Path(first[0]).parent
+            (entry / "planted.csv").write_text("evil\n", encoding="utf-8")
+            second = archives.expand_paths([source])[0]
+            self.assertEqual([Path(path).name for path in second], ["statement.csv"])
+            self.assertFalse((entry / "planted.csv").exists())
+
+    def test_a_cached_folder_holding_a_link_is_not_trusted(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            source = _zip(Path(tmp) / "dump.zip", {"statement.csv": b"Date,Amount\n"})
+            entry = self._cache_entry(source)
+            entry.mkdir(parents=True, exist_ok=True)
+            outside = Path(tmp) / "outside"
+            outside.mkdir()
+            (outside / "secret.txt").write_text("private\n", encoding="utf-8")
+            if not _make_dir_link(entry / "linked", outside):
+                self.skipTest("this machine cannot create a link")
+            paths, _reports = archives.expand_paths([source])
+            self.assertTrue(
+                all(not archives._is_reparse_point(Path(path)) for path in paths),
+                "a linked cached path must never be returned as a document",
+            )
+            self.assertEqual([Path(path).name for path in paths], ["statement.csv"])
+            self.assertTrue((outside / "secret.txt").exists())
+
+    def test_a_cached_folder_with_a_planted_manifest_is_rebuilt(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            source = _zip(Path(tmp) / "dump.zip", {"statement.csv": b"Date,Amount\n"})
+            entry = self._cache_entry(source)
+            entry.mkdir(parents=True, exist_ok=True)
+            (entry / "planted.csv").write_text("evil\n", encoding="utf-8")
+            (entry / ".complete").write_text(
+                '{"files": [{"name": "planted.csv", "size": 5, "sha256": "'
+                + "0" * 64
+                + '"}]}',
+                encoding="utf-8",
+            )
+            paths, _reports = archives.expand_paths([source])
+            self.assertEqual([Path(path).name for path in paths], ["statement.csv"])
+
+
+class CleanupSafetyTests(unittest.TestCase):
+    def test_cleanup_never_deletes_through_a_link(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp) / "ca-unpacker-archives"
+            base.mkdir()
+            outside = Path(tmp) / "precious"
+            outside.mkdir()
+            (outside / "keep.csv").write_text("keep\n", encoding="utf-8")
+            link = base / ("a" * 32)
+            if not _make_dir_link(link, outside):
+                self.skipTest("this machine cannot create a link")
+            with mock.patch.object(archives.tempfile, "gettempdir", return_value=tmp):
+                archives.cleanup_cache(max_age_days=-1)
+            self.assertTrue((outside / "keep.csv").exists(), "the link's target was deleted")
+
+    def test_cleanup_leaves_a_link_inside_an_entry_alone(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp) / "ca-unpacker-archives"
+            base.mkdir()
+            outside = Path(tmp) / "precious"
+            outside.mkdir()
+            (outside / "keep.csv").write_text("keep\n", encoding="utf-8")
+            entry = base / ("b" * 32)
+            entry.mkdir()
+            if not _make_dir_link(entry / "sub", outside):
+                self.skipTest("this machine cannot create a link")
+            with mock.patch.object(archives.tempfile, "gettempdir", return_value=tmp):
+                archives.cleanup_cache(max_age_days=-1)
+            self.assertTrue((outside / "keep.csv").exists(), "a link inside the entry was followed")
+
+    def test_cleanup_leaves_unrelated_folders_alone(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp) / "ca-unpacker-archives"
+            base.mkdir()
+            keep = base / "not-a-cache-entry"
+            keep.mkdir()
+            (keep / "notes.txt").write_text("mine\n", encoding="utf-8")
+            with mock.patch.object(archives.tempfile, "gettempdir", return_value=tmp):
+                archives.cleanup_cache(max_age_days=-1)
+            self.assertTrue((keep / "notes.txt").exists())
 
 
 if __name__ == "__main__":
