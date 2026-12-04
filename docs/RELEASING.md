@@ -2,8 +2,10 @@
 
 This is the founder checklist for shipping a new CA Unpacker build to installed
 copies. It matches the self-update flow in the app: the app asks Supabase for the
-one published release, downloads it from GitHub, checks the exact size and
-fingerprint, installs it silently, and reopens.
+one published release, downloads it from GitHub, verifies size, SHA-256 and the trusted Windows
+signature, installs it silently, and reopens.
+
+Before publishing, complete the [Windows release evidence checklist](WINDOWS-RELEASE-READINESS.md).
 
 Nothing here uploads client documents. Only release metadata (version, notes,
 installer link, size, fingerprint) lives in Supabase.

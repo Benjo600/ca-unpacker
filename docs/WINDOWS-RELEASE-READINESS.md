@@ -1,0 +1,50 @@
+# Windows release evidence (no production access needed)
+
+## Repeatable local fixture gate
+
+Use the pinned dependencies and run the dedicated fixtures and the existing
+bank, balance and image tests on Windows:
+
+```powershell
+python -m pip install -r requirements-dev.txt
+python -m pytest apps/engine/tests/test_windows_release_readiness.py apps/engine/tests/test_image_quality.py apps/engine/tests/test_stage3_bank.py apps/engine/tests/test_bank_trust.py -q
+python -m pytest apps -q
+```
+
+The inputs are generated. The fixtures include a known native amount, an
+encrypted native PDF, an encrypted scanned PDF, a local folder junction, and
+standalone images with good and deliberately poor recognition. The PDFium
+scan test verifies the password and in-memory rendering path with a stubbed OCR
+engine; it does not measure real-world recognition. The Tesseract check runs
+the installed engine when available. The bank tests check amounts, missing
+rows, and evidence-backed totals on known statements. Do not commit a real
+client's files or export the workstation's live library as evidence.
+
+For a packaged Windows smoke test, import a separate anonymized set: a native
+bank statement, password-protected native PDF and scan, a clear phone photo,
+and a deliberately unreadable scan. Record per file: known row count, wrong
+amounts, missed rows, source evidence that opens, whether poor images were held
+out, and whether opening + credits - debits agrees with stated closing. No known
+wrong figures or skipped rows may pass silently. Verify warning text is visible
+and that the flagged values can be traced back to the source page. Record the
+Windows version, artifact version/hash, and OCR engine alongside the result.
+
+## No-publish criteria
+
+- On a clean Windows VM verify the installer Authenticode status is `Valid`
+  and the signer's thumbprint matches the explicitly configured trusted signer.
+  Repeat on the exact bytes intended for release. An unsigned build or checksum
+  match alone is not a pass.
+- Use a separate staging project and only synthetic firms. On staging, exercise
+  installing over the previous version, signing in, reopening existing packs,
+  and exporting a fixture. Ensure signature validation stays enabled.
+- Take a VM snapshot before testing the update. Verify that withdrawing the
+  release stops new offers. Withdrawal does **not** downgrade installed copies;
+  exercise recovery with a signed, higher-version corrective build that keeps
+  the test library intact. A VM revert is for the test, not a customer rollback.
+- Pilot using designated test machines (or staging accounts/installations) before
+  broad publication. The current release service has one published version and
+  does not implement production pilot cohorts. Do not use production publication
+  as a pilot switch.
+- Record results for all the above before promoting. Local fixture success is
+  not a clean-Windows installer, update, or rollback result.

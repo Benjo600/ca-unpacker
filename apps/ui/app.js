@@ -3748,6 +3748,10 @@ function renderPreview(preview) {
       ? ` · ${file.currency.currency_label}`
       : "";
     title.textContent = `${file.filename} · ${file.kind || ""} · ${window.CAFormat.rowsLabel(file.row_count)}${currencyNote}`;
+    if (file.flagged_rows) {
+      const hiddenFlags = Number(file.more_flagged_rows) || 0;
+      title.textContent += ` · ${file.flagged_rows} flagged or pending${hiddenFlags ? ` (${hiddenFlags} not shown)` : ""}`;
+    }
     const table = document.createElement("table");
     table.className = "preview-table";
     const isBank = file.kind === "bank";
@@ -3876,7 +3880,11 @@ function renderPreview(preview) {
           const detailTd = document.createElement("td");
           detailTd.textContent = detail;
           if (detail) detailTd.title = detail;
-          if (isBank) maybeApprovalControl(detailTd, row);
+          if (isBank) {
+            const flags = flagsCell(row).querySelector(".flag-list");
+            if (flags) detailTd.append(flags);
+            maybeApprovalControl(detailTd, row);
+          }
           if (isBank) {
             const page = row.source_page == null ? "" : String(row.source_page);
             const pageTd = document.createElement("td");
@@ -3928,13 +3936,9 @@ function renderPreview(preview) {
       const cell = document.createElement("td");
       cell.colSpan = isGstrInv || isBooks ? 7 : isSap || isInvoice ? 8 : isGstr3b || isBank ? 6 : 5;
       cell.className = "omit";
-      cell.textContent = `… ${omitted} lines omitted — open Excel …`;
+      cell.textContent = `${omitted} rows not shown in this preview.`;
       spacer.append(cell);
-      if (body.children.length > 8) {
-        body.insertBefore(spacer, body.children[8]);
-      } else {
-        body.append(spacer);
-      }
+      body.append(spacer);
     }
     table.append(body);
     previewListEl.append(title, table);

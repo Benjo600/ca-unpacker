@@ -26,6 +26,7 @@ from apps.engine.library import init_library, resolve_storage_key
 from apps.engine.outcomes import (
     evaluate_file_outcome,
     failed_file_outcome,
+    image_review_outcome,
     persist_file_outcome,
 )
 from apps.engine.pdf_passwords import get_file_password, redact_known_passwords
@@ -385,6 +386,20 @@ def parse_period(period_id: int, job_id: int | None = None) -> dict | None:
                 )
                 session.commit()
                 continue
+            if path.suffix.lower() in IMAGE_SUFFIXES:
+                from apps.engine.ocr import extract_image
+
+                # Assess before dispatch, even if OCR could identify the kind.
+                # No suspect values may reach row storage, reports or exports.
+                try:
+                    image_issue = image_review_outcome(extract_image(path).image_review_code)
+                except Exception as exc:
+                    _log_parse_failure(stored, kind, exc)
+                    image_issue = image_review_outcome("image_ocr_failed")
+                if image_issue is not None:
+                    persist_file_outcome(stored, image_issue)
+                    session.commit()
+                    continue
             if kind == "unknown":
                 persist_file_outcome(
                     stored,
@@ -961,6 +976,9 @@ def _as_register_row(row: dict) -> dict:
 
 
 def _review_status(stored: StoredFile) -> str | None:
+    image_issue = image_review_outcome(getattr(stored, "parse_reason_code", None))
+    if image_issue is not None:
+        return "low-quality image" if image_issue.reason_code == "low_quality_image" else "image needs review"
     kind = file_kind(stored)
     reason = (stored.classify_reason or "").lower()
     if "password" in reason:
@@ -994,7 +1012,11 @@ def _review_rows(files: list[StoredFile]) -> list[dict]:
                 "file": stored.original_name,
                 "kind_label": KIND_LABELS.get(kind, kind),
                 "status": status,
-                "reason": stored.classify_reason or "",
+                "reason": (
+                    stored.parse_reason_message
+                    if image_review_outcome(getattr(stored, "parse_reason_code", None)) is not None
+                    else stored.classify_reason
+                ) or "",
             }
         )
     return rows
@@ -1562,6 +1584,37 @@ def restore_pack_version(period_id: int, snapshot_id: str) -> dict:
     return result
 
 
+def _sample_review_rows(rows: list[dict], limit: int) -> tuple[list[dict], int, int]:
+    """Spend the preview budget on unresolved/flagged rows before ordinary ones."""
+    size = max(1, int(limit))
+    budget = 2 * size
+    pending = []
+    flagged = []
+    ordinary = []
+    for index, row in enumerate(rows):
+        if row.get("approval") == "pending":
+            pending.append(index)
+        elif row.get("flags") or row.get("validation_flags"):
+            flagged.append(index)
+        else:
+            ordinary.append(index)
+    priority = (pending + flagged)[:budget]
+    remaining = budget - len(priority)
+    if remaining >= len(ordinary):
+        priority.extend(ordinary)
+    elif remaining:
+        first = (remaining + 1) // 2
+        last = remaining // 2
+        priority.extend(ordinary[:first])
+        if last:
+            priority.extend(ordinary[-last:])
+    return (
+        [rows[i] for i in sorted(priority)],
+        len(pending) + len(flagged),
+        max(0, len(pending) + len(flagged) - budget),
+    )
+
+
 def get_period_preview(period_id: int, limit: int = 8) -> dict:
     session = get_session()
     try:
@@ -1609,9 +1662,7 @@ def get_period_preview(period_id: int, limit: int = 8) -> dict:
         files = []
         for bucket in grouped.values():
             all_rows = bucket["rows"]
-            preview = all_rows[:limit]
-            if len(all_rows) > limit * 2:
-                preview = all_rows[:limit] + all_rows[-limit:]
+            preview, flagged_rows, more_flagged_rows = _sample_review_rows(all_rows, limit)
             files.append(
                 {
                     "file_id": bucket["file_id"],
@@ -1619,6 +1670,8 @@ def get_period_preview(period_id: int, limit: int = 8) -> dict:
                     "kind": bucket["kind"],
                     "currency": bucket.get("currency"),
                     "row_count": len(all_rows),
+                    "flagged_rows": flagged_rows,
+                    "more_flagged_rows": more_flagged_rows,
                     "preview": preview,
                 }
             )

@@ -4,9 +4,7 @@ import contextvars
 import copy
 import hashlib
 import logging
-import os
 import re
-import tempfile
 import threading
 from collections import OrderedDict
 from contextlib import contextmanager
@@ -68,6 +66,8 @@ class ExtractedPdf:
     page_methods: dict[int, str] = field(default_factory=dict)
     # Non-fatal extraction notes (e.g. "page 4 could not be OCR read").
     warnings: list[str] = field(default_factory=list)
+    # Set only for standalone image ingestion; native and scanned PDF paths are unchanged.
+    image_review_code: str | None = None
 
 
 _active_password: contextvars.ContextVar[str | None] = contextvars.ContextVar(
@@ -135,25 +135,20 @@ def extract_pdf(path: Path, password: str | None = None) -> ExtractedPdf:
     cached = _cache_get(cache_key)
     if cached is not None:
         return cached
-    unlocked: Path | None = None
-    try:
-        unlocked, blocked, page_count = _maybe_unlock(path, secret)
-        if blocked:
-            return ExtractedPdf(pdf_type="encrypted", page_count=page_count, engine="pypdf")
-        work = unlocked or path
-
-        extracted = _extract_from_document(work, secret)
-        _cache_put(cache_key, extracted)
-        return extracted
-    finally:
-        if unlocked is not None:
-            _unlink_quiet(unlocked)
+    encrypted, blocked, page_count = _check_password(path, secret)
+    if blocked:
+        return ExtractedPdf(pdf_type="encrypted", page_count=page_count, engine="pypdf")
+    extracted = _extract_from_document(path, secret, encrypted=encrypted)
+    _cache_put(cache_key, extracted)
+    return extracted
 
 
-def _extract_from_document(work: Path, secret: str | None) -> ExtractedPdf:
-    mupdf = _extract_with_pymupdf(work)
-    inspector = _extract_with_inspector(work)
-    plumber = _extract_with_pdfplumber(work)
+def _extract_from_document(work: Path, secret: str | None, *, encrypted: bool) -> ExtractedPdf:
+    mupdf = _extract_with_pymupdf(work, secret)
+    # The inspector accepts only a filename and has no password argument.
+    # Never materialize an unlocked file just to use this optional fallback.
+    inspector = None if encrypted else _extract_with_inspector(work)
+    plumber = _extract_with_pdfplumber(work, secret)
 
     extracted = mupdf if (mupdf is not None and not _almost_no_lines(mupdf)) else inspector
     if extracted is None or _almost_no_lines(extracted):
@@ -175,7 +170,7 @@ def _extract_from_document(work: Path, secret: str | None) -> ExtractedPdf:
                     extracted.lines = candidate.lines
 
     if extracted is None:
-        extracted = _extract_with_pypdf(work)
+        extracted = _extract_with_pypdf(work, secret)
     extracted = _normalize_extracted(extracted)
 
     # Hybrid per-page routing: OCR only the pages whose native text layer
@@ -193,43 +188,22 @@ def _resolve_password(password: str | None) -> str | None:
     return text or None
 
 
-def _maybe_unlock(path: Path, password: str | None) -> tuple[Path | None, bool, int]:
-    """If encrypted, decrypt to a temp PDF. Never write the unlocked file into the library."""
+def _check_password(path: Path, password: str | None) -> tuple[bool, bool, int]:
+    """Return (encrypted, password still required, detected page count)."""
     try:
-        from pypdf import PasswordType, PdfReader, PdfWriter
-    except ImportError:
-        return None, False, 0
+        from pypdf import PdfReader
 
-    try:
-        reader = PdfReader(str(path), strict=False)
+        with path.open("rb") as handle:
+            reader = PdfReader(handle, strict=False)
+            if not reader.is_encrypted:
+                return False, False, 0
+            try:
+                unlocked = bool(password and reader.decrypt(password))
+            except Exception:
+                unlocked = False
+            return True, not unlocked, _reader_page_count(reader)
     except Exception:
-        return None, False, 0
-    if not reader.is_encrypted:
-        return None, False, _reader_page_count(reader)
-
-    page_count = _reader_page_count(reader)
-    if not password:
-        return None, True, page_count
-    try:
-        result = reader.decrypt(password)
-    except Exception:
-        return None, True, page_count
-    if result == PasswordType.NOT_DECRYPTED:
-        return None, True, page_count
-
-    handle, name = tempfile.mkstemp(prefix="caunpacker_unlock_", suffix=".pdf")
-    os.close(handle)
-    unlocked = Path(name)
-    try:
-        writer = PdfWriter()
-        for page in reader.pages:
-            writer.add_page(page)
-        with unlocked.open("wb") as handle:
-            writer.write(handle)
-    except Exception:
-        _unlink_quiet(unlocked)
-        return None, True, page_count
-    return unlocked, False, _reader_page_count(reader) or page_count
+        return False, False, 0
 
 
 def _reader_page_count(reader) -> int:
@@ -237,13 +211,6 @@ def _reader_page_count(reader) -> int:
         return len(reader.pages)
     except Exception:
         return 0
-
-
-def _unlink_quiet(path: Path) -> None:
-    try:
-        path.unlink(missing_ok=True)
-    except OSError:
-        pass
 
 
 _MIN_NATIVE_PAGE_CHARS = 10
@@ -365,7 +332,7 @@ def _parse_markdown_tables(page: int, text: str) -> list[ExtractedTable]:
     return tables
 
 
-def _extract_with_pymupdf(path: Path) -> ExtractedPdf | None:
+def _extract_with_pymupdf(path: Path, password: str | None = None) -> ExtractedPdf | None:
     try:
         import pymupdf
     except ImportError:
@@ -379,6 +346,8 @@ def _extract_with_pymupdf(path: Path) -> ExtractedPdf | None:
     words: list[WordBox] = []
     tables: list[ExtractedTable] = []
     try:
+        if doc.needs_pass and not (password and doc.authenticate(password)):
+            return None
         for index, page in enumerate(doc, start=1):
             text = page.get_text() or ""
             height = float(page.rect.height)
@@ -423,10 +392,9 @@ def _extract_with_pymupdf(path: Path) -> ExtractedPdf | None:
                 # A page whose tables fail to parse silently loses every row on
                 # that page, so keep a trace before carrying on with the rest.
                 _log.warning(
-                    "pymupdf table extraction failed on page %s of %s: %s",
+                    "pymupdf table extraction failed on page %s (%s)",
                     index,
-                    path.name,
-                    exc,
+                    type(exc).__name__,
                 )
     finally:
         try:
@@ -529,13 +497,13 @@ _PLUMBER_TABLE_SETTINGS = (
 )
 
 
-def _extract_with_pdfplumber(path: Path) -> ExtractedPdf | None:
+def _extract_with_pdfplumber(path: Path, password: str | None = None) -> ExtractedPdf | None:
     try:
         import pdfplumber
     except ImportError:
         return None
     try:
-        with pdfplumber.open(str(path)) as pdf:
+        with pdfplumber.open(str(path), password=password or "") as pdf:
             pages: list[PageText] = []
             words: list[WordBox] = []
             tables: list[ExtractedTable] = []
@@ -590,10 +558,9 @@ def _extract_with_pdfplumber(path: Path) -> ExtractedPdf | None:
                             found_page_tables = usable
                     except Exception as exc:
                         _log.warning(
-                            "pdfplumber table extraction failed on page %s of %s: %s",
+                            "pdfplumber table extraction failed on page %s (%s)",
                             index,
-                            path.name,
-                            exc,
+                            type(exc).__name__,
                         )
                 for t in found_page_tables:
                     cleaned_grid = [
@@ -701,7 +668,7 @@ def _group_items(items) -> list[LineBox]:
     return lines
 
 
-def _extract_with_pypdf(path: Path) -> ExtractedPdf:
+def _extract_with_pypdf(path: Path, password: str | None = None) -> ExtractedPdf:
     try:
         from pypdf import PdfReader
     except ImportError:
@@ -711,7 +678,12 @@ def _extract_with_pypdf(path: Path) -> ExtractedPdf:
     except Exception:
         return ExtractedPdf(pdf_type="unknown", page_count=0, engine="none")
     if reader.is_encrypted:
-        return ExtractedPdf(pdf_type="encrypted", page_count=_reader_page_count(reader), engine="pypdf")
+        try:
+            unlocked = bool(password and reader.decrypt(password))
+        except Exception:
+            unlocked = False
+        if not unlocked:
+            return ExtractedPdf(pdf_type="encrypted", page_count=_reader_page_count(reader), engine="pypdf")
     pages: list[PageText] = []
     lines: list[LineBox] = []
     for index, page in enumerate(reader.pages, start=1):
