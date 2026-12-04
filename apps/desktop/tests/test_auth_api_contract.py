@@ -42,24 +42,15 @@ class DesktopAuthApiContractTests(unittest.TestCase):
         )
         self.assertFalse(state["signed_in"])
 
-    def test_handle_auth_callback_parses_fragment_tokens(self) -> None:
+    def test_legacy_callback_cannot_change_session(self) -> None:
         from unittest.mock import patch
-
         from apps.desktop.app import DesktopApi
 
         api = DesktopApi()
-        url = (
-            "caunpacker://auth/callback"
-            "#access_token=access.abc&refresh_token=refresh.xyz&token_type=bearer"
-        )
-        # The fake tokens must not reach the real project over the network:
-        # a live quota fetch would reject them and (rightly) clear the
-        # session. This test is only about storing the callback tokens.
-        with patch("apps.engine.auth._network_available", return_value=False):
-            result = api.handle_auth_callback(url)
-            self.assertTrue(result["ok"])
-            self.assertTrue(result["signed_in"])
-            self.assertEqual(api.get_auth_state()["signed_in"], True)
+        with patch("apps.engine.auth.login_via_tokens") as login:
+            self.assertFalse(api.handle_auth_callback("caunpacker://auth/callback")["ok"])
+            self.assertFalse(api.check_pending_auth_callback()["ok"])
+            login.assert_not_called()
 
     def test_legacy_browser_auth_methods_direct_users_to_in_app_form(self) -> None:
         from apps.desktop.app import DesktopApi
@@ -81,9 +72,8 @@ class DesktopAuthApiContractTests(unittest.TestCase):
         # Keep this test offline: the bundled config points at the real project,
         # and logout would otherwise revoke tokens against it over the network.
         with patch("apps.engine.auth._network_available", return_value=False):
-            api.handle_auth_callback(
-                "caunpacker://auth/callback#access_token=a.b.c&refresh_token=refresh"
-            )
+            from apps.engine.auth import login_via_tokens
+            login_via_tokens("a.b.c", "refresh")
             self.assertTrue(api.get_auth_state()["signed_in"])
             result = api.logout()
             self.assertTrue(result["ok"])
