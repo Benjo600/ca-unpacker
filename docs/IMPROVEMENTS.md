@@ -15,6 +15,35 @@ Ground rules:
 
 ---
 
+## 2026-12-05 — unequal CGST/SGST halves passed every arithmetic check
+
+* **Bug discovered (Phase 2 adversarial pilot, 00:50 IST):** an intra-state
+  invoice whose CGST and SGST halves are both wrong — but wrong in opposite
+  directions, so their sum still equals the printed total tax — was accepted
+  with no defect flag.  Every existing check (taxable_plus_tax,
+  line_items_total, line_items_taxable, line_items_tax, tax_components) is a
+  sum check, and all five sums were correct.
+* **Root cause:** `_checks` in the invoice parser never compared the two
+  halves to each other, although an intra-state supply at a single rate must
+  split its tax equally.
+* **Code change:** `_checks` now runs a `tax_halves` comparison (CGST vs
+  SGST, ₹1.00 tolerance like every other check) whenever both halves are
+  present; a mismatch raises `invoice_math` like the other checks.
+  Inter-state invoices (IGST only) and zero-tax reverse-charge invoices are
+  untouched.
+* **Regression test:** `test_invoice_general.py` —
+  `test_unequal_tax_halves_are_flagged_even_when_the_sum_is_right` (fails
+  before the fix: all five sums "ok", no flag) and
+  `test_equal_tax_halves_stay_unflagged` (guards against false positives).
+* **Before/after accuracy:** fresh 60-document adversarial invoice shard
+  through the real application: **58/60 pass before the fix** (both
+  `Invoice_broken_tax_halves_*.pdf` failed with "missing flags
+  ['invoice_math']"), **60/60 pass after**, with the engine raising
+  `invoice_math` on exactly those two documents and nothing else.
+* **Before/after speed:** not applicable.
+* **Verification result:** factory pilot shard `03_FAMILIES/shard-000201`
+  graded before and after; full invoice suite 19 passed, 1 skipped.
+
 ## 2026-12-05 — possibly-exempt sales were dropped quietly
 
 * **Bug discovered:** a sale row with a taxable value but no stated tax was

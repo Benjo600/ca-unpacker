@@ -144,6 +144,69 @@ class FlpkRealInvoiceTests(InvoiceFixtureTestCase):
             self.assertEqual(item["source"], "flpk.pdf")
 
 
+    def test_unequal_tax_halves_are_flagged_even_when_the_sum_is_right(self) -> None:
+        # An intra-state supply at a single rate must split its tax into two
+        # equal halves.  These halves are both wrong, but wrong in opposite
+        # directions, so every existing arithmetic check passes: only the
+        # halves check can catch it.
+        parsed = self.parse_pages(
+            [
+                layouts.lines_at(
+                    [
+                        "TAX INVOICE",
+                        "Invoice No SYN/HALF/001",
+                        "Invoice Date 05/07/2026",
+                        "Supplier Synthetic Traders",
+                        "Supplier GSTIN 27AAPFU0939F1ZV",
+                        "Customer Name Demo Enterprises",
+                        "Place of Supply 27-Maharashtra",
+                        "All amounts are in INR (Rs.)",
+                        "HSN 998314",
+                        "HSN Qty Rate Taxable Amount",
+                        "Consulting services 998314 1 1000.00 1000.00 1180.00",
+                        "Taxable value 1000.00",
+                        "CGST 108.25  SGST 71.75",
+                        "Invoice value 1180.00",
+                    ]
+                )
+            ]
+        )
+
+        row = parsed["rows"][0]
+        self.assertIn("invoice_math", row["flags"], row)
+        halves = next(check for check in row["checks"] if check["check"] == "tax_halves")
+        self.assertEqual(halves["status"], "mismatch", halves)
+        self.assertAlmostEqual(halves["difference"], 36.50, places=2)
+
+    def test_equal_tax_halves_stay_unflagged(self) -> None:
+        parsed = self.parse_pages(
+            [
+                layouts.lines_at(
+                    [
+                        "TAX INVOICE",
+                        "Invoice No SYN/HALF/002",
+                        "Invoice Date 05/07/2026",
+                        "Supplier Synthetic Traders",
+                        "Supplier GSTIN 27AAPFU0939F1ZV",
+                        "Customer Name Demo Enterprises",
+                        "Place of Supply 27-Maharashtra",
+                        "All amounts are in INR (Rs.)",
+                        "HSN 998314",
+                        "HSN Qty Rate Taxable Amount",
+                        "Consulting services 998314 1 1000.00 1000.00 1180.00",
+                        "Taxable value 1000.00",
+                        "CGST 90.00  SGST 90.00",
+                        "Invoice value 1180.00",
+                    ]
+                )
+            ]
+        )
+
+        row = parsed["rows"][0]
+        self.assertNotIn("invoice_math", row["flags"], row)
+        self.assert_checks_ok(row)
+
+
 class MultipleInvoiceTests(InvoiceFixtureTestCase):
     def test_credit_note_only_file_is_readable_not_unreadable(self) -> None:
         parsed = self.parse_pages(

@@ -32,6 +32,7 @@ import hashlib
 import html
 import json
 import random
+import re
 import shutil
 import sys
 import time
@@ -943,6 +944,29 @@ class LineItem:
     rate_pct: Decimal
 
 
+def _western_grouping(text: str) -> str:
+    """Rewrite every Indian-grouped amount in a line as western grouping.
+
+    ``1,23,456.00`` becomes ``123,456.00``.  Dates and GSTINs carry no commas,
+    so a whole-line rewrite touches only money.
+    """
+
+    def convert(token: str) -> str:
+        if not re.fullmatch(r"\d[\d,]*\.\d{2}", token):
+            return token
+        digits = token.replace(",", "")
+        whole, decimals = digits.split(".")
+        groups = []
+        while len(whole) > 3:
+            groups.append(whole[-3:])
+            whole = whole[:-3]
+        if whole:
+            groups.append(whole)
+        return f"{','.join(reversed(groups))}.{decimals}"
+
+    return " ".join(convert(token) for token in text.split(" "))
+
+
 def _invoice_lines(
     *,
     number: str,
@@ -959,6 +983,8 @@ def _invoice_lines(
     round_off: Decimal | None = None,
     break_total: Decimal | None = None,
     break_taxable: Decimal | None = None,
+    break_halves: tuple[Decimal, Decimal] | None = None,
+    footer_note: str | None = None,
 ) -> tuple[list[str], dict]:
     taxable_sum = sum((item.taxable for item in items), Decimal("0"))
     cgst = sum(
@@ -999,13 +1025,20 @@ def _invoice_lines(
     printed_taxable = money(break_taxable) if break_taxable is not None else money(taxable_sum)
     printed_total = money(break_total) if break_total is not None else total
     foot = [f"Taxable value {plain(printed_taxable)}"]
-    if inter_state:
+    if break_halves is not None:
+        # Two halves that disagree with each other but still add up to the
+        # printed total tax: a CA must be told, because neither half matches
+        # the rate on the page.
+        foot.append(f"CGST {plain(break_halves[0])}  SGST {plain(break_halves[1])}")
+    elif inter_state:
         foot.append(f"IGST {plain(igst)}")
     else:
         foot.append(f"CGST {plain(cgst)}  SGST {plain(sgst)}")
     if round_off is not None:
         foot.append(f"Round Off {plain(round_off)}")
     foot.append(f"Invoice value {plain(printed_total)}")
+    if footer_note is not None:
+        foot.append(footer_note)
     truth = {
         "value": float(printed_total),
         "taxable": float(printed_taxable),
@@ -1067,6 +1100,11 @@ def build_invoices(corpus: Corpus, plan: list[tuple[str, int]] | None = None, sc
         ("invalid_hsn", 5),
         ("broken_math", 6),
         ("image_only", 6),
+        ("western_grouping", 4),
+        ("date_text_month", 4),
+        ("currency_usd_note", 3),
+        ("broken_tax_halves", 4),
+        ("rcm_zero_tax", 4),
     ]
     if scale != 1:
         variants = [(variant, count * scale) for variant, count in variants]
@@ -1130,6 +1168,8 @@ def build_invoices(corpus: Corpus, plan: list[tuple[str, int]] | None = None, sc
             round_off = Decimal("0.40") if variant == "round_off" else None
             break_total = None
             break_taxable = None
+            break_halves = None
+            footer_note = None
             flags: list[str] = []
             notes = variant
             if variant == "broken_math":
@@ -1142,6 +1182,41 @@ def build_invoices(corpus: Corpus, plan: list[tuple[str, int]] | None = None, sc
             if variant == "invalid_hsn":
                 flags = ["hsn_length"]
                 notes = "HSN is 5 digits"
+            if variant == "western_grouping":
+                notes = "amounts printed with western 3-digit grouping"
+            if variant == "date_text_month":
+                # A date a human reads instantly; the engine must read it too.
+                date = f"{1 + (index % 28):02d} Jul 2026"
+                notes = "invoice date written as 01 Jul 2026"
+            if variant == "currency_usd_note":
+                footer_note = (
+                    f"Equivalent USD value {plain(money(rng.randrange(500, 90_000)))} "
+                    f"@ 83.50 INR per USD (reference only)"
+                )
+                notes = "footer carries a foreign-currency reference line"
+            if variant == "broken_tax_halves":
+                # Both halves wrong, but wrong in opposite directions so their
+                # sum still equals the printed total tax.
+                inter = False
+                true_tax = sum(
+                    ((item.taxable * item.rate_pct / 100).quantize(_DIGITS) for item in items),
+                    Decimal("0"),
+                )
+                shift = money(rng.randrange(40, 200) + Decimal("0.25"))
+                break_halves = (money(true_tax / 2 + shift), money(true_tax / 2 - shift))
+                flags = ["invoice_math"]
+                notes = "CGST and SGST halves deliberately unequal; total tax unchanged"
+            if variant == "rcm_zero_tax":
+                # Reverse charge: the supplier rightly charges nothing.  The
+                # invoice must still parse; the GSTR report must set the row
+                # aside rather than filing a guessed value.
+                for item in items:
+                    item.rate_pct = Decimal("0")
+                footer_note = (
+                    "Tax payable under reverse charge by recipient "
+                    "(Section 9(4) / Notification 3/2018); no tax charged by the supplier"
+                )
+                notes = "reverse-charge invoice: supplier charges no tax"
             if discount is not None:
                 # A real trade discount: the printed taxable values are already net
                 # of it, so the arithmetic on the page stays consistent.
@@ -1164,7 +1239,11 @@ def build_invoices(corpus: Corpus, plan: list[tuple[str, int]] | None = None, sc
                 round_off=round_off,
                 break_total=break_total,
                 break_taxable=break_taxable,
+                break_halves=break_halves,
+                footer_note=footer_note,
             )
+            if variant == "western_grouping":
+                lines = [_western_grouping(line) for line in lines]
             body_start = lines.index("HSN Qty Rate Taxable Amount") + 1
             footer_start = next(
                 position for position, line in enumerate(lines) if line.startswith("Taxable value")
