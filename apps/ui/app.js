@@ -4553,9 +4553,14 @@ async function startDump(paths) {
   showError(dumpErrorEl, "");
   setDumpStatus({ tone: "progress", text: "Sorting…" });
   setDumpBusy(true);
-  const result = await window.pywebview.api.start_dump(currentPeriod.id, paths);
-  if (!result.ok) {
-    showError(dumpErrorEl, result.error);
+  let result;
+  try {
+    result = await window.pywebview.api.start_dump(currentPeriod.id, paths);
+  } catch {
+    result = { ok: false, error: "Could not start this import. Try again with a smaller selection." };
+  }
+  if (!result || !result.ok) {
+    showError(dumpErrorEl, (result && result.error) || "Could not start this import.");
     activeJobId = null;
     setDumpBusy(false);
     setDumpStatus(window.CAStatusSummary.summarizeFiles(lastFiles));
@@ -4567,15 +4572,19 @@ async function startDump(paths) {
 
 function pollJob(jobId) {
   if (pollTimer) clearInterval(pollTimer);
+  let fetching = false;
   pollTimer = setInterval(async () => {
-    if (jobId !== activeJobId) return;
+    if (jobId !== activeJobId || fetching) return;
     let result;
+    fetching = true;
     try {
       result = await window.pywebview.api.get_job(jobId);
     } catch (err) {
       // The bridge is momentarily unavailable (window closing, engine busy).
       // Try again on the next tick rather than spinning forever silently.
       return;
+    } finally {
+      fetching = false;
     }
     if (jobId !== activeJobId) return;
     if (!result || !result.ok) {
@@ -4630,13 +4639,15 @@ function pollJob(jobId) {
         setDumpStatus(window.CAStatusSummary.summarizeJobStatus(job));
       }
     }
+    if (failed) showError(dumpErrorEl, jobError);
     if (passwordFail) {
-      showError(dumpErrorEl, jobError);
       const locked = lastFiles.find(fileNeedsPassword);
       if (locked) openUnlockModal(locked);
     }
-    if (job.warnings && job.warnings.length) {
-      showError(dumpErrorEl, job.warnings.join(" · "));
+    if (job.warnings && job.warnings.length && !failed) {
+      const sample = job.warnings.slice(0, 5);
+      const remaining = job.warnings.length - sample.length;
+      showError(dumpErrorEl, sample.join(" · ") + (remaining ? ` · ${remaining} more. See the file list.` : ""));
     }
     // Re-read the rail quota and the per-client counts once an import lands.
     refreshCabinetCounts();

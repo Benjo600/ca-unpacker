@@ -278,8 +278,7 @@ class PersistedOutcomeTests(unittest.TestCase):
             "apps.engine.dump.classify_path",
             side_effect=RuntimeError("classifier unavailable"),
         ):
-            with self.assertRaises(RuntimeError):
-                ingest_paths(started["id"], [str(source)])
+            ingest_paths(started["id"], [str(source)])
 
         job = get_job(started["id"])
         self.assertIsNotNone(job)
@@ -287,7 +286,7 @@ class PersistedOutcomeTests(unittest.TestCase):
         self.assertEqual(len(job["files"]), 1)
         file = job["files"][0]
         self.assertEqual(file["parse_outcome"], "failed")
-        self.assertEqual(file["parse_reason_code"], "infrastructure_error")
+        self.assertEqual(file["parse_reason_code"], "classification_failed")
         self.assertTrue(file["storage_key"])
         copied = resolve_storage_key(file["storage_key"])
         self.assertTrue(copied.is_file())

@@ -372,6 +372,8 @@ def parse_period(period_id: int, job_id: int | None = None) -> dict | None:
                     raise JobCancelled()
             kind = file_kind(stored)
             if not stored.storage_key:
+                if stored.parse_reason_code == "source_missing":
+                    continue  # Keep the original moved-file diagnosis from intake.
                 persist_file_outcome(
                     stored,
                     failed_file_outcome(
@@ -406,6 +408,8 @@ def parse_period(period_id: int, job_id: int | None = None) -> dict | None:
                     session.commit()
                     continue
             if kind == "unknown":
+                if stored.parse_reason_code == "classification_failed":
+                    continue  # Keep the file and the actionable diagnosis until its type is set.
                 persist_file_outcome(
                     stored,
                     evaluate_file_outcome(
