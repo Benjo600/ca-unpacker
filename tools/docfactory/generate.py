@@ -14,6 +14,7 @@ import os
 import shutil
 import time
 from datetime import datetime, timezone
+from decimal import Decimal
 from pathlib import Path
 
 from . import GENERATOR_VERSION
@@ -28,6 +29,8 @@ ESTIMATED_BYTES = {
     "sap_accounting": 35_000,
     "registers": 45_000,
     "vendor_statements": 15_000,
+    "credit_debit_notes": 20_000,
+    "supporting_documents": 25_000,
 }
 
 
@@ -118,6 +121,142 @@ def build_vendor_statements(corpus, plan: list[tuple[str, int]]) -> None:
             )
 
 
+def build_credit_notes(corpus, plan: list[tuple[str, int]]) -> None:
+    """Credit and debit notes in the layout the invoice parser recognises.
+
+    The parser deliberately sets these documents aside so their lines cannot
+    contaminate a tax invoice.  The truth therefore says "no invoice rows" and
+    leaves the outcome to the engine, which must still record that it saw one.
+    """
+    from build_corpus import BUYERS, Entry, make_gstin, money, plain, write_pdf
+
+    rng = corpus.rng
+    index = 0
+    for kind, count in plan:
+        for _ in range(count):
+            index += 1
+            label = "Credit Note" if kind == "credit_note" else "Debit Note"
+            number = f"{'CR' if kind == 'credit_note' else 'DN'}/2026/{index:05d}"
+            date = f"{(index % 27) + 1:02d}/07/2026"
+            gstin = make_gstin(rng)
+            taxable = money(rng.randrange(500, 60_000))
+            tax = money(taxable * Decimal("18") / 100)
+            total = money(taxable + tax)
+            lines = [
+                label.upper(),
+                f"{label} Number {number}",
+                f"{label} Date {date}",
+                "Supplier Synthetic Traders Pvt Ltd",
+                f"Supplier GSTIN {gstin}",
+                f"Customer Name {BUYERS[index % len(BUYERS)]}",
+                "HSN Qty Rate Taxable Amount",
+                f"Returned goods 998314 1 {plain(taxable)} {plain(taxable)} {plain(total)}",
+                f"Taxable value {plain(taxable)}",
+                f"CGST {plain(money(tax / 2))}  SGST {plain(money(tax / 2))}",
+                f"{label} value {plain(total)}",
+            ]
+            name = f"{label.replace(' ', '_')}_{index:04d}.pdf"
+            write_pdf(corpus.path(f"notes/{name}"), [lines])
+            corpus.add(
+                f"notes/{name}",
+                Entry(
+                    path=f"notes/{name}",
+                    family="notes",
+                    kind="invoice",
+                    outcome="needs_review",
+                    rows=0,
+                    line_items=0,
+                    totals={},
+                    notes=f"{label.lower()} set aside by design; no invoice rows expected",
+                ),
+            )
+
+
+def build_supporting_documents(corpus, plan: list[tuple[str, int]]) -> None:
+    """Paperwork a CA keeps beside the books, which must not be taken for books.
+
+    Each document carries the printed title the classifier keys on.  The truth
+    says ``unknown``: the app has to leave these out of the packs and say so,
+    rather than report an unreadable bill because a GSTIN appears on them.
+    """
+    from build_corpus import Entry, make_gstin, money, plain, write_pdf
+
+    rng = corpus.rng
+    index = 0
+    for kind, count in plan:
+        for _ in range(count):
+            index += 1
+            gstin = make_gstin(rng)
+            if kind == "gst_certificate":
+                title, lines = "GST_Certificate", [
+                    "GOVERNMENT OF INDIA",
+                    "FORM GST REG-06",
+                    "Registration Certificate",
+                    f"Registration Number {gstin}",
+                    f"Legal Name Synthetic Traders {index:04d} Private Limited",
+                    "Constitution of Business Private Limited Company",
+                    "Address of Principal Place of Business: Market Road, Pune",
+                    f"Date of Issue {((index % 28) + 1):02d}/04/2024",
+                ]
+            elif kind == "tds_certificate":
+                title, lines = "Form_16A", [
+                    "FORM 16A",
+                    "Certificate under section 203 of the Income-tax Act, 1961",
+                    f"Deductee Name Synthetic Traders {index:04d} Private Limited",
+                    f"TAN of Deductor MUMS{index % 90_000 + 10_000}A",
+                    "Assessment Year 2026-27",
+                    f"Total tax deducted {plain(money(rng.randrange(1_000, 90_000)))}",
+                ]
+            elif kind == "rent_agreement":
+                title, lines = "Rent_Agreement", [
+                    "LEAVE AND LICENSE AGREEMENT",
+                    f"This agreement is made on {(index % 28) + 1:02d} April 2026",
+                    "Licensor Mr Example Landlord",
+                    f"Licensee Synthetic Traders {index:04d} Private Limited",
+                    f"Monthly license fee {plain(money(rng.randrange(15_000, 120_000)))}",
+                    f"Security deposit {plain(money(rng.randrange(50_000, 400_000)))}",
+                ]
+            elif kind == "insurance_policy":
+                title, lines = "Policy_Schedule", [
+                    "SYNTHETIC GENERAL INSURANCE",
+                    "Policy Schedule",
+                    f"Policy Number 4412/2026/{index:05d}",
+                    f"Insured Synthetic Traders {index:04d} Private Limited",
+                    f"Sum Insured {plain(money(rng.randrange(5_00_000, 50_00_000)))}",
+                    f"Premium {plain(money(rng.randrange(5_000, 60_000)))}",
+                ]
+            elif kind == "pan_card":
+                title, lines = "PAN_Card", [
+                    "INCOME TAX DEPARTMENT",
+                    "PERMANENT ACCOUNT NUMBER",
+                    f"AAPFU{index % 10_000:04d}F",
+                    f"Name SYNTHETIC TRADERS {index:04d} PVT LTD",
+                    "Date of Birth 01/01/1990",
+                ]
+            else:  # bank_letter
+                title, lines = "Bank_Letter", [
+                    "SYNTHETIC BANK",
+                    "Market Road Branch, Pune",
+                    "To Whomsoever It May Concern",
+                    f"This is to certify that Synthetic Traders {index:04d} Private Limited",
+                    f"holds current account 91201{index % 10_000_000:07d}",
+                    "Kindly update the KYC documents at the earliest",
+                ]
+            name = f"{title}_{index:04d}.pdf"
+            write_pdf(corpus.path(f"support/{name}"), [lines])
+            corpus.add(
+                f"support/{name}",
+                Entry(
+                    path=f"support/{name}",
+                    family="support",
+                    kind="unknown",
+                    outcome="unclassified",
+                    rows=None,
+                    notes=f"{kind.replace('_', ' ')} kept out of the books on purpose",
+                ),
+            )
+
+
 def _build(corpus, category, count: int) -> None:
     from build_corpus import build_banks, build_books, build_gst, build_invoices
 
@@ -138,6 +277,10 @@ def _build(corpus, category, count: int) -> None:
         build_books(corpus, plan=split_counts(count, category.variants), large=False)
     elif builder == "vendor_statements":
         build_vendor_statements(corpus, split_counts(count, category.variants))
+    elif builder == "credit_notes":
+        build_credit_notes(corpus, split_counts(count, category.variants))
+    elif builder == "supporting_documents":
+        build_supporting_documents(corpus, split_counts(count, category.variants))
     else:  # pragma: no cover - guarded by config.validate()
         raise ValueError(f"no builder for {category.key}")
 
@@ -288,5 +431,22 @@ def worker_job(job: tuple[str, ShardSpec, int]) -> dict:
     root, spec, min_free_bytes = job
     try:
         return {"ok": True, "marker": generate_shard(Path(root), spec, min_free_bytes=min_free_bytes)}
+    except NotEnoughSpace as exc:
+        # Running out of disk is a stop signal for the whole run, not a fault
+        # of this shard: recording it as a failure would inflate the failure
+        # count once per queued job and hide the real reason.
+        return {"ok": False, "space": True, "shard": spec.name, "error": str(exc)}
     except Exception as exc:  # noqa: BLE001 - reported to the parent, not swallowed
         return {"ok": False, "shard": spec.name, "error": f"{type(exc).__name__}: {exc}"}
+
+
+def pool_result_action(result: dict) -> str:
+    """What the parent does with one worker result: "done", "failed" or "stop".
+
+    Running out of disk is a stop signal for the whole batch; any other error
+    belongs to one shard and must not end the run.
+    """
+
+    if result.get("space"):
+        return "stop"
+    return "done" if result.get("ok") else "failed"

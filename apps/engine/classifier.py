@@ -113,6 +113,28 @@ VENDOR_STATEMENT_HINTS = (
     "vendor account statement",
 )
 
+# Documents a CA keeps next to the books but that are not books: registration
+# certificates, tax certificates, agreements and policy schedules.  Their titles
+# are distinctive, so they can be recognised and left out on purpose instead of
+# being called an unreadable bill because a GSTIN appears on them.
+SUPPORTING_DOCUMENT_HINTS: tuple[tuple[str, str], ...] = (
+    ("form gst reg-06", "GST registration certificate"),
+    ("registration certificate", "registration certificate"),
+    ("certificate of registration", "registration certificate"),
+    ("form 16a", "TDS certificate"),
+    ("form 16 ", "TDS certificate"),
+    ("certificate under section 203", "TDS certificate"),
+    ("form 26as", "Form 26AS statement"),
+    ("permanent account number", "PAN card"),
+    ("policy schedule", "insurance policy"),
+    ("sum insured", "insurance policy"),
+    ("leave and licence", "rent agreement"),
+    ("leave and license", "rent agreement"),
+    ("shop and establishment", "shop and establishment certificate"),
+    ("udyam registration", "Udyam registration certificate"),
+    ("to whomsoever it may concern", "bank or general letter"),
+)
+
 
 @dataclass(frozen=True)
 class Classification:
@@ -242,6 +264,14 @@ def classify_from_text(name: str, page_count: int, text: str) -> Classification:
 
     if bank_hits >= 3 or (bank_hits >= 2 and page_count >= 3):
         return Classification("bank", 0.9, f"bank wording ({bank_hits} hits), {page_count} pages")
+    if page_count <= 2 and bank_hits < 3:
+        certificate = _supporting_document(text)
+        if certificate and invoice_hits == 0:
+            return Classification(
+                "unknown",
+                0.35,
+                f"{certificate} kept out of the books on purpose; it is not a bill",
+            )
     if invoice_hits >= 2 or (has_gstin and ("invoice" in lowered or "tax invoice" in lowered)):
         return Classification("invoice", 0.85, "invoice wording or GSTIN on a short document")
     if page_count >= 3 and bank_hits >= 1:
@@ -251,9 +281,29 @@ def classify_from_text(name: str, page_count: int, text: str) -> Classification:
     return Classification("unknown", 0.3, "PDF did not match bank or invoice wording")
 
 
+def _supporting_document(text: str) -> str | None:
+    """Return the name of a supporting document, or ``None`` for a real source.
+
+    Only the printed title is trusted, so an invoice that happens to mention a
+    policy number is not demoted.
+    """
+    lowered = text.lower()
+    for hint, label in SUPPORTING_DOCUMENT_HINTS:
+        if hint in lowered:
+            return label
+    return None
+
+
 def _filename_says_gstr(name: str, token: str) -> bool:
-    compact = name.replace(" ", "").replace("_", "").replace("-", "")
-    return f"gstr{token}" in compact or f"gst{token}" in compact
+    """True when the file name names a GSTR form, not when it merely contains it.
+
+    ``Invoice_igst_115.pdf`` used to match "gst" + "1" and was argued into
+    GSTR-1, so an IGST bill vanished from the invoices.  "gstr" is distinctive
+    enough to match anywhere; a bare "gst" must not be the tail of "igst",
+    "cgst" or "sgst".
+    """
+    pattern = rf"(?:gstr|(?<![a-z])gst)[\s._-]*{re.escape(token)}(?![0-9])"
+    return re.search(pattern, name.lower()) is not None
 
 
 def _classify_json(path: Path, name: str) -> Classification:

@@ -17,7 +17,7 @@ Statuses:
 | **Not implemented** | Nothing reads it. The app reports it as unsupported rather than pretending. |
 | **Depends** | Needs a component or a decision we do not have (licence, Windows, model). |
 
-**The number:** of the 108 items checked, **45 are fully supported and tested, 42 are partial, 19 are not implemented**, 2 are refused by design, and 0 depend on a component we do not ship. Updated 30 Nov 2026 after the bank, date and currency fixes.
+**The number:** of the 109 items checked, **44 are fully supported and tested, 42 are partial, 21 are not implemented**, 2 are refused by design, and 0 depend on a component we do not ship. That is the honest position on 4 Dec 2026.
 
 Two hard rules for this table:
 
@@ -46,6 +46,7 @@ Two hard rules for this table:
 | Table-heavy | Tested | `banks/tables.py`, plus coordinate tables from PyMuPDF |
 | Low / high resolution | Partial | OCR renders at scale 2.0 (`ocr.py`); no adaptive scale per page, so a 72-dpi scan is thin |
 | Compressed / large (100 MB cap) | Tested | `dump.py:MAX_FILE_BYTES`; larger files are refused with a plain reason |
+| Archives inside a dump (ZIP/TAR/GZ) | Tested | `archives.py`: flat names, member/count/size caps, no nested archives. A cached expansion is trusted only against a per-file SHA-256 manifest and is rebuilt when it disagrees; device names (`CON`, `NUL`, `COM1`…) and trailing dots/spaces are refused. `test_archives.py` |
 | Damaged / malformed | Tested | `test_visible_parse_failures.py`; a corrupt file is reported, never silently empty |
 | Different fonts and encodings | Tested | Unicode text layer; Indian scripts pass through |
 | Handwritten content | Not implemented | No handwriting model, and no local one we can ship. Image is OCR'd as print; the result is reported as low confidence, not guessed |
@@ -72,6 +73,7 @@ sample of that shape exists.
 | Interest certificates / bank confirmations | Not implemented | No template |
 | Bank reconciliation statement (BRS) | Partial | Produced by `recon_engine.py` from the statement + ledger; a CA's own BRS is not read |
 | Different narrations, debit/credit indicators, value dates | Tested | `money.py`, `patterns.py`; value date vs transaction date is kept where a profile names it |
+| Statement printed newest first | Tested | Read in the order the printed running balances support (`parser.py:_read_rows_in_supported_order`); the register is written oldest first and the pack names the reordering. `test_newest_first_statement.py`. Until 4 Dec 2026 such a statement gained an invented row in front of nearly every transaction, had its debits and credits swapped and failed its balance check |
 
 ## 3. Accounting and business documents
 
@@ -79,10 +81,11 @@ sample of that shape exists.
 |---|---|---|
 | Sales / purchase / tax invoice | Tested | `parsers/invoice.py`, GSTIN/HSN/math validators |
 | Proforma invoice | Partial | Read as an invoice; not distinguished from a tax invoice |
-| Credit note | Partial | `parsers/invoice.py:477` recognises the document as a credit note and keeps its number; the value is deliberately not posted as a purchase, so a month with notes needs a human step |
-| Debit note | Not implemented | No reader |
+| Credit note | Partial | `parsers/invoice.py` recognises the note, keeps its number and reports it as `credit_note_ignored`; the value is deliberately not posted as a purchase, so a month with notes needs a human step (`test_invoice_general.py`, `test_outcomes.py`) |
+| Debit note | Partial | Same reader, reported as `debit_note_ignored`; nothing is posted from it |
 | Cash / payment receipts | Not implemented | No reader |
 | Expense bills, utility bills | Partial | Read by the invoice reader when they carry a supplier + total; no bill-specific fields |
+| Registration certificates, TDS forms, agreements, policy schedules, PAN cards, general letters | Recognised, not read | `classifier.py:_supporting_document` matches the printed title and leaves the file out of the packs on purpose, with its name in the reason; no fields are extracted (`test_stage2_classifier.py`, factory category `supporting_documents`) |
 | Vendor / customer statements | Tested | `kinds.py:"vendor_statement"`, factory generator, `test_vendor_statement.py` |
 | Purchase / sales registers | Tested | `zoho.py`, `sap/reports.py`, Tally daybook |
 | General ledger, cash book | Partial | Tally XML and SAP exports read; a scanned ledger page is not |
@@ -106,11 +109,11 @@ sample of that shape exists.
 | GSTR-9 / 9C | Not implemented | No reader; an unrecognised GSTR kind is now refused with a reason instead of returning a blank 3B row |
 | E-invoice JSON with IRN | Partial | IRN is read per row and counted by `folder_health.py`; no e-invoice schema validation |
 | E-way bills | Not implemented | No reader |
-| GST registration certificate | Not implemented | GSTIN appears inside other documents only |
+| GST registration certificate | Recognised, not read | `classifier.py:_supporting_document` names it and leaves it out on purpose; no fields are extracted (`test_stage2_classifier.py`) |
 | HSN/SAC summary reports | Partial | HSN rates validated in `validators/hsn.py`; a portal HSN report is not parsed as its own table |
 | GST payment challans | Not implemented | No reader |
 | GST reconciliation statement | Partial | Composed by the app from 2B vs books; a CA's own reconciliation sheet is not read |
-| TDS returns / certificates (Form 16, 16A, 26AS) | Not implemented | `file_review.py` can ask for them; nothing parses them |
+| TDS returns / certificates (Form 16, 16A, 26AS) | Recognised, not read | `file_review.py` can ask for them; `classifier.py:_supporting_document` names Form 16/16A/26AS and keeps them out of the books, but no field is extracted |
 | AIS / TIS, income-tax computation, tax audit report, advance-tax challans, payment receipts | Not implemented | No readers |
 
 ## 5. Excel and worksheet formats
@@ -199,7 +202,7 @@ sample of that shape exists.
 | 4 | Table extraction | Tested | `banks/tables.py`, `layout.py` |
 | 5 | Financial data extraction | Tested | Invoices, statements, registers, GST |
 | 6 | Transaction extraction | Tested | Bank rows, register rows |
-| 7 | Debit / credit identification | Tested | `money.py` + column roles |
+| 7 | Debit / credit identification | Tested | A printed `Dr`/`Cr` beside an amount beats every other rule and the marker is then removed from the narration (`money.py:annotated_txn_direction`, `strip_drcr_marker`); without one, the column role decides. `test_annotated_direction.py` |
 | 8 | Date recognition and normalisation | Tested | `canonical.py` |
 | 9 | Currency detection | Tested | `currency.py` (explicit > symbol > inferred) |
 | 10 | Indian number format | Tested | `money.py` |
@@ -208,7 +211,7 @@ sample of that shape exists.
 | 13 | Vendor / customer identification | Tested | Supplier name + GSTIN; customer on the invoice |
 | 14 | Bank statement processing | Tested | `parsers/bank/` |
 | 15 | Duplicate transaction detection | Partial | The same row twice in one file is flagged in reconciliation (`duplicate`); a duplicate *across* two statements of the same account is not detected |
-| 16 | Duplicate document detection | Tested | SHA-256 at intake (`_find_duplicate_content`) + content-hash notice |
+| 16 | Duplicate document detection | Tested | SHA-256 at intake (`_find_duplicate_content`) + content-hash notice. Scoped to one period: identical bytes in the same month are skipped and named in the import summary; the same file in another month or for another client is kept as that month's or client's own document (`test_ingestion_integrity.py`) |
 | 17 | Bank reconciliation | Tested | `recon_engine.py` (statement vs ledger) |
 | 18 | Purchase / sales reconciliation | Tested | `recon.py` (books vs portal) |
 | 19 | GST reconciliation | Tested | 2B vs purchase register |
@@ -218,7 +221,7 @@ sample of that shape exists.
 | 23 | Data validation | Tested | GSTIN checksum, HSN rate, invoice math, balance check |
 | 24 | Error detection | Tested | Preflight + file review, plain-language reasons |
 | 25 | Missing-field detection | Tested | `file_review.py`, preflight issues |
-| 26 | Data normalisation | Tested | `canonical.py` |
+| 26 | Data normalisation | Tested | Dates and text read and normalised in `canonical.py` (`test_canonical.py`, `test_folder_health.py`); a comma decimal separator is not handled |
 | 27 | Excel export | Tested | `pack/*_xlsx.py` |
 | 28 | CSV export | Not implemented | No CSV writer; reconciliation exports are Excel + PDF |
 | 29 | PDF report generation | Tested | `recon_report.py` (ReportLab) |

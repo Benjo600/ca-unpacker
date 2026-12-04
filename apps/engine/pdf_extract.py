@@ -78,13 +78,23 @@ _active_password: contextvars.ContextVar[str | None] = contextvars.ContextVar(
 
 # Extraction cache: classification and parsing both call extract_pdf for the
 # same file within seconds.  Re-running three engines twice doubles the cost
-# of every import, so the last few results are reused (keyed on path + size +
-# mtime + password fingerprint).  Callers receive a deep copy because parsers
-# legitimately mutate the result during per-page merging.
+# of every import, so results are reused (keyed on path + size + mtime +
+# password fingerprint).  The cap is tuned for the smallest machine the app
+# runs on: 32 entries covers a whole folder of statements, and a 32 MB
+# estimated-byte ceiling keeps a hundred-page scan from crowding out memory
+# (this app shares a 7 GB PC with everything else).  It is bounded by an
+# estimated byte cost as well as a count, because a 120-page scan is not the
+# same object as a one-page invoice.  Callers receive a deep copy because
+# parsers legitimately mutate the result during per-page merging.
 _CACHE_LOCK = threading.Lock()
 _CACHE: "OrderedDict[tuple, ExtractedPdf]" = OrderedDict()
-_CACHE_MAX = 4
+_CACHE_SIZES: "OrderedDict[tuple, int]" = OrderedDict()
+_CACHE_MAX = 32
+_CACHE_MAX_BYTES = 32 * 1024 * 1024
 _CACHE_PAGE_LIMIT = 120
+_CACHE_PAGE_BYTES = 2048
+_CACHE_BOX_BYTES = 200
+_cached_bytes = 0
 
 
 def _cache_fingerprint(path: Path, password: str | None) -> tuple | None:
@@ -107,13 +117,30 @@ def _cache_get(key: tuple | None) -> ExtractedPdf | None:
     return copy.deepcopy(stored)
 
 
+def _cache_cost(extracted: ExtractedPdf) -> int:
+    """Rough bytes a cached result occupies, so the cap tracks real memory."""
+
+    cost = _CACHE_PAGE_BYTES * max(1, extracted.page_count)
+    cost += _CACHE_BOX_BYTES * (len(extracted.lines) + len(extracted.words))
+    for table in extracted.tables:
+        cost += _CACHE_BOX_BYTES * sum(len(row) for row in table.grid)
+    return cost
+
+
 def _cache_put(key: tuple | None, extracted: ExtractedPdf) -> None:
+    global _cached_bytes
     if key is None or extracted.page_count > _CACHE_PAGE_LIMIT:
         return
+    cost = _cache_cost(extracted)
     with _CACHE_LOCK:
         _CACHE[key] = copy.deepcopy(extracted)
-        while len(_CACHE) > _CACHE_MAX:
-            _CACHE.popitem(last=False)
+        _CACHE.move_to_end(key)
+        previous = _CACHE_SIZES.pop(key, 0)
+        _CACHE_SIZES[key] = cost
+        _cached_bytes += cost - previous
+        while _CACHE and (len(_CACHE) > _CACHE_MAX or _cached_bytes > _CACHE_MAX_BYTES):
+            old_key, _ = _CACHE.popitem(last=False)
+            _cached_bytes -= _CACHE_SIZES.pop(old_key, 0)
 
 
 @contextmanager

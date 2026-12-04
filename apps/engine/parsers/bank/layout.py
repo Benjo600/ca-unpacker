@@ -14,6 +14,7 @@ from apps.engine.parsers.bank.money import (
     normalize_date,
     parse_amount,
     parse_amount_with_evidence,
+    strip_drcr_marker,
 )
 from apps.engine.parsers.bank.patterns import (
     clean_text,
@@ -285,7 +286,7 @@ def _words_to_row(
     description = clean_text(" ".join(description_words)) or text
     if annotated is not None:
         # The marker decided the direction; it is not part of the narration.
-        description = re.sub(r"\s*\(?\b(?:dr|cr)\b\)?\s*$", "", description, flags=re.I).strip()
+        description = strip_drcr_marker(description)
 
     cheque = None
     chq = re.search(r"\b(?:chq|cheque|ref)[^\d]{0,6}(\d{4,})\b", text, re.I)

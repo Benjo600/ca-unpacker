@@ -4,6 +4,7 @@ import json
 import hashlib
 import logging
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -41,6 +42,9 @@ from apps.engine.db import (
 from apps.engine.firm import get_firm, save_firm
 from apps.engine.kinds import KIND_LABELS, KINDS
 from apps.engine import auth
+from apps.engine.support import assistant as support_assistant
+from apps.engine.support import remote as support_remote
+from apps.engine.support import store as support_store
 from apps.engine.auth_config import CA_UNPACKER_AUTH_URL
 from apps.engine.license import activate_key, assert_can_ingest, get_license_status, _require_cloud_auth
 from apps.desktop.workspace_access import (
@@ -708,6 +712,26 @@ def _schedule_startup_update_check() -> None:
         _log.warning("Could not start the startup update check: %s", exc)
 
 
+# The sign-in deep link has exactly one shape, the one the web app builds
+# (apps/web/src/lib/admin.ts): the scheme plus the host "auth" and the path
+# "/callback".  Windows hands the app any URL from any website once the
+# protocol handler is registered, so a callback in any other shape is not ours
+# and must not be turned into a session.
+_AUTH_CALLBACK_SCHEME = "caunpacker"
+_AUTH_CALLBACK_HOST = "auth"
+_AUTH_CALLBACK_PATH = "/callback"
+
+
+def is_auth_callback_url(url: str) -> bool:
+    parsed = urlparse(str(url or ""))
+    if parsed.scheme != _AUTH_CALLBACK_SCHEME:
+        return False
+    if (parsed.netloc or "").lower() != _AUTH_CALLBACK_HOST:
+        return False
+    path = (parsed.path or "").rstrip("/")
+    return path == _AUTH_CALLBACK_PATH
+
+
 def extract_deep_link_url(argv: list[str] | None = None) -> str | None:
     args = argv if argv is not None else sys.argv
     for arg in args[1:]:
@@ -898,12 +922,31 @@ def _profile_extras(profile_json: str | None) -> dict:
     return parsed if isinstance(parsed, dict) else {}
 
 
+def _support_payload(payload: dict | None, allowed: tuple[str, ...]) -> dict:
+    """Reject anything the chat did not ask for, so the bridge stays narrow."""
+    if payload is None:
+        return {}
+    if not isinstance(payload, dict):
+        raise ValueError("Invalid request.")
+    extra = set(payload) - set(allowed)
+    if extra:
+        raise ValueError("Invalid request.")
+    return payload
+
+
+_EMAIL_RE = re.compile(r"^[^@\s]{1,64}@[^@\s]{1,190}\.[^@\s]{2,}$")
+
+
 @enforce_workspace_on_bridge
 class DesktopApi:
     def __init__(self) -> None:
         self._current_period_id: int | None = None
         self._workspace_lock = threading.RLock()
         self._workspace_prepared = False
+        # Paths the shell itself has handed to the web layer (security review
+        # M-4): dialog results and native drops only.  Everything else is
+        # refused by the bridge - see _check_provenance.
+        self._granted_paths: list[str] = []
 
     def get_auth_state(self) -> dict:
         return auth.get_auth_state() | status_fields(local_workspace_access())
@@ -918,6 +961,152 @@ class DesktopApi:
             "build": "installed" if getattr(sys, "frozen", False) else "development",
             "update_state": state if state in updates.STATUSES else "unknown",
         }
+
+    # -- support assistant ------------------------------------------------
+    #
+    # The chat is answered on this PC from a verified knowledge base. Only a
+    # question the base cannot answer, and only after the customer switched the
+    # online helper on, leaves the machine — and never a document, a file path
+    # or an extracted row. Support requests are reported as saved only when the
+    # server returns a reference.
+
+    def support_bot_open(self, conversation_id: str = "") -> dict:
+        try:
+            conversation = str(conversation_id or "").strip()
+            if conversation:
+                messages = support_store.recent_messages(conversation)
+            else:
+                conversation = support_store.new_conversation_id()
+                messages = []
+            return {
+                "ok": True,
+                "conversation_id": conversation,
+                "messages": messages,
+                "welcome": support_assistant.welcome(),
+                "suggestions": support_assistant.suggestions(),
+                "ai_consent": support_remote.consent_enabled(),
+                "ai_available": support_remote.available(),
+                "signed_in": bool(auth.get_auth_state().get("signed_in")),
+            }
+        except ValueError:
+            return {"ok": False, "error": "That conversation is no longer valid."}
+        except Exception:
+            return {"ok": False, "error": "Could not open the support chat."}
+
+    def support_bot_ask(self, payload: dict | None = None) -> dict:
+        try:
+            body = _support_payload(payload, ("conversation_id", "text"))
+            text = str(body.get("text") or "")
+            if not text.strip():
+                return {"ok": False, "error": "Type a question first."}
+            conversation = str(body.get("conversation_id") or "").strip()
+            if not conversation:
+                return {"ok": False, "error": "Refresh the chat and try again."}
+            history = support_store.history_for_model(conversation, limit=10)
+            reply = support_assistant.answer(
+                text,
+                history=history,
+                allow_remote=support_remote.available(),
+                remote_ask=support_remote.ask,
+            )
+            if reply.get("ok") is False:
+                return {"ok": False, "error": reply.get("text") or "That message was too long."}
+            support_store.save_message(conversation, "user", text)
+            support_store.save_message(
+                conversation,
+                "assistant",
+                reply.get("text") or "",
+                topic=reply.get("topic"),
+                source=reply.get("source"),
+            )
+            return {
+                "ok": True,
+                "conversation_id": conversation,
+                "reply": reply,
+                "ai_used": reply.get("source") == "ai",
+            }
+        except ValueError as exc:
+            return {"ok": False, "error": str(exc)}
+        except Exception:
+            return {
+                "ok": False,
+                "error": "The support chat hit a problem. Try again, or use Contact support.",
+            }
+
+    def support_bot_history(self, conversation_id: str, limit: int = 40) -> dict:
+        try:
+            messages = support_store.recent_messages(conversation_id, limit=limit)
+        except ValueError:
+            return {"ok": False, "error": "That conversation is no longer valid.", "messages": []}
+        except Exception:
+            return {"ok": False, "error": "Could not load the chat history.", "messages": []}
+        return {"ok": True, "messages": messages}
+
+    def support_bot_new_conversation(self) -> dict:
+        return {
+            "ok": True,
+            "conversation_id": support_store.new_conversation_id(),
+            "welcome": support_assistant.welcome(),
+        }
+
+    def support_bot_clear(self, conversation_id: str = "") -> dict:
+        try:
+            removed = support_store.clear_conversation(conversation_id)
+        except ValueError:
+            return {"ok": False, "error": "That conversation is no longer valid."}
+        except Exception:
+            return {"ok": False, "error": "Could not clear the chat."}
+        return {"ok": True, "removed": removed, "conversation_id": support_store.new_conversation_id()}
+
+    def support_bot_set_consent(self, enabled: bool = False) -> dict:
+        try:
+            allowed = support_remote.set_consent(bool(enabled))
+        except Exception:
+            return {"ok": False, "error": "Could not save that preference."}
+        return {
+            "ok": True,
+            "ai_consent": allowed,
+            "ai_available": support_remote.available(),
+        }
+
+    def support_bot_escalate(self, payload: dict | None = None) -> dict:
+        try:
+            body = _support_payload(
+                payload, ("conversation_id", "summary", "email", "consent")
+            )
+        except ValueError as exc:
+            return {"ok": False, "reference": "", "error": str(exc)}
+        email = str(body.get("email") or "").strip()
+        if email and not _EMAIL_RE.match(email):
+            return {
+                "ok": False,
+                "reference": "",
+                "error": "That email address does not look right.",
+            }
+        conversation = str(body.get("conversation_id") or "").strip()
+        transcript: list[dict] = []
+        if conversation:
+            try:
+                transcript = support_store.recent_messages(conversation, limit=10)
+            except ValueError:
+                transcript = []
+        summary = str(body.get("summary") or "").strip() or support_assistant.escalation_summary(
+            transcript
+        )
+        result = support_remote.submit_support_request(
+            summary=summary,
+            transcript=transcript,
+            email=email,
+            consent=bool(body.get("consent")),
+        )
+        return {
+            "ok": bool(result.get("ok")),
+            "submitted": bool(result.get("ok")),
+            "reference": result.get("reference") or "",
+            "error": result.get("error") or "",
+            "summary": summary,
+        }
+
 
     # -- updates ---------------------------------------------------------
 
@@ -1042,8 +1231,34 @@ class DesktopApi:
         auth.logout()
         return {"ok": True, **auth.get_auth_state()}
 
-    def handle_auth_callback(self, _url: str) -> dict:
-        return {"ok": False, "error": "Sign in directly in the CA Unpacker app."}
+    def handle_auth_callback(self, url: str) -> dict:
+        if not is_auth_callback_url(url):
+            return {"ok": False, "error": "That sign-in link was not recognised. Sign in again from the app."}
+        parsed = urlparse(str(url or ""))
+        frag_or_q = (parsed.fragment or parsed.query or "").lstrip("?#")
+        params = parse_qs(frag_or_q)
+        access = (params.get("access_token") or [None])[0]
+        refresh = (params.get("refresh_token") or [None])[0]
+        try:
+            if access and refresh:
+                auth.login_via_tokens(str(access), str(refresh))
+            else:
+                # tolerate callbacks without tokens (e.g. some confirmation redirects); refresh any session
+                try:
+                    auth.refresh_session()
+                except Exception:
+                    pass
+            try:
+                auth.fetch_quota()
+                auth.send_heartbeat()
+            except Exception:
+                pass
+            state = auth.get_auth_state()
+            if not state.get("signed_in"):
+                return {"ok": False, "error": "Sign-in callback did not include tokens and no active session."}
+            return {"ok": True, **state}
+        except ValueError as exc:
+            return {"ok": False, "error": str(exc)}
 
     def check_pending_auth_callback(self) -> dict:
         return self.handle_auth_callback("")
@@ -1545,6 +1760,71 @@ class DesktopApi:
             "preview": get_period_preview(period["id"], 10),
         }
 
+    # -- path provenance (security review M-4) -----------------------------
+    #
+    # The bridge must not let the web layer name any file on the PC for the
+    # engine to read: a chosen file is parsed into the library and can be read
+    # back through the previews.  So the shell remembers every path it hands
+    # out itself — a dialog result or the native drop list — and the ingest
+    # and folder-health calls accept only paths that are (or sit inside) one
+    # of those.  Nothing else in the bridge grants paths.
+
+    @staticmethod
+    def _normalise_path(path: str) -> str:
+        return os.path.normcase(os.path.abspath(str(path)))
+
+    def _grant_paths(self, paths) -> None:
+        for path in paths or []:
+            try:
+                normalised = self._normalise_path(path)
+            except (OSError, TypeError, ValueError):
+                continue
+            if normalised not in self._granted_paths:
+                self._granted_paths.append(normalised)
+
+    def _check_provenance(self, paths) -> list[str]:
+        """Paths that were never chosen in this session, first to last."""
+
+        def allowed(normalised: str) -> bool:
+            for grant in self._granted_paths:
+                if normalised == grant:
+                    return True
+                if os.path.isdir(grant) and normalised.startswith(
+                    grant.rstrip(os.sep) + os.sep
+                ):
+                    return True
+            return False
+
+        refused: list[str] = []
+        for path in paths or []:
+            try:
+                normalised = self._normalise_path(path)
+            except (OSError, TypeError, ValueError):
+                refused.append(str(path))
+                continue
+            if not allowed(normalised):
+                refused.append(str(path))
+        return refused
+
+    def _refuse_unpicked(self, paths, noun: str) -> dict | None:
+        if not isinstance(paths, (list, tuple)):
+            return {"ok": False, "error": f"No {noun} were given."}
+        if not paths:
+            return {"ok": False, "error": f"No {noun} were chosen."}
+        refused = self._check_provenance(list(paths))
+        if not refused:
+            return None
+        names = ", ".join(Path(item).name or item for item in refused[:3])
+        more = f" (+{len(refused) - 3} more)" if len(refused) > 3 else ""
+        return {
+            "ok": False,
+            "error": (
+                f"{noun.capitalize()} were named that were not chosen in this app, "
+                f"so nothing was imported: {names}{more}. "
+                "Pick the folder again from the app, or drop it into the window."
+            ),
+        }
+
     def pick_files(self) -> dict:
         if _WINDOW is None:
             return {"ok": False, "paths": [], "error": "Window is not ready."}
@@ -1560,6 +1840,7 @@ class DesktopApi:
             )
         except Exception as exc:
             return {"ok": False, "paths": [], "error": str(exc)}
+        self._grant_paths(picked or [])
         return {"ok": True, "paths": list(picked or [])}
 
     def pick_output_folder(self) -> dict:
@@ -1575,6 +1856,7 @@ class DesktopApi:
             path = set_output_root(picked[0])
         except ValueError as exc:
             return {"ok": False, "error": str(exc)}
+        self._grant_paths(picked[:1])
         return {
             "ok": True,
             "output_path": str(path),
@@ -1601,6 +1883,7 @@ class DesktopApi:
             )
         except Exception as exc:
             return {"ok": False, "paths": [], "error": str(exc)}
+        self._grant_paths(picked or [])
         return {"ok": True, "paths": list(picked or [])}
 
     def take_drop_paths(self) -> dict:
@@ -1616,6 +1899,7 @@ class DesktopApi:
                 paths.append(str(item[1]))
             elif isinstance(item, str) and item:
                 paths.append(item)
+        self._grant_paths(paths)
         return {"ok": True, "paths": paths}
 
     # -- folder health ---------------------------------------------------
@@ -1628,6 +1912,15 @@ class DesktopApi:
         back in one answer rather than a job the window has to poll.
         """
         folder = Path(str(path or "").strip())
+        refused = self._check_provenance([str(folder)])
+        if refused:
+            return {
+                "ok": False,
+                "error": (
+                    "That folder was not chosen in this app, so it was not read. "
+                    "Pick the folder again from the app, or drop it into the window."
+                ),
+            }
         if not folder.exists():
             return {"ok": False, "error": "That folder was not found. Choose it again."}
         if not folder.is_dir():
@@ -1710,6 +2003,9 @@ class DesktopApi:
             updates.assert_update_allows_ingest()
         except ValueError as exc:
             return {"ok": False, "error": str(exc)}
+        refusal = self._refuse_unpicked(paths, "files or folders")
+        if refusal:
+            return refusal
         if not paths:
             return {"ok": False, "error": "No files or folders were chosen."}
         try:
@@ -2468,6 +2764,86 @@ def _acquire_single_instance_mutex() -> bool:
     _mutex_handle = handle
     return True
 
+# Handoff payloads written by this build carry this prefix: the URL holds
+# session tokens, so it is encrypted with the same machine-bound key as the
+# tokens themselves (security review L-1).  Older builds wrote the bare URL;
+# reading still accepts that so a handoff written by an old build is not lost.
+_PENDING_HANDOFF_PREFIX = "enc1:"
+
+
+def _delegate_deep_link_to_running_instance(url: str) -> None:
+    path = _pending_deep_link_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    from apps.engine import auth
+
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(_PENDING_HANDOFF_PREFIX + auth.encrypt_for_storage(url), encoding="utf-8")
+    tmp.replace(path)
+
+
+def _decode_pending_handoff(content: str) -> str | None:
+    """The URL in a pending handoff, decrypting when the file is encrypted."""
+
+    text = content.strip()
+    if not text:
+        return None
+    if text.startswith(_PENDING_HANDOFF_PREFIX):
+        from apps.engine import auth
+
+        try:
+            return auth.decrypt_from_storage(text[len(_PENDING_HANDOFF_PREFIX) :])
+        except Exception:
+            return None
+    return text if text.startswith("caunpacker://") else None
+
+
+def _discard_stale_pending_deep_link(max_age_seconds: float = 600.0) -> None:
+    """Delete a pending sign-in link that nobody consumed.
+
+    The file holds session tokens, so a leftover from a crashed or killed
+    instance must not sit on disk.  A file written moments ago by a second
+    instance is a live handoff and is left for the poller to consume.
+    """
+
+    path = _pending_deep_link_path()
+    try:
+        age = time.time() - path.stat().st_mtime
+    except OSError:
+        return
+    if age > max_age_seconds:
+        try:
+            path.unlink(missing_ok=True)
+        except OSError:
+            pass
+
+
+def _read_pending_deep_link() -> str | None:
+    path = _pending_deep_link_path()
+    if not path.is_file():
+        return None
+    for _ in range(6):
+        try:
+            if not path.is_file():
+                return None
+            url = path.read_text(encoding="utf-8").strip()
+            decoded = _decode_pending_handoff(url)
+            if decoded and decoded.startswith("caunpacker://"):
+                path.unlink(missing_ok=True)
+                return decoded
+            if url:
+                # non matching content, discard
+                path.unlink(missing_ok=True)
+                return None
+            # empty, retry shortly
+            time.sleep(0.04)
+        except OSError:
+            time.sleep(0.04)
+    try:
+        path.unlink(missing_ok=True)
+    except Exception:
+        pass
+    return None
+
 
 _UI_EVENTS: list[dict] = []
 _UI_EVENTS_LOCK = threading.Lock()
@@ -2536,12 +2912,34 @@ def main() -> None:
         cleanup_stale()
         if not _require_cloud_auth():
             get_engine()
+            # A pending sign-in link holds session tokens: one left over from a
+            # crashed instance must not sit on disk (security review L-1).
+            try:
+                _discard_stale_pending_deep_link()
+            except Exception as exc:
+                _log.warning("Could not clear a stale sign-in handoff: %s", exc)
             # Free any period left mid-parse by the last crash or restart.
             try:
                 reconcile_interrupted_work()
             except Exception as exc:
                 # Otherwise the period keeps saying it is already being processed.
                 _log.warning("Could not reconcile interrupted work at startup: %s", exc)
+            # Claim caunpacker:// so browser sign-in can hand the session back.
+            # Best effort: the in-app form still works if this fails.
+            registered, err = ensure_registered()
+            if err:
+                # Log but don't fail - in-app form still works
+                import logging
+
+                logging.getLogger(__name__).warning(
+                    "Failed to register caunpacker:// protocol: %s", err
+                )
+            elif registered:
+                import logging
+
+                logging.getLogger(__name__).info(
+                    "Registered caunpacker:// protocol for browser handoff"
+                )
         # Auth sync talks to the network (up to three round trips). Do it in the
         # background so the window appears immediately instead of after ~45s.
         threading.Thread(target=_startup_auth_sync, daemon=True).start()

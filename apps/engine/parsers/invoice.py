@@ -372,7 +372,11 @@ def parse_invoice_file(path: Path, filename: str | None = None) -> dict:
         "rows": rows,
         "line_items": line_items,
         "engine": extracted.engine,
-        "unreadable": not rows,
+        # A file that held only credit/debit notes was read correctly and then
+        # set aside on purpose; calling it "unreadable" told the CA to fix a
+        # document the parser had understood.
+        "unreadable": not rows and not ignored,
+        "ignored_only": bool(ignored) and not rows,
         "record_count": len(records),
         "invoice_record_count": sum(
             1 for record in records if record.document_type == "invoice"

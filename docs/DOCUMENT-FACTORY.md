@@ -52,22 +52,41 @@ simple: a folder that exists is a folder that finished.
 | SAP and accounting exports | 4,000,000 | supported |
 | Sales and purchase registers | 2,000,000 | supported |
 | Vendor and customer statements | 1,600,000 | supported (new generator) |
-| Receipts, credit/debit notes, expenses | 1,400,000 | **unsupported** |
-| Supporting documents | 600,000 | **unsupported** |
+| Credit and debit notes | 700,000 | supported (new generator) |
+| Receipts and expense documents | 700,000 | **unsupported** |
+| Supporting documents | 600,000 | supported (new generator) |
 | Malformed and edge cases | 400,000 | **partial** |
 
-Supported allocation is 17,600,000 of the 20,000,000 target. The shortfall is
+Supported allocation is 18,900,000 of the 20,000,000 target. The shortfall is
 reported, never padded: `allocate()` caps each category at its planned target
 and leaves unsupported categories at zero.
 
 Reasons:
 
-* **Receipts and notes** — the invoice parser deliberately ignores credit notes
-  (`credit_note_ignored`) and there is no receipt or debit-note writer.
-* **Supporting documents** — only fixed-size hand-written fixtures exist; they
-  are not a per-document generator.
+* **Receipts and expenses** — no parser contract exists for them yet, so there
+  is nothing honest to assert against.
 * **Malformed** — partly covered: broken variants are about 15% of bank, invoice
   and GST shards. A dedicated malformed generator does not exist yet.
+
+## Measured on 2026-12-03 (this machine)
+
+* Validation batch of 2,000 documents (24 shards, all families): generation
+  62 s with `--workers 4`, ~20.8 MB; `verify --hashes` 2,000/2,000 match.
+* Continuous run with `--workers 8` sustained ≈ 1,100 documents/minute
+  (≈ 1 GB per 66,000 documents); no failed shards after 665 shards.
+* Grading throughput (engine processing, one worker) ≈ 34 documents/second,
+  so full-corpus grading is sampled by shard rather than run over every file.
+* `factory_report.py` (repo root) rolls the per-shard grade CSVs into
+  module-wise accuracy, keeps a baseline in `08_REGRESSION` and writes
+  `11_REPORTS/latest.md`; skipped cases stay out of the accuracy denominator
+  and are always printed. Covered by `test_factory_report.py` (19 tests).
+* First aggregated sample: 314 bank documents graded, 314 pass (100.00%).
+* Disk arithmetic at the observed ~15 KB per document: the full 20,000,000
+  target needs ≈ 300 GB, more than this machine holds free, and three
+  categories (receipts, supporting documents beyond certificates, and part of
+  the malformed edge cases) have no generator yet. The plan reports the
+  shortfall instead of padding; the honest ceiling for one day of generation
+  is set by disk and CPU, not by the allocation table.
 
 ## Measured on 2026-11-30 (this machine)
 
@@ -83,9 +102,23 @@ Reasons:
 * Projection at that rate: 20,000,000 documents ≈ 370 CPU-hours and ≈ 200 GB,
   before accounting for OCR-heavy variants.
 
-## Defects found by the first batch
+## Defects found on 2026-12-03 and closed the same day
 
-1. **Vendor statements were reported as "unclassified".** `outcomes._PARSERS`
+5. **Archive truths predated archive expansion.** The intake opens zip/tar/gz
+   dumps and stores each member under its own flat name; the truth still
+   expected the archive's own name, so 32 graded Tally backups and the junk
+   archive cases failed as "the engine stored no file with this name". The
+   truth now names the stored member (unique inner names per backup), and the
+   grader looks members up through `stored_name` and accepts the deliberate
+   `dropped_archive` outcome. The three affected shards were regenerated with
+   the corrected truth (same index, category, count and seed) and re-graded:
+   the aggregate went from 99.18% (32 fails) to **3,900/3,900 pass**.
+6. **Grading paid for OCR availability it did not use.** Asking
+   `ocr_available()` built the whole RapidOCR engine (~14 s) every fresh
+   process; a module lookup answers in ~2 ms and a broken engine now fails
+   loudly at OCR time instead of downgrading a batch to "not asserted".
+
+## Defects found by the first batch1. **Vendor statements were reported as "unclassified".** `outcomes._PARSERS`
    had no `vendor_statement` entry, so a successfully parsed statement carried
    the unclassified outcome. Fixed; regression test in `test_outcomes.py`.
 2. **Vendor statement rows were dropped before the pack.** They were parsed but
@@ -96,6 +129,14 @@ Reasons:
    reference column, so files with the same row count had the same bytes and the
    intake correctly skipped them as duplicates. Fixed in `build_corpus.py`;
    regression test in `test_docfactory.py`.
+4. **A GST registration certificate was reported as an unreadable bill.** The
+   classifier treated any short PDF carrying a GSTIN as an invoice, so a
+   certificate with no line items came back as "nothing could be read" and the
+   CA was sent looking for a fault. Certificates, TDS forms, agreements, policy
+   schedules, PAN cards and general bank letters are now recognised by their
+   printed title and left out on purpose. Regression test in
+   `test_stage2_classifier.py`; the new supporting-document generator graded
+   60/60 through the real pipeline.
 
 ## Limitations
 

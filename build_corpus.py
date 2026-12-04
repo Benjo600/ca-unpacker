@@ -388,6 +388,11 @@ class Entry:
     requires: list[str] = field(default_factory=list)
     advisory: bool = False
     password: str | None = None
+    # For archive uploads the engine stores each member under its own flat
+    # base name, not the archive's name.  When an entry describes a member
+    # rather than the archive itself, ``stored_name`` carries the name the
+    # engine is expected to store it under.
+    stored_name: str | None = None
 
     def manifest(self, sha: str, size: int) -> dict:
         payload = {
@@ -404,6 +409,8 @@ class Entry:
             "sha256": sha,
             "size": size,
         }
+        if self.stored_name:
+            payload["stored_name"] = self.stored_name
         if self.requires:
             payload["requires"] = list(self.requires)
         if self.advisory:
@@ -1580,16 +1587,23 @@ def build_books(corpus: Corpus, plan: list[tuple[str, int]] | None = None, scale
                 if index == 1 and large:
                     vouchers = 5000
                 xml, totals = _tally_xml(rng, vouchers, purchases=vouchers * 3 // 4)
+                stored_name = None
                 if variant == "tally_xml":
                     name = f"Tally_Daybook_{variant}_{index:03d}.xml"
                     corpus.path(f"books/{name}").write_text(xml, encoding="utf-8")
                 else:
+                    # The intake stores every archive member under its own flat
+                    # name, so each backup carries a unique member name; grading
+                    # looks the stored document up through Entry.stored_name.
                     name = f"Tally_Backup_{index:03d}.zip"
-                    write_zip(corpus.path(f"books/{name}"), {"DAYBOOK.xml": xml, "README.txt": "Tally export\n"})
+                    stored_name = f"DAYBOOK_{index:03d}.xml"
+                    write_zip(corpus.path(f"books/{name}"),
+                              {stored_name: xml, "README.txt": "Tally export\n"})
                 corpus.add(
                     f"books/{name}",
                     Entry(path=f"books/{name}", family="books", kind="tally", rows=vouchers,
-                          totals=totals, notes=f"Tally export with {vouchers} vouchers"),
+                          totals=totals, stored_name=stored_name,
+                          notes=f"Tally export with {vouchers} vouchers"),
                 )
                 continue
             if variant in {"zoho_csv", "zoho_xlsx"}:
@@ -1692,11 +1706,11 @@ def build_books(corpus: Corpus, plan: list[tuple[str, int]] | None = None, scale
 # ---------------------------------------------------------------------------
 
 
-def _tiny_png() -> bytes:
+def _tiny_png(value: int = 255) -> bytes:
     import io
 
     buffer = io.BytesIO()
-    Image.new("L", (1, 1), 255).save(buffer, "PNG")
+    Image.new("L", (1, 1), value).save(buffer, "PNG")
     return buffer.getvalue()
 
 
@@ -1752,7 +1766,9 @@ def build_junk(corpus: Corpus) -> None:
     corpus.path("junk/01-binary/mystery.gz").write_bytes(gz)
     corpus.add("junk/01-binary/mystery.gz",
                Entry(path="junk/01-binary/mystery.gz", family="junk", kind="unknown",
-                     outcome="unclassified", rows=None, notes="gzip container, not a supported export"))
+                     outcome="dropped_archive", rows=None,
+                     notes="gzip whose payload cannot decompress: nothing usable "
+                           "inside, deliberately not imported"))
     big = corpus.path("junk/01-binary/large_blob_50mb.bin")
     with big.open("wb") as handle:
         remaining = 50 * 1024 * 1024
@@ -1867,6 +1883,9 @@ def build_junk(corpus: Corpus) -> None:
                                  notes="byte-identical duplicate pair (skipped at intake)"))
 
     # 05 - archives -------------------------------------------------------
+    # The intake expands every archive and stores each usable member flat
+    # under its own base name, so the truth here describes what the members
+    # became (or, for archives that hold nothing usable, the deliberate drop).
     # The inner archive is built in memory: leaving it on disk would put a file
     # in the tree that the manifest does not describe.
     inner = _zip_bytes({"DAYBOOK.xml": b"<ENVELOPE><TALLYMESSAGE></TALLYMESSAGE></ENVELOPE>"})
@@ -1874,25 +1893,35 @@ def build_junk(corpus: Corpus) -> None:
               {"inner.zip": inner, "readme.txt": "nested containers\n"})
     corpus.add("junk/05-archives/nested.zip",
                Entry(path="junk/05-archives/nested.zip", family="junk", kind="unknown",
-                     outcome="unclassified", rows=None, notes="zip inside a zip"))
+                     outcome="dropped_archive", rows=None,
+                     notes="zip inside a zip: the nested archive is not expanded, "
+                           "the readme is skipped, so nothing is imported"))
     write_zip(corpus.path("junk/05-archives/photos.zip"),
-              {"scan1.png": _tiny_png(), "scan2.png": _tiny_png()})
+              {"scan1.png": _tiny_png(), "scan2.png": _tiny_png(128)})
     corpus.add("junk/05-archives/photos.zip",
                Entry(path="junk/05-archives/photos.zip", family="junk", kind="unknown",
-                     outcome="unclassified", rows=None, notes="zip of images, no export"))
+                     stored_name="scan1.png", outcome="unclassified", rows=None,
+                     notes="zip of images: member 1 of 2, stored under its own name"))
+    corpus.add("junk/05-archives/photos.zip",
+               Entry(path="junk/05-archives/photos.zip", family="junk", kind="unknown",
+                     stored_name="scan2.png", outcome="unclassified", rows=None,
+                     notes="zip of images: member 2 of 2, stored under its own name"))
     xml, _totals = _tally_xml(rng, 6)
     write_zip(corpus.path("junk/05-archives/Tally_nested_folder.zip"), {"backup/DAYBOOK.xml": xml})
     corpus.add("junk/05-archives/Tally_nested_folder.zip",
                Entry(path="junk/05-archives/Tally_nested_folder.zip", family="junk", kind="tally",
-                     rows=6, totals={}, notes="Tally export inside a subfolder"))
+                     rows=6, totals={}, stored_name="DAYBOOK.xml",
+                     notes="Tally export inside a subfolder: the member is stored flat as DAYBOOK.xml"))
     write_zip(corpus.path("junk/05-archives/empty.zip"), {})
     corpus.add("junk/05-archives/empty.zip",
                Entry(path="junk/05-archives/empty.zip", family="junk", kind="unknown",
-                     outcome="unclassified", rows=None, notes="empty zip"))
+                     outcome="dropped_archive", rows=None,
+                     notes="empty zip: opened, holds nothing, deliberately not imported"))
     corpus.path("junk/05-archives/tar_like.tar").write_bytes(b"ustar\x00" + rng.randbytes(400))
     corpus.add("junk/05-archives/tar_like.tar",
                Entry(path="junk/05-archives/tar_like.tar", family="junk", kind="unknown",
-                     outcome="unclassified", rows=None, notes="tar container, unsupported"))
+                     outcome="unclassified", rows=None,
+                     notes="fake tar (ustar magic at offset 0): not detected as an archive, kept as itself"))
     # A legacy .xls is refused by name *for the whole selection*: it lives in
     # its own folder so the refusal is visible instead of hiding five other files.
     corpus.path("junk/09-legacy-xls/attendance.xls").write_bytes(
@@ -1936,7 +1965,9 @@ def build_junk(corpus: Corpus) -> None:
     write_zip(corpus.path("junk/07-office/notes.docx"), {"word/document.xml": "<w:document/>"})
     corpus.add("junk/07-office/notes.docx",
                Entry(path="junk/07-office/notes.docx", family="junk", kind="unknown",
-                     outcome="unclassified", rows=None, notes="word document, not a source file"))
+                     outcome="unclassified", rows=None, stored_name="document.xml",
+                     notes="docx-named zip without the Office markers: expanded, its XML "
+                           "member is stored flat as document.xml"))
     corpus.path("junk/07-office/broken.xlsx").write_bytes(b"PK\x03\x04" + rng.randbytes(200))
     corpus.add("junk/07-office/broken.xlsx",
                Entry(path="junk/07-office/broken.xlsx", family="junk", kind="unknown",
@@ -2019,8 +2050,9 @@ def build_junk(corpus: Corpus) -> None:
     corpus.path("junk/08-edge/zip_with_bank_pdf.zip").write_bytes(
         _zip_bytes({"statement.pdf": corpus.path("invoices/Invoice_cgst_sgst_013.pdf").read_bytes()}))
     corpus.add("junk/08-edge/zip_with_bank_pdf.zip",
-               Entry(path="junk/08-edge/zip_with_bank_pdf.zip", family="junk", kind="unknown",
-                     outcome="unclassified", rows=None, notes="zip holding a PDF"))
+               Entry(path="junk/08-edge/zip_with_bank_pdf.zip", family="junk", kind="invoice",
+                     rows=1, line_items=None, totals={}, stored_name="statement.pdf",
+                     notes="zip holding a PDF: the member is stored flat and classified by its content"))
 
 
 def _zip_bytes(entries: dict[str, bytes]) -> bytes:
@@ -2081,6 +2113,8 @@ def build_mixed(corpus: Corpus, folders: int = 20, per_folder: int = 10) -> None
                 notes=f"copy of {pick.path}",
                 requires=list(pick.requires),
                 advisory=pick.advisory,
+                password=pick.password,
+                stored_name=pick.stored_name,
             )
             corpus.add(target, copied)
 

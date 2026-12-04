@@ -404,6 +404,25 @@ class WorkspaceIdSequence(Base):
     last_id: Mapped[int] = mapped_column(Integer, nullable=False)
 
 
+class SupportMessage(Base):
+    """One line of the support chat, kept locally so history survives a restart.
+
+    The table deliberately holds only what the customer typed and what the
+    assistant replied. It never stores documents, extracted rows or account
+    tokens, and it is deleted with the rest of the library.
+    """
+
+    __tablename__ = "support_messages"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    conversation_id: Mapped[str] = mapped_column(String(64), index=True)
+    role: Mapped[str] = mapped_column(String(16))
+    body: Mapped[str] = mapped_column(String(4000))
+    topic: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    source: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
 def next_workspace_id(session, name: str) -> int:
     """Reserve an ID in the caller's transaction, including retained legacy references.
 

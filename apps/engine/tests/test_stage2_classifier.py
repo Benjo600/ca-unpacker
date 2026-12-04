@@ -145,6 +145,39 @@ class ClassifierTests(unittest.TestCase):
         result = classify_from_text("doc.pdf", 1, text)
         self.assertEqual(result.kind, "invoice")
 
+    def test_igst_invoice_name_is_not_read_as_gstr_1(self) -> None:
+        # "Invoice_igst_115.pdf" matched "gst" + "1" and was stored as GSTR-1,
+        # so a real bill disappeared from the invoices.
+        text = "TAX INVOICE\nInvoice No INV/115\nGSTIN 27AAPFU0939F1ZV\nHSN 9983\nTaxable value 67911.00"
+        result = classify_from_text("Invoice_igst_115.pdf", 1, text)
+        self.assertEqual(result.kind, "invoice")
+
+    def test_gst_registration_certificate_is_not_a_bill(self) -> None:
+        # A GSTIN on a certificate made the app call it a bill with no line
+        # items, so the CA was told to fix a document that had been understood.
+        text = (
+            "GOVERNMENT OF INDIA\nFORM GST REG-06\nRegistration Certificate\n"
+            "Registration Number 27AAPFU0939F1ZV\nLegal Name Synthetic Traders"
+        )
+        result = classify_from_text("GST_certificate.pdf", 1, text)
+        self.assertEqual(result.kind, "unknown")
+        self.assertIn("GST registration certificate", result.reason)
+
+    def test_tds_certificate_and_policy_schedule_are_not_bills(self) -> None:
+        for text, label in (
+            ("FORM 16A\nCertificate under section 203\nDeductee Synthetic Traders", "TDS certificate"),
+            ("SYNTHETIC GENERAL INSURANCE\nPolicy Schedule\nSum Insured 25,00,000", "insurance policy"),
+            ("LEAVE AND LICENSE AGREEMENT\nLicensor Mr Example", "rent agreement"),
+        ):
+            with self.subTest(label=label):
+                result = classify_from_text("document.pdf", 1, text)
+                self.assertEqual(result.kind, "unknown", label)
+
+    def test_invoice_wording_still_wins_on_a_short_pdf(self) -> None:
+        text = "TAX INVOICE\nInvoice No 88\nGSTIN 27AAPFU0939F1ZV\nHSN 9983\nTaxable value 100"
+        result = classify_from_text("doc.pdf", 1, text)
+        self.assertEqual(result.kind, "invoice")
+
 
 class DumpCopyTests(unittest.TestCase):
     def setUp(self) -> None:

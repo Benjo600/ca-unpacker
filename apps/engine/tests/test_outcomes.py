@@ -42,6 +42,20 @@ class OutcomeContractTests(unittest.TestCase):
         self.assertEqual(result.row_count, 1)
         self.assertEqual(result.parser_id, "vendor_statement")
 
+    def test_credit_note_is_set_aside_with_a_clear_reason(self) -> None:
+        from apps.engine.outcomes import FileOutcome, evaluate_file_outcome
+
+        result = evaluate_file_outcome(
+            kind="invoice",
+            rows=[],
+            parser_metadata={"ignored_document_type": "credit_note"},
+        )
+
+        self.assertEqual(result.outcome, FileOutcome.NEEDS_REVIEW)
+        self.assertEqual(result.reason_code, "credit_note_ignored")
+        self.assertIn("set aside", result.reason_message)
+        self.assertEqual(result.parser_id, "invoice")
+
     def test_only_positive_valid_empty_evidence_is_processed(self) -> None:
         from apps.engine.outcomes import FileOutcome, evaluate_file_outcome
 
@@ -179,6 +193,36 @@ class PersistedOutcomeTests(unittest.TestCase):
         self.assertEqual(file["parse_outcome"], "needs_review")
         self.assertEqual(file["parse_reason_code"], "password_required")
         self.assertTrue(file["needs_password"])
+
+    def test_credit_note_only_file_is_reported_as_set_aside(self) -> None:
+        from apps.engine.tests import fixtures_invoice_layouts as layouts
+
+        note = layouts.write_pdf(
+            self.inbox / "credit_note.pdf",
+            [
+                layouts.lines_at(
+                    [
+                        "CREDIT NOTE",
+                        "Credit Note Number CR/9001",
+                        "Credit Note Date 05/07/2026",
+                        "Supplier Synthetic Traders",
+                        "Supplier GSTIN 27AAPFU0939F1ZV",
+                        "HSN Qty Rate Taxable Amount",
+                        "Returned Widget 998314 1 100.00 100.00 118.00",
+                        "Taxable value 100.00",
+                        "CGST 9.00  SGST 9.00",
+                        "Credit Note value 118.00",
+                    ]
+                )
+            ],
+        )
+
+        file = self._ingest(note)["files"][0]
+
+        self.assertEqual(file["parse_outcome"], "needs_review")
+        self.assertEqual(file["parse_reason_code"], "credit_note_ignored")
+        self.assertIn("set aside", file["parse_reason_message"])
+        self.assertNotIn("could be read", file["parse_reason_message"])
 
     def test_unknown_type_is_unclassified_and_job_warns(self) -> None:
         unknown = self.inbox / "notes.bin"

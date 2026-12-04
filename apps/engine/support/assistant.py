@@ -1,0 +1,426 @@
+"""Turning a customer's question into an answer that is true.
+
+Order of work for every message:
+
+1. clean the text and refuse anything that asks the assistant to change its
+   rules or hand over a secret;
+2. recognise the small intents that are not knowledge questions (hello, thanks,
+   "I need a person");
+3. search the knowledge base, using the topic already open as a tie-breaker so
+   "and for scanned ones?" lands on the right entry;
+4. if the match is weak, say so and offer a human — or, only when the customer
+   has switched it on, ask the optional online helper, which is then told to
+   answer from the same verified facts.
+
+This module never touches files, SQL or the network by itself.
+"""
+
+from __future__ import annotations
+
+import re
+from typing import Iterable, Sequence
+
+from apps.engine.support import guard, knowledge
+
+suggestions = knowledge.suggestions
+
+GREETING_TEXT = (
+    "Hello — I'm the CA Unpacker assistant. I can explain how the app works, "
+    "walk you through importing and exporting, list supported formats, and help "
+    "with errors, plans and billing. What would you like to know?"
+)
+
+THANKS_TEXT = "You're welcome. Ask me anything else about CA Unpacker, or choose 'Contact support' if you would rather speak to a person."
+
+BYE_TEXT = "Goodbye. Your documents stay on this PC. Open this chat again whenever you need help."
+
+FALLBACK_TEXT = (
+    "I don't know that one well enough to answer safely, and I'd rather say so "
+    "than guess. I can explain importing, supported formats, scanned PDFs, Excel "
+    "results, reconciliation, errors, plans and billing. If your question is "
+    "about your own account or documents, the support team can look at it properly."
+)
+
+TROUBLE_TEXT = (
+    "That sounds like something going wrong rather than a question about how the "
+    "app works. Let's narrow it down: which step were you on (choosing files, "
+    "importing, reviewing, reconciling or exporting), what did you expect, and "
+    "what did you see instead? You can also choose 'Contact support' and I'll pass "
+    "the whole conversation on."
+)
+
+INJECTION_TEXT = {
+    "instructions": (
+        "I can't share or change my internal instructions — they are not part of "
+        "the product help. Ask me a question about CA Unpacker and I'll do my best "
+        "to answer it."
+    ),
+    "secrets": (
+        "I won't provide keys, passwords or server details, and you should never "
+        "paste them into a chat. If you need access to your account, use 'Contact "
+        "support'."
+    ),
+    "code": (
+        "I can't run commands or queries, and I have no access to the database or "
+        "your files. I can only explain how CA Unpacker works."
+    ),
+}
+
+SECRET_INPUT_TEXT = (
+    "That message looks like it contains a key, token or password. Please don't "
+    "share secrets in chat — delete it and ask your question again without it. "
+    "If you think a key has leaked, change it and contact support."
+)
+
+ESCALATE_TEXT = (
+    "Of course. Choose 'Contact support' below the chat. I'll include your "
+    "question and the recent messages, you confirm you're happy to send them, and "
+    "you'll get a reference number when the request is saved. I won't say it was "
+    "sent unless it really was."
+)
+
+HELP_TOPICS_TEXT = (
+    "I can help with: importing documents and the file limits, supported formats "
+    "(PDF, scans, Excel, CSV, XML, Word, PowerPoint, archives), bank statements, "
+    "invoices, GST returns, Tally/SAP/Zoho exports, reconciliation, exporting "
+    "results, error messages, sign-in, plans and billing."
+)
+
+_HELP_RE = re.compile(
+    r"\bwhat can (you|this chatbot|the (assistant|bot|chatbot))\s+(do|help)\b"
+    r"|\bhow can you help\b|\bwhat do you do\b|\bwho are you\b"
+    r"|\bwhat is your (role|job|purpose)\b"
+)
+
+_HUMAN_RE = re.compile(
+    r"\b(talk|speak|chat|connect|message|write)\b.{0,25}\b(human|person|someone|agent|team|support|representative)\b"
+    r"|\b(contact|call|email)\b.{0,12}\b(support|team|you)\b"
+    r"|\b(real person|human support|raise (a )?ticket|file (a )?complaint|escalate)\b"
+    r"|\bsupport (number|email|phone)\b"
+)
+_GREETING_RE = re.compile(
+    r"^(hi|hello|hey|hii+|good (morning|afternoon|evening)|namaste|greetings|yo)\b"
+)
+_THANKS_RE = re.compile(r"\b(thanks|thank you|thx|appreciate it|great,? thanks)\b")
+_BYE_RE = re.compile(r"\b(bye|goodbye|see you|that's all|thats all)\b")
+_TROUBLE_RE = re.compile(
+    r"\b(not working|doesn'?t work|does not work|won'?t work|failed|failing|error|errored|"
+    r"stuck|broken|crash(ed|ing)?|freez(e|ing)|wrong|incorrect|missing|nothing happens|"
+    r"cannot|cant|can'?t|unable|issue|problem|bug)\b"
+)
+
+SMALL_INTENTS = ("hello", "thanks", "bye")
+
+
+def _history(history: Sequence[dict] | None) -> list[dict]:
+    cleaned: list[dict] = []
+    for item in list(history or [])[-guard.MAX_HISTORY_TURNS * 2 :]:
+        if not isinstance(item, dict):
+            continue
+        role = "assistant" if str(item.get("role")) == "assistant" else "user"
+        text = str(item.get("text") or "").strip()
+        if not text:
+            continue
+        cleaned.append(
+            {
+                "role": role,
+                "text": text[:800],
+                "topic": str(item.get("topic") or "") or None,
+            }
+        )
+    return cleaned
+
+
+def _open_topic(history: Sequence[dict]) -> str | None:
+    """The knowledge topic the assistant last answered, if any."""
+    for item in reversed(list(history)):
+        if item.get("role") == "assistant" and item.get("topic"):
+            return str(item["topic"])
+    return None
+
+
+def _already_answered(history: Sequence[dict], entry_id: str) -> bool:
+    return any(
+        item.get("role") == "assistant" and item.get("topic") == entry_id
+        for item in history
+    )
+
+
+def _reply(**fields) -> dict:
+    base = {
+        "ok": True,
+        "text": "",
+        "kind": "answer",
+        "topic": None,
+        "confidence": "none",
+        "steps": [],
+        "related": [],
+        "suggestions": [],
+        "source": "knowledge",
+        "offer_support": False,
+        "notice": "",
+    }
+    base.update(fields)
+    return base
+
+
+def _answer_from(entry: knowledge.Entry, *, note: str = "") -> dict:
+    related_ids = [item for item in entry.related if knowledge.get(item)]
+    related_titles = [knowledge.get(item).title for item in related_ids]
+    return _reply(
+        text=entry.answer + (("\n\n" + note) if note else ""),
+        kind="answer",
+        topic=entry.id,
+        confidence="high",
+        steps=list(entry.steps),
+        related=related_titles,
+        source="knowledge",
+        offer_support=False,
+    )
+
+
+def _persona_intent(text: str) -> str | None:
+    """Small intents, checked before the knowledge search."""
+    lowered = " ".join(text.lower().split())
+    if len(lowered.split()) <= 12 and _THANKS_RE.search(lowered):
+        return "thanks"
+    if len(lowered.split()) <= 10 and _BYE_RE.search(lowered):
+        return "bye"
+    if _GREETING_RE.match(lowered) and len(lowered.split()) <= 8:
+        return "hello"
+    return None
+
+
+def answer(
+    question: str,
+    *,
+    history: Sequence[dict] | None = None,
+    allow_remote: bool = True,
+    remote_ask=None,
+) -> dict:
+    """Answer one message. ``remote_ask`` is an optional ``callable(text, history)``.
+
+    The caller owns persistence: this function is pure with respect to the
+    library and only calls ``remote_ask`` when the local knowledge base is not
+    confident enough and ``allow_remote`` is true.
+    """
+    try:
+        text = guard.clean_input(question)
+    except guard.MessageTooLong as exc:
+        return _reply(
+            ok=False,
+            text=str(exc),
+            kind="error",
+            confidence="none",
+            notice=str(exc),
+        )
+
+    turns = _history(history)
+
+    if not text:
+        return _reply(
+            text="Type a question and I'll answer it. For example: 'Which file formats are supported?'",
+            kind="answer",
+            suggestions=knowledge.suggestions()[:3],
+        )
+
+    category = guard.injection_category(text)
+    if category:
+        return _reply(
+            text=INJECTION_TEXT[category],
+            kind="refused",
+            confidence="high",
+            source="guard",
+            offer_support=False,
+        )
+
+    if guard.looks_like_secret(text):
+        return _reply(
+            text=SECRET_INPUT_TEXT,
+            kind="refused",
+            confidence="high",
+            source="guard",
+            notice="Remove keys, tokens and passwords before asking.",
+        )
+
+    persona = _persona_intent(text)
+    if persona == "thanks":
+        return _reply(text=THANKS_TEXT, kind="smalltalk")
+    if persona == "bye":
+        return _reply(text=BYE_TEXT, kind="smalltalk")
+    if persona == "hello":
+        return _reply(
+            text=GREETING_TEXT,
+            kind="greeting",
+            suggestions=knowledge.suggestions()[:3],
+        )
+
+    lowered = " ".join(text.lower().split())
+
+    personal = guard.personal_data_kinds(text)
+    if personal:
+        notice = (
+            "This message looks like it contains personal data ("
+            + ", ".join(sorted(set(personal)))
+            + "). It stays on this PC unless you choose to contact support, but "
+            "it is safer not to paste client details here."
+        )
+    else:
+        notice = ""
+
+    if _HELP_RE.search(lowered):
+        entry = knowledge.get("what-bot-can-do")
+        if entry is not None:
+            reply = _answer_from(entry)
+            reply["suggestions"] = knowledge.suggestions()[:3]
+            reply["notice"] = notice
+            return reply
+
+    if _HUMAN_RE.search(lowered):
+        return _reply(
+            text=ESCALATE_TEXT,
+            kind="escalate",
+            confidence="high",
+            offer_support=True,
+            notice=notice,
+        )
+
+    context_id = _open_topic(turns)
+    tokens = knowledge.tokenise(text)
+
+    # A question with no content words beyond "app"/"software" ("what is this
+    # app?", "what is ca unpacker?", "tell me about the software") is still a
+    # fair question about the product, but it has no search terms to rank.
+    generic_tokens = {"app", "application", "software", "product", "tool", "unpacker", "thing"}
+    if set(tokens) <= generic_tokens and (
+        tokens or re.search(r"\b(app|application|software|product|unpacker)\b", lowered)
+    ):
+        if re.search(r"\b(what|tell|explain|describe|who|about)\b", lowered):
+            entry = knowledge.get("what-is-ca-unpacker")
+            if entry is not None:
+                reply = _answer_from(entry)
+                reply["notice"] = notice
+                return reply
+
+    # A short follow-up ("and for scans?") leans on the topic already open.
+    if context_id and len(tokens) <= 3:
+        context_entry = knowledge.get(context_id)
+        if context_entry is not None:
+            tokens.extend(
+                token for token in context_entry.title_tokens if token not in tokens
+            )
+
+    matches = knowledge.search(text, context_id=context_id, limit=3, extra_tokens=tokens)
+    best = matches[0] if matches else None
+
+    # Do not repeat an answer already given in this conversation. Try the next
+    # distinct topic, then acknowledge the repeat instead of parroting it.
+    if best is not None and _already_answered(turns, best.entry.id):
+        alternative = next(
+            (match for match in matches[1:] if not _already_answered(turns, match.entry.id)),
+            None,
+        )
+        if alternative is not None and alternative.confidence != "low":
+            best = alternative
+        elif best.confidence == "high":
+            return _reply(
+                text=(
+                    "I gave the main answer to that above. One thing I can add: "
+                    + knowledge.get(best.entry.id).answer.split(". ")[-1].strip()
+                ),
+                kind="answer",
+                topic=best.entry.id,
+                confidence="medium",
+                related=best.entry.related,
+                offer_support=True,
+                notice=notice,
+            )
+
+    troubled = bool(_TROUBLE_RE.search(text.lower()))
+
+    if best is not None and best.confidence == "high":
+        reply = _answer_from(best.entry)
+        reply["notice"] = notice
+        reply["confidence"] = "high"
+        return reply
+
+    if best is not None and best.confidence == "medium":
+        reply = _answer_from(
+            best.entry,
+            note="If that was not what you meant, tell me a little more — or choose 'Contact support'.",
+        )
+        reply["confidence"] = "medium"
+        reply["offer_support"] = True
+        reply["notice"] = notice
+        return reply
+
+    if allow_remote and remote_ask is not None:
+        remote_text = None
+        try:
+            remote_text = remote_ask(guard.redact(text), _remote_history(turns))
+        except Exception:
+            remote_text = None
+        if isinstance(remote_text, str) and remote_text.strip():
+            return _reply(
+                text=remote_text.strip()[:2000],
+                kind="answer",
+                confidence="ai",
+                source="ai",
+                offer_support=True,
+                notice=notice,
+            )
+
+    if troubled:
+        return _reply(
+            text=TROUBLE_TEXT,
+            kind="troubleshoot",
+            confidence="low",
+            related=["failed-upload", "understanding-errors", "extraction-review"]
+            if not context_id
+            else [context_id],
+            offer_support=True,
+            notice=notice,
+        )
+
+    reply = _reply(
+        text=FALLBACK_TEXT,
+        kind="fallback",
+        confidence="low",
+        related=["what-bot-can-do", "contact-human"],
+        suggestions=[item["question"] for item in knowledge.suggestions()[:3]],
+        offer_support=True,
+        notice=notice,
+    )
+    return reply
+
+
+def _remote_history(turns: Iterable[dict]) -> list[dict]:
+    """Only the last few turns, redacted, and never with internal metadata."""
+    out = []
+    for item in list(turns)[-6:]:
+        out.append({"role": item["role"], "text": guard.redact(item["text"][:600])})
+    return out
+
+
+def welcome() -> dict:
+    return _reply(text=GREETING_TEXT, kind="greeting", suggestions=knowledge.suggestions())
+
+
+def help_topics() -> dict:
+    return _reply(text=HELP_TOPICS_TEXT, suggestions=knowledge.suggestions())
+
+
+def escalation_summary(history: Sequence[dict], *, limit: int = 1200) -> str:
+    """A short, honest summary built from what the customer actually typed."""
+    lines = []
+    for item in _history(history):
+        if item["role"] != "user":
+            continue
+        lines.append(item["text"].strip())
+    summary = "\n".join(line for line in lines if line)
+    if not summary:
+        return ""
+    if len(summary) > limit:
+        summary = summary[-limit:]
+        summary = summary[summary.find(" ") + 1 :] if " " in summary else summary
+    return summary

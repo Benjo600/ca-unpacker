@@ -26,6 +26,7 @@ APP_TABLES = frozenset(
         "extracted_rows",
         "data_packs",
         "recon_decisions",
+        "support_messages",
     }
 )
 VERSION_TABLE = "schema_version"

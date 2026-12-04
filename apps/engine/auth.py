@@ -138,6 +138,16 @@ def _decrypt_token(token_enc: str) -> str | None:
         return None
 
 
+def encrypt_for_storage(text: str) -> str:
+    """Encrypt any secret for storage on this machine (DPAPI, user scope)."""
+
+    return _encrypt_refresh_token(text)
+
+
+def decrypt_from_storage(text_enc: str) -> str | None:
+    return _decrypt_token(text_enc)
+
+
 def _decrypt_and_upgrade(stored: str, key: str) -> str | None:
     value = _decrypt_token(stored)
     if value and sys.platform == "win32" and not stored.startswith(_WINDOWS_TOKEN_PREFIX):
@@ -169,6 +179,15 @@ def _read_access_token(data: dict) -> str:
 
 
 def _email_from_jwt(access_token: str) -> str | None:
+    """The email claimed by an access token, for display only.
+
+    The payload is read without checking a signature: tokens arrive through a
+    deep link as well as from the server, so this value is a display hint, not
+    evidence of who signed in.  Nothing is authorised by it — the account is
+    whatever the server accepts the *tokens* against, and a forged token dies
+    at the first quota call.
+    """
+
     try:
         payload = access_token.split(".")[1]
         padded = payload + "=" * (-len(payload) % 4)

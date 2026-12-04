@@ -145,6 +145,31 @@ class FlpkRealInvoiceTests(InvoiceFixtureTestCase):
 
 
 class MultipleInvoiceTests(InvoiceFixtureTestCase):
+    def test_credit_note_only_file_is_readable_not_unreadable(self) -> None:
+        parsed = self.parse_pages(
+            [
+                layouts.lines_at(
+                    [
+                        "CREDIT NOTE",
+                        "Credit Note Number CR/9001",
+                        "Credit Note Date 05/07/2026",
+                        "Supplier Synthetic Traders",
+                        "Supplier GSTIN 27AAPFU0939F1ZV",
+                        "HSN Qty Rate Taxable Amount",
+                        "Returned Widget 998314 1 100.00 100.00 118.00",
+                        "Taxable value 100.00",
+                        "CGST 9.00  SGST 9.00",
+                        "Credit Note value 118.00",
+                    ]
+                )
+            ]
+        )
+
+        self.assertEqual(parsed["rows"], [])
+        self.assertFalse(parsed["unreadable"])
+        self.assertTrue(parsed["ignored_only"])
+        self.assertEqual(parsed["ignored_documents"][0]["document_type"], "credit_note")
+
     def test_credit_note_is_separated_from_invoices(self) -> None:
         parsed = self.parse_pages(layouts.multi_invoice_pages())
         self.assertFalse(parsed["unreadable"])

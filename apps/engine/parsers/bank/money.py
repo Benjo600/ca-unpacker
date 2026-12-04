@@ -360,6 +360,23 @@ def strip_amount_tokens(text: str) -> str:
     return MONEY_TOKEN_RE.sub(" ", str(text or ""))
 
 
+def strip_drcr_marker(text: str) -> str:
+    """Drop a Dr/Cr marker left at the end of a narration.
+
+    ``RENT Dr 12,000.00`` prints the direction beside the amount; the marker
+    is evidence for which column the money belongs to, not part of what the
+    client wrote.  The register should read ``RENT``, so the marker is removed
+    once it has done its job.  Only a trailing, standalone ``Dr``/``Cr`` is
+    touched — text such as ``Dr. Smith`` keeps its word.
+    """
+    cleaned = str(text or "").strip()
+    while True:
+        stripped = re.sub(r"(?:^|\s)(?:[Dd][Rr]|[Cc][Rr])\.?$", "", cleaned).strip()
+        if stripped == cleaned:
+            return cleaned
+        cleaned = stripped
+
+
 def normalize_date(raw: str, default_year: int | str | None = None) -> str:
     text = (raw or "").strip()
     # "05-Jul-2026" and "05.Jul.2026" are as common as "05 Jul 2026"; the dash
