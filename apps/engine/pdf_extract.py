@@ -77,17 +77,18 @@ _active_password: contextvars.ContextVar[str | None] = contextvars.ContextVar(
 # Extraction cache: classification and parsing both call extract_pdf for the
 # same file within seconds.  Re-running three engines twice doubles the cost
 # of every import, so results are reused (keyed on path + size + mtime +
-# password fingerprint).  The cache must hold a whole folder, not the last
-# four files: with four, a twenty-statement batch evicted file 1 before the
-# parse stage reached it and paid for every extraction twice.  It is bounded
-# by an estimated byte cost as well as a count, because a 120-page scan is not
-# the same object as a one-page invoice.  Callers receive a deep copy because
+# password fingerprint).  The cap is tuned for the smallest machine the app
+# runs on: 32 entries covers a whole folder of statements, and a 32 MB
+# estimated-byte ceiling keeps a hundred-page scan from crowding out memory
+# (this app shares a 7 GB PC with everything else).  It is bounded by an
+# estimated byte cost as well as a count, because a 120-page scan is not the
+# same object as a one-page invoice.  Callers receive a deep copy because
 # parsers legitimately mutate the result during per-page merging.
 _CACHE_LOCK = threading.Lock()
 _CACHE: "OrderedDict[tuple, ExtractedPdf]" = OrderedDict()
 _CACHE_SIZES: "OrderedDict[tuple, int]" = OrderedDict()
-_CACHE_MAX = 256
-_CACHE_MAX_BYTES = 64 * 1024 * 1024
+_CACHE_MAX = 32
+_CACHE_MAX_BYTES = 32 * 1024 * 1024
 _CACHE_PAGE_LIMIT = 120
 _CACHE_PAGE_BYTES = 2048
 _CACHE_BOX_BYTES = 200

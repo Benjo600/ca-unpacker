@@ -81,9 +81,14 @@ class PdfExtractionCacheTests(unittest.TestCase):
     def test_the_cache_has_a_memory_ceiling(self) -> None:
         from apps.engine import pdf_extract
 
+        self.assertGreaterEqual(
+            pdf_extract._CACHE_MAX,
+            24,
+            "the cache must hold a whole folder of statements, not the last few",
+        )
         self.assertLessEqual(
             pdf_extract._CACHE_MAX_BYTES,
-            256 * 1024 * 1024,
+            48 * 1024 * 1024,
             "an unbounded extraction cache would grow with the client's dump",
         )
 

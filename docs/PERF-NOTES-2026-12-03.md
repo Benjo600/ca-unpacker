@@ -165,4 +165,13 @@ estimate a shard's true cost.
 10 shards (1,000 documents) with 2 workers: 2,272 s → **0.44 documents/s**. Generation with 8
 workers: ~67 documents/s when the machine is otherwise idle, ~19/s while 2 grading workers and a
 test suite share it. Grading is the bottleneck by roughly two orders of magnitude; the 20M target
-cannot be graded in full here, so generated and graded are always reported separately.
+cannot be graded in full here, so generated and generated are always reported separately.
+
+**Memory collapse (measured, 12:30–16:40 IST):** with 8 generation workers, 2 grading workers and
+a test suite on one 7.3 GB machine, free RAM fell to ~0.2 GB and the PC began swapping: a shard
+that normally takes 15–30 s took **14,312 s** (all eight in-flight shards reported the same wall
+time, and grading slowed from ~4 min/shard to ~90 min/shard). Killing the generation pool and
+relaunching it with 4 workers fixed it immediately. Standing rule: **generation runs with 4
+workers whenever anything else (grading, tests) is on the machine**; 8 workers only when it is
+alone. The PDF extraction cache was also tightened from 256 entries / 64 MB to 32 entries / 32 MB
+for the same reason — the estimate is per-object and undercounts real dataclass memory.
