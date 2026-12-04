@@ -126,7 +126,10 @@ def _load_records(file_id: int) -> tuple[dict, Path] | None:
         }
     finally:
         session.close()
-    return record, resolve_storage_key(record["storage_key"])
+    try:
+        return record, resolve_storage_key(record["storage_key"])
+    except (OSError, ValueError):
+        return None
 
 
 def _pdf_preview(base: dict, path: Path, file_id: int, page: int, password: str) -> dict:

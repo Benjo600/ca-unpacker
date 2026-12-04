@@ -403,7 +403,14 @@ def _parse_period_locked(period_id: int, job_id: int | None = None) -> dict | No
                 )
                 session.commit()
                 continue
-            path = resolve_storage_key(stored.storage_key)
+            try:
+                path = resolve_storage_key(stored.storage_key)
+            except (OSError, ValueError):
+                message = "The stored source path is not valid for this workspace. Re-add the original."
+                stored.classify_reason = message
+                persist_file_outcome(stored, failed_file_outcome("source_missing", message, kind=kind))
+                session.commit()
+                continue
             if not path.exists():
                 persist_file_outcome(
                     stored,
@@ -1269,7 +1276,10 @@ def _recover_password_unknowns(session, files: list[StoredFile]) -> None:
             continue
         if not stored.storage_key:
             continue
-        path = resolve_storage_key(stored.storage_key)
+        try:
+            path = resolve_storage_key(stored.storage_key)
+        except (OSError, ValueError):
+            continue
         if not path.exists():
             continue
         with using_password(get_file_password(stored.id)):
@@ -1296,7 +1306,10 @@ def get_source_crop(file_id: int, page: int, bbox: str | None) -> dict:
             return {"ok": False, "error": "File was not found."}
         if not stored.storage_key:
             return {"ok": False, "error": "The source file is missing."}
-        path = resolve_storage_key(stored.storage_key)
+        try:
+            path = resolve_storage_key(stored.storage_key)
+        except (OSError, ValueError):
+            return {"ok": False, "error": "The source location is not valid."}
         if not path.exists():
             return {"ok": False, "error": "The source file is missing."}
     finally:

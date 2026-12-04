@@ -49,7 +49,10 @@ def _blob_path(snapshot: dict) -> Path | None:
     key = str(snapshot.get("storage_key") or "")
     if not key:
         return None
-    return resolve_storage_key(key)
+    try:
+        return resolve_storage_key(key)
+    except (OSError, ValueError):
+        raise FileRemovalError("The stored source location is not valid. No files were removed.") from None
 
 
 def _move_blob_aside(blob: Path | None) -> Path | None:
