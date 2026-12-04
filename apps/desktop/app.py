@@ -8,6 +8,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import webbrowser
@@ -2852,8 +2853,13 @@ def _read_pending_deep_link() -> str | None:
                 # non matching content, discard
                 path.unlink(missing_ok=True)
                 return None
-            # empty, retry shortly
-            time.sleep(0.04)
+            from apps.engine.windows_secrets import unprotect
+            try:
+                url = unprotect(protected).decode("utf-8")
+            except (OSError, UnicodeError):
+                # Leftovers from old builds contained plaintext. Never reuse them.
+                return None
+            return url if url.startswith("caunpacker://") else None
         except OSError:
             time.sleep(0.04)
     try:
@@ -2921,8 +2927,21 @@ def main() -> None:
     _enable_fault_handler()
     _install_crash_hooks()
 
-    if not _acquire_single_instance_mutex():
-        _show_fatal("CA Unpacker is already open. Switch to the running window.")
+    deep_link = extract_deep_link_url()
+    is_primary = _acquire_single_instance_mutex()
+    if not is_primary:
+        if deep_link:
+            try:
+                _delegate_deep_link_to_running_instance(deep_link)
+            except OSError:
+                _show_fatal("Could not securely hand off this sign-in. Sign in directly in CA Unpacker.")
+        else:
+            # A second double-click used to exit silently and look like a crash.
+            _show_fatal(
+                "CA Unpacker is already open.\n\n"
+                "Switch to the window that is already running, or close it and "
+                "try again."
+            )
         return
 
     try:
