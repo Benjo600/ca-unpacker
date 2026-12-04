@@ -23,6 +23,8 @@ a line-by-line certification, or an audit of production resources.
   trailing spaces and dots are normalized, and members are never overwritten.
   Only folders created by the current process are cleaned up. A hard shutdown
   can leave staging files; no risky sweep of prior temporary folders is done.
+- Tally imports reject XML declarations that enable entities and bound how much
+  data the parser can read from standalone XML and ZIPs.
 - Reconciliation reports save document-derived strings as literal cells, not
   executable spreadsheet formulas. Supported numeric cells stay numeric.
 - Windows sessions and persisted browser handoffs use current-user DPAPI.

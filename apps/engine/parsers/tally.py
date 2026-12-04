@@ -3,7 +3,10 @@ from __future__ import annotations
 import re
 import zipfile
 from pathlib import Path
-from xml.etree import ElementTree as ET
+from xml.etree.ElementTree import Element, ParseError
+
+from defusedxml.ElementTree import fromstring
+from defusedxml.common import DefusedXmlException
 
 from apps.engine.validators.gstin import gstin_flags, pos_state_code
 from apps.engine.validators.hsn_rates import hsn_rate_flags
@@ -18,6 +21,9 @@ _TAX_LEDGERS: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("sgst", ("sgst", "utgst", "state tax", "union territory tax")),
 )
 _LEDGER_TAGS = frozenset({"ALLLEDGERENTRIES.LIST", "LEDGERENTRIES.LIST"})
+_MAX_XML_BYTES = 64 * 1024 * 1024
+_MAX_ZIP_ENTRIES = 2000
+_UNSAFE_XML = "Tally XML may not contain document type declarations or entities."
 _RATE_IN_NAME = re.compile(r"@\s*(\d+(?:\.\d+)?)\s*%")
 
 
@@ -28,7 +34,10 @@ def parse_tally_file(path: Path, filename: str | None = None) -> dict:
         path = Path(path)
         if path.suffix.lower() == ".zip":
             return _parse_zip(path, name)
-        raw = path.read_bytes()
+        with path.open("rb") as handle:
+            raw = handle.read(_MAX_XML_BYTES + 1)
+        if len(raw) > _MAX_XML_BYTES:
+            return {"rows": [], "error": "Tally XML exceeds the import size limit."}
     except Exception as exc:
         return {"rows": [], "error": str(exc)}
     return _rows_from_bytes(raw, name)
@@ -38,15 +47,27 @@ def _parse_zip(path: Path, name: str) -> dict:
     try:
         with zipfile.ZipFile(path) as archive:
             rows: list[dict] = []
-            for inner in archive.namelist():
-                if not inner.lower().endswith((".xml", ".txt")):
+            remaining = _MAX_XML_BYTES
+            entries = archive.infolist()
+            if len(entries) > _MAX_ZIP_ENTRIES:
+                return {"rows": [], "error": "Tally ZIP contains too many entries."}
+            for inner in entries:
+                if inner.is_dir() or not inner.filename.lower().endswith((".xml", ".txt")):
                     continue
+                if inner.file_size > remaining:
+                    return {"rows": [], "error": "Tally ZIP exceeds the expanded import size limit."}
                 try:
-                    raw = archive.read(inner)
-                except Exception:
+                    with archive.open(inner) as handle:
+                        raw = handle.read(remaining + 1)
+                except (OSError, ValueError, RuntimeError, zipfile.BadZipFile):
                     continue
-                source = f"{name}:{Path(inner).name}"
+                remaining -= len(raw)
+                if remaining < 0:
+                    return {"rows": [], "error": "Tally ZIP exceeds the expanded import size limit."}
+                source = f"{name}:{Path(inner.filename).name}"
                 parsed = _rows_from_bytes(raw, source)
+                if parsed.get("error") == _UNSAFE_XML:
+                    return parsed
                 rows.extend(parsed.get("rows") or [])
             return {"rows": rows}
     except Exception as exc:
@@ -58,14 +79,16 @@ def _rows_from_bytes(raw: bytes, source: str) -> dict:
         return {"rows": [], "error": "empty"}
     try:
         return {"rows": _parse_xml(raw, source)}
+    except DefusedXmlException:
+        return {"rows": [], "error": _UNSAFE_XML}
     except Exception as exc:
         return {"rows": [], "error": str(exc)}
 
 
 def _parse_xml(raw: bytes, source: str) -> list[dict]:
     try:
-        root = ET.fromstring(raw)
-    except ET.ParseError:
+        root = fromstring(raw, forbid_dtd=True, forbid_entities=True, forbid_external=True)
+    except ParseError:
         return []
     rows = []
     for voucher in root.iter():
@@ -158,7 +181,7 @@ def _register(vtype: str | None) -> str:
     return "other"
 
 
-def _tax_split(voucher: ET.Element) -> dict:
+def _tax_split(voucher: Element) -> dict:
     """Read the GST split off a voucher, from ledger entries or explicit voucher tags.
 
     Returns cgst/sgst/igst/cess (None when the voucher carries no such amount) and a
@@ -218,7 +241,7 @@ def _rate_from_name(name: str) -> float | None:
         return None
 
 
-def _voucher_rate(voucher: ET.Element, ledger_rates: dict[str, float]) -> float | None:
+def _voucher_rate(voucher: Element, ledger_rates: dict[str, float]) -> float | None:
     stated = _amount(_child(voucher, "RATE") or _child(voucher, "TAXRATE"))
     if stated is not None:
         return stated
@@ -239,7 +262,7 @@ def _document_type(vtype: str | None) -> str:
     return "INV"
 
 
-def _child(node: ET.Element, name: str) -> str | None:
+def _child(node: Element, name: str) -> str | None:
     want = name.upper()
     for child in node:
         if child.tag.split("}")[-1].upper() == want and child.text:
@@ -247,7 +270,7 @@ def _child(node: ET.Element, name: str) -> str | None:
     return None
 
 
-def _deep(node: ET.Element, name: str) -> str | None:
+def _deep(node: Element, name: str) -> str | None:
     want = name.upper()
     for child in node.iter():
         if child is node:
