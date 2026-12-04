@@ -102,7 +102,7 @@ sample of that shape exists.
 |---|---|---|
 | GSTR-2B | Tested | `parsers/gstr.py`; `test_gstr_json.py` |
 | GSTR-1 | Tested | Same file, `kind="gstr_1"` |
-| GSTR-3B | Tested | Same file, `kind="gstr_3b"` |
+| GSTR-3B | Tested | Same file, `kind="gstr_3b"`. Carries section 3.1(a) outward taxable supplies net of credit notes only; exempt/nil and reverse-charge rows are **not** invented — a sale with a taxable value but no stated tax is excluded with a reason, counted separately as "maybe exempt or reverse charge" in the report, and named there so the CA can confirm it |
 | GSTR-2A | Tested | `parsers/gstr.py:_parse_2a` reads b2b/b2ba/cdnr/cdnra; written to `GSTR_2A_Provisional.xlsx`, never substituted for a settled 2B |
 | GSTR-9 / 9C | Not implemented | No reader; an unrecognised GSTR kind is now refused with a reason instead of returning a blank 3B row |
 | E-invoice JSON with IRN | Partial | IRN is read per row and counted by `folder_health.py`; no e-invoice schema validation |

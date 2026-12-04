@@ -71,6 +71,10 @@ NOTES = (
     "doc_issue is not written: the pack cannot prove an invoice series is complete.",
     "GSTR-3B carries section 3.1(a) outward taxable supplies net of credit notes only; "
     "ITC (section 4) is left to the CA because purchase data does not prove ITC eligibility.",
+    "A sale with a taxable value but no stated tax is not guessed into the return: it may be "
+    "exempt or nil-rated, or a reverse-charge supply the supplier rightly charged nothing on. "
+    "Those rows are excluded and counted as 'maybe exempt or reverse charge' in the report so "
+    "the CA can confirm them.",
 )
 
 _ISO_DATE = re.compile(r"^(\d{4})-(\d{2})-(\d{2})")
@@ -160,9 +164,9 @@ def build_gstr_report(rows: list[dict], meta: dict | None = None) -> dict:
     """Companion structure: what went in, what was derived, what had to be left out."""
     decisions = _classify_all(rows, meta)
     included = [item for item in decisions if item["status"] != "exclude"]
+    excluded = [item for item in decisions if item["status"] == "exclude"]
     derived_split = [item for item in included if item["split"] == SPLIT_DERIVED]
     derived_rate = [item for item in included if item["rate_source"] == "derived"]
-    excluded = [item for item in decisions if item["status"] == "exclude"]
     meta = meta or {}
     return {
         "gstin": _text(meta.get("gstin")),
@@ -173,6 +177,12 @@ def build_gstr_report(rows: list[dict], meta: dict | None = None) -> dict:
             "derived_split": len(derived_split),
             "derived_rate": len(derived_rate),
             "excluded": len(excluded),
+            # A taxable value with no tax and no rate: exempt or nil-rated, or a
+            # reverse-charge supply.  Never guessed into the return; named here
+            # so the CA can confirm each one.
+            "maybe_exempt_or_reverse_charge": sum(
+                1 for item in excluded if item["reason"] == REASON_NO_SPLIT
+            ),
         },
         "included": [_entry(item) for item in included],
         "derived": [_entry(item) for item in derived_split + derived_rate],
