@@ -1928,7 +1928,7 @@ async function openPeriod(periodId) {
   renderPack(result.pack);
   renderFileReviewHint(result.client, result.pack);
   renderTreatmentHint(result.client, result.pack);
-  renderPreview(result.preview);
+  renderPreview(result.pack && result.pack.historical ? null : result.preview);
   setDumpStatus(window.CAStatusSummary.summarizeFiles(result.files || []));
   showPane("dump");
   refreshTesseractNote();
@@ -1970,15 +1970,18 @@ function renderPack(pack) {
   packVisible = Boolean(pack && pack.exists);
   packBlock.classList.remove("match", "mismatch");
   packBlock.classList.toggle("blocked", blocked);
-  if (!pack || (!pack.exists && !blocked)) {
+  if (!pack || (!pack.exists && !blocked && !pack.rebuild_required)) {
     packBlock.classList.add("hidden");
+    renderRecon(null);
     updateReviewNote();
     return;
   }
   packBlock.classList.remove("hidden");
   const packTitleEl = document.getElementById("pack-title");
   if (packTitleEl) {
-    packTitleEl.textContent = blocked ? "Pack stopped before writing" : "Normalized Excel Data Pack";
+    packTitleEl.textContent = pack.rebuild_required ? "Pack needs rebuilding"
+      : pack.historical ? "Restored Excel pack"
+      : blocked ? "Pack stopped before writing" : "Normalized Excel Data Pack";
   }
   const openPackBtn = document.getElementById("open-pack");
   if (openPackBtn) openPackBtn.disabled = !packVisible;
@@ -1990,7 +1993,11 @@ function renderPack(pack) {
   if (pack.balance_status === "mismatch") packBlock.classList.add("mismatch");
   const packRows = Number(pack.row_count || 0);
   const preflightNote = preflightApi ? preflightApi.summaryText(pack.preflight) : "";
-  if (blocked) {
+  if (pack.rebuild_required) {
+    packMetaEl.textContent = "Rebuild from the period's source files to open the current Excel.";
+  } else if (pack.historical) {
+    packMetaEl.textContent = `Earlier version · ${window.CAFormat.rowsLabel(packRows)}. The live source preview and reconciliation are hidden so they can’t be mistaken for this Excel.`;
+  } else if (blocked) {
     packMetaEl.textContent = preflightApi
       ? preflightApi.blockedHeadline(pack.preflight)
       : "Stopped before writing. Nothing was packed.";
@@ -1998,6 +2005,14 @@ function renderPack(pack) {
     packMetaEl.textContent = `Excel ready · ${packRows} ${packRows === 1 ? "row" : "rows"}${preflightNote ? " · " + preflightNote : ""}`;
   }
   packFilesEl.innerHTML = "";
+  if (pack.rebuild_required || pack.historical) {
+    const rebuild = document.createElement("button");
+    rebuild.type = "button";
+    rebuild.className = "ui-btn ui-btn-secondary";
+    rebuild.textContent = "Rebuild pack from source files";
+    rebuild.addEventListener("click", () => rebuildCurrentPack(rebuild));
+    packFilesEl.append(rebuild);
+  }
   if (preflightApi) {
     for (const issue of preflightApi.visibleIssues(pack)) {
       packFilesEl.append(preflightLine(issue, preflightApi));
@@ -2038,7 +2053,8 @@ function renderPack(pack) {
     const head = document.createElement("div");
     head.className = "pack-file-head";
     const name = document.createElement("span");
-    name.textContent = `${file.filename} · ${window.CAFormat.countLabel(file.row_count, "line", "lines")}`;
+    const withheld = Number(file.withheld_row_count) || 0;
+    name.textContent = `${file.filename} · ${window.CAFormat.countLabel(file.row_count, "line", "lines")}${withheld ? ` · ${withheld} inferred rows excluded` : ""}`;
     const chip = document.createElement("span");
     chip.className = "pill";
     if (file.status === "match") {
@@ -3500,7 +3516,7 @@ function renderReports(packs) {
       const titleWrap = document.createElement("div");
       const title = document.createElement("h3");
       title.className = "report-pack-title";
-      title.textContent = pack.period_label || "Period";
+      title.textContent = (pack.period_label || "Period") + (pack.historical ? " · Restored version" : "");
       const meta = document.createElement("p");
       meta.className = "practice-note";
       const when = window.CAFormat.formatWhen(pack.created_at);
@@ -3634,27 +3650,52 @@ async function openReportFolder(periodId) {
   }
 }
 
-async function decideApproval(row, decision, button) {
-  const api = window.pywebview && window.pywebview.api;
-  if (!api || typeof api.approve_bank_row !== "function" || !row.row_id) return;
+async function rebuildCurrentPack(button) {
+  const api = desktopApi();
+  if (!api || !api.reparse_period || !currentPeriod || activeJobId !== null) return;
   button.disabled = true;
+  showError(dumpErrorEl, "");
   try {
-    const result = await api.approve_bank_row(row.row_id, decision, "");
-    if (!result || result.ok === false) {
-      button.disabled = false;
-      console.warn("Could not save that decision", result);
+    const job = await api.reparse_period(currentPeriod.id);
+    if (!job || !job.ok || !job.job_id) {
+      showError(dumpErrorEl, (job && job.error) || "Could not rebuild this pack.");
       return;
     }
-    row.approval = decision;
-    const cell = button.closest("td");
-    if (cell) {
-      cell.querySelectorAll(".approval-actions").forEach((node) => node.remove());
-      const note = cell.querySelector(".approval-note");
-      if (note) note.textContent = window.CAFormat.approvalText(row);
-    }
-  } catch (err) {
+    activeJobId = job.job_id;
+    setDumpBusy(true);
+    pollJob(job.job_id);
+  } catch {
+    showError(dumpErrorEl, "Could not rebuild this pack.");
+  } finally {
     button.disabled = false;
-    console.warn("Could not save that decision", err);
+  }
+}
+
+async function decideApproval(row, decision, button) {
+  const api = desktopApi();
+  if (!api || !api.approve_bank_row || !row.row_id || activeJobId !== null) return;
+  const periodId = currentPeriod && currentPeriod.id;
+  const cell = button.closest("td");
+  const buttons = cell ? cell.querySelectorAll(".approval-actions button") : [button];
+  for (const control of buttons) control.disabled = true;
+  try {
+    const result = await api.approve_bank_row(row.row_id, decision, "");
+    if (!result || !result.ok) {
+      showError(dumpErrorEl, (result && result.error) || "Could not save that decision.");
+      return;
+    }
+    if (!currentPeriod || currentPeriod.id !== periodId) return;
+    row.approval = decision;
+    if (cell) {
+      cell.querySelectorAll(".approval-actions, .approval-note").forEach((node) => node.remove());
+      maybeApprovalControl(cell, row);
+    }
+    renderPack({ rebuild_required: true, outputs: [] });
+    showError(dumpErrorEl, "");
+  } catch {
+    showError(dumpErrorEl, "Could not save that decision.");
+  } finally {
+    for (const control of buttons) control.disabled = false;
   }
 }
 
@@ -3665,7 +3706,6 @@ function maybeApprovalControl(cell, row) {
   note.textContent = window.CAFormat.approvalText(row);
   cell.append(note);
   const approval = String(row.approval || "").toLowerCase();
-  if (approval === "approved" || approval === "rejected") return;
   const actions = document.createElement("div");
   actions.className = "approval-actions";
   const approve = document.createElement("button");
@@ -3678,7 +3718,8 @@ function maybeApprovalControl(cell, row) {
   reject.className = "approval-btn ghost";
   reject.textContent = "Leave it out";
   reject.addEventListener("click", () => decideApproval(row, "rejected", reject));
-  actions.append(approve, reject);
+  if (approval !== "approved") actions.append(approve);
+  if (approval !== "rejected") actions.append(reject);
   cell.append(actions);
 }
 
@@ -4902,7 +4943,7 @@ async function confirmRemoveFile() {
     if (result.period) currentPeriod = result.period;
     renderFiles(result.files || []);
     renderPack(result.pack);
-    renderPreview(result.preview);
+    renderPreview(result.pack && result.pack.historical ? null : result.preview);
     setDumpStatus(window.CAStatusSummary.summarizeFiles(result.files || []));
     syncGuide();
     return;

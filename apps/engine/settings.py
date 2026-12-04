@@ -1,10 +1,13 @@
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
+import stat
 import tempfile
 import threading
+import uuid
 from pathlib import Path
 
 from apps.engine.library import get_library_path, init_library
@@ -191,3 +194,35 @@ def period_output_dir(client_name: str, period_label: str) -> Path:
         raise OSError("The pack folder must stay inside the configured export folder.")
     dest.mkdir(parents=True, exist_ok=True)
     return dest
+
+
+def isolated_period_output_dir(period, *, create: bool = False) -> Path:
+    """Address a pack by library, client and immutable period identity."""
+    if period is None or not period.client_id or not period.id or period.created_at is None:
+        raise OSError("That client period could not be found.")
+    with _SAVE_LOCK:
+        library_id = load_settings().get("pack_library_id")
+        if not isinstance(library_id, str) or not re.fullmatch(r"[0-9a-f]{32}", library_id):
+            library_id = uuid.uuid4().hex
+            save_settings({"pack_library_id": library_id})
+    root = (get_output_root() or (get_library_path() / "packs")).resolve()
+    created = period.created_at.replace(tzinfo=None).isoformat(timespec="microseconds")
+    identity = hashlib.sha256(created.encode("ascii")).hexdigest()[:16]
+    relative = Path(f"library-{library_id}") / f"client-{period.client_id}" / f"period-{period.id}-{identity}"
+    folder = root
+    for part in relative.parts:
+        folder = folder / part
+        try:
+            info = folder.lstat()
+        except FileNotFoundError:
+            if create:
+                folder.mkdir(parents=True, exist_ok=True)
+                info = folder.lstat()
+            else:
+                continue
+        if (
+            not stat.S_ISDIR(info.st_mode)
+            or getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
+        ):
+            raise OSError("A pack folder is linked or is not a folder.")
+    return folder

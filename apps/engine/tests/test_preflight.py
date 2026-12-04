@@ -543,7 +543,7 @@ class PipelinePreflightTests(unittest.TestCase):
         blocker.write_text("not a folder", encoding="utf-8")
         unreachable = blocker / "pack"
 
-        with patch("apps.engine.pipeline.period_output_dir", return_value=unreachable):
+        with patch("apps.engine.pipeline.isolated_period_output_dir", return_value=unreachable):
             bank = write_hdfc(self.inbox)
             job = self._ingest(bank)
 

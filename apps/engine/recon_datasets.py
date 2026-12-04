@@ -15,6 +15,7 @@ from typing import Iterable, Mapping
 
 from sqlalchemy import func
 
+from apps.engine.row_approvals import decisions_for, exportable_bank_row, is_inferred, row_key
 from apps.engine.db import Client, ExtractedRow, Period, StoredFile, get_session
 
 WORKFLOWS: tuple[dict, ...] = (
@@ -244,10 +245,16 @@ def _all_extracted(period_id: int) -> list[dict]:
             .all()
         )
         rows = []
+        approvals = decisions_for(period_id)
         for extracted, stored in records:
             row = _row_payload(extracted, stored)
-            if row is not None:
-                rows.append(row)
+            if row is None:
+                continue
+            if extracted.kind == "bank" and is_inferred(row):
+                row["approval"] = approvals.get(row_key(stored.id, "bank", row))
+                if not exportable_bank_row(row):
+                    continue
+            rows.append(row)
         return rows
     finally:
         session.close()

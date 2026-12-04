@@ -267,3 +267,5 @@ Ordered by what a CA hits in a real month, not by how interesting it is to build
    office compared with the items above.
 
 Each item lands as its own branch, its own tests, and a stated accuracy number.
+
+Pack isolation, inferred-row approval, and historical restores are covered by `test_pack_integrity.py`; see [Pack identity and review](PACK-INTEGRITY.md).

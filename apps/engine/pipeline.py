@@ -31,8 +31,11 @@ from apps.engine.outcomes import (
 )
 from apps.engine.pdf_passwords import get_file_password, redact_known_passwords
 from apps.engine.preflight import PreflightReport, load_report, run_preflight, save_report
-from apps.engine.settings import period_output_dir
-from apps.engine.row_approvals import apply_decisions, decisions_for, row_key
+from apps.engine.settings import isolated_period_output_dir
+from apps.engine.row_approvals import (
+    apply_decisions, approval_version, bank_export_view, decisions_for, exportable_bank_row,
+    is_inferred, row_key,
+)
 from apps.engine.pack.gstr_json import (
     build_gstr1_json,
     build_gstr3b_json,
@@ -297,6 +300,8 @@ def _recon_bank_rows(bank_files: list[dict]) -> list[dict]:
     rows: list[dict] = []
     for item in bank_files:
         for row in item.get("rows") or []:
+            if not exportable_bank_row(row):
+                continue
             code = (row.get("currency_code") or "").upper()
             if code and code != "INR":
                 continue
@@ -577,16 +582,17 @@ def parse_period(period_id: int, job_id: int | None = None) -> dict | None:
                 sap_rows.extend(rows)
             session.commit()
 
+        approvals = decisions_for(period_id)
+        apply_decisions(period_id, bank_files, decisions=approvals)
+        bank_files = bank_export_view(bank_files)
+
         period = session.get(Period, period_id)
         client = session.get(Client, period.client_id) if period else None
         pack_identity = pack_cover_identity(client, period)
         dest_dir: Path | None = None
         destination_error: str | None = None
         try:
-            dest_dir = period_output_dir(
-                client.name if client else "Client",
-                period.label if period else f"period-{period_id}",
-            )
+            dest_dir = isolated_period_output_dir(period, create=True)
         except OSError as exc:
             destination_error = str(exc)
 
@@ -672,7 +678,6 @@ def parse_period(period_id: int, job_id: int | None = None) -> dict | None:
 
             if bank_files:
                 dest = dest_dir / "Bank_Statement_Cleaned.xlsx"
-                apply_decisions(period_id, bank_files)
                 write_bank_workbook(dest, bank_files, identity=pack_identity)
                 all_match = all(item["check"].get("status") == "match" for item in bank_files)
                 if any(item["check"].get("status") == "mismatch" for item in bank_files):
@@ -700,6 +705,7 @@ def parse_period(period_id: int, job_id: int | None = None) -> dict | None:
                                 "parse_strategy": item["meta"].get("parse_strategy"),
                                 "duplicate_count": item["meta"].get("duplicate_count") or 0,
                                 "inferred_count": item["meta"].get("inferred_count") or 0,
+                                "withheld_row_count": item["withheld_row_count"],
                                 **_currency_summary(item.get("currency")),
                             }
                             for item in bank_files
@@ -862,7 +868,12 @@ def parse_period(period_id: int, job_id: int | None = None) -> dict | None:
                         _simple_out("file_review", dest.name, dest, len(file_review["checks"]))
                     )
 
+            generated = utcnow()
             summary = {
+                "period_id": period_id,
+                "client_id": period.client_id,
+                "generation": _generation(generated),
+                "bank_approval_version": approval_version(approvals),
                 "outputs": outputs,
                 "total_rows": total_rows,
                 "folder": str(dest_dir),
@@ -907,6 +918,7 @@ def parse_period(period_id: int, job_id: int | None = None) -> dict | None:
                 bank_xlsx_key=str(dest_dir / "pack_summary.json"),
                 balance_status=bank_status,
                 row_count=total_rows,
+                created_at=generated,
             )
             session.add(pack)
             session.commit()
@@ -1476,16 +1488,34 @@ def _dispatch(path: Path, kind: str, filename: str, client_id: int | None = None
     return [], {}
 
 
+def _generation(value) -> str:
+    return value.replace(tzinfo=None).isoformat(timespec="microseconds")
+
+
+def _same_generation(pack: DataPack | None, summary: dict) -> bool:
+    return bool(pack and pack.created_at and summary.get("generation") == _generation(pack.created_at))
+
+
+def _owned_summary(period, path: Path | None) -> dict | None:
+    if period is None or path is None:
+        return None
+    summary = _read_summary(path)
+    if (
+        not isinstance(summary, dict)
+        or summary.get("period_id") != period.id
+        or summary.get("client_id") != period.client_id
+        or not isinstance(summary.get("generation"), str)
+    ):
+        return None
+    return summary
+
+
 def get_period_pack(period_id: int) -> dict | None:
     session = get_session()
     try:
         period = session.get(Period, period_id)
-        client = session.get(Client, period.client_id) if period else None
         try:
-            dest_dir = period_output_dir(
-                client.name if client else "Client",
-                period.label if period else f"period-{period_id}",
-            )
+            dest_dir = isolated_period_output_dir(period)
         except OSError:
             dest_dir = None
         summary_path = dest_dir / "pack_summary.json" if dest_dir is not None else None
@@ -1495,41 +1525,48 @@ def get_period_pack(period_id: int) -> dict | None:
             .order_by(DataPack.id.desc())
             .first()
         )
-        summary = _read_summary(summary_path) if summary_path is not None else None
+        summary = _owned_summary(period, summary_path)
         report = load_report(period_id)
         outputs = _pack_outputs(summary, dest_dir)
-        xlsx_exists = any(Path(item["path"]).is_file() for item in outputs)
-        blocked = bool(report and report.blocked)
-        has_files = bool(
-            session.query(StoredFile).filter(StoredFile.period_id == period_id).first()
-        )
-        if not outputs and pack is None and (not blocked or not has_files):
+        historical = bool(summary and not _same_generation(pack, summary))
+        if summary is None and pack is None and not (
+            report and report.blocked and session.query(StoredFile.id).filter_by(period_id=period_id).first()
+        ):
             return None
-        if pack is None:
+        if summary is None and not (report and report.blocked):
+            if pack is None:
+                return None
+            return {
+                "period_id": period_id, "outputs": [], "exists": False,
+                "rebuild_required": True,
+            }
+        if summary and not historical and summary.get("bank_approval_version") != approval_version(decisions_for(period_id)):
+            return {
+                "period_id": period_id, "outputs": [], "exists": False,
+                "rebuild_required": True,
+            }
+        if pack is None or historical or summary is None:
             payload = {
                 "id": None,
                 "period_id": period_id,
-                "path": str(dest_dir) if dest_dir is not None else "",
-                "exists": xlsx_exists,
+                "path": str(dest_dir) if dest_dir is not None and summary else "",
+                "exists": bool(outputs),
                 "outputs": outputs,
                 "row_count": (summary or {}).get("total_rows") or 0,
                 "files": [],
                 "balance_status": None,
+                "historical": historical,
+                "pack_generation": (summary or {}).get("generation"),
             }
-            if summary and summary.get("recon") is not None:
-                payload["recon"] = summary["recon"]
-            if summary and summary.get("recon_missing"):
-                payload["recon_missing"] = summary["recon_missing"]
-            if summary and summary.get("treatment") is not None:
-                payload["treatment"] = summary["treatment"]
-            if summary and summary.get("file_review") is not None:
-                payload["file_review"] = summary["file_review"]
+            if historical:
+                # Never pair a historical workbook with current DB summaries,
+                # reconciliation drill-down, checks, or extracted-row IDs.
+                bank = next((item for item in outputs if item["key"] == "bank"), None)
+                payload["balance_status"] = bank.get("status") if bank else None
+                payload["files"] = bank.get("files", []) if bank else []
+                return _attach_preflight(payload, summary, None)
             return _attach_preflight(payload, summary, report)
-        payload = pack_dict(pack, summary_path or Path("pack_summary.json"), summary)
-        if summary_path is None:
-            payload["path"] = ""
-            payload["exists"] = False
-        return _attach_preflight(payload, summary, report)
+        return _attach_preflight(pack_dict(pack, summary_path, summary), summary, report)
     finally:
         session.close()
 
@@ -1562,11 +1599,7 @@ def _period_output_folder(period_id: int) -> Path:
     session = get_session()
     try:
         period = session.get(Period, period_id)
-        client = session.get(Client, period.client_id) if period else None
-        return period_output_dir(
-            client.name if client else "Client",
-            period.label if period else f"period-{period_id}",
-        )
+        return isolated_period_output_dir(period)
     finally:
         session.close()
 
@@ -1579,6 +1612,8 @@ def list_pack_versions(period_id: int) -> list[dict]:
 def restore_pack_version(period_id: int, snapshot_id: str) -> dict:
     """Roll this period's pack folder back to a previous version, safely."""
     dest_dir = _period_output_folder(period_id)
+    if not any(version.get("id") == snapshot_id for version in safety.list_snapshots(target=dest_dir)):
+        raise ValueError("That version does not belong to this period.")
     result = safety.restore_snapshot(snapshot_id, dest_dir)
     result["versions"] = safety.list_snapshots(target=dest_dir)
     return result
@@ -1618,6 +1653,15 @@ def _sample_review_rows(rows: list[dict], limit: int) -> tuple[list[dict], int, 
 def get_period_preview(period_id: int, limit: int = 8) -> dict:
     session = get_session()
     try:
+        period = session.get(Period, period_id)
+        pack = session.query(DataPack).filter_by(period_id=period_id).order_by(DataPack.id.desc()).first()
+        try:
+            folder = isolated_period_output_dir(period)
+        except OSError:
+            return {"files": []}
+        summary = _owned_summary(period, folder / "pack_summary.json")
+        if summary is None or not _same_generation(pack, summary):
+            return {"files": [], "historical": bool(summary)}
         rows = (
             session.query(ExtractedRow, StoredFile)
             .join(StoredFile, ExtractedRow.file_id == StoredFile.id)
@@ -1656,7 +1700,7 @@ def get_period_preview(period_id: int, limit: int = 8) -> dict:
                 decision = approvals.get(row_key(stored.id, "bank", payload))
                 if decision:
                     payload["approval"] = decision
-                elif payload.get("needs_approval"):
+                elif is_inferred(payload):
                     payload["approval"] = "pending"
             bucket["rows"].append(payload)
         files = []
@@ -1675,7 +1719,7 @@ def get_period_preview(period_id: int, limit: int = 8) -> dict:
                     "preview": preview,
                 }
             )
-        return {"files": files}
+        return {"files": files, "pack_generation": summary["generation"]}
     finally:
         session.close()
 
@@ -1688,6 +1732,7 @@ def pack_dict(pack: DataPack, path: Path, summary: dict | None = None) -> dict:
         "period_id": pack.period_id,
         "bank_xlsx_key": pack.bank_xlsx_key,
         "balance_status": pack.balance_status,
+        "pack_generation": (summary or {}).get("generation"),
         "row_count": pack.row_count,
         "path": str(path.parent if path.suffix == ".json" else path),
         "exists": bool(outputs) or path.exists(),
@@ -1807,6 +1852,8 @@ def open_pack_path(period_id: int, key: str | None = None) -> str:
     pack = get_period_pack(period_id)
     if pack is None:
         raise ValueError("No pack for this period yet.")
+    if pack.get("rebuild_required"):
+        raise ValueError("Rebuild this pack before opening the current export.")
     outputs = _pack_outputs({"outputs": pack.get("outputs")}, _period_output_folder(period_id))
     for item in outputs:
         if key is None or item["key"] == key:
@@ -1816,6 +1863,8 @@ def open_pack_path(period_id: int, key: str | None = None) -> str:
 
 def open_pack_folder(period_id: int) -> str:
     pack = get_period_pack(period_id)
+    if pack and pack.get("rebuild_required"):
+        raise ValueError("Rebuild this pack before opening the current export.")
     if pack and pack.get("path"):
         folder = Path(pack["path"])
         if folder.is_file():
@@ -1826,9 +1875,13 @@ def open_pack_folder(period_id: int) -> str:
 
 
 def _read_summary(path: Path) -> dict | None:
-    if not path.exists():
-        return None
     try:
+        info = path.lstat()
+        if (
+            not stat.S_ISREG(info.st_mode)
+            or getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
+        ):
+            return None
         return json.loads(path.read_text(encoding="utf-8"))
-    except json.JSONDecodeError:
+    except (OSError, UnicodeError, ValueError):
         return None

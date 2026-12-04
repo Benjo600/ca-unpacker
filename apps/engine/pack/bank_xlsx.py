@@ -7,6 +7,7 @@ from pathlib import Path
 from openpyxl import Workbook
 from openpyxl.utils import get_column_letter
 
+from apps.engine.row_approvals import bank_export_view, is_inferred
 from apps.engine.currency import (
     currency_label,
     excel_neutral_number_format,
@@ -97,17 +98,10 @@ def write_bank_pack(path: Path, rows: list[dict], check: dict, meta: dict) -> Pa
 
 def _pending_approval_rows(rows: list[dict]) -> list[dict]:
     """Rows invented from a balance gap, which a CA has to approve by hand."""
-    pending = []
-    for row in rows or []:
-        if str(row.get("approval") or "").lower() == "approved":
-            continue
-        if row.get("needs_approval"):
-            pending.append(row)
-            continue
-        flags = row.get("flags") if row.get("flags") is not None else row.get("validation_flags")
-        if "inferred_from_balance" in _flag_tokens(_flag_text(flags)):
-            pending.append(row)
-    return pending
+    return [
+        row for row in rows or []
+        if is_inferred(row) and str(row.get("approval") or "").lower() not in {"approved", "rejected"}
+    ]
 
 
 def _write_pending_sheet(sheet, rows: list[dict], currency: dict, identity: dict) -> None:
@@ -118,7 +112,7 @@ def _write_pending_sheet(sheet, rows: list[dict], currency: dict, identity: dict
         1,
         f"{plural(len(rows), 'row')} below are NOT printed in the statement. They exist "
         "only because the running balance jumped. Check each one on its source page, "
-        "then approve or remove before using this pack.",
+        "then approve or leave it out in the app and rebuild the pack.",
         MUTED_FONT,
     )
     _write_rows(sheet, rows, currency, header_row=4)
@@ -135,6 +129,7 @@ def write_bank_workbook(
 ) -> Path:
     path.parent.mkdir(parents=True, exist_ok=True)
     _guard_capacity(files)
+    files = bank_export_view(files)
     book = Workbook()
     cover = book.active
     if cover is None:  # a new workbook always starts with one sheet
@@ -165,7 +160,7 @@ def write_bank_workbook(
             header_row=1,
             footer_parts=_footer_parts(identity, title),
         )
-        pending = _pending_approval_rows(item["rows"])
+        pending = item["approval_review_rows"]
         if pending:
             approval_sheet = book.create_sheet(_sheet_name(f"Approve {title}", used))
             used.add(approval_sheet.title)
@@ -384,8 +379,8 @@ def _cover_multi(
     if pending_total:
         notes.append(
             f"{plural(pending_total, 'row')} were inferred from a gap in the balance and are "
-            "not in the statement. Approve them on the \"Approve …\" sheet before using "
-            "this pack."
+            "not in the statement. This workbook leaves them out of Transactions. "
+            "Review them in the app, then rebuild."
         )
     row = cover_notes(sheet, row, notes)
     row = cover_legend(sheet, row, LEGEND)

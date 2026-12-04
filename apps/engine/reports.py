@@ -1,26 +1,13 @@
 from __future__ import annotations
 
-import json
 from datetime import datetime, timezone
-from pathlib import Path
 
 from apps.engine.db import Client, DataPack, Period, get_session
 
 
-def _read_summary(path_text: str | None) -> dict:
-    if not path_text:
-        return {}
-    path = Path(path_text)
-    if not path.is_file():
-        return {}
-    try:
-        payload = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError, TypeError):
-        return {}
-    return payload if isinstance(payload, dict) else {}
-
-
 def list_reports() -> dict:
+    from apps.engine.pipeline import get_period_pack
+
     session = get_session()
     try:
         records = (
@@ -36,21 +23,20 @@ def list_reports() -> dict:
             if period.id in seen_periods:
                 continue
             seen_periods.add(period.id)
-            summary = _read_summary(pack.bank_xlsx_key)
-            outputs = summary.get("outputs") or []
+            view = get_period_pack(period.id) or {}
+            outputs = view.get("outputs") or []
             if not outputs:
                 continue
             packs.append(
                 {
-                    "pack_id": pack.id,
+                    "pack_id": view.get("id") or pack.id,
+                    "historical": bool(view.get("historical")),
                     "period_id": period.id,
                     "period_label": period.label,
                     "client_name": client.name,
-                    "folder": summary.get("folder") or "",
-                    "row_count": int(pack.row_count or 0),
-                    "created_at": pack.created_at.isoformat()
-                    if pack.created_at
-                    else None,
+                    "folder": view.get("path") or "",
+                    "row_count": int(view.get("row_count") or 0),
+                    "created_at": view.get("pack_generation"),
                     "outputs": [
                         {
                             "key": item.get("key") or "",

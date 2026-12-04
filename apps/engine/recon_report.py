@@ -18,6 +18,7 @@ from openpyxl.styles import Alignment
 from openpyxl.utils import get_column_letter
 
 from apps.engine.db import (
+    Period,
     ReconAuditEvent,
     ReconException,
     ReconMatch,
@@ -40,7 +41,7 @@ from apps.engine.pack.style import (
     style_header,
 )
 from apps.engine.recon_engine import EXCEPTION_LABELS
-from apps.engine.settings import period_output_dir
+from apps.engine.settings import isolated_period_output_dir
 
 
 def _json_load(text: str | None, fallback):
@@ -208,7 +209,12 @@ def export_reconciliation(run_id: int) -> dict:
         checks = _json_load(run.checks_json, [])
         rules = _json_load(run.rules_snapshot_json, {})
         source_files = _json_load(run.source_files_json, [])
-        folder = period_output_dir(run.client_name, run.period_label) / "Reconciliation"
+        period = session.get(Period, run.period_id)
+        if period is None or period.client_id != run.client_id:
+            raise ValueError("The source period for this reconciliation no longer exists.")
+        folder = isolated_period_output_dir(period, create=True) / "Reconciliation"
+        if folder.is_symlink() or getattr(folder, "is_junction", lambda: False)():
+            raise ValueError("The reconciliation export folder cannot be linked.")
         folder.mkdir(parents=True, exist_ok=True)
         stamp = datetime.now(timezone.utc).astimezone().strftime("%Y%m%d_%H%M%S")
         stem = f"Reconciliation_{run.workflow_id}_{run.run_uuid[:8]}_{stamp}"

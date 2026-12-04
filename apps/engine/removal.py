@@ -4,7 +4,6 @@ import logging
 from pathlib import Path
 
 from apps.engine.db import (
-    Client,
     DataPack,
     ExtractedRow,
     Job,
@@ -16,7 +15,7 @@ from apps.engine.dump import reparse_period
 from apps.engine.library import init_library, resolve_storage_key
 from apps.engine.periods import get_period
 from apps.engine.pipeline import get_period_pack
-from apps.engine.settings import period_output_dir
+from apps.engine.settings import isolated_period_output_dir
 
 _log = logging.getLogger(__name__)
 
@@ -147,17 +146,13 @@ def _drop_pack_when_no_files_left(period_id: int) -> None:
         if remaining:
             return
         period = session.get(Period, period_id)
-        client = session.get(Client, period.client_id) if period else None
         session.query(DataPack).filter(DataPack.period_id == period_id).delete()
         session.commit()
     finally:
         session.close()
     if period is None:
         return
-    folder = period_output_dir(
-        client.name if client else "Client",
-        period.label if period else f"period-{period_id}",
-    )
+    folder = isolated_period_output_dir(period)
     if folder is None or not folder.exists():
         return
     for item in folder.iterdir():
@@ -173,15 +168,11 @@ def _prune_stale_outputs(period_id: int, outputs: list[dict]) -> list[str]:
     session = get_session()
     try:
         period = session.get(Period, period_id)
-        client = session.get(Client, period.client_id) if period else None
     finally:
         session.close()
     if period is None:
         return []
-    dest_dir = period_output_dir(
-        client.name if client else "Client",
-        period.label if period else f"period-{period_id}",
-    )
+    dest_dir = isolated_period_output_dir(period)
     keep = {
         Path(str(item.get("path") or "")).resolve()
         for item in outputs
