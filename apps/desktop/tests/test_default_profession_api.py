@@ -52,9 +52,9 @@ def test_default_controls_new_reviews_without_overwriting_client_or_old_pack(mon
         api = DesktopApi()
         source = str(write_hdfc(tmp_path))
         assert api.set_default_profession("doctor")["ok"]
-        for name, chosen, expected in (
-            ("Synthetic fallback", "", "doctor"),
-            ("Synthetic override", "lawyer", "lawyer"),
+        for name, chosen, expected, evidence_key in (
+            ("Synthetic fallback", "", "doctor", "clinic_collection_register"),
+            ("Synthetic override", "lawyer", "lawyer", "matter_fee_register"),
         ):
             client = api.create_client(name, profile={"profession_key": chosen})["client"]
             period = api.create_period(client["id"], "Jul 2026")["period"]
@@ -64,6 +64,7 @@ def test_default_controls_new_reviews_without_overwriting_client_or_old_pack(mon
             pack = desk["pack"]
             assert desk["client"]["profile"]["profession_key"] == chosen
             assert pack["file_review"]["profile"]["profession_key"] == expected
+            assert evidence_key in {item["key"] for item in pack["file_review"]["checklist"]}
             assert (Path(pack["path"]) / "Treatment_Review.xlsx").is_file()
             assert (Path(pack["path"]) / "File_Review.xlsx").is_file()
             if not chosen:
@@ -75,5 +76,6 @@ def test_default_controls_new_reviews_without_overwriting_client_or_old_pack(mon
         assert api.reparse_period(fallback_period)["ok"]
         refreshed = api.get_period_desk(fallback_period)["pack"]
         assert refreshed["file_review"]["profile"]["profession_key"] == "architect"
+        assert "project_stage_schedule" in {item["key"] for item in refreshed["file_review"]["checklist"]}
     finally:
         reset_engine()

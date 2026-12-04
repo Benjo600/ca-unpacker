@@ -37,6 +37,7 @@ MISSING = "missing"
 
 ESSENTIAL = "essential"
 RECOMMENDED = "recommended"
+OPTIONAL = "optional"
 
 SALARY_WORDS = ("salary", "payroll", "stipend", "wages", "gross salary", "staff pay", "wages sheet")
 SALARY_PATTERN = _keyword_pattern(SALARY_WORDS)
@@ -184,8 +185,96 @@ def _labour(label: str) -> DocNeed:
     )
 
 
+def _support(key: str, label: str, why: str, *filename_hints: str) -> DocNeed:
+    """Optional evidence: a matching name is a prompt to open it, not proof."""
+    return DocNeed(key=key, label=label, grade=OPTIONAL, why=why, name_words=filename_hints)
+
+
+_PROFESSION_EVIDENCE = {
+    "doctor": _support("clinic_collection_register", "Clinic collection register",
+                       "If maintained, use the collection summary to distinguish clinical receipts from other lines.",
+                       "clinic collection register", "clinic receipts register", "daily clinic collections"),
+    "lawyer": _support("matter_fee_register", "Matter fee and disbursement register",
+                       "Compare fees billed, client money held, and outlays paid on a client's behalf.",
+                       "matter fee register", "disbursement register", "matter receipts"),
+    "architect": _support("project_stage_schedule", "Project stage and fee schedule",
+                          "Compare stage approvals and amounts billed; note advances separately.",
+                          "project stage schedule", "architect fee schedule", "design milestone schedule"),
+    "consultant": _support("consulting_engagement", "Consulting scope and acceptance records",
+                           "Check the agreed scope and accepted milestones behind billed fees.",
+                           "consulting engagement", "statement of work", "milestone acceptance"),
+    "ca_firm": _support("engagement_letter", "Engagement letters",
+                        "Compare agreed services and fees against the invoices raised.",
+                        "engagement letter", "engagement letters", "audit engagement"),
+    "engineer": _support("engineering_signoff", "Technical work sign-offs",
+                         "Use client sign-offs to tie site work or consultancy milestones to invoices.",
+                         "technical sign off", "site visit report", "engineering work completion"),
+    "it_services": _support("service_delivery_records", "Service agreements or delivery records",
+                            "Check milestones or subscription periods against billing, and retain payout evidence where relevant.",
+                            "service delivery record", "subscription billing report", "software service agreement"),
+    "designer": _support("creative_approval", "Creative briefs and delivery approvals",
+                         "Confirm which deliverables and reimbursable production costs the client approved.",
+                         "creative brief", "design approval", "design delivery acceptance"),
+    "tuition": _support("student_fee_register", "Student fee and refund register",
+                        "Compare fees collected with the batch schedule and separate refunds and advance fees.",
+                        "student fee register", "tuition fee register", "batch fee register"),
+    "freelancer": _support("freelance_payout", "Client or platform payout statements",
+                            "Tie payouts to invoices and separate platform fees from gross receipts where applicable.",
+                            "freelance payout", "platform payout statement", "freelancer earnings statement"),
+    "trader_wholesale": _support("dispatch_register", "Dispatch and customer return register",
+                                 "Compare goods dispatched and returned with bulk invoices and credit notes.",
+                                 "dispatch register", "dispatch summary", "goods return register"),
+    "trader_retail": _support("pos_close_report", "Point-of-sale closing reports",
+                              "Compare recorded sales and returns with cash, card and UPI collections.",
+                              "pos closing report", "pos z report", "till closing report"),
+    "manufacturer": _support("production_register", "Production and material consumption register",
+                              "Compare materials issued, output made and scrap with recorded stock movement.",
+                              "production register", "material consumption register", "production report"),
+    "distributor": _support("dealer_claims", "Dealer claims and incentive statements",
+                             "Compare discounts, dealer claims and credit notes to the distributor's records.",
+                             "dealer claims", "dealer incentive statement", "dealer rebate statement"),
+    "transporter": _support("freight_trip_register", "Trip and freight register",
+                             "Tie billed freight to completed trips and compare advances with trip expenses.",
+                             "freight trip register", "trip register", "freight register", "lorry receipt register"),
+    "contractor": _support("work_measurement_record", "Work measurements and certification",
+                           "Compare certified work with progress bills; keep advances and retention separately visible.",
+                           "work measurement record", "measurement book", "work certification"),
+    "ecommerce": _support("marketplace_settlement", "Marketplace settlement and return reports",
+                           "Compare orders, returns and fees with the net payouts in the bank.",
+                           "marketplace settlement report", "seller settlement report", "marketplace payout report"),
+    "commission_agent": _support("commission_statement", "Principal commission statements",
+                                  "Separate the principal's collections from the commission earned by the agent.",
+                                  "principal commission statement", "commission statement", "commission payout report"),
+    "rental": _support("rent_collection_ledger", "Rent collection ledger",
+                        "Compare receipts against agreed rent; track deposits and arrears separately.",
+                        "rent collection ledger", "tenant rent ledger", "rent register"),
+    "restaurant": _support("restaurant_sales_close", "Restaurant POS and delivery-platform reports",
+                            "Compare dine-in and delivery sales, refunds and platform deductions against collections.",
+                            "restaurant pos close", "restaurant daily sales summary", "food delivery settlement"),
+    "salaried": _support("payslips", "Payslips",
+                          "Compare net salary credited with the payslip and keep the pay components visible.",
+                          "payslip", "payslips", "pay slip", "salary slip"),
+}
+
+
 def _needs_for(profession_key: str) -> tuple[DocNeed, ...]:
-    """Document packs. Four curated professions first; everything else generic."""
+    """Existing core checks plus profession-specific supporting evidence."""
+    supporting = _PROFESSION_EVIDENCE.get(profession_key)
+    base = _core_needs_for(profession_key)
+    return (*base, supporting) if supporting else base
+
+
+def _core_needs_for(profession_key: str) -> tuple[DocNeed, ...]:
+    """Base documents, preserving existing business packs and generic fallback."""
+    if profession_key == "salaried":
+        return (_bank(),)
+    if profession_key == "rental":
+        return (
+            _bank(),
+            _support("tenant_lease", "Signed tenant lease",
+                     "Check the agreed rent, deposit and lease period against receipts.",
+                     "tenant lease", "lease agreement", "rent agreement", "tenancy agreement"),
+        )
     if profession_key == "doctor":
         return (
             _bank(),
@@ -279,7 +368,9 @@ _GST_NEEDS = (
 
 def _status_words_match(words: Sequence[str], filename: str) -> bool:
     pattern = _keyword_pattern(words)
-    return bool(pattern and pattern.search(filename.lower()))
+    original = filename.lower()
+    normalized = re.sub(r"[_.-]+", " ", original)
+    return bool(pattern and (pattern.search(original) or pattern.search(normalized)))
 
 
 def _inventory(files: Sequence[Any]) -> dict[str, dict]:
@@ -362,7 +453,11 @@ def _checklist_item(
     else:
         status = MISSING
         evidence = "No file of this type was added to the period."
-        action = "Collect it from the client, or record why it is not applicable this month."
+        action = (
+            "Request it only if it applies to this period."
+            if need.grade == OPTIONAL
+            else "Collect it from the client, or record why it is not applicable this month."
+        )
         hint = _attach_hint(inventory)
         if hint:
             evidence += " " + hint

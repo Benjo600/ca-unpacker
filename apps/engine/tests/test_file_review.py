@@ -12,6 +12,7 @@ from apps.engine.file_review import (
     ATTACHED,
     ESSENTIAL,
     MISSING,
+    OPTIONAL,
     RECOMMENDED,
     VERIFIED,
     DocNeed,
@@ -19,6 +20,7 @@ from apps.engine.file_review import (
     evaluate_file_review,
 )
 from apps.engine.pipeline import get_period_pack
+from apps.engine.profiles import profession_options
 from apps.engine.clients import create_client
 from apps.engine.dump import ingest_paths, start_job
 from apps.engine.firm import save_firm
@@ -63,20 +65,55 @@ def _bank_row(date: str, debit: float | None = None, credit: float | None = None
 
 
 class ChecklistCatalogTests(unittest.TestCase):
-    def test_four_profession_packs_plus_generic_exist(self) -> None:
-        for key in ("doctor", "trader_wholesale", "trader_retail", "consultant", "contractor", "astronaut_unlisted"):
+    def test_each_catalog_profession_has_a_distinct_checklist(self) -> None:
+        generic = _needs_for("custom")
+        signatures = set()
+        for profession in profession_options():
+            key = profession["key"]
             needs = _needs_for(key)
-            self.assertTrue(needs, key)
+            signature = tuple(need.key for need in needs)
+            self.assertNotEqual(needs, generic, key)
+            self.assertNotIn(signature, signatures, key)
+            signatures.add(signature)
+            self.assertEqual(len(signature), len(set(signature)), key)
             for need in needs:
-                self.assertIn(need.grade, (ESSENTIAL, RECOMMENDED))
+                self.assertIn(need.grade, (ESSENTIAL, RECOMMENDED, OPTIONAL))
                 self.assertTrue(need.why, key)
-                for kind in need.read_kinds:
-                    self.assertIn(kind, ("bank", "invoice", "gstr_1", "gstr_2b", "gstr_3b", "tally", "zoho"))
+        self.assertEqual(_needs_for("astronaut_unlisted"), generic)
 
-    def test_needed_keys_are_unique(self) -> None:
-        for key in ("doctor", "trader_wholesale", "trader_retail", "consultant", "contractor", "anything"):
-            keys = [need.key for need in _needs_for(key)]
-            self.assertEqual(len(keys), len(set(keys)), key)
+    def test_profession_evidence_is_optional_and_never_verified_by_filename(self) -> None:
+        cases = (
+            ("ca_firm", "engagement_letter", "ACME_Engagement-Letter_Jul.pdf"),
+            ("lawyer", "matter_fee_register", "Matter-Fee_Register_2026.pdf"),
+            ("ecommerce", "marketplace_settlement", "Marketplace_Settlement_Report.csv"),
+            ("transporter", "freight_trip_register", "Freight_Trip-Register.pdf"),
+            ("salaried", "payslips", "Payslip_Jul.pdf"),
+        )
+        for profession, evidence_key, filename in cases:
+            with self.subTest(profession=profession):
+                empty = evaluate_file_review(profile=_profile(profession))
+                missing = {item["key"]: item for item in empty["checklist"]}
+                self.assertEqual(missing[evidence_key]["status"], MISSING)
+                self.assertEqual(missing[evidence_key]["grade"], OPTIONAL)
+
+                review = evaluate_file_review(
+                    profile=_profile(profession),
+                    files=[_file(name=filename, kind="unknown", outcome="unclassified")],
+                )
+                items = {item["key"]: item for item in review["checklist"]}
+                self.assertEqual(items[evidence_key]["status"], ATTACHED)
+                self.assertIn("Matched by file name only", items[evidence_key]["evidence"])
+
+                generic = evaluate_file_review(profile=_profile("custom"))
+                self.assertNotIn(evidence_key, {item["key"] for item in generic["checklist"]})
+
+    def test_salary_and_rent_do_not_require_business_sales_or_purchase_records(self) -> None:
+        for key in ("salaried", "rental"):
+            with self.subTest(profession=key):
+                keys = {need.key for need in _needs_for(key)}
+                self.assertNotIn("sales_record", keys)
+                self.assertNotIn("expense_bills", keys)
+                self.assertIn("bank_statement", keys)
 
 
 class ChecklistOutcomeTests(unittest.TestCase):
