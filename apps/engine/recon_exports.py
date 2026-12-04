@@ -12,6 +12,7 @@ from pathlib import Path
 from openpyxl import Workbook
 from openpyxl.utils import get_column_letter
 
+from apps.engine.private_workbook import save_workbook
 from apps.engine.pack.formatting import parse_date_value, plural
 from apps.engine.pack.style import (
     append_row,
@@ -257,7 +258,7 @@ def write_exceptions_workbook(
     )
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    book.save(path)
+    save_workbook(book, path)
     return path
 
 
@@ -370,7 +371,7 @@ def write_audit_summary(
     )
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    book.save(path)
+    save_workbook(book, path)
     return path
 
 

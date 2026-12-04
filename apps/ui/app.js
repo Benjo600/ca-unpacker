@@ -188,11 +188,20 @@ const authNoticeEl = document.getElementById("auth-notice");
 
 let currentClient = null;
 let currentPeriod = null;
+let periodRequest = 0;
 let packVersions = [];
 let kindOptions = [];
 let currencyOptions = [];
-let pollTimer = null;
-let activeJobId = null;
+const importJobs = new Map();
+const pendingImports = new Set();
+
+function periodBusy(periodId) {
+  return importJobs.has(periodId) || pendingImports.has(periodId);
+}
+
+function viewingPeriod(periodId) {
+  return currentPeriod?.id === periodId && !paneDump.classList.contains("hidden");
+}
 let lastFileCount = 0;
 let lastFiles = [];
 let lastPreviewFiles = [];
@@ -1148,24 +1157,23 @@ function kindSelect(file, compact) {
   }
   select.addEventListener("change", async () => {
     const api = desktopApi();
-    if (!api || !api.override_kind) return;
+    if (!api || !api.override_kind || !currentPeriod) return;
+    const periodId = currentPeriod.id;
     const result = await api.override_kind(file.id, select.value);
     if (!result.ok) {
       showError(dumpErrorEl, result.error);
       return;
     }
-    if (!currentPeriod) return;
+    if (!viewingPeriod(periodId)) return;
     if (api.reparse_period) {
-      const r = await api.reparse_period(currentPeriod.id);
+      const r = await api.reparse_period(periodId);
       if (r.ok && r.job_id) {
-        activeJobId = r.job_id;
-        setDumpBusy(true);
-        pollJob(r.job_id);
-      } else {
-        await openPeriod(currentPeriod.id);
+        pollJob(r.job_id, periodId);
+      } else if (viewingPeriod(periodId)) {
+        await openPeriod(periodId);
       }
     } else {
-      await openPeriod(currentPeriod.id);
+      await openPeriod(periodId);
     }
   });
   if (compact && file.kind !== "unknown") {
@@ -1207,35 +1215,36 @@ function currencySelect(file) {
   }
   if (file.currency_override) select.value = file.currency_override;
   select.addEventListener("change", async () => {
+    if (!currentPeriod) return;
+    const periodId = currentPeriod.id;
     const result = await api.set_file_currency(file.id, select.value);
     if (!result.ok) {
       showError(dumpErrorEl, result.error);
       select.value = file.currency_override || "";
       return;
     }
-    if (!currentPeriod) return;
+    if (!viewingPeriod(periodId)) return;
     if (api.reparse_period) {
-      const r = await api.reparse_period(currentPeriod.id);
+      const r = await api.reparse_period(periodId);
       if (r.ok && r.job_id) {
-        activeJobId = r.job_id;
-        setDumpBusy(true);
-        pollJob(r.job_id);
-      } else {
-        await openPeriod(currentPeriod.id);
+        pollJob(r.job_id, periodId);
+      } else if (viewingPeriod(periodId)) {
+        await openPeriod(periodId);
       }
     } else {
-      await openPeriod(currentPeriod.id);
+      await openPeriod(periodId);
     }
   });
   return select;
 }
 
-function setDumpBusy(busy) {
+function setDumpBusy() {
+  const busy = periodBusy(currentPeriod?.id);
   const authLocked = !devMode && authState && !authState.signed_in;
   addFilesBtn.disabled = busy || authLocked;
   addFolderBtn.disabled = busy || authLocked;
   const cancelBtn = document.getElementById("dump-cancel");
-  if (cancelBtn) cancelBtn.classList.toggle("hidden", !busy);
+  if (cancelBtn) cancelBtn.classList.toggle("hidden", !importJobs.has(currentPeriod?.id));
 }
 
 function setDumpStatus(summary) {
@@ -1519,7 +1528,7 @@ function setAuthLocked(locked) {
   document.body.classList.toggle("auth-locked", Boolean(locked));
   if (authGateEl) authGateEl.classList.toggle("hidden", !locked);
   if (dropZone) dropZone.classList.toggle("disabled", Boolean(locked));
-  setDumpBusy(Boolean(activeJobId));
+  setDumpBusy();
   // The gate is a real screen: it replaces the first-paint shell, and a
   // signed-in user never sees either because their desk opens instead.
   if (locked && window.CABoot) window.CABoot.settleBootShell("login");
@@ -1884,6 +1893,7 @@ function showSetup(state) {
 }
 
 async function openClient(clientId) {
+  periodRequest += 1;
   showError(periodErrorEl, "");
   const result = await window.pywebview.api.get_client_desk(clientId);
   if (!result.ok) {
@@ -1902,7 +1912,9 @@ async function openClient(clientId) {
   syncGuide();
 }
 
-async function openPeriod(periodId) {
+async function openPeriod(periodId, { onlyIfViewing = false } = {}) {
+  if (onlyIfViewing && !viewingPeriod(periodId)) return;
+  const request = onlyIfViewing ? periodRequest : ++periodRequest;
   showError(dumpErrorEl, "");
   setSkippedNotice([]);
   // The pack renderer needs the preflight helper. Start that load alongside the
@@ -1912,11 +1924,13 @@ async function openPeriod(periodId) {
     ? window.CABoot.ensureModules(["preflight-summary"])
     : null;
   const result = await window.pywebview.api.get_period_desk(periodId);
+  if (request !== periodRequest || (onlyIfViewing && !viewingPeriod(periodId))) return;
   if (!result.ok) {
     showError(periodErrorEl, result.error);
     return;
   }
   if (preflightReady) await preflightReady;
+  if (request !== periodRequest || (onlyIfViewing && !viewingPeriod(periodId))) return;
   currentPeriod = result.period;
   if (result.client) currentClient = result.client;
   packVersions = result.pack_versions || [];
@@ -1931,6 +1945,7 @@ async function openPeriod(periodId) {
   renderPreview(result.pack && result.pack.historical ? null : result.preview);
   setDumpStatus(window.CAStatusSummary.summarizeFiles(result.files || []));
   showPane("dump");
+  setDumpBusy();
   refreshTesseractNote();
   recordNav({
     pane: "dump",
@@ -3652,18 +3667,17 @@ async function openReportFolder(periodId) {
 
 async function rebuildCurrentPack(button) {
   const api = desktopApi();
-  if (!api || !api.reparse_period || !currentPeriod || activeJobId !== null) return;
+  if (!api || !api.reparse_period || !currentPeriod || periodBusy(currentPeriod.id)) return;
+  const periodId = currentPeriod.id;
   button.disabled = true;
   showError(dumpErrorEl, "");
   try {
-    const job = await api.reparse_period(currentPeriod.id);
+    const job = await api.reparse_period(periodId);
     if (!job || !job.ok || !job.job_id) {
       showError(dumpErrorEl, (job && job.error) || "Could not rebuild this pack.");
       return;
     }
-    activeJobId = job.job_id;
-    setDumpBusy(true);
-    pollJob(job.job_id);
+    pollJob(job.job_id, periodId);
   } catch {
     showError(dumpErrorEl, "Could not rebuild this pack.");
   } finally {
@@ -3673,7 +3687,7 @@ async function rebuildCurrentPack(button) {
 
 async function decideApproval(row, decision, button) {
   const api = desktopApi();
-  if (!api || !api.approve_bank_row || !row.row_id || activeJobId !== null) return;
+  if (!api || !api.approve_bank_row || !row.row_id || periodBusy(currentPeriod?.id)) return;
   const periodId = currentPeriod && currentPeriod.id;
   const cell = button.closest("td");
   const buttons = cell ? cell.querySelectorAll(".approval-actions button") : [button];
@@ -4469,9 +4483,7 @@ async function submitUnlock(event) {
       return;
     }
     if (job && job.ok && job.job_id) {
-      activeJobId = job.job_id;
-      setDumpBusy(true);
-      pollJob(job.job_id);
+      pollJob(job.job_id, periodId);
     } else if (job && !job.ok) {
       showError(dumpErrorEl, job.error || "Could not re-read the period.");
     } else {
@@ -4540,8 +4552,8 @@ async function pathsFromDropEvent(event) {
   return paths;
 }
 
-async function startDump(paths) {
-  if (!currentPeriod) return;
+async function startDump(paths, periodId = currentPeriod?.id) {
+  if (!viewingPeriod(periodId) || periodBusy(periodId)) return;
   if (!devMode && authState && !authState.signed_in) {
     showError(dumpErrorEl, "Sign in to process files.");
     return;
@@ -4552,104 +4564,93 @@ async function startDump(paths) {
   }
   showError(dumpErrorEl, "");
   setDumpStatus({ tone: "progress", text: "Sorting…" });
-  setDumpBusy(true);
+  pendingImports.add(periodId);
+  setDumpBusy();
   let result;
   try {
-    result = await window.pywebview.api.start_dump(currentPeriod.id, paths);
+    result = await window.pywebview.api.start_dump(periodId, paths);
   } catch {
     result = { ok: false, error: "Could not start this import. Try again with a smaller selection." };
+  } finally {
+    pendingImports.delete(periodId);
+    setDumpBusy();
   }
   if (!result || !result.ok) {
-    showError(dumpErrorEl, (result && result.error) || "Could not start this import.");
-    activeJobId = null;
-    setDumpBusy(false);
-    setDumpStatus(window.CAStatusSummary.summarizeFiles(lastFiles));
+    if (viewingPeriod(periodId)) {
+      showError(dumpErrorEl, (result && result.error) || "Could not start this import.");
+      setDumpStatus(window.CAStatusSummary.summarizeFiles(lastFiles));
+    }
     return;
   }
-  activeJobId = result.job_id;
-  pollJob(result.job_id);
+  pollJob(result.job_id, periodId);
 }
 
-function pollJob(jobId) {
-  if (pollTimer) clearInterval(pollTimer);
-  let fetching = false;
-  pollTimer = setInterval(async () => {
-    if (jobId !== activeJobId || fetching) return;
+function pollJob(jobId, periodId) {
+  const previous = importJobs.get(periodId);
+  if (previous) clearInterval(previous.timer);
+  const entry = { id: jobId, fetching: false, timer: null };
+  importJobs.set(periodId, entry);
+  setDumpBusy();
+  entry.timer = setInterval(async () => {
+    if (importJobs.get(periodId) !== entry || entry.fetching) return;
     let result;
-    fetching = true;
+    entry.fetching = true;
     try {
       result = await window.pywebview.api.get_job(jobId);
-    } catch (err) {
-      // The bridge is momentarily unavailable (window closing, engine busy).
-      // Try again on the next tick rather than spinning forever silently.
+    } catch {
       return;
     } finally {
-      fetching = false;
+      entry.fetching = false;
     }
-    if (jobId !== activeJobId) return;
-    if (!result || !result.ok) {
-      // A job that cannot be read is never coming back: stop polling and say so.
-      clearInterval(pollTimer);
-      pollTimer = null;
-      activeJobId = null;
-      setDumpBusy(false);
-      showError(
-        dumpErrorEl,
-        (result && result.error) || "This job could not be read. Reload the period.",
-      );
+    if (importJobs.get(periodId) !== entry) return;
+    const stop = () => {
+      clearInterval(entry.timer);
+      importJobs.delete(periodId);
+      setDumpBusy();
+    };
+    const job = result?.job;
+    if (!result?.ok || !job || job.period_id !== periodId) {
+      stop();
+      if (viewingPeriod(periodId)) {
+        showError(dumpErrorEl, result?.error || "This job could not be read. Reload the period.");
+      }
       return;
     }
-    const job = result.job;
-    if (job.status === "routing" || job.status === "queued" || job.status === "parsing" || job.status === "cancel_requested") {
-      renderFiles(job.files || []);
-      setDumpStatus({
-        tone: "progress",
-        text: job.status === "cancel_requested"
-          ? "Cancelling after the current file…"
-          : job.status === "parsing"
-            ? "Reading bank PDF…"
-            : `Sorting ${(job.files || []).length}…`,
-      });
-      return;
-    }
-    clearInterval(pollTimer);
-    pollTimer = null;
-    if (jobId !== activeJobId) return;
-    activeJobId = null;
-    setDumpBusy(false);
-    const failed = job.status === "failed";
-    const cancelled = job.status === "cancelled";
-    const jobError = job.error_message || "Could not sort those files.";
-    const passwordFail = failed && /password/i.test(job.error_message || "");
-    if (failed) {
-      showError(dumpErrorEl, jobError);
-    } else if (cancelled) {
-      setDumpStatus({ tone: "warning", text: jobError || "Import cancelled. Files already read were kept." });
-    }
-    const dumpVisible = !paneDump.classList.contains("hidden");
-    if (dumpVisible && currentPeriod && currentPeriod.id === job.period_id) {
-      await openPeriod(currentPeriod.id);
-      setSkippedNotice(job.skipped_duplicates || []);
-      if (job.blocked) {
+    if (["routing", "queued", "parsing", "cancel_requested"].includes(job.status)) {
+      if (viewingPeriod(periodId)) {
+        renderFiles(job.files || []);
         setDumpStatus({
+          tone: "progress",
+          text: job.status === "cancel_requested" ? "Cancelling after the current file…"
+            : job.status === "parsing" ? "Reading documents…"
+            : `Sorting ${(job.files || []).length}…`,
+        });
+      }
+      return;
+    }
+    stop();
+    const failed = job.status === "failed";
+    if (viewingPeriod(periodId)) {
+      await openPeriod(periodId, { onlyIfViewing: true });
+      if (viewingPeriod(periodId) && !periodBusy(periodId)) {
+        setSkippedNotice(job.skipped_duplicates || []);
+        setDumpStatus(job.blocked ? {
           tone: "failure",
           text: job.error_message || "Pre-flight stopped this pack. Nothing was written.",
-        });
-      } else {
-        setDumpStatus(window.CAStatusSummary.summarizeJobStatus(job));
+        } : window.CAStatusSummary.summarizeJobStatus(job));
+        if (failed) {
+          showError(dumpErrorEl, job.error_message || "Could not sort those files.");
+          if (/password/i.test(job.error_message || "")) {
+            const locked = lastFiles.find(fileNeedsPassword);
+            if (locked) openUnlockModal(locked);
+          }
+        } else if (job.warnings?.length) {
+          const remaining = job.warnings.length - 5;
+          showError(dumpErrorEl, job.warnings.slice(0, 5).join(" · ") +
+            (remaining > 0 ? ` · ${remaining} more. See the file list.` : ""));
+        }
       }
     }
-    if (failed) showError(dumpErrorEl, jobError);
-    if (passwordFail) {
-      const locked = lastFiles.find(fileNeedsPassword);
-      if (locked) openUnlockModal(locked);
-    }
-    if (job.warnings && job.warnings.length && !failed) {
-      const sample = job.warnings.slice(0, 5);
-      const remaining = job.warnings.length - sample.length;
-      showError(dumpErrorEl, sample.join(" · ") + (remaining ? ` · ${remaining} more. See the file list.` : ""));
-    }
-    // Re-read the rail quota and the per-client counts once an import lands.
     refreshCabinetCounts();
     syncGuide();
   }, 350);
@@ -4897,7 +4898,7 @@ function openGuideModal() {
 function openRemoveFileModal(file) {
   const guard = window.CARemoveFile.guardRemoveFile({
     file,
-    busy: activeJobId !== null,
+    busy: periodBusy(currentPeriod?.id),
   });
   if (guard.action !== "ready") {
     if (guard.reason) showError(dumpErrorEl, guard.reason);
@@ -5361,32 +5362,35 @@ document.getElementById("open-folder").addEventListener("click", async () => {
 });
 
 addFilesBtn.addEventListener("click", async () => {
+  const periodId = currentPeriod?.id;
   const picked = await window.pywebview.api.pick_files();
   if (!picked.ok) {
     showError(dumpErrorEl, picked.error);
     return;
   }
   if (!picked.paths.length) return;
-  await startDump(picked.paths);
+  await startDump(picked.paths, periodId);
 });
 
 addFolderBtn.addEventListener("click", async () => {
+  const periodId = currentPeriod?.id;
   const picked = await window.pywebview.api.pick_folder();
   if (!picked.ok) {
     showError(dumpErrorEl, picked.error);
     return;
   }
   if (!picked.paths.length) return;
-  await startDump(picked.paths);
+  await startDump(picked.paths, periodId);
 });
 
 const dumpCancelBtn = document.getElementById("dump-cancel");
 if (dumpCancelBtn) {
   dumpCancelBtn.addEventListener("click", async () => {
-    if (!activeJobId) return;
+    const id = importJobs.get(currentPeriod?.id)?.id;
+    if (!id) return;
     dumpCancelBtn.disabled = true;
     try {
-      await window.pywebview.api.cancel_job(activeJobId);
+      await window.pywebview.api.cancel_job(id);
     } catch (err) {
       // Polling will surface the final state either way.
     } finally {
@@ -5413,12 +5417,14 @@ dropZone.addEventListener("dragleave", (event) => {
 async function handleDumpDrop(event) {
   event.preventDefault();
   dropZone.classList.remove("over");
+  const periodId = currentPeriod?.id;
   const paths = await pathsFromDropEvent(event);
+  if (!viewingPeriod(periodId)) return;
   if (!paths.length) {
     showError(dumpErrorEl, "Drop files or a folder from File Explorer.");
     return;
   }
-  await startDump(paths);
+  await startDump(paths, periodId);
 }
 
 dropZone.addEventListener("drop", (event) => {
@@ -5582,13 +5588,25 @@ if (authForgotBtn) {
       showError(authErrorEl, "Update the app to reset your password here.");
       return;
     }
-    const email = authEmailEl ? authEmailEl.value : "";
-    try {
-      await api.request_password_reset(email);
-    } catch {
-      // Never reveal whether the address exists.
+    const email = authEmailEl ? authEmailEl.value.trim() : "";
+    if (!email) {
+      showError(authErrorEl, "Enter your email address first.");
+      return;
     }
-    showError(authNoticeEl, "If that email has an account, a reset link is on its way.");
+    setAuthBusy(true);
+    try {
+      const result = await api.request_password_reset(email);
+      if (!result?.ok) {
+        showError(authErrorEl, result?.error || "Could not request a reset. Try again.");
+        return;
+      }
+      // A successful request does not disclose whether the address exists.
+      showError(authNoticeEl, "If that email has an account, a reset link is on its way.");
+    } catch {
+      showError(authErrorEl, "Could not request a reset. Try again.");
+    } finally {
+      setAuthBusy(false);
+    }
   });
 }
 function positionProfilePanel() {
@@ -5732,11 +5750,10 @@ document.getElementById("wipe-cancel").addEventListener("click", () => {
 });
 
 function resetWorkspaceState() {
-  if (pollTimer) {
-    clearInterval(pollTimer);
-    pollTimer = null;
-  }
-  activeJobId = null;
+  for (const { timer } of importJobs.values()) clearInterval(timer);
+  importJobs.clear();
+  pendingImports.clear();
+  periodRequest += 1;
   currentClient = null;
   currentPeriod = null;
   kindOptions = [];
@@ -5771,16 +5788,24 @@ function resetWorkspaceState() {
   profileForm.reset();
 }
 
-document.getElementById("wipe-confirm").addEventListener("click", async () => {
+const wipeConfirm = document.getElementById("wipe-confirm");
+wipeConfirm.addEventListener("click", async () => {
   showError(wipeErrorEl, "");
-  const result = await window.pywebview.api.wipe_and_reset();
-  if (!result.ok) {
-    showError(wipeErrorEl, result.error);
-    return;
+  wipeConfirm.disabled = true;
+  try {
+    const result = await window.pywebview.api.wipe_and_reset();
+    if (!result.ok) {
+      showError(wipeErrorEl, result.error);
+      return;
+    }
+    wipeModal.classList.add("hidden");
+    resetWorkspaceState();
+    await boot(result);
+  } catch {
+    showError(wipeErrorEl, "Could not confirm the reset. Reopen the app to check what remains.");
+  } finally {
+    wipeConfirm.disabled = false;
   }
-  wipeModal.classList.add("hidden");
-  resetWorkspaceState();
-  await boot(result);
 });
 
 if (removeFileModal) {

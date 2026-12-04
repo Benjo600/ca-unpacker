@@ -111,7 +111,7 @@ class CallAuthenticatedFunctionTests(_TempLocalAppData):
         session = {"access_token": "old", "refresh_token": "r", "email": "a@b.c"}
         refreshed = {"access_token": "new", "refresh_token": "r2", "email": "a@b.c"}
         self.patch(auth, "get_session", lambda: session)
-        self.patch(auth, "refresh_session", lambda: refreshed)
+        self.patch(auth, "refresh_session", lambda **kwargs: refreshed)
         seen: list[str] = []
 
         def fake_call(name, body, sess):
@@ -120,7 +120,7 @@ class CallAuthenticatedFunctionTests(_TempLocalAppData):
                 raise _status_error(401)
             return {"ok": True}
 
-        self.patch(auth, "_call_function", fake_call)
+        self.patch(auth, "_post_function", fake_call)
 
         result = auth.call_authenticated_function(
             "latest-release", {"current_version": "0.10.0"}
@@ -136,12 +136,12 @@ class CallAuthenticatedFunctionTests(_TempLocalAppData):
             "get_session",
             lambda: {"access_token": "old", "refresh_token": "r", "email": ""},
         )
-        self.patch(auth, "refresh_session", lambda: None)
+        self.patch(auth, "refresh_session", lambda **kwargs: None)
 
         def always_401(name, body, sess):
             raise _status_error(401)
 
-        self.patch(auth, "_call_function", always_401)
+        self.patch(auth, "_post_function", always_401)
 
         with self.assertRaises(ValueError) as caught:
             auth.call_authenticated_function("latest-release", {})
@@ -157,13 +157,13 @@ class CallAuthenticatedFunctionTests(_TempLocalAppData):
         self.patch(
             auth,
             "refresh_session",
-            lambda: {"access_token": "new", "refresh_token": "r2", "email": ""},
+            lambda **kwargs: {"access_token": "new", "refresh_token": "r2", "email": ""},
         )
 
         def always_401(name, body, sess):
             raise _status_error(401)
 
-        self.patch(auth, "_call_function", always_401)
+        self.patch(auth, "_post_function", always_401)
 
         with self.assertRaises(ValueError) as caught:
             auth.call_authenticated_function("latest-release", {})
@@ -180,7 +180,7 @@ class CallAuthenticatedFunctionTests(_TempLocalAppData):
         def boom(name, body, sess):
             raise _status_error(500)
 
-        self.patch(auth, "_call_function", boom)
+        self.patch(auth, "_post_function", boom)
 
         with self.assertRaises(httpx.HTTPStatusError):
             auth.call_authenticated_function("latest-release", {})

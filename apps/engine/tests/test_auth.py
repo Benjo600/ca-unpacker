@@ -26,6 +26,7 @@ def test_offline_grace_allows_within_seven_days(tmp_path, monkeypatch):
     monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
     from apps.engine import auth
 
+    auth.login_via_tokens("header.payload.sig", "refresh-token")
     auth.save_quota_cache(
         {
             "files_used": 10,
@@ -41,6 +42,7 @@ def test_offline_grace_blocks_after_seven_days(tmp_path, monkeypatch):
     monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
     from apps.engine import auth
 
+    auth.login_via_tokens("header.payload.sig", "refresh-token")
     auth.save_quota_cache(
         {
             "files_used": 10,
@@ -336,11 +338,14 @@ def test_send_password_reset_is_silent_for_unknown_email(tmp_path, monkeypatch):
     monkeypatch.setattr(auth, "_post_auth", fake_post)
 
     assert auth.send_password_reset("nobody@example.com") is None
-    assert calls[0][0] == "/auth/v1/recover"
+    from urllib.parse import parse_qs, urlsplit
+    path = urlsplit(calls[0][0])
+    assert path.path == "/auth/v1/recover"
+    assert parse_qs(path.query) == {"redirect_to": [f"{auth.CA_UNPACKER_AUTH_URL}/reset-password"]}
     assert calls[0][1] == {"email": "nobody@example.com"}
 
 
-def test_send_password_reset_swallows_network_error(tmp_path, monkeypatch):
+def test_send_password_reset_reports_network_error(tmp_path, monkeypatch):
     monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
     import httpx
 
@@ -351,7 +356,8 @@ def test_send_password_reset_swallows_network_error(tmp_path, monkeypatch):
 
     monkeypatch.setattr(auth, "_post_auth", fake_post)
 
-    assert auth.send_password_reset("nobody@example.com") is None
+    with pytest.raises(ValueError, match="Check your internet connection"):
+        auth.send_password_reset("nobody@example.com")
 
 
 def test_suspended_account_message_passes_through(tmp_path, monkeypatch):
@@ -647,3 +653,106 @@ def test_quota_gate_still_probes_the_network(tmp_path, monkeypatch):
     auth.check_can_ingest(1)
 
     assert probes, "check_can_ingest must still ask the network"
+
+
+@pytest.mark.parametrize("server_rejects", [False, True])
+def test_delayed_refresh_cannot_change_new_session(tmp_path, monkeypatch, server_rejects):
+    from threading import Event, Thread
+    from apps.engine import auth
+
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
+    monkeypatch.setattr(auth, "_network_available", lambda: True)
+    auth.login_via_tokens(_expiring_access_token(-3600), "first-refresh")
+    started = Event()
+    complete = Event()
+    result = []
+
+    def fake_post(path, body, session=None):
+        started.set()
+        assert complete.wait(2)
+        if server_rejects:
+            raise _http_status_error(401, {"msg": "Session expired"})
+        return {"access_token": _expiring_access_token(7200), "refresh_token": "first-rotated"}
+
+    monkeypatch.setattr(auth, "_post_auth", fake_post)
+    worker = Thread(target=lambda: result.append(auth.refresh_session()), daemon=True)
+    worker.start()
+    assert started.wait(2)
+    try:
+        auth.login_via_tokens(_expiring_access_token(3600), "second-refresh")
+    finally:
+        complete.set()
+        worker.join(2)
+    assert result == [None]
+    assert auth.get_session()["refresh_token"] == "second-refresh"
+
+
+def test_session_change_clears_offline_entitlement(tmp_path, monkeypatch):
+    from apps.engine import auth
+
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
+    monkeypatch.setattr(auth, "_network_available", lambda: False)
+    auth.login_via_tokens(_expiring_access_token(3600), "first-token")
+    auth.save_quota_cache({"plan": "pro", "file_limit": None})
+    auth.check_can_ingest(1)
+
+    auth.login_via_tokens(_expiring_access_token(3600), "second-token")
+    assert auth.load_quota_cache() == {}
+    with pytest.raises(ValueError, match="Connect to the internet"):
+        auth.check_can_ingest(1)
+
+
+def test_explicit_auth_rejection_never_uses_offline_entitlement(tmp_path, monkeypatch):
+    from apps.engine import auth
+
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
+    monkeypatch.setattr(auth, "_network_available", lambda: True)
+    auth.login_via_tokens(_expiring_access_token(3600), "refresh-token")
+    auth.save_quota_cache({"plan": "pro", "file_limit": None})
+
+    def rejected(*args, **kwargs):
+        raise _http_status_error(401, {"msg": "Session ended"})
+
+    monkeypatch.setattr(auth, "_post_auth", rejected)
+    monkeypatch.setattr(auth, "_post_function", rejected)
+    with pytest.raises(ValueError, match="Sign in again"):
+        auth.check_can_ingest(1)
+    assert auth.get_session() is None
+    assert auth.load_quota_cache() == {}
+
+
+def test_inflight_quota_response_is_discarded_after_account_switch(tmp_path, monkeypatch):
+    from apps.engine import auth
+
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
+    monkeypatch.setattr(auth, "_network_available", lambda: True)
+    auth.login_via_tokens(_expiring_access_token(3600), "first-token")
+
+    def switch_then_return_old_quota(name, body, session):
+        auth.login_via_tokens(_expiring_access_token(3600), "second-token")
+        return {"allowed": True, "plan": "pro", "files_used": 0, "file_limit": None}
+
+    monkeypatch.setattr(auth, "_call_function", switch_then_return_old_quota)
+    with pytest.raises(ValueError, match="Sign in again"):
+        auth.check_can_ingest(1)
+    assert auth.load_quota_cache() == {}
+    assert auth.get_session()["refresh_token"] == "second-token"
+
+
+def test_suspended_account_cannot_return_to_cached_pro_offline(tmp_path, monkeypatch):
+    from apps.engine import auth
+
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
+    monkeypatch.setattr(auth, "_network_available", lambda: True)
+    auth.login_via_tokens(_expiring_access_token(3600), "refresh-token")
+    auth.save_quota_cache({"plan": "pro", "file_limit": None})
+
+    def suspension(*args, **kwargs):
+        raise auth._SuspendedSession("Account suspended")
+
+    monkeypatch.setattr(auth, "_post_function", suspension)
+    with pytest.raises(ValueError, match="suspended"):
+        auth.check_can_ingest(1)
+    monkeypatch.setattr(auth, "_network_available", lambda: False)
+    with pytest.raises(ValueError, match="suspended"):
+        auth.check_can_ingest(1)

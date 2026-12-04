@@ -8,6 +8,7 @@ from xml.etree.ElementTree import Element, ParseError
 from defusedxml.ElementTree import fromstring
 from defusedxml.common import DefusedXmlException
 
+from apps.engine.archives import open_bounded_zip
 from apps.engine.validators.gstin import gstin_flags, pos_state_code
 from apps.engine.validators.hsn_rates import hsn_rate_flags
 
@@ -45,7 +46,7 @@ def parse_tally_file(path: Path, filename: str | None = None) -> dict:
 
 def _parse_zip(path: Path, name: str) -> dict:
     try:
-        with zipfile.ZipFile(path) as archive:
+        with open_bounded_zip(path) as archive:
             rows: list[dict] = []
             remaining = _MAX_XML_BYTES
             entries = archive.infolist()

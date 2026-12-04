@@ -394,6 +394,39 @@ class RowApproval(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
+class WorkspaceIdSequence(Base):
+    """Allocation floor for local client and period IDs on existing SQLite libraries."""
+
+    __tablename__ = "workspace_id_sequences"
+
+    name: Mapped[str] = mapped_column(String(20), primary_key=True)
+    last_id: Mapped[int] = mapped_column(Integer, nullable=False)
+
+
+def next_workspace_id(session, name: str) -> int:
+    """Reserve an ID in the caller's transaction, including retained legacy references.
+
+    A write is the first SQL statement here so concurrent SQLite allocations
+    serialize before reading either the sequence or the legacy high-water marks.
+    """
+    from sqlalchemy import func, select
+    from sqlalchemy.dialects.sqlite import insert
+
+    references = {
+        "client": (Client.id, Period.client_id, ReconRun.client_id, ReconRuleSet.client_id),
+        "period": (Period.id, ReconRun.period_id),
+    }[name]
+    session.execute(
+        insert(WorkspaceIdSequence)
+        .values(name=name, last_id=0)
+        .on_conflict_do_nothing(index_elements=["name"])
+    )
+    row = session.get(WorkspaceIdSequence, name)
+    live_max = max((session.scalar(select(func.max(col))) or 0) for col in references)
+    row.last_id = max(row.last_id, live_max) + 1
+    return row.last_id
+
+
 _engine = None
 SessionLocal = None
 

@@ -17,6 +17,7 @@ from openpyxl import Workbook
 from openpyxl.styles import Alignment
 from openpyxl.utils import get_column_letter
 
+from apps.engine.private_workbook import save_workbook
 from apps.engine.db import (
     Period,
     ReconAuditEvent,
@@ -273,7 +274,7 @@ def export_reconciliation(run_id: int) -> dict:
         _write_adjustments_sheet(workbook, matches, audit, run)
         _write_audit_sheet(workbook, audit, run)
         _write_sources_sheet(workbook, matches, run)
-        workbook.save(xlsx_path)
+        save_workbook(workbook, xlsx_path)
         _write_pdf_summary(
             pdf_path, run, counts, totals, checks, exceptions, generated
         )
@@ -370,6 +371,17 @@ def _write_summary(
                 cell.number_format = MONEY_FORMAT
         row += 1
     row += 1
+    if totals.get("mixed_currencies"):
+        put(sheet, row, 1, "No combined total: currencies were not converted.").font = META_FONT
+        row += 1
+        row = _write_header(sheet, row, ["Currency", "Source A amount", "Source B amount", "Difference"])
+        for code, amounts in sorted((totals.get("by_currency") or {}).items()):
+            for column, value in enumerate(
+                (code, amounts.get("left_amount"), amounts.get("right_amount"), amounts.get("difference")), start=1
+            ):
+                put(sheet, row, column, value).border = BORDER
+            row += 1
+        row += 1
     put(sheet, row, 1, "Balance and source checks").font = SECTION_FONT
     row += 1
     if checks:
@@ -504,7 +516,17 @@ def _write_match_sheet(workbook: Workbook, title: str, matches: Sequence[ReconMa
         if str(match.status or "") in EXCEPTION_STATUSES:
             mark_exception(sheet, row, 1)
         row += 1
-    if matches:
+    currencies = {
+        str(record.get("currency") or "unknown")
+        for match in matches
+        for side in (match.left_records_json, match.right_records_json)
+        for record in _json_load(side, [])
+        if record.get("amount") is not None
+    }
+    if len(currencies) > 1:
+        put(sheet, row, 1, "No total: mixed currencies").font = LABEL_FONT
+        row += 1
+    elif matches:
         put(sheet, row, 1, "TOTAL").font = LABEL_FONT
         for column, total in (
             (10, sum(float(match.left_amount or 0) for match in matches)),
@@ -579,7 +601,11 @@ def _write_exceptions_sheet(
         if str(exception.status or "") in EXCEPTION_STATUSES:
             mark_exception(sheet, row, 3)
         row += 1
-    if exceptions:
+    currencies = {exception.currency or "unknown" for exception in exceptions if exception.amount is not None}
+    if len(currencies) > 1:
+        put(sheet, row, 1, "No total: mixed currencies").font = LABEL_FONT
+        row += 1
+    elif exceptions:
         put(sheet, row, 1, "TOTAL").font = LABEL_FONT
         total_cell = sheet.cell(
             row, 6, _money(sum(float(exception.amount or 0) for exception in exceptions))
@@ -894,6 +920,13 @@ def _write_pdf_summary(
     line(f"{run.client_name}  |  {run.period_label}  |  {run.workflow_label}", 10)
     line(f"Run ID {run.run_uuid}   Generated {generated.strftime('%d-%b-%Y %H:%M')}", 8.5)
     line("", 4, rule=True)
+    def total_text(key: str) -> str:
+        if totals.get("mixed_currencies"):
+            return "Not combined (mixed currencies)"
+        currency = next(iter(totals.get("by_currency") or {}), "")
+        prefix = "" if currency in ("", "unknown") else currency + " "
+        return f"{prefix}{float(totals.get(key) or 0):,.2f}"
+
     line("Run position", 11, bold=True)
     metrics = [
         ("Records processed", int(totals.get("records_processed") or 0)),
@@ -904,9 +937,9 @@ def _write_pdf_summary(
         ("Amount discrepancies", int(totals.get("amount_discrepancies") or 0)),
         ("Open exceptions", int(totals.get("open_exceptions") or 0)),
         ("Match rate", f"{float(totals.get('match_rate') or 0):.2f}%"),
-        ("Unresolved exception value", f"Rs. {float(totals.get('unresolved_amount') or 0):,.2f}"),
-        ("Debit total", f"Rs. {float(totals.get('debit_total') or 0):,.2f}"),
-        ("Credit total", f"Rs. {float(totals.get('credit_total') or 0):,.2f}"),
+        ("Unresolved exception value", total_text("unresolved_amount")),
+        ("Debit total", total_text("debit_total")),
+        ("Credit total", total_text("credit_total")),
         ("Completion", _status_label(run.completion_status)),
     ]
     for label, value in metrics:

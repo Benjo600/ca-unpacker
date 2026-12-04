@@ -27,16 +27,67 @@ import gzip
 import re
 import stat
 import tarfile
-import tempfile
 import zipfile
-from contextlib import ExitStack
+from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
+from apps.engine import private_staging
 
 MAX_ARCHIVE_ENTRIES = 200
 MAX_MEMBER_BYTES = 100 * 1024 * 1024
 MAX_EXPANDED_BYTES = 400 * 1024 * 1024
 MAX_ARCHIVE_HEADERS = 2000
+MAX_ARCHIVE_INPUT_BYTES = 400 * 1024 * 1024
+MAX_ZIP_DIRECTORY_BYTES = 2 * 1024 * 1024
+# Include TAR header and padding bytes in the decoded spending budget.
+MAX_TAR_STREAM_BYTES = MAX_EXPANDED_BYTES + 8 * 1024 * 1024
+
+
+class ArchiveLimit(Exception):
+    pass
+
+
+class _BoundedTarStream:
+    """Meter data consumed by tarfile, including skipped members and metadata."""
+
+    def __init__(self, stream):
+        self.stream = stream
+        self.remaining = MAX_TAR_STREAM_BYTES
+
+    def read(self, size):
+        chunk = self.stream.read(min(size, self.remaining + 1))
+        self.remaining -= len(chunk)
+        if self.remaining < 0:
+            raise ArchiveLimit("the decoded TAR exceeds its size limit")
+        return chunk
+
+
+def _check_zip_directory(handle):
+    # ZipFile eagerly allocates this directory and its file objects in __init__.
+    # Its stdlib EOCD reader handles ZIP64 using bounded end-of-file reads.
+    end = zipfile._EndRecData(handle)
+    if end is None:
+        raise zipfile.BadZipFile("no ZIP directory")
+    entries = end[zipfile._ECD_ENTRIES_TOTAL]
+    directory_size = end[zipfile._ECD_SIZE]
+    if entries > MAX_ARCHIVE_HEADERS or not 0 <= directory_size <= MAX_ZIP_DIRECTORY_BYTES:
+        raise ArchiveLimit("the ZIP directory exceeds its entry or size limit")
+    handle.seek(0)
+
+
+def validate_zip_metadata(path: Path):
+    with path.open("rb") as handle:
+        _check_zip_directory(handle)
+
+
+@contextmanager
+def open_bounded_zip(path: Path):
+    with path.open("rb") as handle:
+        _check_zip_directory(handle)
+        with zipfile.ZipFile(handle) as bundle:
+            yield bundle
+
+
 _WINDOWS_DEVICE = re.compile(r"^(?:CON|PRN|AUX|NUL|CONIN\$|CONOUT\$|COM[1-9¹²³]|LPT[1-9¹²³])$", re.IGNORECASE)
 
 _ZIP_MAGIC = (b"PK\x03\x04", b"PK\x05\x06", b"PK\x07\x08")
@@ -67,11 +118,12 @@ _DOCUMENT_MARKERS = ("[Content_Types].xml", "mimetype", "_rels/.rels")
 
 def _zip_holds_a_document(path: Path) -> bool:
     try:
-        with zipfile.ZipFile(path) as bundle:
-            names = set(bundle.namelist())
-    except (zipfile.BadZipFile, OSError, RuntimeError):
+        with path.open("rb") as handle:
+            _check_zip_directory(handle)
+            with zipfile.ZipFile(handle) as bundle:
+                return any(marker in bundle.NameToInfo for marker in _DOCUMENT_MARKERS)
+    except (ArchiveLimit, zipfile.BadZipFile, OSError, RuntimeError):
         return False
-    return any(marker in names for marker in _DOCUMENT_MARKERS)
 
 
 def is_archive(path: Path) -> bool:
@@ -90,7 +142,7 @@ def is_archive(path: Path) -> bool:
     if len(head) >= 262 and head[257:262] == b"ustar":
         return True
     name = str(path).lower()
-    return name.endswith(_ARCHIVE_SUFFIXES) and (zipfile.is_zipfile(path) or tarfile.is_tarfile(path))
+    return name.endswith(_ARCHIVE_SUFFIXES)
 
 
 def _safe_name(raw: str, used: set[str]) -> str | None:
@@ -141,17 +193,24 @@ def _write_member(source, destination: Path, limit: int, running: list[int]) -> 
     except Exception as exc:  # noqa: BLE001 - every failure is reported to the user
         if created:
             destination.unlink(missing_ok=True)
+        if isinstance(exc, ArchiveLimit):
+            raise
         return str(exc) or exc.__class__.__name__
     return ""
 
 
-def _expand_zip(archive: Path, destination: Path) -> Expansion:
+def _expand_zip(archive: Path, destination: Path, check_cancel=None) -> Expansion:
     result = Expansion(archive)
     running = [0]
     used: set[str] = set()
     try:
-        with zipfile.ZipFile(archive) as bundle:
+        with ExitStack() as readers:
+            handle = readers.enter_context(archive.open("rb"))
+            _check_zip_directory(handle)
+            bundle = readers.enter_context(zipfile.ZipFile(handle))
             for index, info in enumerate(bundle.infolist()):
+                if check_cancel is not None:
+                    check_cancel()
                 if index >= MAX_ARCHIVE_HEADERS:
                     result.skipped.append("archive has too many entries")
                     break
@@ -184,19 +243,22 @@ def _expand_zip(archive: Path, destination: Path) -> Expansion:
                     result.skipped.append(f"skipped {info.filename}: {problem}")
                     continue
                 result.paths.append(target)
-    except (zipfile.BadZipFile, OSError, RuntimeError) as exc:
+    except (ArchiveLimit, zipfile.BadZipFile, OSError, RuntimeError) as exc:
         result.error = f"the archive could not be opened: {exc}"
     return result
 
 
-def _expand_tar(archive: Path, destination: Path) -> Expansion:
+def _expand_tar(archive: Path, destination: Path, check_cancel=None, *, compressed=False) -> Expansion:
     result = Expansion(archive)
     running = [0]
     used: set[str] = set()
     try:
-        mode = "r:gz" if str(archive).lower().endswith((".gz", ".tgz")) else "r:*"
-        with tarfile.open(archive, mode) as bundle:
+        with ExitStack() as readers:
+            stream = readers.enter_context(gzip.open(archive, "rb") if compressed else archive.open("rb"))
+            bundle = readers.enter_context(tarfile.open(fileobj=_BoundedTarStream(stream), mode="r|"))
             for index, member in enumerate(bundle):
+                if check_cancel is not None:
+                    check_cancel()
                 if index >= MAX_ARCHIVE_HEADERS:
                     result.skipped.append("archive has too many entries")
                     break
@@ -227,7 +289,7 @@ def _expand_tar(archive: Path, destination: Path) -> Expansion:
                     result.skipped.append(f"skipped {member.name}: {problem}")
                     continue
                 result.paths.append(destination / name)
-    except (tarfile.TarError, OSError, EOFError) as exc:
+    except (ArchiveLimit, tarfile.TarError, OSError, EOFError) as exc:
         result.error = f"the archive could not be opened: {exc}"
     return result
 
@@ -260,31 +322,48 @@ def _expand_gzip(archive: Path, destination: Path) -> Expansion:
     return result
 
 
-def expand(archive: Path, *, staging_stack: ExitStack | None = None) -> Expansion:
+def expand(archive: Path, *, staging_stack: ExitStack | None = None, check_cancel=None) -> Expansion:
     """Expand one archive into a newly created temporary directory."""
 
     archive = Path(archive)
     name = archive.name.lower()
-    if str(archive).lower().endswith(".gz") and not name.endswith((".tar.gz", ".tgz")):
-        kind = "gz"
-    elif zipfile.is_zipfile(archive):
+    if archive.stat().st_size > MAX_ARCHIVE_INPUT_BYTES:
+        return Expansion(archive, error="the archive is larger than 400 MB")
+    with archive.open("rb") as source:
+        head = source.read(512)
+    compressed = head.startswith(_GZIP_MAGIC)
+    if head.startswith(_ZIP_MAGIC) or (not compressed and zipfile.is_zipfile(archive)):
         kind = "zip"
-    elif name.endswith((".tar", ".tar.gz", ".tgz")) or tarfile.is_tarfile(archive):
+    elif compressed and not name.endswith((".tar.gz", ".tgz")):
+        if name.endswith(".gz"):
+            kind = "gz"
+        else:
+            try:
+                with gzip.open(archive, "rb") as source:
+                    tar_head = source.read(512)
+            except (OSError, EOFError) as exc:
+                return Expansion(archive, error=f"the archive could not be opened: {exc}")
+            kind = "tar" if tar_head[257:262] == b"ustar" else "gz"
+    elif name.endswith((".tar", ".tar.gz", ".tgz")) or head[257:262] == b"ustar":
         kind = "tar"
     else:
         return Expansion(archive, error="the archive format is not recognised")
 
     try:
-        staging = tempfile.TemporaryDirectory(prefix="ca-unpacker-archive-")
+        staging = private_staging.TemporaryDirectory("archive")
     except OSError:
         return Expansion(archive, error="could not create a temporary archive folder")
     destination = Path(staging.name)
-    if kind == "zip":
-        result = _expand_zip(archive, destination)
-    elif kind == "tar":
-        result = _expand_tar(archive, destination)
-    else:
-        result = _expand_gzip(archive, destination)
+    try:
+        if kind == "zip":
+            result = _expand_zip(archive, destination, check_cancel)
+        elif kind == "tar":
+            result = _expand_tar(archive, destination, check_cancel, compressed=compressed)
+        else:
+            result = _expand_gzip(archive, destination)
+    except BaseException:
+        staging.cleanup()
+        raise
     if result.ok and result.paths:
         # Consumers need these paths beyond this call. Only this process's
         # directories are cleaned up; never sweep a predictable shared root.
@@ -338,7 +417,7 @@ def expand_paths(
             add(path)
             continue
         try:
-            result = expand(path, staging_stack=staging)
+            result = expand(path, staging_stack=staging, check_cancel=check_cancel)
         except OSError:
             result = Expansion(path, error="the archive became unavailable during import")
         reports.append({

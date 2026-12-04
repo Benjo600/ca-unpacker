@@ -98,6 +98,20 @@ class InterruptedJobTests(unittest.TestCase):
         self.assertEqual(self._status(stale), "failed")
         self.assertEqual(job["status"], "queued")
 
+    def test_old_but_live_job_cannot_be_replaced(self) -> None:
+        from apps.engine.dump import _claim_job, reconcile_interrupted_work, start_job
+
+        job_id = self._job("parsing", minutes_ago=90)
+        with _claim_job(job_id):
+            self.assertEqual(reconcile_interrupted_work(), 0)
+            with self.assertRaisesRegex(ValueError, "already being processed"):
+                start_job(self.period["id"])
+            self.assertEqual(self._status(job_id), "parsing")
+        self.assertEqual(reconcile_interrupted_work(), 1)
+        with self.assertRaisesRegex(ValueError, "no longer active"):
+            with _claim_job(job_id):
+                self.fail("An interrupted worker resumed after its replacement")
+
     def test_a_recently_started_job_still_blocks_the_period(self) -> None:
         from apps.engine.dump import start_job
 

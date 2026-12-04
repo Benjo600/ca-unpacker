@@ -185,51 +185,91 @@ class TrashTests(SafetyCase):
 
 
 class RestoreRollbackTests(SafetyCase):
-    def test_failed_restore_puts_the_original_back_byte_for_byte(self) -> None:
+    def test_staging_failure_leaves_live_pack_in_place(self) -> None:
         pack = write_pack(self.packs / "Acme" / "Jul 2026", "wanted")
-        good = safety.snapshot(pack, reason="wanted-version")
+        good = safety.snapshot(pack)
         write_pack(pack, "live")
         original = bytes_of(pack)
+        real_copy = safety._copy_plain_tree
 
-        real_swap = safety._swap_in
-        calls = {"n": 0}
+        def fill_disk(source: Path, destination: Path) -> None:
+            if destination.name == "staging":
+                destination.mkdir()
+                (destination / "partial").write_text("partial")
+                raise OSError("disk full during staging")
+            real_copy(source, destination)
 
-        def flaky_swap(content: Path, target: Path) -> None:
-            calls["n"] += 1
-            real_swap(content, target)
-            if calls["n"] == 1:
-                raise OSError("disk full half way through")
-
-        with patch("apps.engine.safety._swap_in", side_effect=flaky_swap):
-            with self.assertRaises(ValueError) as ctx:
+        with patch("apps.engine.safety._copy_plain_tree", side_effect=fill_disk):
+            with self.assertRaisesRegex(ValueError, "available disk space"):
                 safety.restore_snapshot(good["id"], pack)
-
-        self.assertIn("put back the way it was", str(ctx.exception))
-        self.assertEqual(calls["n"], 2)
         self.assertEqual(bytes_of(pack), original)
-        self.assertNotEqual(bytes_of(pack)["pack_summary.json"], b'{"marker": "wanted"}')
-        # The pre-restore copy is kept so nothing was lost.
-        versions = safety.list_snapshots(target=pack)
-        self.assertTrue(any(item["reason"].startswith("before-restore:") for item in versions))
+        self.assertFalse(safety._restore_dir(pack).exists())
+        self.assertEqual(safety.list_trash(), [])
 
-    def test_failed_restore_into_a_fresh_folder_leaves_nothing_half_written(self) -> None:
-        source = write_pack(self.packs / "Acme" / "Jul 2026", "wanted")
-        good = safety.snapshot(source)
-        fresh = self.packs / "Acme" / "Aug 2026"
-        original = bytes_of(source)
+    def test_failed_swap_rolls_back_by_rename(self) -> None:
+        pack = write_pack(self.packs / "Acme" / "Jul 2026", "wanted")
+        good = safety.snapshot(pack)
+        write_pack(pack, "live")
+        original = bytes_of(pack)
+        real_rename = Path.rename
 
-        real_swap = safety._swap_in
+        def refuse_install(path: Path, target: Path) -> Path:
+            if path.name == "staging":
+                raise OSError("transient rename error")
+            return real_rename(path, target)
 
-        def flaky_swap(content: Path, target: Path) -> None:
-            real_swap(content, target)
-            raise OSError("disk full half way through")
+        with patch.object(Path, "rename", new=refuse_install):
+            with self.assertRaisesRegex(ValueError, "could not be restored"):
+                safety.restore_snapshot(good["id"], pack)
+        self.assertEqual(bytes_of(pack), original)
+        self.assertFalse(safety._restore_dir(pack).exists())
 
-        with patch("apps.engine.safety._swap_in", side_effect=flaky_swap):
-            with self.assertRaises(ValueError):
-                safety.restore_snapshot(good["id"], fresh)
+    def test_interrupted_swap_recovers_previous_pack_without_copying(self) -> None:
+        pack = write_pack(self.packs / "Acme" / "Jul 2026", "live")
+        original = bytes_of(pack)
+        work = safety._restore_dir(pack)
+        safety._write_manifest(work, {"kind": "pack-restore-v1", "target": pack.name})
+        write_pack(work / "staging", "wanted")
+        pack.rename(work / "previous")
 
-        self.assertFalse(fresh.exists())
-        self.assertEqual(bytes_of(source), original)
+        safety.recover_interrupted_restore(pack)
+        self.assertEqual(bytes_of(pack), original)
+        self.assertFalse(work.exists())
+
+    def test_recovery_keeps_committed_restore_after_cleanup_interruption(self) -> None:
+        pack = write_pack(self.packs / "Acme" / "Jul 2026", "old")
+        work = safety._restore_dir(pack)
+        safety._write_manifest(work, {"kind": "pack-restore-v1", "target": pack.name})
+        pack.rename(work / "previous")
+        write_pack(pack, "installed")
+        original = bytes_of(pack)
+        (work / "committed").write_bytes(b"installed")
+
+        safety.recover_interrupted_restore(pack)
+        self.assertEqual(bytes_of(pack), original)
+        self.assertFalse(work.exists())
+
+    def test_conflicting_writer_does_not_discard_either_copy(self) -> None:
+        pack = write_pack(self.packs / "Acme" / "Jul 2026", "old")
+        work = safety._restore_dir(pack)
+        safety._write_manifest(work, {"kind": "pack-restore-v1", "target": pack.name})
+        pack.rename(work / "previous")
+        write_pack(work / "staging", "wanted")
+        write_pack(pack, "concurrent")
+
+        with self.assertRaisesRegex(ValueError, "both copies were kept"):
+            safety.recover_interrupted_restore(pack)
+        self.assertIn(b"old", bytes_of(work / "previous")["pack_summary.json"])
+        self.assertIn(b"concurrent", bytes_of(pack)["pack_summary.json"])
+
+    def test_restore_does_not_expire_the_requested_version(self) -> None:
+        now = datetime(2026, 12, 1, tzinfo=timezone.utc)
+        pack = write_pack(self.packs / "Acme" / "Jul 2026", "wanted")
+        good = safety.snapshot(pack, now=now - timedelta(days=45), purge_first=False)
+        write_pack(pack, "live")
+
+        safety.restore_snapshot(good["id"], pack, now=now)
+        self.assertIn(b"wanted", bytes_of(pack)["pack_summary.json"])
 
     def test_restore_keeps_the_current_pack_as_a_version(self) -> None:
         pack = write_pack(self.packs / "Acme" / "Jul 2026", "first")

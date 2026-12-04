@@ -139,7 +139,10 @@ def extract_pdf(path: Path, password: str | None = None) -> ExtractedPdf:
     if blocked:
         return ExtractedPdf(pdf_type="encrypted", page_count=page_count, engine="pypdf")
     extracted = _extract_from_document(path, secret, encrypted=encrypted)
-    _cache_put(cache_key, extracted)
+    from apps.engine.outcomes import has_incomplete_page_coverage
+
+    if not has_incomplete_page_coverage({"warnings": extracted.warnings}):
+        _cache_put(cache_key, extracted)
     return extracted
 
 
@@ -246,11 +249,26 @@ def _apply_ocr_to_pages(extracted: ExtractedPdf, work: Path, secret: str | None)
     from apps.engine.ocr import ocr_pdf_pages
 
     ocr = ocr_pdf_pages(work, pages_needing_ocr, password=secret)
+    from apps.engine.outcomes import INCOMPLETE_PAGE_WARNING
+
+    recovered = _successful_ocr_pages(ocr)
+    missing = sorted(set(pages_needing_ocr) - recovered)
+    if missing:
+        sample = ", ".join(str(page) for page in missing[:12])
+        suffix = " and more" if len(missing) > 12 else ""
+        extracted.warnings.append(f"{INCOMPLETE_PAGE_WARNING} page(s) {sample}{suffix}.")
     return _merge_ocr_pages(extracted, ocr)
 
 
+def _successful_ocr_pages(ocr: ExtractedPdf) -> set[int]:
+    return {item.page for item in ocr.lines if item.text.strip()} | {
+        item.page for item in ocr.words if item.text.strip()
+    }
+
+
 def _merge_ocr_pages(extracted: ExtractedPdf, ocr: ExtractedPdf) -> ExtractedPdf:
-    if not ocr.lines and not ocr.words:
+    ocr_pages = _successful_ocr_pages(ocr)
+    if not ocr_pages:
         # An empty OCR pass must never blank out whatever native content the
         # document already had — keep the native extraction and note it.
         for warning in ocr.warnings or []:
@@ -263,10 +281,9 @@ def _merge_ocr_pages(extracted: ExtractedPdf, ocr: ExtractedPdf) -> ExtractedPdf
         return extracted
 
     ocr_norm = _normalize_extracted(ocr)
-    ocr_pages = {page.page for page in ocr_norm.pages}
     original_page_count = len(extracted.pages)
     extracted.pages = [page for page in extracted.pages if page.page not in ocr_pages]
-    extracted.pages.extend(ocr_norm.pages)
+    extracted.pages.extend(page for page in ocr_norm.pages if page.page in ocr_pages)
     extracted.lines = [line for line in extracted.lines if line.page not in ocr_pages]
     extracted.lines.extend(ocr_norm.lines)
     extracted.words = [word for word in extracted.words if word.page not in ocr_pages]
@@ -274,8 +291,12 @@ def _merge_ocr_pages(extracted: ExtractedPdf, ocr: ExtractedPdf) -> ExtractedPdf
     # Keep native tables (they only exist where the text layer worked) and add
     # whatever the OCR pass found on its own pages.
     native_tables = [table for table in extracted.tables if table.page not in ocr_pages]
-    extracted.tables = native_tables + list(ocr_norm.tables or [])
-    extracted.page_methods.update(ocr_norm.page_methods or {})
+    extracted.tables = native_tables + [table for table in ocr_norm.tables if table.page in ocr_pages]
+    for entries in (extracted.pages, extracted.lines, extracted.words, extracted.tables):
+        entries.sort(key=lambda item: item.page)
+    extracted.page_methods.update({
+        page: method for page, method in ocr_norm.page_methods.items() if page in ocr_pages
+    })
     for warning in ocr_norm.warnings or []:
         if warning not in extracted.warnings:
             extracted.warnings.append(warning)

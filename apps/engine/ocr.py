@@ -3,14 +3,15 @@ from __future__ import annotations
 import copy
 import csv
 import io
+import math
 import os
 import re
 import shutil
 import subprocess
-import tempfile
 import threading
 from collections import OrderedDict
 from pathlib import Path
+from apps.engine import private_staging
 
 from apps.engine.imageprep import (
     assess as _assess_image,
@@ -494,7 +495,7 @@ def _extract_image_uncached(path: Path) -> ExtractedPdf:
     if not ocr_available():
         return ExtractedPdf(pdf_type="image_based", page_count=1, image_review_code="image_ocr_unavailable")
 
-    with tempfile.TemporaryDirectory(prefix="caunpacker_image_ocr_") as tmp:
+    with private_staging.TemporaryDirectory("raster") as tmp:
         prepared = _prepare_image(path, Path(tmp))
         if prepared is None:
             return ExtractedPdf(pdf_type="image_based", page_count=1, image_review_code="image_unreadable")
@@ -741,13 +742,18 @@ def _ocr_rendered_page(
     from apps.engine.evidence import summarise_word_confidence
 
     def render(scale: float):
+        # Bound native allocation before PDFium reads or copies a pixel buffer.
+        if not (math.isfinite(width) and math.isfinite(height)) or min(width, height) <= 0:
+            raise ValueError("PDF page has invalid dimensions")
+        longest = max(width, height)
+        scale = min(scale, (_MAX_OCR_IMAGE_SIDE - 1) / longest)
         bitmap = page.render(scale=scale)
         try:
             image = bitmap.to_pil()
             if image.mode not in {"RGB", "L"}:
                 image = image.convert("RGB")
             # PDFium may expose a view into the bitmap. Own the pixels before closing it.
-            return image.copy()
+            return image.copy(), scale
         finally:
             bitmap.close()
 
@@ -761,7 +767,7 @@ def _ocr_rendered_page(
 
         return _ocr_variants(variants(), page_no, width, height, scale)
 
-    lines, words, engine = recognise(render(_RENDER_SCALE), _RENDER_SCALE)
+    lines, words, engine = recognise(*render(_RENDER_SCALE))
 
     summary = summarise_word_confidence(words)
     weak = not words or (
@@ -773,7 +779,7 @@ def _ocr_rendered_page(
         except Exception:
             retry_image = None
         if retry_image is not None:
-            retry_lines, retry_words, retry_engine = recognise(retry_image, _RETRY_SCALE)
+            retry_lines, retry_words, retry_engine = recognise(*retry_image)
             retry_summary = summarise_word_confidence(retry_words)
             if _better_result(retry_summary, summary, retry_lines, lines):
                 lines, words, engine = retry_lines, retry_words, retry_engine

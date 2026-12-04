@@ -6,6 +6,7 @@ import os
 import sys
 import tempfile
 import time
+import threading
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -46,19 +47,96 @@ class WipeAndResetTests(unittest.TestCase):
         create_client("Old client")
 
         api = desktop_app.DesktopApi()
-        before = desktop_app._wipe_epoch
         result = api.wipe_and_reset()
 
         self.assertTrue(result["ok"], result.get("error"))
         self.assertIsNone(result["firm"])
         self.assertEqual(result["clients"], [])
-        # The epoch moved and no fresh process was spawned for this.
-        self.assertEqual(desktop_app._wipe_epoch, before + 1)
+        # No fresh process was spawned for this.
         self.assertIsNone(desktop_app._WINDOW)
         # The library was rebuilt empty in place, not left deleted.
         self.assertTrue(get_library_path().exists())
         self.assertIsNone(get_firm())
         self.assertEqual(list_clients(), [])
+
+    def test_reset_rejects_live_worker_and_never_wipes_after_it_finishes(self) -> None:
+        import apps.desktop.app as desktop_app
+        from apps.engine.firm import get_firm, save_firm
+
+        api = desktop_app.DesktopApi()
+        save_firm("Before")
+        release = threading.Event()
+        entered = threading.Event()
+
+        def work():
+            entered.set()
+            release.wait(5)
+
+        desktop_app._run_job_thread(123, work)
+        try:
+            self.assertTrue(entered.wait(2))
+            result = api.wipe_and_reset()
+            self.assertFalse(result["ok"])
+            self.assertIn("still running", result["error"])
+            self.assertEqual(get_firm()["name"], "Before")
+        finally:
+            release.set()
+            for worker in list(desktop_app._job_threads):
+                worker.join(5)
+        self.assertTrue(api.wipe_and_reset()["ok"])
+        save_firm("New firm")
+        self.assertEqual(get_firm()["name"], "New firm")
+
+    def test_reset_does_not_admit_a_job_to_the_old_workspace(self) -> None:
+        import apps.desktop.app as desktop_app
+
+        api = desktop_app.DesktopApi()
+        entered = threading.Event()
+        release = threading.Event()
+        outcomes = []
+        actual_wipe = desktop_app.wipe_all
+
+        def paused_wipe():
+            entered.set()
+            release.wait(5)
+            actual_wipe()
+
+        def reset():
+            outcomes.append(api.wipe_and_reset())
+
+        thread = threading.Thread(target=reset)
+        with mock.patch.object(desktop_app, "wipe_all", side_effect=paused_wipe):
+            thread.start()
+            try:
+                self.assertTrue(entered.wait(2))
+                with mock.patch.object(desktop_app, "start_job") as start:
+                    with self.assertRaisesRegex(ValueError, "workspace is changing"):
+                        desktop_app._admit_job(1, lambda _: None)
+                    start.assert_not_called()
+            finally:
+                release.set()
+                thread.join(5)
+        self.assertEqual(len(outcomes), 1)
+        self.assertTrue(outcomes[0]["ok"])
+
+    def test_fault_log_is_closed_during_reset_and_reopened(self) -> None:
+        import apps.desktop.app as desktop_app
+
+        desktop_app._enable_fault_handler()
+        old_log = desktop_app._FAULT_LOG
+        actual_wipe = desktop_app.wipe_all
+
+        def checked_wipe():
+            self.assertTrue(old_log.closed)
+            actual_wipe()
+
+        try:
+            with mock.patch.object(desktop_app, "wipe_all", side_effect=checked_wipe):
+                self.assertTrue(desktop_app.DesktopApi().wipe_and_reset()["ok"])
+            self.assertIsNot(desktop_app._FAULT_LOG, old_log)
+            self.assertFalse(desktop_app._FAULT_LOG.closed)
+        finally:
+            desktop_app._close_fault_handler()
 
     def test_wipe_and_reset_leaves_a_usable_engine(self) -> None:
         import apps.desktop.app as desktop_app

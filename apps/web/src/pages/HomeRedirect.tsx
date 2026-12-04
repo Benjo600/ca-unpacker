@@ -8,18 +8,19 @@ export default function HomeRedirect() {
   const [to, setTo] = useState<string | null>(null);
 
   useEffect(() => {
-    let cancelled = false;
+    let generation = 0;
 
     async function resolve(hasSession: boolean) {
+      const started = ++generation;
       if (!hasSession) {
-        if (!cancelled) setTo("/login");
+        if (started === generation) setTo("/login");
         return;
       }
       try {
         const path = await defaultSignedInPath();
-        if (!cancelled) setTo(path);
+        if (started === generation) setTo(path);
       } catch {
-        if (!cancelled) setTo("/app");
+        if (started === generation) setTo("/app");
       }
     }
 
@@ -30,7 +31,7 @@ export default function HomeRedirect() {
     });
 
     return () => {
-      cancelled = true;
+      generation += 1;
       subscription.unsubscribe();
     };
   }, []);

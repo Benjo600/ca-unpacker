@@ -191,7 +191,7 @@ def reconcile(
     reconciled_books = [
         (bi, gis[0])
         for status, bis, gis, _side, _size, _note in pairs
-        if gis and status in {"matched", "tax_mismatch", "amount_mismatch", "likely"}
+        if gis and status == "matched"
         for bi in bis
     ]
     for bi, book in enumerate(books):
@@ -219,11 +219,13 @@ def reconcile(
         book = books[bis[0]] if bis else {}
         portal = twob[gis[0]] if gis else {}
         extra = [twob[gi] for gi in gis[1:]]
+        extra_books = [books[bi] for bi in bis[1:]]
         row = _recon_row(
             status,
             book,
             portal,
             extra_portal=extra,
+            extra_books=extra_books,
             tolerance=tolerance,
             group_size=size or max(len(bis), len(gis)),
             side=side,
@@ -727,61 +729,6 @@ def _split_books_group(
     return list(triple) if triple is not None else []
 
 
-_NAME_STOPWORDS = frozenset(
-    {"pvt", "ltd", "limited", "private", "and", "the", "co", "company", "traders", "trading",
-     "enterprises", "enterprise", "india", "inc", "llp"}
-)
-
-
-def _party_tokens(value: str) -> set[str]:
-    words = re.findall(r"[a-z0-9]+", (value or "").lower())
-    return {word for word in words if len(word) >= 3 and word not in _NAME_STOPWORDS}
-
-
-def _same_party(left: str, right: str) -> bool:
-    a = _party_tokens(left)
-    b = _party_tokens(right)
-    if not a or not b:
-        return False
-    return bool(a & b)
-
-
-def _books_party(row: dict) -> str:
-    return str(row.get("supplier_name") or row.get("party_name") or row.get("trade_name") or "")
-
-
-def _supplier_agrees(
-    book: dict,
-    other_book: dict,
-    portal: dict | None,
-) -> bool:
-    """Can these two rows be the same supplier?
-
-    One source often knows only the GSTIN (an invoice PDF) and the other only
-    the name (a Tally ledger), so the portal line the matched copy reconciled
-    against is used as the shared identity when the books disagree on shape.
-    """
-    book_gstin = _books_gstin(book)
-    other_gstin = _books_gstin(other_book)
-    portal_gstin = _gstr_gstin(portal) if portal else ""
-    book_party = _books_party(book)
-    other_party = _books_party(other_book)
-    portal_party = (
-        str(portal.get("trade_name") or portal.get("supplier_name") or "") if portal else ""
-    )
-    if book_gstin:
-        if other_gstin and book_gstin == other_gstin:
-            return True
-        if portal_gstin and book_gstin == portal_gstin:
-            return True
-    if book_party:
-        if other_party and _same_party(book_party, other_party):
-            return True
-        if portal_party and _same_party(book_party, portal_party):
-            return True
-    return False
-
-
 def _same_bill_twin(
     book: dict,
     books: list[dict],
@@ -790,33 +737,36 @@ def _same_bill_twin(
     days: int,
     tolerance: Decimal,
 ) -> str | None:
-    """Return the invoice number of an already-reconciled copy of this bill.
-
-    Two book entries are the same bill when they share a supplier, agree on the
-    amount, and sit within a few days of each other — the only difference being
-    the invoice number each source happened to record.
-    """
+    """Suppress a second copy only when the underlying supplier reference agrees."""
     amount = _books_amount(book)
-    if amount is None or not candidates:
-        return None
     when = _books_date(book)
-    window = max(int(days or 0), 7)
+    source = str(book.get("source") or "").partition("#")[0]
+    supplied_ref = str(book.get("supplier_invoice_number") or book.get("supplier_invoice_ref") or "").strip().upper()
+    if amount is None or when is None or not candidates or not source or not supplied_ref:
+        return None
     for other_index, portal_index in candidates:
         other = books[other_index]
+        other_source = str(other.get("source") or "").partition("#")[0]
+        if not other_source or source == other_source:
+            continue
         other_amount = _books_amount(other)
         if other_amount is None or (other_amount - amount).copy_abs() > tolerance:
             continue
         portal = twob[portal_index] if 0 <= portal_index < len(twob) else None
-        if not _supplier_agrees(book, other, portal):
+        gstin = _books_gstin(book)
+        other_gstin = _books_gstin(other)
+        if not gstin or gstin != other_gstin:
             continue
-        other_when = _books_date(other)
-        if when and other_when and abs((when - other_when).days) > window:
+        if portal and _gstr_gstin(portal) and gstin != _gstr_gstin(portal):
             continue
-        invoice = str(other.get("invoice_number") or "").strip()
-        if not invoice and portal:
-            invoice = str(portal.get("invoice_number") or "").strip()
-        if invoice:
-            return invoice
+        if not _dates_agree(when, _books_date(other), days):
+            continue
+        other_ref = str(
+            other.get("supplier_invoice_number") or other.get("supplier_invoice_ref")
+            or other.get("invoice_number") or ""
+        ).strip().upper()
+        if supplied_ref and supplied_ref == other_ref:
+            return str(other.get("invoice_number") or supplied_ref)
     return None
 
 
@@ -877,6 +827,7 @@ def _recon_row(
     portal: dict,
     *,
     extra_portal: list[dict] | None = None,
+    extra_books: list[dict] | None = None,
     tolerance: Decimal | None = None,
     group_size: int = 1,
     side: str = "",
@@ -892,7 +843,16 @@ def _recon_row(
             if value is not None:
                 total += value
         amt_2b = total
-    amt_books = _books_amount(book) if book else None
+    book_rows = ([book] if book else []) + list(extra_books or [])
+    book_amounts = [_books_amount(line) for line in book_rows]
+    amt_books = (
+        sum((value for value in book_amounts if value is not None), Decimal("0"))
+        if book_amounts and all(value is not None for value in book_amounts)
+        else None
+    )
+    portal_rows = ([portal] if portal else []) + extra
+    book_sources = [str(line["source"]) for line in book_rows if line.get("source")]
+    portal_sources = [str(line["source"]) for line in portal_rows if line.get("source")]
     diff = None
     if amt_2b is not None and amt_books is not None:
         diff = amt_2b - amt_books
@@ -910,7 +870,7 @@ def _recon_row(
         "gstin": gstin,
         "party": party,
         "invoice_2b": str(portal.get("invoice_number") or "") if portal else "",
-        "invoice_books": str(book.get("invoice_number") or "") if book else "",
+        "invoice_books": "; ".join(str(line["invoice_number"]) for line in book_rows if line.get("invoice_number")),
         "date_2b": _fmt_date(_gstr_date(portal) if portal else None),
         "date_books": _fmt_date(_books_date(book) if book else None),
         "amount_2b": _fmt_amount(amt_2b),
@@ -930,9 +890,11 @@ def _recon_row(
         ),
         "bank_hint": "",
         "source_2b": str(portal.get("source") or "") if portal else "",
-        "source_books": str(book.get("source") or "") if book else "",
+        "source_books": "; ".join(book_sources),
+        "source_books_all": book_sources,
+        "source_2b_all": portal_sources,
     }
-    if status != "credit_note" and not extra:
+    if status != "credit_note" and not extra and not extra_books:
         for slug, keys, _label in _TAX_COMPONENTS:
             row[f"tax_{slug}_2b"] = _fmt_amount(_tax_value(portal, keys) if portal else None)
             row[f"tax_{slug}_books"] = _fmt_amount(_tax_value(book, keys) if book else None)

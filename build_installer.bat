@@ -21,10 +21,6 @@ echo Building CAUnpacker.exe ...
 "%PY%" -m PyInstaller --noconfirm --clean CAUnpacker.spec
 if errorlevel 1 goto fail
 
-echo Bundling Tesseract if present...
-"%PY%" installer\bundle_tesseract.py
-if errorlevel 1 goto fail
-
 echo Building CAUnpackerUpdater.exe ...
 "%PY%" -m PyInstaller --noconfirm --clean CAUnpackerUpdater.spec
 if errorlevel 1 goto fail
@@ -50,23 +46,13 @@ echo Building one-file installer...
 if errorlevel 1 goto fail
 
 if exist "dist\CAUnpacker-Windows.zip" del /q "dist\CAUnpacker-Windows.zip"
-"%PY%" -c "import zipfile; from pathlib import Path; z=Path('dist/CAUnpacker-Windows.zip'); src=Path('dist/CAUnpacker-Setup.exe');
-zf=zipfile.ZipFile(z,'w',zipfile.ZIP_DEFLATED); zf.write(src, src.name); zf.close(); print('Wrote', z, 'size', z.stat().st_size)"
+"%PY%" -c "from zipfile import ZipFile, ZIP_DEFLATED; z=ZipFile('dist/CAUnpacker-Windows.zip','w',ZIP_DEFLATED); z.write('dist/CAUnpacker-Setup.exe', 'CAUnpacker-Setup.exe'); z.close()"
+if errorlevel 1 goto fail
 
 echo.
-if exist "dist\CAUnpacker-Setup.exe" (
-  copy /y "dist\CAUnpacker-Setup.exe" "designs\ca-unpacker-landing\CAUnpacker-Setup.exe" >nul
-  echo Landing download file: designs\ca-unpacker-landing\CAUnpacker-Setup.exe
-)
-if exist "start.bat" (
-  copy /y "start.bat" "designs\ca-unpacker-landing\start.bat" >nul
-  echo Landing dev helper: designs\ca-unpacker-landing\start.bat
-)
-echo Give people the Setup exe (one file, double-click to install): dist\CAUnpacker-Setup.exe
-echo Zip is optional: dist\CAUnpacker-Windows.zip
-echo Inside it is one file: CAUnpacker-Setup.exe
-They double-click Setup, then open CA Unpacker from the Start menu.
-echo For source / developers: also copy start.bat to the landing folder.
+echo Unsigned candidate for local testing: dist\CAUnpacker-Setup.exe
+echo This script did not publish or copy files to the public site.
+echo Do not distribute a candidate before publisher signature verification and release approval.
 exit /b 0
 
 :fail

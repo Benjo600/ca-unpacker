@@ -14,6 +14,7 @@ from apps.engine.db import (
     RowApproval,
     StoredFile,
     get_session,
+    next_workspace_id,
 )
 from apps.engine.firm import get_firm, save_firm
 from apps.engine.library import get_library_path
@@ -135,6 +136,7 @@ def create_client(name: str, gstin: str | None = None, profile: dict | None = No
 
     session = get_session()
     try:
+        client_id = next_workspace_id(session, "client")
         existing = (
             session.query(Client)
             .filter(Client.firm_id == firm["id"], Client.name == cleaned)
@@ -143,7 +145,7 @@ def create_client(name: str, gstin: str | None = None, profile: dict | None = No
         if existing is not None:
             raise ValueError("A client with that name already exists.")
 
-        row = Client(firm_id=firm["id"], name=cleaned, gstin=gstin_value)
+        row = Client(id=client_id, firm_id=firm["id"], name=cleaned, gstin=gstin_value)
         _apply_profile(row, profile)
         session.add(row)
         session.commit()
@@ -206,8 +208,12 @@ def _clean_amount(value) -> float:
 
 
 def delete_client(client_id: int) -> None:
+    from apps.engine.recon_service import delete_workspace_reconciliation
+
     session = get_session()
     try:
+        next_workspace_id(session, "client")  # Preserve the legacy high-water mark before deletion.
+        next_workspace_id(session, "period")
         client = session.get(Client, client_id)
         if client is None:
             raise ValueError("Client was not found.")
@@ -225,6 +231,7 @@ def delete_client(client_id: int) -> None:
             # Mirror delete_period: an import still running would recreate the
             # rows and write into the folder that was just removed.
             raise ValueError("This client is still being processed. Wait for it to finish.")
+        delete_workspace_reconciliation(session, client_id=cid)
         folders = []
         for period in session.query(Period).filter(Period.client_id == cid).all():
             period_id = period.id

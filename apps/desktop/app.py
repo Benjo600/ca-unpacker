@@ -94,6 +94,8 @@ from apps.engine.pdf_passwords import (
     get_file_password,
     set_file_password as store_file_password,
 )
+from apps.engine.private_staging import cleanup_stale
+from apps.engine.privacy_logs import diagnostic
 from apps.engine.profiles import profile_options
 from apps.engine.preview import preview_file as build_preview, source_file_path
 from apps.engine.wipe import wipe_all
@@ -278,13 +280,10 @@ _SINGLE_INSTANCE_MUTEX_NAME = "Global\\CAUnpackerSingleInstance"
 _startup_deep_link: str | None = None
 _mutex_handle: int | None = None
 
-# Bumped every time the library is wiped in place. Background job threads
-# capture the epoch when they start; if it changed underneath them, their
-# output belongs to a deleted library and gets wiped again (see
-# _run_job_thread), so a reset always ends with an empty library.
-_wipe_epoch = 0
+# Job admission and library reset share a gate. Register workers before
+# releasing it so a reset cannot observe a job midway through admission.
 _job_threads: set[threading.Thread] = set()
-_job_threads_lock = threading.Lock()
+_job_threads_lock = threading.RLock()
 
 _UPDATE_HELPER_NAME = "CAUnpackerUpdater.exe"
 _UPDATE_MANIFEST_FIELDS = (
@@ -1608,10 +1607,9 @@ class DesktopApi:
             # The worker walks folders, expands archives, and charges quota
             # against the actual count. Never run those disk operations twice.
             assert_can_ingest(0)
-            job = start_job(int(period_id))
+            job = _admit_job(int(period_id), lambda job_id: ingest_paths(job_id, paths))
         except ValueError as exc:
             return {"ok": False, "error": str(exc)}
-        _run_job_thread(job["id"], lambda: ingest_paths(job["id"], paths))
         return {"ok": True, "job_id": job["id"]}
 
     def get_job(self, job_id: int) -> dict:
@@ -1653,10 +1651,10 @@ class DesktopApi:
         except ValueError as exc:
             return {"ok": False, "error": str(exc)}
         try:
-            job = start_job(int(period_id))
+            pid = int(period_id)
+            job = _admit_job(pid, lambda job_id: reparse_period(pid, job_id))
         except ValueError as exc:
             return {"ok": False, "error": str(exc)}
-        _run_job_thread(job["id"], lambda: reparse_period(int(period_id), job["id"]))
         return {"ok": True, "job_id": job["id"]}
 
     def cancel_job(self, job_id: int) -> dict:
@@ -1873,17 +1871,30 @@ class DesktopApi:
         wiped, so the engine lazily rebuilds an empty library and the UI
         returns to the first-run setup without asking for a login again.
         """
-        global _wipe_epoch
-        login_snapshot = auth.snapshot_auth_settings()
-        _wipe_epoch += 1
-        try:
-            wipe_all()
-        except OSError as exc:
-            return {"ok": False, "error": f"Could not delete the library folder. {exc}"}
-        auth.restore_auth_settings(login_snapshot)
-        self._current_period_id = None
-        state = self.get_state()
-        return {"ok": True, **state}
+        with _job_threads_lock:
+            if _job_threads:
+                return {
+                    "ok": False,
+                    "error": "An import or rebuild is still running. Wait for it to finish or cancel it before resetting.",
+                }
+            login_snapshot = auth.snapshot_auth_settings()
+            # Windows cannot remove app.log while our native fault handler
+            # retains its file handle. Reopen diagnostics after the reset.
+            logging_was_active = _close_fault_handler()
+            try:
+                wipe_all()
+            except OSError:
+                return {
+                    "ok": False,
+                    "error": "Could not finish deleting the library. Some local files may already have been removed. Close other apps using the folder before retrying.",
+                }
+            finally:
+                if logging_was_active:
+                    _enable_fault_handler()
+            auth.restore_auth_settings(login_snapshot)
+            self._current_period_id = None
+            state = self.get_state()
+            return {"ok": True, **state}
 
 
 def _firm_name() -> str:
@@ -2064,16 +2075,15 @@ def apply_window_icon(title: str = "CA Unpacker") -> None:
 def _log_crash(message: str) -> None:
     """Best effort: a failing log must never hide the real failure."""
     try:
-        log_path = get_library_path() / "app.log"
+        log_path = get_library_path() / "app-diagnostics.log"
         log_path.parent.mkdir(parents=True, exist_ok=True)
         stamp = time.strftime("%Y-%m-%d %H:%M:%S")
         with open(log_path, "a", encoding="utf-8") as handle:
             handle.write(f"\n===== {stamp} =====\n{message.rstrip()}\n")
-        # A crash loop must not fill the disk. Truncating in place keeps the
-        # fault handler's own handle on the same file valid.
+        # Bound the diagnostics retained on disk.
         try:
             if log_path.stat().st_size > 1_000_000:
-                shutil.copyfile(log_path, log_path.with_name("app.log.1"))
+                shutil.copyfile(log_path, log_path.with_name("app-diagnostics.log.1"))
                 log_path.write_text("", encoding="utf-8")
         except OSError:
             pass
@@ -2085,19 +2095,35 @@ _FAULT_LOG = None
 
 
 def _enable_fault_handler() -> None:
-    """Record native crashes (PDF/OCR C extensions) to the library log."""
+    """Opt-in native crash diagnostics may include Python source paths."""
+    if os.environ.get("CA_UNPACKER_NATIVE_CRASH_LOG") != "1":
+        return
     global _FAULT_LOG
     if _FAULT_LOG is not None:
         return
     try:
         import faulthandler
 
-        log_path = get_library_path() / "app.log"
+        log_path = get_library_path() / "native-crash.log"
         log_path.parent.mkdir(parents=True, exist_ok=True)
+        if log_path.is_file() and log_path.stat().st_size > 1_000_000:
+            log_path.write_text("", encoding="utf-8")
         _FAULT_LOG = open(log_path, "a", encoding="utf-8")
         faulthandler.enable(file=_FAULT_LOG)
     except (OSError, AttributeError):
         _FAULT_LOG = None
+
+
+def _close_fault_handler() -> bool:
+    global _FAULT_LOG
+    if _FAULT_LOG is None:
+        return False
+    import faulthandler
+
+    faulthandler.disable()
+    handle, _FAULT_LOG = _FAULT_LOG, None
+    handle.close()
+    return True
 
 
 def _show_fatal(message: str) -> None:
@@ -2149,12 +2175,10 @@ def _install_crash_hooks() -> None:
     pythonw has no console, so without this a crash in a worker left nothing
     behind but a closed window.
     """
-    import traceback
-
     def _hook(exc_type, exc, tb) -> None:
         if issubclass(exc_type, KeyboardInterrupt):
             return
-        _log_crash("".join(traceback.format_exception(exc_type, exc, tb)))
+        _log_crash(diagnostic("main", exc, tb))
 
     sys.excepthook = _hook
     try:
@@ -2162,26 +2186,29 @@ def _install_crash_hooks() -> None:
         def _thread_hook(args) -> None:
             if args.exc_type is SystemExit:
                 return
-            name = getattr(args.thread, "name", "worker")
-            detail = "".join(
-                traceback.format_exception(args.exc_type, args.exc_value, args.exc_traceback)
-            )
-            _log_crash(f"thread {name} failed:\n{detail}")
+            if args.exc_value is not None:
+                _log_crash(diagnostic("worker", args.exc_value, args.exc_traceback))
 
         threading.excepthook = _thread_hook
     except Exception as exc:
         _log.warning("Could not install the thread exception hook: %s", exc)
 
 
-def _run_job_thread(job_id: int, fn) -> None:
-    epoch = _wipe_epoch
+def _admit_job(period_id: int, fn) -> dict:
+    if not _job_threads_lock.acquire(blocking=False):
+        raise ValueError("The workspace is changing. Wait a moment and try again.")
+    try:
+        job = start_job(period_id)
+        _run_job_thread(job["id"], lambda: fn(job["id"]))
+        return job
+    finally:
+        _job_threads_lock.release()
 
+
+def _run_job_thread(job_id: int, fn) -> None:
     def work() -> None:
-        ran = False
         try:
-            if epoch == _wipe_epoch:
-                ran = True
-                fn()
+            fn()
         except Exception as exc:
             from apps.engine.dump import JobCancelled
 
@@ -2189,13 +2216,11 @@ def _run_job_thread(job_id: int, fn) -> None:
                 # The user asked to cancel: the job is already marked
                 # "cancelled" and files processed so far are kept.
                 return
-            import traceback
-
             # Log first, but never let a logging failure stop the job from
             # being marked failed - a stuck "parsing" job blocks the period
             # until the library is deleted.
             try:
-                _log_crash(traceback.format_exc())
+                _log_crash(diagnostic("job", exc))
             except Exception:
                 pass
             try:
@@ -2213,24 +2238,21 @@ def _run_job_thread(job_id: int, fn) -> None:
                 _log.warning(
                     "Could not mark job %s as failed after a crash: %s",
                     job_id,
-                    fail_exc,
+                    type(fail_exc).__name__,
                 )
         finally:
             with _job_threads_lock:
                 _job_threads.discard(threading.current_thread())
-            if ran and epoch != _wipe_epoch:
-                # The library was wiped while this job was running; the job
-                # may have recreated files or the database on disk. Wipe again
-                # so the reset the user asked for still ends empty.
-                try:
-                    wipe_all()
-                except OSError:
-                    pass
 
     thread = threading.Thread(target=work, daemon=True)
     with _job_threads_lock:
         _job_threads.add(thread)
-    thread.start()
+        try:
+            thread.start()
+        except BaseException:
+            _job_threads.discard(thread)
+            fail_job(job_id, "Could not start the import worker.")
+            raise
 
 
 def _drop_paths(event) -> list[str]:
@@ -2438,8 +2460,6 @@ def _on_window_shown(api: DesktopApi) -> None:
 
 
 def main() -> None:
-    import traceback
-
     claim_taskbar_identity()
     _enable_fault_handler()
     _install_crash_hooks()
@@ -2465,6 +2485,7 @@ def main() -> None:
 
     try:
         init_library()
+        cleanup_stale()
         get_engine()
         # Free any period left mid-parse by the last crash or restart.
         try:
@@ -2521,11 +2542,10 @@ def main() -> None:
         _schedule_startup_update_check()
         webview.start(icon=app_icon_path())
     except Exception as exc:
-        detail = traceback.format_exc()
-        _log_crash(detail)
+        _log_crash(diagnostic("startup", exc))
         _show_fatal(
             "CA Unpacker could not start.\n\n"
             f"{_friendly_startup_message(exc)}\n\n"
-            f"Details were written to:\n{get_library_path() / 'app.log'}"
+            f"Details were written to:\n{get_library_path() / 'app-diagnostics.log'}"
         )
         raise

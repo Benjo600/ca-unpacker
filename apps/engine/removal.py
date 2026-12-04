@@ -221,6 +221,16 @@ def remove_period_file(file_id: int) -> dict:
     try:
         _delete_rows(int(snapshot["id"]), period_id)
         job = reparse_period(period_id)
+        if job.get("blocked"):
+            with get_session() as session:
+                remaining = session.query(StoredFile.id).filter_by(period_id=period_id).first()
+            if remaining or any(
+                item.get("code") != "no_usable_rows"
+                for item in ((job.get("preflight") or {}).get("blocking") or [])
+            ):
+                raise FileRemovalError(
+                    "The pack could not be rebuilt without this file. The file was restored."
+                )
     except Exception as exc:
         # Put the file back before reporting the failure.
         _restore_backup(blob, backup)
@@ -235,6 +245,8 @@ def remove_period_file(file_id: int) -> dict:
                 period_id,
                 reparse_exc,
             )
+        if isinstance(exc, FileRemovalError):
+            raise
         raise FileRemovalError(
             "Could not remove this file. Nothing was changed."
         ) from exc

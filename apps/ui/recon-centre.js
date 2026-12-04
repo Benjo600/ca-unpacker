@@ -719,11 +719,11 @@
         "Matched records ÷ processed records",
         Number(metrics.match_rate || 0) >= 80 ? "ok" : Number(metrics.match_rate || 0) > 0 ? "warn" : "muted"
       ),
-      metricCard("Total debit value", fmtMoney(metrics.debit_total), "From stored source values"),
-      metricCard("Total credit value", fmtMoney(metrics.credit_total), "From stored source values"),
+      metricCard("Total debit value", metrics.mixed_currencies ? "Not combined" : fmtMoney(metrics.debit_total, metrics.total_currency), "From stored source values"),
+      metricCard("Total credit value", metrics.mixed_currencies ? "Not combined" : fmtMoney(metrics.credit_total, metrics.total_currency), "From stored source values"),
       metricCard(
         "Unresolved exception value",
-        fmtMoney(metrics.unresolved_exception_value),
+        metrics.mixed_currencies ? "Not combined" : fmtMoney(metrics.unresolved_exception_value, metrics.total_currency),
         `${fmtInt(metrics.open_exceptions)} open exception(s)`,
         metrics.unresolved_exception_value ? "warn" : "ok"
       ),
@@ -1296,9 +1296,9 @@
       metricCard("Amount discrepancies", fmtInt(totals.amount_discrepancies), "Exception count"),
       metricCard("Open exceptions", fmtInt(totals.open_exceptions), `${fmtInt(totals.total_exceptions)} total`),
       metricCard("Match rate", `${Number(totals.match_rate || 0).toFixed(1)}%`, "Matched records ÷ processed", Number(totals.match_rate || 0) >= 80 ? "ok" : "warn"),
-      metricCard("Debit value", fmtMoney(totals.debit_total), "Stored source values"),
-      metricCard("Credit value", fmtMoney(totals.credit_total), "Stored source values"),
-      metricCard("Unresolved value", fmtMoney(totals.unresolved_amount), "Open exception value", totals.unresolved_amount ? "warn" : "ok"),
+      metricCard("Debit value", totals.mixed_currencies ? "Not combined" : fmtMoney(totals.debit_total, Object.keys(totals.by_currency || {})[0]), "Stored source values"),
+      metricCard("Credit value", totals.mixed_currencies ? "Not combined" : fmtMoney(totals.credit_total, Object.keys(totals.by_currency || {})[0]), "Stored source values"),
+      metricCard("Unresolved value", totals.mixed_currencies ? "Not combined" : fmtMoney(totals.unresolved_amount, Object.keys(totals.by_currency || {})[0]), "Open exception value", totals.unresolved_amount ? "warn" : "ok"),
       statusCard
     );
     return grid;

@@ -18,6 +18,7 @@ from pathlib import Path
 from openpyxl import Workbook
 from openpyxl.utils import get_column_letter
 
+from apps.engine.private_workbook import save_workbook
 from apps.engine.pack.formatting import plural
 from apps.engine.pack.style import (
     append_row,
@@ -107,7 +108,7 @@ def write_preflight_report(path: Path, report, identity: dict | None = None) -> 
         footer_parts=[who.get("client") or "", who.get("period") or "", "Pre-flight report"],
     )
     _write_cover(cover, report, who, path, _stamp)
-    book.save(path)
+    save_workbook(book, path)
     return path
 
 

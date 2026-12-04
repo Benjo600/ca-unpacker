@@ -8,6 +8,7 @@ from typing import Mapping, Sequence
 from openpyxl import Workbook
 from openpyxl.utils import get_column_letter
 
+from apps.engine.private_workbook import save_workbook
 from apps.engine.pack.formatting import plural
 from apps.engine.pack.style import (
     append_row,
@@ -283,5 +284,5 @@ def write_file_review_workbook(
     _write_summary(book.active, review, identity)
     _write_checklist(book.create_sheet("Checklist"), review.get("checklist") or [], identity)
     _write_checks(book.create_sheet("Cross-checks"), review.get("checks") or [], identity)
-    book.save(path)
+    save_workbook(book, path)
     return path

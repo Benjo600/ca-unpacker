@@ -332,7 +332,7 @@ class ReconAnswersUnchangedTests(unittest.TestCase):
         self.assertEqual(result["totals"]["credit_at_risk"], 6225.0)
         self.assertEqual(result["totals"]["unsupported_credit"], 6225.0)
 
-    def test_mixed_month_keeps_every_status_and_total(self) -> None:
+    def test_mixed_month_conserves_grouped_amounts_and_keeps_unproven_bills(self) -> None:
         from apps.engine.recon import reconcile
 
         books, portal = _mixed_month()
@@ -342,26 +342,25 @@ class ReconAnswersUnchangedTests(unittest.TestCase):
             _counts(result),
             {
                 "matched": 1,
-                "books_only": 3,
+                "books_only": 5,
                 "portal_only": 2,
                 "likely": 1,
                 "tax_mismatch": 1,
                 "duplicate": 1,
                 "split_merged": 3,
                 "credit_note": 1,
-                "same_bill": 2,
             },
         )
         self.assertEqual(
             result["totals"],
             {
-                "books_total": 26830.0,
+                "books_total": 55030.0,
                 "credit_at_risk": 5250.0,
                 "credit_note_total": 1180.0,
-                "gap": 20000.0,
+                "gap": -8200.0,
                 "portal_total": 46830.0,
-                "same_bill_total": 23600.0,
-                "unsupported_credit": 1650.0,
+                "same_bill_total": 0.0,
+                "unsupported_credit": 25250.0,
             },
         )
         self.assertEqual(
@@ -374,10 +373,10 @@ class ReconAnswersUnchangedTests(unittest.TestCase):
                 "split_merged",
                 "likely",
                 "duplicate",
-                "same_bill",
-                "same_bill",
                 "portal_only",
                 "portal_only",
+                "books_only",
+                "books_only",
                 "books_only",
                 "books_only",
                 "books_only",
@@ -416,7 +415,8 @@ class SplitMergeStillWorksTests(unittest.TestCase):
         self.assertEqual(_counts(result), {"split_merged": 1})
         row = result["rows"][0]
         self.assertEqual(row["amount_2b"], 9000.0)
-        self.assertEqual(row["amount_books"], 3000.0)
+        self.assertEqual(row["amount_books"], 9000.0)
+        self.assertEqual(row["invoice_books"], "BILL/1; BILL/2; BILL/3")
         self.assertIn("3 bills", row["reason"])
 
     def test_group_is_reported_in_file_order(self) -> None:
@@ -438,7 +438,8 @@ class SplitMergeStillWorksTests(unittest.TestCase):
             ["split_merged", "books_only", "books_only"],
         )
         row = result["rows"][0]
-        self.assertEqual(row["invoice_books"], "BILL/2")
+        self.assertEqual(row["invoice_books"], "BILL/2; BILL/4")
+        self.assertEqual(row["amount_books"], 10000.0)
         self.assertEqual(row["amount_2b"], 10000.0)
         self.assertIn("2 bills", row["reason"])
         self.assertEqual(

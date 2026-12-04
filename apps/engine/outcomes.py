@@ -46,6 +46,16 @@ class FileOutcomeResult:
     parser_version: str | None = None
 
 
+INCOMPLETE_PAGE_WARNING = "PDF page coverage incomplete:"
+
+
+def has_incomplete_page_coverage(metadata: Mapping) -> bool:
+    warnings = metadata.get("warnings") or []
+    if isinstance(warnings, str):
+        warnings = [warnings]
+    return any(str(warning).startswith(INCOMPLETE_PAGE_WARNING) for warning in warnings)
+
+
 def evaluate_file_outcome(
     *,
     kind: str,
@@ -85,6 +95,15 @@ def evaluate_file_outcome(
             reason_code="parser_error",
             reason_message=_safe_parser_error(metadata.get("error")),
             row_count=row_count,
+            warnings=warnings,
+            parser_id=parser_id,
+            parser_version=parser_version,
+        )
+    if has_incomplete_page_coverage(metadata):
+        return FileOutcomeResult(
+            outcome=FileOutcome.NEEDS_REVIEW,
+            reason_code="incomplete_page_coverage",
+            reason_message="Some PDF pages could not be read. Review them before export.",
             warnings=warnings,
             parser_id=parser_id,
             parser_version=parser_version,

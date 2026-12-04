@@ -17,10 +17,12 @@ export default function Dashboard() {
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
+    let disposed = false;
     fetchAccountSnapshot()
-      .then(setAccount)
-      .catch((err) => setError(err instanceof Error ? err.message : "Failed to load"))
-      .finally(() => setLoading(false));
+      .then((snapshot) => { if (!disposed) setAccount(snapshot); })
+      .catch((err) => { if (!disposed) setError(err instanceof Error ? err.message : "Failed to load"); })
+      .finally(() => { if (!disposed) setLoading(false); });
+    return () => { disposed = true; };
   }, []);
 
   const barWidth = useMemo(() => {
@@ -94,9 +96,9 @@ export default function Dashboard() {
             />
           </div>
           <p className="mt-4 text-sm leading-relaxed text-mute">
-            Usage is counted when you dump files in the desktop app. Client PDFs,
-            invoices, and extracted rows never leave that PC — only this counter
-            is synced here.
+            Client PDFs, invoices, and extracted rows stay on your PC. The app
+            syncs usage counts and device information such as the computer name,
+            device fingerprint, app version, and last check-in.
           </p>
         </section>
 

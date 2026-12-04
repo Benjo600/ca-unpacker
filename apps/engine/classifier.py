@@ -5,6 +5,7 @@ import zipfile
 from dataclasses import dataclass
 from pathlib import Path
 
+from apps.engine.archives import ArchiveLimit, open_bounded_zip, validate_zip_metadata
 from apps.engine.import_limits import ImportTooLarge, load_gstr_json
 from apps.engine.kinds import IMAGE_SUFFIXES, SPREADSHEET_SUFFIXES, TALLY_SUFFIXES
 from apps.engine.parsers.office import OFFICE_SUFFIXES
@@ -45,12 +46,21 @@ def sniff_file_kind(path: Path) -> str:
         return "unknown"
     if head[:4] == b"RIFF" and head[8:12] == b"WEBP":
         return "webp"
+    if head.startswith(b"BM") and head[6:10] == b"\0" * 4:
+        return "image"
     for signature, kind in _SIGNATURES:
         if head.startswith(signature):
             return kind
     if b"\x00" not in head[:512]:
         return "text"
     return "unknown"
+
+def is_raster_path(path: Path) -> bool:
+    content = sniff_file_kind(path)
+    if content in {"image", "webp"}:
+        return True
+    return content not in {"pdf", "zip", "ole", "gzip"} and path.suffix.lower() in IMAGE_SUFFIXES
+
 
 BANK_HINTS = (
     "opening balance",
@@ -118,11 +128,17 @@ def classify_path(path: Path) -> Classification:
     # Office formats AnyDoc reads in-process: Word, PowerPoint, RTF,
     # OpenDocument, EPUB and the legacy Excel family.  They are read and
     # classified by their content instead of being refused for their extension.
-    if suffix in OFFICE_SUFFIXES and suffix not in SPREADSHEET_SUFFIXES:
-        return _classify_office(path, name, suffix)
-
     # Content first: a renamed file is classified by what it actually is.
     content = sniff_file_kind(path)
+    if content == "zip":
+        try:
+            validate_zip_metadata(path)
+        except ArchiveLimit:
+            return Classification("unknown", 0.2, "ZIP directory exceeds its entry or size limit")
+        except (OSError, zipfile.BadZipFile):
+            return Classification("unknown", 0.2, "zip archive content could not be read")
+    if suffix in OFFICE_SUFFIXES and suffix not in SPREADSHEET_SUFFIXES and content not in {"pdf", "image", "webp"}:
+        return _classify_office(path, name, suffix)
     mismatch = ""
     if content not in {"unknown", "text"} and not _content_matches_suffix(content, suffix):
         mismatch = f" · content is {content}, extension was {suffix or 'missing'}"
@@ -307,7 +323,7 @@ def _classify_zip(path: Path, name: str, mismatch: str = "") -> Classification:
     else:
         guessed = None
     try:
-        with zipfile.ZipFile(path) as archive:
+        with open_bounded_zip(path) as archive:
             names = archive.namelist()
             for inner in names[:30]:
                 lower = inner.lower()
@@ -319,6 +335,8 @@ def _classify_zip(path: Path, name: str, mismatch: str = "") -> Classification:
                     return Classification(
                         "tally", 0.92, f"zip contains Tally export ({Path(inner).name}){mismatch}"
                     )
+    except ArchiveLimit:
+        return Classification("unknown", 0.2, "ZIP directory exceeds its entry or size limit")
     except (OSError, zipfile.BadZipFile):
         return Classification("unknown", 0.2, f"zip could not be read{mismatch}")
     if guessed:

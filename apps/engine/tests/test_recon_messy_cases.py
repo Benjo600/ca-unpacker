@@ -151,6 +151,29 @@ class SplitAndMergeTests(unittest.TestCase):
         self.assertEqual(row["amount_diff"], 0.0)
         self.assertIn("split", row["reason"].lower())
 
+    def test_export_includes_every_allocated_portal_source(self) -> None:
+        from tempfile import TemporaryDirectory
+        from openpyxl import load_workbook
+        from apps.engine.pack.recon_xlsx import write_master_grid
+        from apps.engine.recon import reconcile
+
+        result = reconcile(
+            [_books(invoice_value=Decimal("11800.00"))],
+            [
+                _gstr(invoice_value=Decimal("5900.00"), source="portal.json#one"),
+                _gstr(invoice_value=Decimal("5900.00"), source="portal.json#two"),
+            ],
+        )
+        self.assertEqual(result["rows"][0]["source_2b_all"], ["portal.json#one", "portal.json#two"])
+        with TemporaryDirectory() as folder:
+            xlsx = write_master_grid(Path(folder) / "grid.xlsx", result)
+            workbook = load_workbook(xlsx, read_only=True)
+            try:
+                headers, first, *_ = workbook["Grid"].values
+                self.assertEqual(first[headers.index("Source (2B)")], "portal.json#one; portal.json#two")
+            finally:
+                workbook.close()
+
     def test_portal_lines_that_do_not_add_up_stay_portal_only(self) -> None:
         from apps.engine.recon import reconcile
 
@@ -174,8 +197,8 @@ class SplitAndMergeTests(unittest.TestCase):
 
         result = reconcile(
             [
-                _books(invoice_number="BILL/1", invoice_value=Decimal("5000.00")),
-                _books(invoice_number="BILL/2", invoice_value=Decimal("4000.00")),
+                _books(invoice_number="BILL/1", invoice_value=Decimal("5000.00"), source="bill1.pdf"),
+                _books(invoice_number="BILL/2", invoice_value=Decimal("4000.00"), source="bill2.pdf"),
             ],
             [_gstr(invoice_number="INV-1", invoice_value=Decimal("9000.00"))],
         )
@@ -187,7 +210,13 @@ class SplitAndMergeTests(unittest.TestCase):
 
         row = result["rows"][0]
         self.assertEqual(row["amount_2b"], 9000.0)
+        self.assertEqual(row["amount_books"], 9000.0)
+        self.assertEqual(row["amount_diff"], 0.0)
         self.assertEqual(row["invoice_2b"], "INV-1")
+        self.assertEqual(row["invoice_books"], "BILL/1; BILL/2")
+        self.assertEqual(row["source_books_all"], ["bill1.pdf", "bill2.pdf"])
+        self.assertEqual(result["totals"]["books_total"], 9000.0)
+        self.assertEqual(result["totals"]["gap"], 0.0)
         self.assertIn("add up", row["reason"].lower())
 
 
