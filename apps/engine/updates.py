@@ -12,6 +12,7 @@ import json
 import os
 import platform
 import re
+import sys
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -368,6 +369,10 @@ def _is_newer(version: str) -> bool:
 
 
 def _effective_mandatory(manifest: ReleaseManifest) -> bool:
+    # Unsigned release metadata cannot lock installed customers out of an
+    # offline app. Restore this gate only after manifest signing ships.
+    if getattr(sys, "frozen", False):
+        return False
     if manifest.mandatory:
         return True
     minimum = manifest.minimum_supported_version

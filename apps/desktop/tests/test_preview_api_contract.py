@@ -109,3 +109,21 @@ class DesktopPreviewApiContractTests(unittest.TestCase):
         result = DesktopApi().open_source_file(424242)
         self.assertFalse(result["ok"])
         self.assertIn("missing", result["error"].lower())
+
+
+def test_external_source_open_only_dispatches_recognized_document_types(tmp_path, monkeypatch):
+    from apps.desktop import app
+
+    opened = []
+    monkeypatch.setattr(app, "_open_path", opened.append)
+    api = app.DesktopApi()
+    for file_name, contents, allowed in [
+        ("document.url", b"test", False),
+        ("renamed.pdf", b"not a PDF", False),
+        ("document.pdf", b"%PDF-1.4", True),
+    ]:
+        source = tmp_path / file_name
+        source.write_bytes(contents)
+        monkeypatch.setattr(app, "source_file_path", lambda _id: source)
+        assert api.open_source_file(1)["ok"] is allowed
+    assert opened == [str(tmp_path / "document.pdf")]

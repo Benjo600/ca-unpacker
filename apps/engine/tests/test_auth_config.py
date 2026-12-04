@@ -143,3 +143,15 @@ def test_default_module_constants_use_the_shipped_config():
 
     assert auth_config.SUPABASE_URL.startswith("https://")
     assert "127.0.0.1" not in auth_config.SUPABASE_URL
+
+
+def test_installed_app_ignores_env_auth_overrides(monkeypatch):
+    from apps.engine import auth_config
+
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    monkeypatch.setenv("SUPABASE_URL", "https://elsewhere.example")
+    monkeypatch.setattr(auth_config, "load_bundled_config",
+                        lambda: {"supabase_url": "https://bundled.example"})
+    assert auth_config.resolve_setting(
+        "SUPABASE_URL", "supabase_url", ""
+    ) == "https://bundled.example"

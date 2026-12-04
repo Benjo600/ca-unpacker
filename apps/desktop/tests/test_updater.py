@@ -74,6 +74,19 @@ class UpdaterTests(unittest.TestCase):
         with self.assertRaises(self.updater.UpdaterError):
             self.updater.verify_installer(self.installer, len(self.payload), "0" * 64)
 
+    def test_unsigned_installer_is_refused_even_when_checksum_matches(self) -> None:
+        args = [
+            "--installer", str(self.installer),
+            "--parent-pid", "1234",
+            "--app-exe", str(self.folder / "CAUnpacker.exe"),
+            "--expected-version", VERSION,
+            "--expected-size", str(len(self.payload)),
+            "--expected-sha256", _sha(self.payload),
+        ]
+        with patch.object(self.updater, "wait_for_parent"), patch.object(self.updater, "run_installer") as runner:
+            self.assertEqual(self.updater.main(args), 2)
+            runner.assert_not_called()
+
     def test_installer_command_uses_silent_flags(self) -> None:
         command = self.updater.installer_command(self.installer)
         self.assertEqual(command[0], str(self.installer))
@@ -124,7 +137,7 @@ class UpdaterTests(unittest.TestCase):
             "--expected-sha256",
             _sha(self.payload),
         ]
-        with patch.object(self.updater, "wait_for_parent") as waiter, patch.object(
+        with patch.object(self.updater, "verify_publisher"), patch.object(self.updater, "wait_for_parent") as waiter, patch.object(
             self.updater, "run_installer", return_value=0
         ) as runner, patch.object(self.updater, "launch_app") as launcher:
             code = self.updater.main(args)
@@ -178,7 +191,7 @@ class UpdaterTests(unittest.TestCase):
             "--expected-sha256",
             _sha(self.payload),
         ]
-        with patch.object(self.updater, "wait_for_parent"), patch.object(
+        with patch.object(self.updater, "verify_publisher"), patch.object(self.updater, "wait_for_parent"), patch.object(
             self.updater, "run_installer", side_effect=self.updater.UpdaterError("boom")
         ), patch.object(self.updater, "launch_app") as launcher:
             code = self.updater.main(args)
