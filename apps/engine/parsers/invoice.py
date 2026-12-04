@@ -324,7 +324,7 @@ def parse_invoice_file(path: Path, filename: str | None = None) -> dict:
     ignored: list[dict] = []
     document_flags: list[str] = []
 
-    if extracted.engine in _OCR_ENGINES:
+    if extracted.engine.partition(":")[0] in _OCR_ENGINES:
         document_flags.append("ocr_source")
 
     for index, record in enumerate(records):

@@ -27,6 +27,10 @@ _MIN_OCR_IMAGE_SIDE = 1200
 # OCR result quality targets used to decide whether a better variant or a
 # higher-resolution retry is worth trying (Phase 3/4 quality selection).
 _GOOD_ENOUGH_MEAN_CONF = 0.86
+_IMAGE_ENGINE_RETRY_CONF = 0.78
+_IMAGE_LOW_CONF = 0.60
+_IMAGE_TINY_LONG_EDGE = 240
+_IMAGE_TINY_SHORT_EDGE = 80
 _rapidocr_singleton = None
 _rapidocr_lock = threading.Lock()
 
@@ -177,6 +181,8 @@ def ocr_image_page(
     page_width_pts: float,
     page_height_pts: float,
     scale: float,
+    *,
+    try_alternate_engine: bool = False,
 ) -> tuple[list[LineBox], list[WordBox], str]:
     """OCR one page image with preprocessing-variant selection.
 
@@ -192,6 +198,7 @@ def ocr_image_page(
     best_engine = "none"
     best_quality = -1.0
     best_variant = "original"
+    best_path = image_path
 
     def score(words: list[tuple[float, float, float, float, str, float | None]]) -> float:
         scores = [c for c in (item[5] for item in words) if c is not None]
@@ -224,10 +231,21 @@ def ocr_image_page(
             best_engine = engine
             best_quality = quality
             best_variant = variant_name
+            best_path = variant_path
         if quality >= _GOOD_ENOUGH_MEAN_CONF and not _has_suspicious_amount_token(
             item[4] for item in words
         ):
             break
+
+    # A weak non-empty RapidOCR pass used to prevent Tesseract from getting a
+    # chance. Retry once on the best preprocessing variant for standalone
+    # images, without replacing a result with a short confident fragment.
+    if try_alternate_engine and best_engine == "rapidocr" and best_quality < _IMAGE_ENGINE_RETRY_CONF:
+        alternate, alternate_engine = _tesseract_words(
+            best_path, page_width_pts, page_height_pts, scale
+        )
+        if len(alternate) * 5 >= len(best_words) * 4 and score(alternate) > best_quality + 0.05:
+            best_words, best_engine = alternate, alternate_engine
 
     page_no = page + 1 if page <= 0 else page
     lines = _lines_from_words(best_words, page_no)
@@ -449,17 +467,39 @@ def extract_image(path: Path) -> ExtractedPdf:
     return extracted
 
 
+def _image_quality_issue(width: float, height: float, words: list[WordBox]) -> str | None:
+    from apps.engine.evidence import summarise_word_confidence
+
+    readable = [word for word in words if any(char.isalnum() for char in word.text)]
+    if not readable:
+        return "low_quality_image"
+    if len(readable) < 5 and (
+        max(width, height) < _IMAGE_TINY_LONG_EDGE or min(width, height) < _IMAGE_TINY_SHORT_EDGE
+    ):
+        return "low_quality_image"
+
+    summary = summarise_word_confidence(readable)
+    if summary and summary["mean_confidence"] < _IMAGE_LOW_CONF:
+        return "low_quality_image"
+    # A good page-average can hide an isolated damaged amount. The same
+    # separator check already steers OCR retries; keep unresolved suspect
+    # amounts out of the pack rather than assuming a decimal point.
+    if _has_suspicious_amount_token(word.text for word in readable):
+        return "low_quality_image"
+    return None
+
+
 def _extract_image_uncached(path: Path) -> ExtractedPdf:
     if not ocr_available():
-        return ExtractedPdf(pdf_type="image_based", page_count=1, engine="none")
+        return ExtractedPdf(pdf_type="image_based", page_count=1, image_review_code="image_ocr_unavailable")
 
     with tempfile.TemporaryDirectory(prefix="caunpacker_image_ocr_") as tmp:
         prepared = _prepare_image(path, Path(tmp))
         if prepared is None:
-            return ExtractedPdf(pdf_type="image_based", page_count=1, engine="none")
+            return ExtractedPdf(pdf_type="image_based", page_count=1, image_review_code="image_unreadable")
         ocr_path, width_pts, height_pts, scale = prepared
         lines, words, engine = ocr_image_page(
-            ocr_path, 1, width_pts, height_pts, scale
+            ocr_path, 1, width_pts, height_pts, scale, try_alternate_engine=True
         )
 
     text = "\n".join(line.text for line in lines)
@@ -471,6 +511,7 @@ def _extract_image_uncached(path: Path) -> ExtractedPdf:
         words=words,
         engine=engine if lines else "none",
         page_methods={1: engine} if lines else {},
+        image_review_code=_image_quality_issue(width_pts, height_pts, words),
     )
 
 

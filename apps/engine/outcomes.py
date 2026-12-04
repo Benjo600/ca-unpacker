@@ -129,6 +129,26 @@ def evaluate_file_outcome(
     )
 
 
+_IMAGE_REVIEW_MESSAGES = {
+    "low_quality_image": (
+        "Low-quality image: the text or amounts could not be read reliably. "
+        "Upload a sharper, well-lit photo or scan. This file was not included in the Excel pack."
+    ),
+    "image_unreadable": "This image file could not be opened. Export a new copy and try again.",
+    "image_ocr_unavailable": "Local OCR is unavailable. Restore the OCR engine and retry this image.",
+    "image_ocr_failed": "OCR could not complete for this image. Try exporting a new copy.",
+}
+
+
+def image_review_outcome(code: str | None) -> FileOutcomeResult | None:
+    if code is None:
+        return None
+    message = _IMAGE_REVIEW_MESSAGES.get(code)
+    if message is None:
+        return None
+    return FileOutcomeResult(FileOutcome.NEEDS_REVIEW, code, message)
+
+
 def failed_file_outcome(
     reason_code: str,
     reason_message: str,

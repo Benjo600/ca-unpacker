@@ -26,6 +26,7 @@ from apps.engine.library import init_library, resolve_storage_key
 from apps.engine.outcomes import (
     evaluate_file_outcome,
     failed_file_outcome,
+    image_review_outcome,
     persist_file_outcome,
 )
 from apps.engine.pdf_passwords import get_file_password, redact_known_passwords
@@ -385,6 +386,20 @@ def parse_period(period_id: int, job_id: int | None = None) -> dict | None:
                 )
                 session.commit()
                 continue
+            if path.suffix.lower() in IMAGE_SUFFIXES:
+                from apps.engine.ocr import extract_image
+
+                # Assess before dispatch, even if OCR could identify the kind.
+                # No suspect values may reach row storage, reports or exports.
+                try:
+                    image_issue = image_review_outcome(extract_image(path).image_review_code)
+                except Exception as exc:
+                    _log_parse_failure(stored, kind, exc)
+                    image_issue = image_review_outcome("image_ocr_failed")
+                if image_issue is not None:
+                    persist_file_outcome(stored, image_issue)
+                    session.commit()
+                    continue
             if kind == "unknown":
                 persist_file_outcome(
                     stored,
@@ -964,6 +979,9 @@ def _as_register_row(row: dict) -> dict:
 
 
 def _review_status(stored: StoredFile) -> str | None:
+    image_issue = image_review_outcome(getattr(stored, "parse_reason_code", None))
+    if image_issue is not None:
+        return "low-quality image" if image_issue.reason_code == "low_quality_image" else "image needs review"
     kind = file_kind(stored)
     reason = (stored.classify_reason or "").lower()
     if "password" in reason:
@@ -997,7 +1015,11 @@ def _review_rows(files: list[StoredFile]) -> list[dict]:
                 "file": stored.original_name,
                 "kind_label": KIND_LABELS.get(kind, kind),
                 "status": status,
-                "reason": stored.classify_reason or "",
+                "reason": (
+                    stored.parse_reason_message
+                    if image_review_outcome(getattr(stored, "parse_reason_code", None)) is not None
+                    else stored.classify_reason
+                ) or "",
             }
         )
     return rows

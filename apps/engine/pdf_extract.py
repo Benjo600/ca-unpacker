@@ -68,6 +68,8 @@ class ExtractedPdf:
     page_methods: dict[int, str] = field(default_factory=dict)
     # Non-fatal extraction notes (e.g. "page 4 could not be OCR read").
     warnings: list[str] = field(default_factory=list)
+    # Set only for standalone image ingestion; native and scanned PDF paths are unchanged.
+    image_review_code: str | None = None
 
 
 _active_password: contextvars.ContextVar[str | None] = contextvars.ContextVar(
