@@ -13,7 +13,9 @@ byte-for-byte as it was, so a partial restore never reaches the user.
 from __future__ import annotations
 
 import json
+import os
 import shutil
+import stat
 import uuid
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -29,6 +31,63 @@ DAILY_REASON = "daily-packs-root"
 DEFAULT_RETENTION_DAYS = 30
 
 
+class UnsafeSafetyPath(ValueError):
+    """The requested tree is not a self-contained folder of regular files."""
+
+
+def _plain_stat(path: Path):
+    info = path.lstat()
+    if stat.S_ISLNK(info.st_mode) or (
+        getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
+    ):
+        raise UnsafeSafetyPath("Previous versions cannot include linked folders or files.")
+    if not (stat.S_ISREG(info.st_mode) or stat.S_ISDIR(info.st_mode)):
+        raise UnsafeSafetyPath("Previous versions can only include ordinary folders and files.")
+    return info
+
+
+def _check_ancestors(path: Path) -> None:
+    for part in (*reversed(path.absolute().parents), path.absolute()):
+        try:
+            _plain_stat(part)
+        except FileNotFoundError:
+            continue
+
+
+def _copy_plain_tree(source: Path, target: Path) -> None:
+    """Copy only ordinary files; reject rather than silently make a partial backup."""
+    _check_ancestors(source)
+    _check_ancestors(target.parent)
+    if not stat.S_ISDIR(_plain_stat(source).st_mode):
+        raise UnsafeSafetyPath("Choose a folder for this previous version.")
+    root = source.resolve(strict=True)
+
+    def visit(src: Path, dst: Path) -> None:
+        info = _plain_stat(src)
+        if src.resolve(strict=True) != root / src.relative_to(source):
+            raise UnsafeSafetyPath("A previous-version folder changed while being copied.")
+        if stat.S_ISDIR(info.st_mode):
+            dst.mkdir(exist_ok=False)
+            for child in src.iterdir():
+                visit(child, dst / child.name)
+            return
+        flags = os.O_RDONLY | getattr(os, "O_BINARY", 0) | getattr(os, "O_NOFOLLOW", 0)
+        with os.fdopen(os.open(src, flags), "rb") as incoming:
+            current = os.fstat(incoming.fileno())
+            if (
+                not stat.S_ISREG(current.st_mode)
+                or not os.path.samestat(info, current)
+                or not os.path.samestat(_plain_stat(src), current)
+                or src.resolve(strict=True) != root / src.relative_to(source)
+            ):
+                raise UnsafeSafetyPath("A previous-version file changed while being copied.")
+            with dst.open("xb") as outgoing:
+                shutil.copyfileobj(incoming, outgoing)
+        os.utime(dst, ns=(info.st_atime_ns, info.st_mtime_ns))
+
+    visit(source, target)
+
+
 def utcnow() -> datetime:
     return datetime.now(timezone.utc)
 
@@ -39,12 +98,14 @@ def safety_root() -> Path:
 
 def snapshots_root() -> Path:
     path = safety_root() / SNAPSHOTS_DIR_NAME
+    _check_ancestors(path)
     path.mkdir(parents=True, exist_ok=True)
     return path
 
 
 def trash_root() -> Path:
     path = safety_root() / TRASH_DIR_NAME
+    _check_ancestors(path)
     path.mkdir(parents=True, exist_ok=True)
     return path
 
@@ -70,6 +131,7 @@ def _write_manifest(folder: Path, manifest: dict) -> None:
 
 def _read_manifest(folder: Path) -> dict | None:
     path = folder / MANIFEST_NAME
+    _check_ancestors(path)
     if not path.is_file():
         return None
     try:
@@ -104,6 +166,7 @@ def _is_empty(path: Path) -> bool:
 def _guard_source(path: Path) -> Path:
     """Only ever copy or move a real folder that is outside the safety area."""
     source = Path(path)
+    _check_ancestors(source)
     if not source.exists():
         raise ValueError("That folder does not exist.")
     if not source.is_dir():
@@ -147,6 +210,7 @@ def snapshot(
     so callers can snapshot unconditionally before writing.
     """
     source = Path(path)
+    _check_ancestors(source)
     if not source.exists() or not source.is_dir() or _is_empty(source):
         return None
     source = _guard_source(source)
@@ -155,7 +219,7 @@ def snapshot(
     folder.mkdir(parents=True, exist_ok=False)
     content = folder / CONTENT_DIR_NAME
     try:
-        shutil.copytree(source, content)
+        _copy_plain_tree(source, content)
         names, total = _folder_report(content)
         manifest = {
             "kind": "snapshot",
@@ -186,7 +250,10 @@ def _entries(root: Path) -> list[dict]:
     for folder in root.iterdir():
         if not folder.is_dir():
             continue
-        manifest = _read_manifest(folder)
+        try:
+            manifest = _read_manifest(folder)
+        except (OSError, UnsafeSafetyPath):
+            continue
         if manifest is None:
             continue
         manifest.setdefault("id", folder.name)
@@ -243,12 +310,16 @@ def purge(
     cutoff = (now or utcnow()) - timedelta(days=days)
     removed: list[str] = []
     root = safety_root() / SNAPSHOTS_DIR_NAME
+    _check_ancestors(root)
     if not root.exists():
         return removed
     for folder in sorted(root.iterdir()):
         if not folder.is_dir():
             continue
-        manifest = _read_manifest(folder) or {}
+        try:
+            manifest = _read_manifest(folder) or {}
+        except (OSError, UnsafeSafetyPath):
+            continue
         created = _parse_created(manifest)
         if created is None:
             try:
@@ -363,11 +434,12 @@ def restore_from_trash(entry_id: str, *, now: datetime | None = None) -> dict:
 
 def _swap_in(content: Path, target: Path) -> None:
     """Replace ``target`` with a copy of ``content`` without ever half-writing it."""
+    _check_ancestors(target)
     target.parent.mkdir(parents=True, exist_ok=True)
     staging = target.parent / f".ca_unpacker_restore_{uuid.uuid4().hex}"
     hold = target.parent / f".ca_unpacker_previous_{uuid.uuid4().hex}"
     try:
-        shutil.copytree(content, staging)
+        _copy_plain_tree(content, staging)
         if target.exists():
             target.rename(hold)
         try:
@@ -405,7 +477,7 @@ def _put_back(previous: dict | None, target: Path) -> bool:
         if not content.is_dir():
             return False
         _swap_in(content, target)
-    except OSError:
+    except (OSError, UnsafeSafetyPath):
         return False
     return True
 
@@ -435,6 +507,7 @@ def restore_snapshot(
     if not content.is_dir():
         raise ValueError("That version is incomplete and cannot be restored.")
     destination = Path(target)
+    _check_ancestors(destination)
     previous = (
         snapshot(destination, reason=f"before-restore:{ident}", now=now)
         if protect_current
@@ -442,6 +515,9 @@ def restore_snapshot(
     )
     try:
         _swap_in(content, destination)
+    except UnsafeSafetyPath:
+        # The safe copy only raises this before the live directory is changed.
+        raise
     except BaseException as exc:
         if previous is not None and _put_back(previous, destination):
             raise ValueError(

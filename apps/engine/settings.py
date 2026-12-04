@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import tempfile
 import threading
 from pathlib import Path
 
@@ -146,18 +147,19 @@ def path_sync_warnings(*raw_paths: str) -> list[str]:
 
 
 def set_output_root(raw: str) -> Path:
-    path = Path((raw or "").strip())
-    if not str(path):
+    clean = (raw or "").strip()
+    if not clean:
         raise ValueError("Choose a folder for the cleaned Excels.")
+    path = Path(clean)
     try:
         path.mkdir(parents=True, exist_ok=True)
     except OSError as exc:
         # Callers only translate ValueError into a friendly message.
         raise ValueError(f"That folder could not be created. {exc}") from exc
-    probe = path / ".ca_unpacker_write_test"
     try:
-        probe.write_text("ok", encoding="utf-8")
-        probe.unlink(missing_ok=True)
+        with tempfile.TemporaryFile(dir=path, prefix=".ca_unpacker_write_test_") as probe:
+            probe.write(b"ok")
+            probe.flush()
     except OSError as exc:
         raise ValueError(f"That folder cannot be written to. {exc}") from exc
     save_settings({"output_root": str(path)})

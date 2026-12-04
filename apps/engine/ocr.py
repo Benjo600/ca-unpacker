@@ -1,9 +1,12 @@
 from __future__ import annotations
 
 import copy
+import csv
+import io
 import os
 import re
 import shutil
+import subprocess
 import tempfile
 import threading
 from collections import OrderedDict
@@ -27,6 +30,10 @@ _MIN_OCR_IMAGE_SIDE = 1200
 # OCR result quality targets used to decide whether a better variant or a
 # higher-resolution retry is worth trying (Phase 3/4 quality selection).
 _GOOD_ENOUGH_MEAN_CONF = 0.86
+_IMAGE_ENGINE_RETRY_CONF = 0.78
+_IMAGE_LOW_CONF = 0.60
+_IMAGE_TINY_LONG_EDGE = 240
+_IMAGE_TINY_SHORT_EDGE = 80
 _rapidocr_singleton = None
 _rapidocr_lock = threading.Lock()
 
@@ -162,6 +169,8 @@ def ocr_image_page(
     page_width_pts: float,
     page_height_pts: float,
     scale: float,
+    *,
+    try_alternate_engine: bool = False,
 ) -> tuple[list[LineBox], list[WordBox], str]:
     """OCR one page image with preprocessing-variant selection.
 
@@ -171,12 +180,21 @@ def ocr_image_page(
     fallback from the scanning plan: no aggressive transform is applied
     blindly, and the winner is recorded.
     """
-    from apps.engine.evidence import summarise_word_confidence
+    return _ocr_variants(
+        _variant_sequence_for(image_path), page, page_width_pts, page_height_pts, scale,
+        try_alternate_engine=try_alternate_engine,
+    )
 
+
+def _ocr_variants(
+    variants, page: int, page_width_pts: float, page_height_pts: float, scale: float,
+    *, try_alternate_engine: bool = False,
+) -> tuple[list[LineBox], list[WordBox], str]:
     best_words: list[tuple[float, float, float, float, str, float | None]] = []
     best_engine = "none"
     best_quality = -1.0
     best_variant = "original"
+    best_path: Path | bytes | None = None
 
     def score(words: list[tuple[float, float, float, float, str, float | None]]) -> float:
         scores = [c for c in (item[5] for item in words) if c is not None]
@@ -194,7 +212,6 @@ def ocr_image_page(
             mean *= 0.5
         return mean
 
-    variants = _variant_sequence_for(image_path)
     for variant_name, variant_path in variants:
         words: list[tuple[float, float, float, float, str, float | None]] = []
         engine = "none"
@@ -209,10 +226,24 @@ def ocr_image_page(
             best_engine = engine
             best_quality = quality
             best_variant = variant_name
+            best_path = variant_path
         if quality >= _GOOD_ENOUGH_MEAN_CONF and not _has_suspicious_amount_token(
             item[4] for item in words
         ):
             break
+
+    # A weak non-empty RapidOCR pass used to prevent Tesseract from getting a
+    # chance. Retry once on the best preprocessing variant for standalone
+    # images, without replacing a result with a short confident fragment.
+    if (
+        try_alternate_engine and best_path is not None
+        and best_engine == "rapidocr" and best_quality < _IMAGE_ENGINE_RETRY_CONF
+    ):
+        alternate, alternate_engine = _tesseract_words(
+            best_path, page_width_pts, page_height_pts, scale
+        )
+        if len(alternate) * 5 >= len(best_words) * 4 and score(alternate) > best_quality + 0.05:
+            best_words, best_engine = alternate, alternate_engine
 
     page_no = page + 1 if page <= 0 else page
     lines = _lines_from_words(best_words, page_no)
@@ -273,13 +304,13 @@ def _variant_sequence_for(image_path: Path) -> list[tuple[str, Path]]:
 
 
 def _rapidocr_words(
-    image_path: Path, page_width_pts: float, page_height_pts: float, scale: float
+    image_path: Path | bytes, page_width_pts: float, page_height_pts: float, scale: float
 ) -> tuple[list[tuple[float, float, float, float, str, float | None]], str]:
     engine = _rapidocr_engine()
     if engine is None or scale <= 0:
         return [], "none"
     try:
-        result = engine(str(image_path))
+        result = engine(image_path if isinstance(image_path, bytes) else str(image_path))
     except Exception:
         return [], "none"
     boxes = getattr(result, "boxes", None)
@@ -326,23 +357,26 @@ def _rapidocr_words(
 
 
 def _tesseract_words(
-    image_path: Path, page_width_pts: float, page_height_pts: float, scale: float
+    image_path: Path | bytes, page_width_pts: float, page_height_pts: float, scale: float
 ) -> tuple[list[tuple[float, float, float, float, str, float | None]], str]:
     exe = find_tesseract()
     if exe is None:
         return [], "none"
-    try:
-        import pytesseract
-    except ImportError:
-        return [], "none"
-
-    pytesseract.pytesseract.tesseract_cmd = str(exe)
     tessdata = exe.parent / "tessdata"
+    env = os.environ.copy()
     if tessdata.is_dir():
-        os.environ.setdefault("TESSDATA_PREFIX", str(tessdata))
+        env.setdefault("TESSDATA_PREFIX", str(tessdata))
     try:
-        data = pytesseract.image_to_data(str(image_path), output_type=pytesseract.Output.DICT)
-    except Exception:
+        image_bytes = image_path if isinstance(image_path, bytes) else image_path.read_bytes()
+        result = subprocess.run(
+            [str(exe), "stdin", "stdout", "tsv"], input=image_bytes,
+            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=env,
+            timeout=45, check=True, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+        reader = csv.DictReader(io.StringIO(result.stdout.decode("utf-8", "replace")), delimiter="\t", quoting=csv.QUOTE_NONE)
+        rows = list(reader)
+        data = {key: [row.get(key) or "" for row in rows] for key in (reader.fieldnames or [])}
+    except (OSError, subprocess.SubprocessError, ValueError):
         return [], "none"
 
     words: list[tuple[float, float, float, float, str, float | None]] = []
@@ -434,17 +468,39 @@ def extract_image(path: Path) -> ExtractedPdf:
     return extracted
 
 
+def _image_quality_issue(width: float, height: float, words: list[WordBox]) -> str | None:
+    from apps.engine.evidence import summarise_word_confidence
+
+    readable = [word for word in words if any(char.isalnum() for char in word.text)]
+    if not readable:
+        return "low_quality_image"
+    if len(readable) < 5 and (
+        max(width, height) < _IMAGE_TINY_LONG_EDGE or min(width, height) < _IMAGE_TINY_SHORT_EDGE
+    ):
+        return "low_quality_image"
+
+    summary = summarise_word_confidence(readable)
+    if summary and summary["mean_confidence"] < _IMAGE_LOW_CONF:
+        return "low_quality_image"
+    # A good page-average can hide an isolated damaged amount. The same
+    # separator check already steers OCR retries; keep unresolved suspect
+    # amounts out of the pack rather than assuming a decimal point.
+    if _has_suspicious_amount_token(word.text for word in readable):
+        return "low_quality_image"
+    return None
+
+
 def _extract_image_uncached(path: Path) -> ExtractedPdf:
     if not ocr_available():
-        return ExtractedPdf(pdf_type="image_based", page_count=1, engine="none")
+        return ExtractedPdf(pdf_type="image_based", page_count=1, image_review_code="image_ocr_unavailable")
 
     with tempfile.TemporaryDirectory(prefix="caunpacker_image_ocr_") as tmp:
         prepared = _prepare_image(path, Path(tmp))
         if prepared is None:
-            return ExtractedPdf(pdf_type="image_based", page_count=1, engine="none")
+            return ExtractedPdf(pdf_type="image_based", page_count=1, image_review_code="image_unreadable")
         ocr_path, width_pts, height_pts, scale = prepared
         lines, words, engine = ocr_image_page(
-            ocr_path, 1, width_pts, height_pts, scale
+            ocr_path, 1, width_pts, height_pts, scale, try_alternate_engine=True
         )
 
     text = "\n".join(line.text for line in lines)
@@ -456,6 +512,7 @@ def _extract_image_uncached(path: Path) -> ExtractedPdf:
         words=words,
         engine=engine if lines else "none",
         page_methods={1: engine} if lines else {},
+        image_review_code=_image_quality_issue(width_pts, height_pts, words),
     )
 
 
@@ -625,37 +682,35 @@ def ocr_pdf(path: Path, password: str | None = None) -> ExtractedPdf:
     warnings: list[str] = []
     engine_name = "none"
     try:
-        with tempfile.TemporaryDirectory(prefix="caunpacker_ocr_") as tmp:
-            tmp_dir = Path(tmp)
-            for index in range(len(document)):
-                page = document[index]
-                page_no = index + 1
-                try:
-                    width = float(page.get_width())
-                    height = float(page.get_height())
-                    page_lines, page_words, used = _ocr_rendered_page(
-                        page, page_no, width, height, tmp_dir
-                    )
-                    if used != "none":
-                        engine_name = used.split(":", 1)[0]
-                        page_methods[page_no] = used
-                    elif not page_lines:
-                        warnings.append(f"page {page_no} could not be OCR read")
-                except Exception:
-                    page_lines = []
-                    page_words = []
-                    warnings.append(f"page {page_no} could not be OCR read")
-                finally:
-                    page.close()
-                lines.extend(page_lines)
-                words.extend(page_words)
-                pages.append(
-                    PageText(
-                        page=page_no,
-                        text="\n".join(line.text for line in page_lines),
-                        needs_ocr=False,
-                    )
+        for index in range(len(document)):
+            page = document[index]
+            page_no = index + 1
+            try:
+                width = float(page.get_width())
+                height = float(page.get_height())
+                page_lines, page_words, used = _ocr_rendered_page(
+                    page, page_no, width, height
                 )
+                if used != "none":
+                    engine_name = used.split(":", 1)[0]
+                    page_methods[page_no] = used
+                elif not page_lines:
+                    warnings.append(f"page {page_no} could not be OCR read")
+            except Exception:
+                page_lines = []
+                page_words = []
+                warnings.append(f"page {page_no} could not be OCR read")
+            finally:
+                page.close()
+            lines.extend(page_lines)
+            words.extend(page_words)
+            pages.append(
+                PageText(
+                    page=page_no,
+                    text="\n".join(line.text for line in page_lines),
+                    needs_ocr=False,
+                )
+            )
     finally:
         document.close()
 
@@ -676,7 +731,6 @@ def _ocr_rendered_page(
     page_no: int,
     width: float,
     height: float,
-    tmp_dir: Path,
 ) -> tuple[list[LineBox], list[WordBox], str]:
     """OCR one rendered PDF page, with a measured quality-based retry.
 
@@ -686,22 +740,28 @@ def _ocr_rendered_page(
     """
     from apps.engine.evidence import summarise_word_confidence
 
-    def render(scale: float) -> Path | None:
+    def render(scale: float):
         bitmap = page.render(scale=scale)
         try:
             image = bitmap.to_pil()
             if image.mode not in {"RGB", "L"}:
                 image = image.convert("RGB")
-            png_path = tmp_dir / f"page-{page_no}-{int(scale * 100)}.png"
-            image.save(png_path, "PNG")
-            return png_path
+            # PDFium may expose a view into the bitmap. Own the pixels before closing it.
+            return image.copy()
         finally:
             bitmap.close()
 
-    first_path = render(_RENDER_SCALE)
-    if first_path is None:
-        return [], [], "none"
-    lines, words, engine = ocr_image_page(first_path, page_no, width, height, _RENDER_SCALE)
+    def recognise(image, scale):
+        def variants():
+            faint = bool(_assess_image(image).get("faint", False))
+            for name, variant in _variant_sequence(image, faint=faint):
+                with io.BytesIO() as buffer:
+                    variant.save(buffer, "PNG")
+                    yield name, buffer.getvalue()
+
+        return _ocr_variants(variants(), page_no, width, height, scale)
+
+    lines, words, engine = recognise(render(_RENDER_SCALE), _RENDER_SCALE)
 
     summary = summarise_word_confidence(words)
     weak = not words or (
@@ -709,13 +769,11 @@ def _ocr_rendered_page(
     ) or len(words) < 12
     if weak:
         try:
-            retry_path = render(_RETRY_SCALE)
+            retry_image = render(_RETRY_SCALE)
         except Exception:
-            retry_path = None
-        if retry_path is not None:
-            retry_lines, retry_words, retry_engine = ocr_image_page(
-                retry_path, page_no, width, height, _RETRY_SCALE
-            )
+            retry_image = None
+        if retry_image is not None:
+            retry_lines, retry_words, retry_engine = recognise(retry_image, _RETRY_SCALE)
             retry_summary = summarise_word_confidence(retry_words)
             if _better_result(retry_summary, summary, retry_lines, lines):
                 lines, words, engine = retry_lines, retry_words, retry_engine
@@ -781,40 +839,38 @@ def ocr_pdf_pages(
     total_pages = 0
     try:
         total_pages = len(document)
-        with tempfile.TemporaryDirectory(prefix="caunpacker_ocr_") as tmp:
-            tmp_dir = Path(tmp)
-            for index in wanted:
-                if index > len(document):
-                    warnings.append(f"page {index} does not exist in this document")
-                    continue
-                page = document[index - 1]
-                page_no = index
-                try:
-                    width = float(page.get_width())
-                    height = float(page.get_height())
-                    page_lines, page_words, used = _ocr_rendered_page(
-                        page, page_no, width, height, tmp_dir
-                    )
-                    if used != "none":
-                        engine_name = used.split(":", 1)[0]
-                        page_methods[page_no] = used
-                    elif not page_lines:
-                        warnings.append(f"page {page_no} could not be OCR read")
-                except Exception:
-                    page_lines = []
-                    page_words = []
-                    warnings.append(f"page {page_no} could not be OCR read")
-                finally:
-                    page.close()
-                lines.extend(page_lines)
-                words.extend(page_words)
-                pages.append(
-                    PageText(
-                        page=page_no,
-                        text="\n".join(line.text for line in page_lines),
-                        needs_ocr=False,
-                    )
+        for index in wanted:
+            if index > len(document):
+                warnings.append(f"page {index} does not exist in this document")
+                continue
+            page = document[index - 1]
+            page_no = index
+            try:
+                width = float(page.get_width())
+                height = float(page.get_height())
+                page_lines, page_words, used = _ocr_rendered_page(
+                    page, page_no, width, height
                 )
+                if used != "none":
+                    engine_name = used.split(":", 1)[0]
+                    page_methods[page_no] = used
+                elif not page_lines:
+                    warnings.append(f"page {page_no} could not be OCR read")
+            except Exception:
+                page_lines = []
+                page_words = []
+                warnings.append(f"page {page_no} could not be OCR read")
+            finally:
+                page.close()
+            lines.extend(page_lines)
+            words.extend(page_words)
+            pages.append(
+                PageText(
+                    page=page_no,
+                    text="\n".join(line.text for line in page_lines),
+                    needs_ocr=False,
+                )
+            )
     finally:
         document.close()
 

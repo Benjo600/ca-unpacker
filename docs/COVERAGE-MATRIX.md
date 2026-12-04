@@ -172,6 +172,7 @@ sample of that shape exists.
 | HEIC / HEIF | Not implemented | No decoder; `pillow-heif` would add a dependency |
 | Multi-page TIFF | Partial | Pillow reads pages; the OCR loop does not iterate frames |
 | Skew, rotation, shadows, uneven light, faded print | Partial | `ocr.py`: EXIF transpose, autocontrast, denoise, local threshold, deskew on meaningful angles |
+| Low-quality standalone image review | Tested | Unreadable text, materially weak OCR, and unresolved suspicious amount separators go to Needs review before financial rows are accepted. Clean and degraded bank images are graded through the real import path in `test_image_quality.py`. |
 | Low quality / blurred | Partial | No super-resolution; the recogniser is asked twice with different preprocessing and the better result wins |
 | Stamps, handwriting, mixed language | Partial | Recognised as print text where legible; not interpreted |
 | Tables in a scan | Tested | `layout.rows_from_words` (y-bands + column detection) |
