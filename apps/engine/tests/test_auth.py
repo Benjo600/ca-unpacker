@@ -498,6 +498,63 @@ def test_refresh_session_cleared_only_when_server_rejects_token(tmp_path, monkey
     assert auth.get_auth_state()["signed_in"] is False
 
 
+def test_refresh_adopts_a_token_another_caller_already_rotated(tmp_path, monkeypatch):
+    """Losing the rotation race must not look like a revoked login.
+
+    Two callers refresh together; the provider retires the first token and
+    rejects the second as already used. The second must adopt the session that
+    was already stored rather than signing the CA out — that rejection is what
+    kept sending people back to the password screen.
+    """
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
+    from apps.engine import auth
+
+    auth.login_via_tokens(_expiring_access_token(-3600), "spent-refresh")
+    monkeypatch.setattr(auth, "_network_available", lambda: True)
+
+    def post(path, body, session=None):
+        # Another caller wins the race while this request is in flight.
+        auth.login_via_tokens(_expiring_access_token(3600), "rotated-refresh")
+        raise _http_status_error(400, {"error": "invalid_grant"})
+
+    monkeypatch.setattr(auth, "_post_auth", post)
+
+    session = auth.refresh_session()
+    assert session is not None
+    assert session["refresh_token"] == "rotated-refresh"
+    assert auth.get_auth_state()["signed_in"] is True
+
+
+def test_remember_off_never_writes_the_session_to_disk(tmp_path, monkeypatch):
+    """Unticking "keep me signed in" means a restart asks for the password."""
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
+    from apps.engine import auth
+
+    auth.login_via_tokens(_expiring_access_token(3600), "refresh-token", remember=False)
+    assert auth.get_auth_state()["signed_in"] is True
+
+    stored = auth.load_settings()
+    assert not stored.get("auth_refresh_token_enc")
+    assert not stored.get("auth_access_token_enc")
+
+    # A restart drops the in-process session, and with it the login.
+    auth._memory_session = None
+    assert auth.get_session() is None
+    assert auth.get_auth_state()["signed_in"] is False
+
+
+def test_remember_on_writes_the_session_to_disk(tmp_path, monkeypatch):
+    """The default must still survive a restart, as it always has."""
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
+    from apps.engine import auth
+
+    auth.login_via_tokens(_expiring_access_token(3600), "refresh-token")
+    stored = auth.load_settings()
+    assert stored.get("auth_refresh_token_enc")
+    auth._memory_session = None
+    assert auth.get_session() is not None
+
+
 def test_call_function_refreshes_once_after_401(tmp_path, monkeypatch):
     """A token that expires mid-session refreshes itself and retries once."""
     monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))

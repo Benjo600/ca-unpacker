@@ -1008,6 +1008,9 @@ function renderClientRows() {
     const row = document.createElement("div");
     row.className = "client-row";
     row.setAttribute("role", "listitem");
+    // The row is addressable so a client that was just added can be scrolled
+    // to and marked, instead of only the count changing.
+    row.dataset.clientId = String(client.id);
     // A real button, so Enter, Space, a mouse click and the accessibility
     // invoke path all do the same thing. Delete sits beside it, not inside it.
     const open = document.createElement("button");
@@ -1078,6 +1081,55 @@ function clearClientSearch() {
   if (clientSearchEl) clientSearchEl.value = "";
   renderClientRows();
   if (clientSearchEl) clientSearchEl.focus();
+}
+
+function setFieldInvalid(input, invalid) {
+  if (!input) return;
+  if (invalid) {
+    input.setAttribute("aria-invalid", "true");
+    input.classList.add("is-error");
+  } else {
+    input.removeAttribute("aria-invalid");
+    input.classList.remove("is-error");
+  }
+}
+
+/** Report a rejected add against the field the bridge is complaining about. */
+function showAddClientError(message) {
+  // The engine decides what is wrong; point at that field rather than leaving
+  // the sentence under the whole card, where it is easy to miss.
+  const gstinProblem = /gstin/i.test(message || "");
+  setFieldInvalid(clientNameEl, !gstinProblem);
+  setFieldInvalid(clientGstinEl, gstinProblem);
+  if (!deskErrorEl) return;
+  deskErrorEl.hidden = false;
+  deskErrorEl.classList.remove("field-ok");
+  deskErrorEl.classList.add("error");
+  deskErrorEl.textContent = message || "";
+  const target = gstinProblem ? clientGstinEl : clientNameEl;
+  if (target) target.focus();
+}
+
+/** Show the client that was just added, and say so. */
+function revealNewClient(client) {
+  if (!client) return;
+  // A search filter or a long list used to hide the new client completely, so
+  // the only sign it worked was the count going up by one.
+  if (clientQuery.trim()) {
+    clientQuery = "";
+    if (clientSearchEl) clientSearchEl.value = "";
+    renderClientRows();
+  }
+  const row = clientListEl.querySelector(`[data-client-id="${client.id}"]`);
+  if (row) {
+    row.classList.add("client-row-new");
+    row.scrollIntoView({ block: "center" });
+  }
+  if (!deskErrorEl) return;
+  deskErrorEl.hidden = false;
+  deskErrorEl.classList.remove("error");
+  deskErrorEl.classList.add("field-ok");
+  deskErrorEl.textContent = `${client.name} added. Open it to add this month's documents.`;
 }
 
 function renderPeriods(periods) {
@@ -1534,6 +1586,11 @@ function renderQuotaBanner(state) {
 
   const used = Number(auth.files_used || 0);
   const limit = auth.file_limit;
+  // The quota counts this calendar month; the Clients screen counts everything
+  // kept on the PC. They are different numbers on purpose, so say so rather
+  // than leaving the two to look like they disagree.
+  quotaTextEl.title =
+    "Files imported this month against your plan. Documents kept from earlier months stay in the library and are not counted again.";
   if (limit == null) {
     quotaTextEl.textContent = "Unlimited files imported this month";
     if (profileMeterEl) profileMeterEl.hidden = true;
@@ -5480,12 +5537,15 @@ addForm.addEventListener("submit", async (event) => {
     profile
   );
   if (!result.ok) {
-    showError(deskErrorEl, result.error);
+    showAddClientError(result.error);
     return;
   }
   renderClients(result.clients);
   addForm.reset();
   syncProfileCustomFields();
+  setFieldInvalid(clientNameEl, false);
+  setFieldInvalid(clientGstinEl, false);
+  revealNewClient(result.client || (result.clients || []).slice(-1)[0]);
   clientNameEl.focus();
   syncGuide();
 });
@@ -5800,8 +5860,51 @@ const authPasswordEl = document.getElementById("auth-password");
 const authSubmitBtn = document.getElementById("auth-submit");
 const authModeToggle = document.getElementById("auth-mode-toggle");
 const authForgotBtn = document.getElementById("auth-forgot");
+const authLoginStepEl = document.getElementById("auth-login-step");
+const authMfaStepEl = document.getElementById("auth-mfa-step");
+const authMfaFormEl = document.getElementById("auth-mfa-form");
+const authMfaCodeEl = document.getElementById("auth-mfa-code");
+const authMfaSubmitEl = document.getElementById("auth-mfa-submit");
+const authMfaBackEl = document.getElementById("auth-mfa-back");
+const authMfaLedeEl = document.getElementById("auth-mfa-lede");
+const authRememberEl = document.getElementById("auth-remember");
 let authBusy = false;
 let authMode = "login"; // "login" | "signup"
+
+/** Swap the password step for the authenticator-code step. */
+function showAuthMfaStep(email) {
+  if (authLoginStepEl) authLoginStepEl.classList.add("hidden");
+  if (authMfaStepEl) authMfaStepEl.classList.remove("hidden");
+  const title = document.getElementById("auth-title");
+  const lede = document.getElementById("auth-lede");
+  if (title) title.textContent = "Enter your code";
+  if (lede) {
+    lede.textContent = email
+      ? `Enter the 6-digit code from the authenticator app for ${email}.`
+      : "Enter the 6-digit code from your authenticator app.";
+  }
+  if (authMfaLedeEl) authMfaLedeEl.hidden = true;
+  showError(authErrorEl, "");
+  showError(authNoticeEl, "");
+  if (authMfaCodeEl) {
+    authMfaCodeEl.value = "";
+    authMfaCodeEl.focus();
+  }
+}
+
+/** Go back to the password step without signing anyone in. */
+function showAuthLoginStep() {
+  if (authMfaStepEl) authMfaStepEl.classList.add("hidden");
+  if (authLoginStepEl) authLoginStepEl.classList.remove("hidden");
+  const title = document.getElementById("auth-title");
+  const lede = document.getElementById("auth-lede");
+  if (title) title.textContent = "Sign in to CA Unpacker";
+  if (lede) lede.textContent = "Create an account or sign in to continue. All processing stays on this PC.";
+  if (authMfaCodeEl) authMfaCodeEl.value = "";
+  showError(authErrorEl, "");
+  renderAuthMode();
+  if (authPasswordEl) authPasswordEl.focus();
+}
 
 function renderAuthMode() {
   if (!authSubmitBtn) return;
@@ -5861,7 +5964,11 @@ if (authForm) {
     setAuthBusy(true, isSignup ? "Creating account…" : "Signing in…");
     let result;
     try {
-      result = await fn(email, password);
+      // "Keep me signed in" unticked must genuinely stop the token being
+      // written to disk, so the choice travels with the sign-in call.
+      result = isSignup
+        ? await fn(email, password)
+        : await fn(email, password, !authRememberEl || authRememberEl.checked);
     } catch {
       result = { ok: false, error: "Could not reach the service. Try again." };
     }
@@ -5878,7 +5985,63 @@ if (authForm) {
       renderAuthMode();
       return;
     }
+    // A second factor is enrolled, so the password alone does not sign in.
+    if (result.mfa_required) {
+      showAuthMfaStep(result.email || email);
+      return;
+    }
     await ensurePostAuth();
+  });
+}
+
+if (authMfaFormEl) {
+  authMfaFormEl.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    if (authBusy) return;
+    showError(authErrorEl, "");
+    const api = desktopApi();
+    if (!api || !api.auth_mfa_verify) {
+      showError(authErrorEl, "Update the app to use an authenticator app.");
+      return;
+    }
+    const code = authMfaCodeEl ? authMfaCodeEl.value.trim() : "";
+    if (!/^\d{6}$/.test(code)) {
+      showError(authErrorEl, "Enter the 6-digit code from your authenticator app.");
+      if (authMfaCodeEl) authMfaCodeEl.focus();
+      return;
+    }
+    if (authMfaSubmitEl) {
+      authMfaSubmitEl.disabled = true;
+      authMfaSubmitEl.textContent = "Checking code…";
+    }
+    setAuthBusy(true, "Checking code…");
+    let result;
+    try {
+      result = await api.auth_mfa_verify(code);
+    } catch {
+      result = { ok: false, error: "Could not reach the service. Try again." };
+    }
+    setAuthBusy(false);
+    if (authMfaSubmitEl) {
+      authMfaSubmitEl.disabled = false;
+      authMfaSubmitEl.textContent = "Verify and continue";
+    }
+    if (!result || !result.ok) {
+      showError(authErrorEl, (result && result.error) || "That code was not accepted.");
+      if (authMfaCodeEl) {
+        authMfaCodeEl.value = "";
+        authMfaCodeEl.focus();
+      }
+      return;
+    }
+    await ensurePostAuth();
+  });
+}
+
+if (authMfaBackEl) {
+  authMfaBackEl.addEventListener("click", () => {
+    if (authBusy) return;
+    showAuthLoginStep();
   });
 }
 
@@ -5946,6 +6109,7 @@ if (profileButtonEl && profilePanelEl) {
     if (open) {
       positionProfilePanel();
       refreshUpdateState(true);
+      refreshTwoFactorStatus();
     }
   });
   document.addEventListener("click", (event) => {
@@ -5963,9 +6127,260 @@ if (profileButtonEl && profilePanelEl) {
   });
 }
 
+// --- two-factor authentication ------------------------------------------------
+const twoFactorStatusEl = document.getElementById("twofactor-status");
+const twoFactorManageEl = document.getElementById("twofactor-manage");
+const twoFactorModalEl = document.getElementById("twofactor-modal");
+const twoFactorBodyEl = document.getElementById("twofactor-body");
+const twoFactorErrorEl = document.getElementById("twofactor-error");
+const twoFactorConfirmEl = document.getElementById("twofactor-confirm");
+const twoFactorCloseEl = document.getElementById("twofactor-close");
+const twoFactorTitleEl = document.getElementById("twofactor-title");
+let pendingFactorId = "";
+
+function twoFactorStatusText(status) {
+  if (!status || !status.ok) return "Could not check two-factor right now.";
+  if (!status.enabled) {
+    return "Not set up. Add an authenticator app for a second step at sign-in.";
+  }
+  const names = (status.factors || [])
+    .filter((factor) => factor.verified)
+    .map((factor) => factor.name || "Authenticator app");
+  return `On — ${names.join(", ")}. A code is asked for at every sign-in.`;
+}
+
+async function refreshTwoFactorStatus() {
+  const api = desktopApi();
+  if (!twoFactorStatusEl || !api || !api.auth_mfa_status) return null;
+  let status = null;
+  try {
+    status = await api.auth_mfa_status();
+  } catch {
+    status = null;
+  }
+  twoFactorStatusEl.textContent = twoFactorStatusText(status);
+  if (twoFactorManageEl) {
+    twoFactorManageEl.textContent =
+      status && status.enabled ? "Manage authenticator app" : "Set up an authenticator app";
+  }
+  return status;
+}
+
+function closeTwoFactorModal() {
+  if (!twoFactorModalEl) return;
+  twoFactorModalEl.classList.add("hidden");
+  pendingFactorId = "";
+  if (twoFactorConfirmEl) twoFactorConfirmEl.classList.add("hidden");
+  showError(twoFactorErrorEl, "");
+}
+
+function twoFactorLine(text, className) {
+  const p = document.createElement("p");
+  if (className) p.className = className;
+  p.textContent = text;
+  return p;
+}
+
+/** Turn an inline SVG into a data URI an <img> will actually load. */
+function svgToDataUri(svg) {
+  const bytes = new TextEncoder().encode(svg);
+  let binary = "";
+  for (const byte of bytes) binary += String.fromCharCode(byte);
+  return `data:image/svg+xml;base64,${btoa(binary)}`;
+}
+
+/**
+ * The auth server hands back the QR as an *unencoded* `data:image/svg+xml;utf-8,`
+ * URI, which browsers refuse to load in an <img>, so it rendered as broken alt
+ * text. Normalise every shape it might arrive in.
+ */
+function twoFactorQrSource(raw) {
+  const value = String(raw || "").trim();
+  if (!value) return "";
+  if (value.startsWith("data:image/svg+xml")) {
+    const comma = value.indexOf(",");
+    if (comma === -1) return value;
+    const head = value.slice(0, comma);
+    if (head.includes("base64")) return value;
+    let svg = value.slice(comma + 1);
+    try {
+      svg = decodeURIComponent(svg);
+    } catch {
+      /* leave it as it came */
+    }
+    return svgToDataUri(svg);
+  }
+  if (value.startsWith("<")) return svgToDataUri(value);
+  return value;
+}
+
+async function startTwoFactorEnrolment() {
+  const api = desktopApi();
+  if (!api || !api.auth_mfa_enroll) {
+    showError(twoFactorErrorEl, "Update the app to set up an authenticator app.");
+    return;
+  }
+  if (twoFactorTitleEl) twoFactorTitleEl.textContent = "Add an authenticator app";
+  twoFactorBodyEl.innerHTML = "";
+  twoFactorConfirmEl && twoFactorConfirmEl.classList.add("hidden");
+  twoFactorBodyEl.append(
+    twoFactorLine(
+      "Scan this in Google Authenticator, Authy, Microsoft Authenticator or 1Password, then enter the 6-digit code it shows.",
+      "lede"
+    )
+  );
+  let started = null;
+  try {
+    started = await api.auth_mfa_enroll("Authenticator app");
+  } catch {
+    started = { ok: false, error: "Could not start two-factor setup. Try again." };
+  }
+  if (!started || !started.ok) {
+    showError(twoFactorErrorEl, (started && started.error) || "Could not start two-factor setup.");
+    return;
+  }
+  pendingFactorId = started.factor_id;
+  if (started.qr_code) {
+    // Straight from the auth server; normalised so an <img> can actually load it.
+    const img = document.createElement("img");
+    img.className = "twofactor-qr";
+    img.alt = "QR code for your authenticator app";
+    img.src = twoFactorQrSource(started.qr_code);
+    img.addEventListener("error", () => {
+      // Never leave a broken image on screen: point at the key instead.
+      img.remove();
+      twoFactorBodyEl.insertBefore(
+        twoFactorLine("The QR picture could not be drawn here. Use the key below instead.", "mute-note"),
+        twoFactorBodyEl.firstChild.nextSibling
+      );
+    });
+    twoFactorBodyEl.append(img);
+  }
+  if (started.secret) {
+    twoFactorBodyEl.append(twoFactorLine("Or type this key by hand:", "mute-note"));
+    twoFactorBodyEl.append(twoFactorLine(started.secret, "twofactor-secret"));
+  }
+  const label = document.createElement("label");
+  label.setAttribute("for", "twofactor-code");
+  label.textContent = "Code from the app";
+  const input = document.createElement("input");
+  input.id = "twofactor-code";
+  input.type = "text";
+  input.inputMode = "numeric";
+  input.maxLength = 6;
+  input.autocomplete = "one-time-code";
+  input.placeholder = "123456";
+  input.className = "ui-input";
+  twoFactorBodyEl.append(label, input);
+  if (twoFactorConfirmEl) twoFactorConfirmEl.classList.remove("hidden");
+  input.focus();
+}
+
+async function openTwoFactorModal() {
+  if (!twoFactorModalEl) return;
+  showError(twoFactorErrorEl, "");
+  twoFactorBodyEl.innerHTML = "";
+  if (twoFactorConfirmEl) twoFactorConfirmEl.classList.add("hidden");
+  twoFactorModalEl.classList.remove("hidden");
+  const status = await refreshTwoFactorStatus();
+  const factors = (status && status.factors) || [];
+  if (!factors.length) {
+    await startTwoFactorEnrolment();
+    return;
+  }
+  if (twoFactorTitleEl) twoFactorTitleEl.textContent = "Your authenticator app";
+  for (const factor of factors) {
+    const row = document.createElement("div");
+    row.className = "drop-actions";
+    // An enrolment that was started and never confirmed is listed too, so it
+    // can be cleared instead of silently piling up another factor each attempt.
+    row.append(
+      twoFactorLine(
+        factor.verified
+          ? factor.name || "Authenticator app"
+          : `${factor.name || "Authenticator app"} — started but never confirmed`,
+        "lede"
+      )
+    );
+    const off = document.createElement("button");
+    off.type = "button";
+    off.className = "danger";
+    off.textContent = "Turn off";
+    off.addEventListener("click", () => disableTwoFactor(factor.id));
+    row.append(off);
+    twoFactorBodyEl.append(row);
+  }
+  if (!status || !status.enabled) {
+    const again = document.createElement("button");
+    again.type = "button";
+    again.className = "ui-btn ui-btn-primary";
+    again.textContent = "Set up an authenticator app";
+    again.addEventListener("click", () => startTwoFactorEnrolment());
+    twoFactorBodyEl.append(again);
+  }
+  if (status && status.recovery_note) {
+    twoFactorBodyEl.append(twoFactorLine(status.recovery_note, "mute-note"));
+  }
+}
+
+async function confirmTwoFactor() {
+  const api = desktopApi();
+  const input = document.getElementById("twofactor-code");
+  const code = input ? input.value.trim() : "";
+  if (!/^\d{6}$/.test(code)) {
+    showError(twoFactorErrorEl, "Enter the 6-digit code the app shows.");
+    if (input) input.focus();
+    return;
+  }
+  if (!api || !api.auth_mfa_enroll_confirm) return;
+  if (twoFactorConfirmEl) twoFactorConfirmEl.disabled = true;
+  let result = null;
+  try {
+    result = await api.auth_mfa_enroll_confirm(pendingFactorId, code);
+  } catch {
+    result = { ok: false, error: "Could not confirm the code. Try again." };
+  }
+  if (twoFactorConfirmEl) twoFactorConfirmEl.disabled = false;
+  if (!result || !result.ok) {
+    showError(twoFactorErrorEl, (result && result.error) || "That code was not accepted.");
+    if (input) {
+      input.value = "";
+      input.focus();
+    }
+    return;
+  }
+  closeTwoFactorModal();
+  await refreshTwoFactorStatus();
+}
+
+async function disableTwoFactor(factorId) {
+  const api = desktopApi();
+  if (!api || !api.auth_mfa_disable) return;
+  let result = null;
+  try {
+    result = await api.auth_mfa_disable(factorId);
+  } catch {
+    result = { ok: false, error: "Could not turn off two-factor. Try again." };
+  }
+  if (!result || !result.ok) {
+    showError(twoFactorErrorEl, (result && result.error) || "Could not turn off two-factor.");
+    return;
+  }
+  closeTwoFactorModal();
+  await refreshTwoFactorStatus();
+}
+
+if (twoFactorManageEl) {
+  twoFactorManageEl.addEventListener("click", (event) => {
+    event.stopPropagation();
+    openTwoFactorModal();
+  });
+}
+if (twoFactorConfirmEl) twoFactorConfirmEl.addEventListener("click", confirmTwoFactor);
+if (twoFactorCloseEl) twoFactorCloseEl.addEventListener("click", closeTwoFactorModal);
+
 const authLogoutBtn = document.getElementById("auth-logout");
-const authAccountBtn = document.getElementById("auth-account");
-if (authAccountBtn) {
+const authAccountBtn = document.getElementById("auth-account");if (authAccountBtn) {
   authAccountBtn.addEventListener("click", async () => {
     const api = desktopApi();
     if (!api || !api.open_account) return;

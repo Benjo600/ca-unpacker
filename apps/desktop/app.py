@@ -1172,7 +1172,9 @@ class DesktopApi:
     def check_protocol_registered(self) -> dict:
         return {"ok": True, "registered": False}
 
-    def login_with_password(self, email: str, password: str) -> dict:
+    def login_with_password(
+        self, email: str, password: str, remember: bool = True
+    ) -> dict:
         address = str(email or "").strip()
         secret = str(password or "")
         if not address:
@@ -1180,16 +1182,75 @@ class DesktopApi:
         if not secret:
             return {"ok": False, "error": "Enter your password."}
         try:
-            auth.sign_in_with_password(address, secret)
+            result = auth.sign_in_with_password(address, secret, bool(remember))
         except ValueError as exc:
             return {"ok": False, "error": str(exc)}
         except Exception:
             return {"ok": False, "error": "Could not reach the sign-in service. Try again."}
+        # A second factor is enrolled: the password alone is not a sign-in, so
+        # there is no session to check quota or report usage against yet.
+        if isinstance(result, dict) and result.get("mfa_required"):
+            return {
+                "ok": True,
+                "mfa_required": True,
+                "signed_in": False,
+                "email": result.get("email") or address,
+                "factors": result.get("factors") or [],
+            }
         try:
             auth.fetch_quota()
         except Exception:
             pass
+        return {"ok": True, "mfa_required": False, **auth.get_auth_state()}
+
+    def auth_mfa_verify(self, code: str) -> dict:
+        try:
+            auth.verify_mfa_code(str(code or ""))
+        except ValueError as exc:
+            return {"ok": False, "error": str(exc)}
+        except Exception:
+            return {"ok": False, "error": "Could not check the code. Try again."}
+        try:
+            auth.fetch_quota()
+        except Exception:
+            pass
+        return {"ok": True, "mfa_required": False, **auth.get_auth_state()}
+
+    def auth_mfa_status(self) -> dict:
+        try:
+            status = auth.mfa_status()
+        except ValueError as exc:
+            return {"ok": False, "error": str(exc)}
+        except Exception:
+            return {"ok": False, "error": "Could not check your account right now."}
+        return {"ok": True, "recovery_note": auth.recovery_note(), **status}
+
+    def auth_mfa_enroll(self, name: str = "Authenticator app") -> dict:
+        try:
+            started = auth.mfa_enroll(str(name or "Authenticator app"))
+        except ValueError as exc:
+            return {"ok": False, "error": str(exc)}
+        except Exception:
+            return {"ok": False, "error": "Could not start two-factor setup. Try again."}
+        return {"ok": True, **started}
+
+    def auth_mfa_enroll_confirm(self, factor_id: str, code: str) -> dict:
+        try:
+            auth.mfa_enroll_confirm(str(factor_id or ""), str(code or ""))
+        except ValueError as exc:
+            return {"ok": False, "error": str(exc)}
+        except Exception:
+            return {"ok": False, "error": "Could not confirm the code. Try again."}
         return {"ok": True, **auth.get_auth_state()}
+
+    def auth_mfa_disable(self, factor_id: str) -> dict:
+        try:
+            status = auth.mfa_disable(str(factor_id or ""))
+        except ValueError as exc:
+            return {"ok": False, "error": str(exc)}
+        except Exception:
+            return {"ok": False, "error": "Could not turn off two-factor. Try again."}
+        return {"ok": True, **(status or {})}
 
     def signup_with_password(self, email: str, password: str) -> dict:
         address = str(email or "").strip()

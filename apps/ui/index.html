@@ -123,18 +123,36 @@
       <p class="eyebrow">Account</p>
       <h1 id="auth-title">Sign in to CA Unpacker</h1>
       <p class="lede" id="auth-lede">Create an account or sign in to continue. All processing stays on this PC.</p>
-      <form id="auth-form" autocomplete="on">
-        <label for="auth-email">Email</label>
-        <input id="auth-email" type="email" autocomplete="email" placeholder="you@firm.in" />
-        <label for="auth-password">Password</label>
-        <input id="auth-password" type="password" autocomplete="current-password" placeholder="Your password" />
-        <button type="submit" id="auth-submit">Log in</button>
-      </form>
-      <p class="auth-links">
-        <button type="button" class="link" id="auth-forgot">Forgot password?</button>
-        <span> · </span>
-        <button type="button" class="link" id="auth-mode-toggle">Create account instead</button>
-      </p>
+      <div id="auth-login-step">
+        <form id="auth-form" autocomplete="on">
+          <label for="auth-email">Email</label>
+          <input id="auth-email" type="email" autocomplete="email" placeholder="you@firm.in" />
+          <label for="auth-password">Password</label>
+          <input id="auth-password" type="password" autocomplete="current-password" placeholder="Your password" />
+          <label class="auth-remember" for="auth-remember">
+            <input id="auth-remember" type="checkbox" checked />
+            <span>Keep me signed in on this PC</span>
+          </label>
+          <button type="submit" id="auth-submit">Log in</button>
+        </form>
+        <p class="auth-links">
+          <button type="button" class="link" id="auth-forgot">Forgot password?</button>
+          <span> · </span>
+          <button type="button" class="link" id="auth-mode-toggle">Create account instead</button>
+        </p>
+      </div>
+      <div id="auth-mfa-step" class="hidden">
+        <p class="lede" id="auth-mfa-lede">Enter the 6-digit code from your authenticator app.</p>
+        <form id="auth-mfa-form" autocomplete="off">
+          <label for="auth-mfa-code">Code from your authenticator app</label>
+          <input id="auth-mfa-code" type="text" inputmode="numeric" autocomplete="one-time-code"
+                 maxlength="6" pattern="[0-9]*" placeholder="123456" />
+          <button type="submit" id="auth-mfa-submit">Verify and continue</button>
+        </form>
+        <p class="auth-links">
+          <button type="button" class="link" id="auth-mfa-back">Back to sign in</button>
+        </p>
+      </div>
       <p id="auth-error" class="error" hidden></p>
       <p id="auth-notice" class="notice" hidden></p>
       <p id="workspace-error" class="error" hidden></p>
@@ -258,12 +276,13 @@
         </div>
         <div class="rail-actions">
           <div id="profile" class="rail-account hidden">
-            <button type="button" id="profile-button" class="rail-account-btn" aria-haspopup="menu" aria-expanded="false">
+            <button type="button" id="profile-button" class="rail-account-btn" aria-haspopup="menu" aria-expanded="false" title="Account: plan, usage and sign out">
               <span id="profile-initial" class="rail-account-seal" aria-hidden="true">·</span>
               <span class="rail-account-text">
                 <span class="rail-account-caption">Account</span>
                 <span id="profile-rail-email" class="rail-account-email"></span>
               </span>
+              <svg class="rail-account-chevron" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path fill="currentColor" d="M4.6 6.2 8 9.6l3.4-3.4 1.1 1.1L8 11.8 2.5 7.3z"/></svg>
               <span class="sr-only">Account</span>
             </button>
             <div id="profile-panel" class="profile-panel" role="menu" hidden>
@@ -274,6 +293,11 @@
                 <div class="profile-meter-fill" id="profile-meter-fill"></div>
               </div>
               <p id="quota-text" class="profile-quota"></p>
+              <div class="profile-2fa">
+                <p class="profile-eyebrow">Two-factor authentication</p>
+                <p id="twofactor-status" class="profile-quota"></p>
+                <button type="button" class="ghost profile-account" id="twofactor-manage">Set up an authenticator app</button>
+              </div>
               <section id="update-card" class="update-card hidden" aria-live="polite">
                 <p class="update-card-kicker">APP UPDATE</p>
                 <p id="update-banner" class="update-banner hidden"></p>
@@ -370,8 +394,8 @@
         </div>
         <button type="submit" class="ui-btn ui-btn-primary">Add client</button>
       </form>
+      <p id="desk-error" class="error type-status" role="status" hidden></p>
       <p class="add-row-hint type-muted">The profile decides which treatment checks run on this client's packs. You can change it later.</p>
-      <p id="desk-error" class="error type-status" hidden></p>
 
       <div class="client-search" role="search" aria-label="Find a client">
         <label class="ui-field-label" for="client-search">Find a client</label>
@@ -848,6 +872,19 @@
           <button type="button" class="ghost" id="license-cancel">Close</button>
         </div>
       </form>
+    </div>
+  </div>
+
+  <div id="twofactor-modal" class="modal hidden">
+    <div class="modal-card">
+      <p class="eyebrow">Two-factor authentication</p>
+      <h1 id="twofactor-title">Add an authenticator app</h1>
+      <div id="twofactor-body"></div>
+      <p id="twofactor-error" class="error" hidden></p>
+      <div class="drop-actions">
+        <button type="button" class="danger hidden" id="twofactor-confirm">Turn on two-factor</button>
+        <button type="button" class="ghost" id="twofactor-close">Close</button>
+      </div>
     </div>
   </div>
 

@@ -125,6 +125,26 @@ html, body {
   outline-offset: 2px;
 }
 
+/* Without this the row reads as a label, so the plan, usage and sign-out
+   controls behind it were effectively undiscoverable. */
+.rail-account-chevron {
+  flex: 0 0 auto;
+  width: 14px;
+  height: 14px;
+  margin-left: auto;
+  opacity: 0.6;
+  transition: transform 120ms ease, opacity 120ms ease;
+}
+
+.rail-account-btn:hover .rail-account-chevron,
+.rail-account-btn[aria-expanded="true"] .rail-account-chevron {
+  opacity: 1;
+}
+
+.rail-account-btn[aria-expanded="true"] .rail-account-chevron {
+  transform: rotate(180deg);
+}
+
 .rail-account-seal {
   display: block;
   flex: 0 0 32px;
@@ -254,6 +274,35 @@ html, body {
 .profile-privacy strong { color: var(--ok); }
 
 .profile-logout { width: 100%; }
+
+.profile-2fa {
+  margin: 0 0 14px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+}
+
+.profile-2fa .profile-account { width: 100%; }
+
+/* The enrolment QR is an SVG data URI straight from the auth server. */
+.twofactor-qr {
+  display: block;
+  width: 168px;
+  height: 168px;
+  margin: 4px 0 12px;
+  background: #fff;
+  border: 1px solid var(--line);
+}
+
+.twofactor-secret {
+  margin: 0 0 12px;
+  padding: 8px 10px;
+  font-family: Consolas, ui-monospace, monospace;
+  font-size: 13px;
+  letter-spacing: 0.08em;
+  background: #1b30280f;
+  border-left: 3px solid var(--ink);
+  word-break: break-all;
+}
 
 /* Update docket inside the profile panel. Compact so the account card keeps
    its shape, but the mandatory banner stays loud. */
@@ -944,6 +993,17 @@ button:disabled:hover { background: var(--ink); }
   font-size: 13px;
 }
 
+/* A confirmation in the same slot as an error: same weight, different voice. */
+.error.field-ok {
+  color: var(--ok);
+}
+
+/* The client that was just added, so it is findable in a long list. */
+.client-row-new {
+  background: #e7f4ec;
+  box-shadow: inset 3px 0 0 var(--ok);
+}
+
 .notice {
   margin: 12px 0 0;
   padding: 8px 10px;
@@ -975,6 +1035,37 @@ button.link:disabled:hover { background: transparent; }
 #auth-form label:first-child { margin-top: 0; }
 
 #auth-form button[type="submit"] { width: 100%; }
+
+#auth-mfa-form label { margin-top: 16px; }
+
+#auth-mfa-form label:first-child { margin-top: 0; }
+
+#auth-mfa-form button[type="submit"] { width: 100%; }
+
+#auth-mfa-code {
+  font-family: Consolas, ui-monospace, monospace;
+  font-size: 20px;
+  letter-spacing: 0.3em;
+}
+
+/* A quiet opt-in, not a second submit button competing with Log in. */
+.auth-remember {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 14px;
+  font-size: 13px;
+  color: var(--mute);
+}
+
+.auth-remember input {
+  margin: 0;
+  /* A blanket `input { width: 100% }` stretches the box across the card and
+     pushes its own label to the far edge. */
+  flex: 0 0 auto;
+  width: 16px;
+  height: 16px;
+}
 
 .auth-links {
   display: flex;
