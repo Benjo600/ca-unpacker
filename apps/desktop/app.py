@@ -20,6 +20,7 @@ import webview
 from sqlalchemy import func
 
 from apps.desktop import updater
+from apps.desktop.protocol import ensure_registered
 from apps.engine import updates
 from apps.engine.clients import (
     create_client,

@@ -1322,7 +1322,7 @@ function setDumpBusy() {
 // control says the same thing before the click instead of after it.
 function updateDuplicateCleanup() {
   if (!removeDuplicatesBtn) return;
-  removeDuplicatesBtn.disabled = activeJobId !== null;
+  removeDuplicatesBtn.disabled = periodBusy(currentPeriod?.id);
   removeDuplicatesBtn.classList.toggle("hidden", lastFiles.length === 0);
 }
 
@@ -5197,7 +5197,7 @@ function openRemoveDuplicatesModal() {
   if (!modal || !confirmBtn) return;
   // An empty period has nothing to collapse, and the button is hidden then.
   if (!currentPeriod || !lastFiles.length) return;
-  if (activeJobId !== null) {
+  if (periodBusy(currentPeriod.id)) {
     showError(
       dumpErrorEl,
       "This period is still being processed. Wait for it to finish, then remove the duplicates."
