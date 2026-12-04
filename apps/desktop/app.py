@@ -785,6 +785,17 @@ class DesktopApi:
     def get_auth_state(self) -> dict:
         return auth.get_auth_state()
 
+    def support_summary(self) -> dict:
+        """Generate only allowlisted status fields, with no file or network access."""
+        state = update_controller().snapshot().status
+        return {
+            "schema": 1,
+            "app_version": APP_VERSION,
+            "platform": "Windows" if sys.platform == "win32" else "Other",
+            "build": "installed" if getattr(sys, "frozen", False) else "development",
+            "update_state": state if state in updates.STATUSES else "unknown",
+        }
+
     # -- updates ---------------------------------------------------------
 
     def get_update_state(self, force_check: bool = False) -> dict:

@@ -5049,6 +5049,39 @@ saveFirmBtn.addEventListener("click", async () => {
   });
 });
 
+const supportDialog = document.getElementById("support-summary");
+const supportReport = document.getElementById("support-report");
+const supportCopy = document.getElementById("support-copy");
+let supportGeneration = 0;
+document.getElementById("support-open")?.addEventListener("click", async () => {
+  if (!supportDialog || supportDialog.open) return;
+  const generation = ++supportGeneration;
+  supportCopy.disabled = true;
+  supportCopy.textContent = "Copy summary";
+  supportReport.value = "Preparing summary…";
+  supportDialog.showModal();
+  try {
+    const summary = await window.pywebview.api.support_summary();
+    if (!supportDialog.open || generation !== supportGeneration) return;
+    supportReport.value = JSON.stringify(summary, null, 2);
+    supportCopy.disabled = false;
+  } catch {
+    if (supportDialog.open && generation === supportGeneration) {
+      supportReport.value = "The summary is unavailable. Nothing was sent.";
+    }
+  }
+});
+supportCopy?.addEventListener("click", async () => {
+  try {
+    await navigator.clipboard.writeText(supportReport.value);
+    supportCopy.textContent = "Copied";
+  } catch {
+    supportReport.focus();
+    supportReport.select();
+    supportCopy.textContent = "Selected — press Ctrl+C";
+  }
+});
+
 document.getElementById("pick-output").addEventListener("click", chooseOutputFolder);
 document.getElementById("change-output").addEventListener("click", async () => {
   const path = await chooseOutputFolder();

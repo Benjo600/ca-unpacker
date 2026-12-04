@@ -26,5 +26,22 @@ and is not retroactive.
    `supabase/tests/admin_plan_history.sql` in a disposable migrated database.
    The test rolls back its fixtures.
 
-Pending phases: release adoption and Windows signed-release checks, then
-explicit opt-in support diagnostics. Do not transmit client document data.
+The staged rollout needs Windows signed-release checks before any production use. Do not transmit client document data.
+
+## Release and support preview
+
+Deploy migration `20261204063000_admin_release_health.sql` followed by the
+`admin-release-health` function to staging. The Releases page displays the share
+of devices checking in during the last 30 days that report the published build.
+It does not infer update success or failure from devices that haven't checked in.
+Verify the aggregate in a disposable empty database with
+`supabase/tests/admin_release_health.sql`.
+
+The desktop **Support summary** shows a fixed, local-only report with app
+version, build type, platform family and update state. The user chooses whether
+to copy or share it. The app does not upload the report or read logs, filenames,
+or documents to produce it.
+
+Remaining release gates: validate the signing certificate and signed Windows
+installer, test it on a standard Windows account, then add pilot-cohort rollout
+and privacy-reviewed failure metrics. The adoption panel is not a publish gate.
