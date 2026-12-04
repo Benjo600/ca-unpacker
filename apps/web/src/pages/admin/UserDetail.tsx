@@ -5,76 +5,88 @@ import PlanBadge from "../../components/PlanBadge";
 import { Alert, FieldLabel, PrimaryButton, SelectInput } from "../../components/ui";
 import {
   currentMonthLabel,
-  fetchAdminOrgs,
+  fetchAdminFirm,
+  fileLimitForPlan,
+  PlanConflictError,
   formatDate,
   formatFileLimit,
   updateOrgPlan,
-  type AdminOrg,
+  type AdminFirmDetail,
   type PlanType,
 } from "../../lib/admin";
 
+function formatDateTime(value: string | null) {
+  if (!value) return "Not reported";
+  const parsed = new Date(value);
+  if (!Number.isFinite(parsed.getTime())) return "Not reported";
+  return new Intl.DateTimeFormat("en-IN", { dateStyle: "medium", timeStyle: "short" }).format(parsed);
+}
+
 export default function UserDetail() {
   const { id } = useParams<{ id: string }>();
-  const [org, setOrg] = useState<AdminOrg | null>(null);
+  return id ? <FirmDetail key={id} id={id} /> : <Alert variant="error">Firm not found.</Alert>;
+}
+
+function FirmDetail({ id }: { id: string }) {
+  const [detail, setDetail] = useState<AdminFirmDetail | null>(null);
   const [plan, setPlan] = useState<PlanType>("starter");
   const [error, setError] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [refresh, setRefresh] = useState(0);
+  const org = detail?.org;
+
+  function applyDetail(data: AdminFirmDetail) {
+    setDetail(data);
+    setPlan(data.org.plan);
+  }
 
   useEffect(() => {
-    fetchAdminOrgs()
-      .then((orgs) => {
-        const match = orgs.find((o) => o.id === id) ?? null;
-        setOrg(match);
-        if (match) setPlan(match.plan);
+    const controller = new AbortController();
+    setLoading(true);
+    setError(null);
+    setMessage(null);
+    fetchAdminFirm(id, controller.signal)
+      .then((data) => { if (!controller.signal.aborted) applyDetail(data); })
+      .catch((err) => {
+        if (!controller.signal.aborted) setError(err instanceof Error ? err.message : "Failed to load firm.");
       })
-      .catch((err) => setError(err instanceof Error ? err.message : "Failed to load"))
-      .finally(() => setLoading(false));
-  }, [id]);
+      .finally(() => { if (!controller.signal.aborted) setLoading(false); });
+    return () => controller.abort();
+  }, [id, refresh]);
 
   async function handlePlanSubmit(e: FormEvent) {
     e.preventDefault();
-    if (!org) return;
+    if (!org || saving || plan === org.plan) return;
+    if ((plan === "suspended" || org.plan === "suspended") &&
+      !window.confirm(`Change ${org.name} from ${org.plan} to ${plan}?`)) return;
     setSaving(true);
     setError(null);
     setMessage(null);
     try {
-      await updateOrgPlan(org.id, plan);
-      setOrg((prev) =>
-        prev
-          ? {
-              ...prev,
-              plan,
-              file_limit: plan === "pro" ? null : plan === "starter" ? 100 : 0,
-            }
-          : prev,
-      );
+      const saved = await updateOrgPlan(org.id, plan, org.plan);
+      setDetail((prev) => prev && {
+        ...prev,
+        org: { ...prev.org, plan: saved.plan, file_limit: fileLimitForPlan(saved.plan) },
+      });
+      setPlan(saved.plan);
       setMessage("Plan updated.");
+      try {
+        applyDetail(await fetchAdminFirm(id));
+      } catch {
+        setError("Plan saved, but history could not refresh. Reload this firm to see the latest history.");
+      }
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to update");
-    } finally {
-      setSaving(false);
-    }
-  }
-
-  async function toggleSuspend() {
-    if (!org) return;
-    const next: PlanType = org.plan === "suspended" ? "starter" : "suspended";
-    setSaving(true);
-    setError(null);
-    setMessage(null);
-    try {
-      await updateOrgPlan(org.id, next);
-      setPlan(next);
-      setOrg((prev) =>
-        prev
-          ? { ...prev, plan: next, file_limit: next === "starter" ? 100 : 0 }
-          : prev,
-      );
-      setMessage(next === "suspended" ? "Account suspended." : "Account restored.");
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to update");
+      if (err instanceof PlanConflictError) {
+        try {
+          applyDetail(await fetchAdminFirm(id));
+        } catch {
+          setError("The plan changed. Reload this firm before trying again.");
+          return;
+        }
+      }
+      setError(err instanceof Error ? err.message : "Failed to update plan.");
     } finally {
       setSaving(false);
     }
@@ -84,11 +96,11 @@ export default function UserDetail() {
     return <div className="h-64 animate-pulse rounded-xl bg-rule/40" />;
   }
 
-  if (!org) {
+  if (!org || !detail) {
     return (
       <div>
         <p className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-bad">
-          Firm not found.
+          {error ?? "Firm not found."}
         </p>
         <Link
           to="/admin/users"
@@ -123,7 +135,13 @@ export default function UserDetail() {
           </h1>
           <p className="mt-1 text-sm text-mute">{org.email}</p>
         </div>
-        <PlanBadge plan={org.plan} />
+        <div className="flex flex-wrap items-center gap-3">
+          <PlanBadge plan={org.plan} />
+          <button type="button" disabled={saving} onClick={() => setRefresh((n) => n + 1)}
+            className="rounded-lg border border-rule px-3 py-2 text-sm text-mute hover:text-accent">
+            Refresh
+          </button>
+        </div>
       </header>
 
       {error ? <Alert variant="error">{error}</Alert> : null}
@@ -187,6 +205,7 @@ export default function UserDetail() {
               <FieldLabel htmlFor="plan">Subscription plan</FieldLabel>
               <SelectInput
                 id="plan"
+                disabled={saving}
                 value={plan}
                 onChange={(e) => setPlan(e.target.value as PlanType)}
               >
@@ -198,21 +217,70 @@ export default function UserDetail() {
             <div className="flex flex-wrap gap-3">
               <PrimaryButton
                 type="submit"
-                disabled={saving}
+                disabled={saving || plan === org.plan}
                 className="!w-auto px-6"
               >
                 {saving ? "Saving…" : "Save plan"}
               </PrimaryButton>
-              <button
-                type="button"
-                disabled={saving}
-                onClick={toggleSuspend}
-                className="h-11 rounded-lg border border-red-200 bg-red-50 px-6 text-sm font-semibold text-bad transition hover:bg-red-100 disabled:opacity-50"
-              >
-                {org.plan === "suspended" ? "Restore account" : "Suspend"}
-              </button>
+
             </div>
           </form>
+        </section>
+        <section className="rounded-xl border border-rule/80 bg-white p-6 shadow-card lg:col-span-3">
+          <h2 className="text-sm font-bold uppercase tracking-wider text-mute">Installed devices</h2>
+          <p className="mt-2 text-sm text-mute">
+            Based on the desktop app’s last check-in, not live online status.
+          </p>
+          {detail.devices.length === 0 ? <p className="mt-4 text-sm">No devices have checked in.</p> : (
+            <div className="mt-4 overflow-x-auto">
+              <table className="w-full min-w-[28rem] text-left text-sm">
+                <thead className="text-mute">
+                  <tr><th scope="col" className="py-2">Device ID</th><th scope="col">Reported version</th>
+                    <th scope="col">Last seen</th><th scope="col">Registration</th></tr>
+                </thead>
+                <tbody>
+                  {detail.devices.map((device) => (
+                    <tr className="border-t border-rule" key={device.id}>
+                      <td className="py-3 font-mono" title={device.id}>{device.id.slice(0, 8)}</td>
+                      <td>{device.app_version || "Not reported"}</td>
+                      <td>{formatDateTime(device.last_seen_at)}</td>
+                      <td>{device.active ? "Active" : "Inactive"}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+              {org.device_count > detail.devices.length && (
+                <p className="mt-2 text-xs text-mute">Showing the {detail.devices.length} most recent of {org.device_count} devices.</p>
+              )}
+            </div>
+          )}
+        </section>
+
+        <section className="rounded-xl border border-rule/80 bg-white p-6 shadow-card lg:col-span-3">
+          <h2 className="text-sm font-bold uppercase tracking-wider text-mute">Plan-change history</h2>
+          {detail.plan_history.length === 0 ? (
+            <p className="mt-4 text-sm">No recorded changes yet. History starts when this feature is deployed.</p>
+          ) : (
+            <div className="mt-4 overflow-x-auto">
+              <table className="w-full min-w-[30rem] text-left text-sm">
+                <thead className="text-mute">
+                  <tr><th scope="col" className="py-2">Previous plan</th><th scope="col">New plan</th>
+                    <th scope="col">Changed by</th><th scope="col">Time</th></tr>
+                </thead>
+                <tbody>
+                  {detail.plan_history.map((event) => (
+                    <tr className="border-t border-rule" key={event.id}>
+                      <td className="py-3 capitalize">{event.previous_plan}</td>
+                      <td className="capitalize">{event.new_plan}</td>
+                      <td>{event.actor_email}</td>
+                      <td>{formatDateTime(event.created_at)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+              {detail.history_truncated && <p className="mt-2 text-xs text-mute">Showing the latest {detail.plan_history.length} changes.</p>}
+            </div>
+          )}
         </section>
       </div>
     </div>

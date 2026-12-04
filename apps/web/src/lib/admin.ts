@@ -18,6 +18,28 @@ export interface AdminListResponse {
   orgs: AdminOrg[];
 }
 
+export interface AdminDevice {
+  id: string;
+  app_version: string;
+  last_seen_at: string;
+  active: boolean;
+}
+
+export interface PlanHistoryEntry {
+  id: string;
+  previous_plan: PlanType;
+  new_plan: PlanType;
+  actor_email: string;
+  created_at: string;
+}
+
+export interface AdminFirmDetail {
+  org: AdminOrg;
+  devices: AdminDevice[];
+  plan_history: PlanHistoryEntry[];
+  history_truncated: boolean;
+}
+
 export interface AdminUpdatePlanResponse {
   ok: boolean;
   plan: PlanType;
@@ -61,22 +83,48 @@ export async function fetchAdminOrgs(): Promise<AdminOrg[]> {
   return data.orgs;
 }
 
+export async function fetchAdminFirm(id: string, signal?: AbortSignal): Promise<AdminFirmDetail> {
+  const query = new URLSearchParams({ org_id: id });
+  const res = await fetch(`${functionsBaseUrl()}/admin-get-org?${query}`, {
+    headers: await authHeaders(),
+    signal,
+    cache: "no-store",
+  });
+
+  if (res.status === 403) throw new AdminForbiddenError();
+  if (!res.ok) {
+    const message = await readErrorMessage(res);
+    throw new Error(message || `Failed to load firm (${res.status})`);
+  }
+  return (await res.json()) as AdminFirmDetail;
+}
+
+export class PlanConflictError extends Error {
+  constructor() {
+    super("Another admin changed this plan. Review the current plan before saving again.");
+    this.name = "PlanConflictError";
+  }
+}
+
 export async function updateOrgPlan(
   orgId: string,
   plan: PlanType,
+  expectedPlan: PlanType,
 ): Promise<AdminUpdatePlanResponse> {
   const res = await fetch(`${functionsBaseUrl()}/admin-update-plan`, {
     method: "POST",
     headers: await authHeaders(),
-    body: JSON.stringify({ org_id: orgId, plan }),
+    body: JSON.stringify({ org_id: orgId, plan, expected_plan: expectedPlan }),
   });
 
   if (res.status === 403) {
     throw new AdminForbiddenError();
   }
 
+  if (res.status === 409) throw new PlanConflictError();
+
   if (!res.ok) {
-    const body = await res.text();
+    const body = await readErrorMessage(res);
     throw new Error(body || `Failed to update plan (${res.status})`);
   }
 
