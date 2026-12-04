@@ -4,10 +4,14 @@ import re
 from pathlib import Path
 from typing import Any
 
+from apps.engine.clients import GSTIN_RE
+from apps.engine.periods import normalize_period_label
 from apps.engine.import_limits import ImportTooLarge, load_gstr_json
 from apps.engine.validators.gstin import gstin_flags
 from apps.engine.validators.hsn_rates import hsn_rate_flags
 from apps.engine.validators.states import is_intra_utgst
+
+GSTR_RETURN_KINDS = frozenset({"gstr_1", "gstr_2a", "gstr_2b", "gstr_3b"})
 
 _SUP_3B = {
     "osup_det": "Outward taxable (other than zero rated)",
@@ -46,12 +50,62 @@ def parse_gstr_file(path: Path, kind: str, filename: str | None = None) -> dict:
             "rows": [],
             "error": f"{kind} is not a GSTR return this app can read",
         }
+    data = payload.get("data")
+    envelopes = (payload, data) if isinstance(data, dict) else (payload,)
+    declared_gstins = [item["gstin"] for item in envelopes if item.get("gstin") is not None]
+    declared_periods = [
+        item[key]
+        for item in envelopes
+        for key in ("rtnprd", "fp", "ret_period")
+        if item.get(key) is not None
+    ]
     return {
         "kind": kind,
-        "gstin": payload.get("gstin"),
-        "period": payload.get("rtnprd") or payload.get("fp") or payload.get("ret_period"),
+        "gstin": declared_gstins[0] if declared_gstins else None,
+        "period": declared_periods[0] if declared_periods else None,
+        "declared_gstins": declared_gstins,
+        "declared_periods": declared_periods,
         "rows": rows,
     }
+
+
+def _filing_month(value: object) -> str:
+    if not isinstance(value, str):
+        raise ValueError("Invalid return month")
+    value = value.strip()
+    compact = re.fullmatch(r"([0-9]{2})([0-9]{4})", value)
+    iso = re.fullmatch(r"([0-9]{4})-([0-9]{2})", value)
+    if compact:
+        value = f"{compact[1]}/{compact[2]}"
+    elif iso:
+        value = f"{iso[2]}/{iso[1]}"
+    return normalize_period_label(value)
+
+
+def gst_return_identity_issue(
+    parsed: dict, client_gstin: str | None, period_label: str
+) -> tuple[str, str] | None:
+    """Validate the filing envelope, not the suppliers or dates of invoices."""
+    expected_gstin = (client_gstin or "").strip().upper()
+    if not GSTIN_RE.fullmatch(expected_gstin):
+        return ("gstr_client_unconfigured", "Set this client's GSTIN before importing a GST return.")
+    gstins = parsed.get("declared_gstins") or []
+    periods = parsed.get("declared_periods") or []
+    if not gstins or not periods:
+        return ("gstr_identity_missing", "The GST return does not declare a GSTIN and filing month. Download the original portal JSON.")
+    for gstin in gstins:
+        if not isinstance(gstin, str) or not GSTIN_RE.fullmatch(gstin.strip().upper()):
+            return ("gstr_identity_missing", "The GST return does not declare a valid GSTIN.")
+        if gstin.strip().upper() != expected_gstin:
+            return ("gstr_wrong_client", "The GST return GSTIN does not match this client.")
+    try:
+        expected_period = normalize_period_label(period_label)
+        actual_periods = {_filing_month(value) for value in periods}
+    except ValueError:
+        return ("gstr_period_invalid", "The GST return or selected period does not declare a valid filing month.")
+    if actual_periods != {expected_period}:
+        return ("gstr_wrong_period", "The GST return filing month does not match this period.")
+    return None
 
 
 def _parse_2b(payload: dict, filename: str) -> list[dict]:

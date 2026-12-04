@@ -147,3 +147,93 @@ def test_disk_and_cumulative_period_limits_fail_without_importing(workspace, mon
     with pytest.raises(ValueError, match="smaller periods"):
         dump.ingest_paths(job["id"], [str(extra)])
     assert [file["original_name"] for file in dump.list_period_files(period)] == [source.name]
+
+
+def test_reimport_recovers_document_whose_local_copy_disappeared(workspace):
+    from apps.engine.db import StoredFile, get_session
+    from apps.engine.library import resolve_storage_key
+
+    period, inbox = workspace
+    source = write_hdfc(inbox)
+    first = dump.ingest_paths(dump.start_job(period)["id"], [str(source)])
+    session = get_session()
+    try:
+        row = session.get(StoredFile, first["files"][0]["id"])
+        resolve_storage_key(row.storage_key).unlink()
+    finally:
+        session.close()
+    second = dump.ingest_paths(dump.start_job(period)["id"], [str(source)])
+    assert second["skipped_duplicates"] == []
+    assert next(row for row in second["files"] if row["id"] != first["files"][0]["id"])["parse_outcome"] == "processed"
+
+
+def test_later_identical_candidate_can_import_when_first_copy_fails(workspace, monkeypatch):
+    period, inbox = workspace
+    first = write_hdfc(inbox)
+    second = inbox / "same-content.pdf"
+    second.write_bytes(first.read_bytes())
+    copy = dump.copy_verified
+
+    def copy_one(source, dest):
+        if source == first:
+            return None, "The original moved before copying."
+        return copy(source, dest)
+
+    monkeypatch.setattr(dump, "copy_verified", copy_one)
+    job = dump.ingest_paths(dump.start_job(period)["id"], [str(first), str(second)])
+    states = {row["original_name"]: row["parse_outcome"] for row in job["files"]}
+    assert states == {first.name: "failed", second.name: "processed"}
+
+
+def test_cancelling_after_first_copy_drops_only_unstarted_records(workspace, monkeypatch):
+    period, inbox = workspace
+    first = write_hdfc(inbox)
+    second = inbox / "pending.pdf"
+    second.write_bytes(b"%PDF-1.4 not started")
+    job = dump.start_job(period)
+    copy = dump.copy_verified
+
+    def cancel_after_copy(source, dest):
+        result = copy(source, dest)
+        dump.cancel_job(job["id"])
+        return result
+
+    with monkeypatch.context() as patch:
+        patch.setattr(dump, "copy_verified", cancel_after_copy)
+        with pytest.raises(dump.JobCancelled):
+            dump.ingest_paths(job["id"], [str(first), str(second)])
+    assert [row["original_name"] for row in dump.list_period_files(period)] == [first.name]
+    assert dump.get_job(job["id"])["status"] == "cancelled"
+
+
+def test_ordinary_zip_honors_index_budget_before_opening_zip_parser(workspace, monkeypatch):
+    _, inbox = workspace
+    archive = inbox / "small.zip"
+    with zipfile.ZipFile(archive, "w") as bundle:
+        bundle.writestr("normal.csv", "date,amount\n")
+    monkeypatch.setattr(dump.archives, "MAX_ZIP_DIRECTORY_BYTES", 1)
+
+    def should_not_open(*_args, **_kwargs):
+        pytest.fail("ZipFile must not allocate a directory after its limit was rejected")
+
+    monkeypatch.setattr(zipfile, "ZipFile", should_not_open)
+    result = dump.archives.expand(archive)
+    assert "ZIP directory exceeds" in result.error
+
+
+def test_archive_checks_cancellation_between_ordinary_members(workspace):
+    _, inbox = workspace
+    archive = inbox / "small.zip"
+    with zipfile.ZipFile(archive, "w") as bundle:
+        for name in ("normal1.csv", "normal2.csv", "normal3.csv"):
+            bundle.writestr(name, "date,amount\n")
+    calls = []
+
+    def check_cancel():
+        calls.append(True)
+        if len(calls) == 2:
+            raise dump.JobCancelled()
+
+    with pytest.raises(dump.JobCancelled):
+        dump.archives.expand(archive, check_cancel=check_cancel)
+    assert len(calls) == 2

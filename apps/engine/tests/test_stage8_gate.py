@@ -190,7 +190,7 @@ class _IsolatedApp(unittest.TestCase):
         from apps.engine.periods import create_period
 
         save_firm("Test firm")
-        client = create_client("Acme")
+        client = create_client("Acme", gstin="29ABCDE1234F1Z5")
         return create_period(client["id"], "Jul 2026")
 
     def _dump_paths(self, paths: list[Path]) -> tuple[dict, dict | None, dict]:

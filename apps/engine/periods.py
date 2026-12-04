@@ -4,7 +4,7 @@ import re
 from datetime import date
 
 from apps.engine.clients import get_client
-from apps.engine.db import Period, get_session
+from apps.engine.db import Client, Period, get_session, next_workspace_id
 
 _MONTHS = {
     "jan": 1, "january": 1,
@@ -130,10 +130,12 @@ def delete_period(period_id: int) -> dict:
 
     from apps.engine.db import DataPack, ExtractedRow, Job, ReconDecision, RowApproval, StoredFile
     from apps.engine.library import get_library_path
+    from apps.engine.recon_service import delete_workspace_reconciliation
     from apps.engine.settings import isolated_period_output_dir
 
     session = get_session()
     try:
+        next_workspace_id(session, "period")  # Preserve the legacy high-water mark before deletion.
         row = session.get(Period, period_id)
         if row is None:
             raise ValueError("Period was not found.")
@@ -153,6 +155,7 @@ def delete_period(period_id: int) -> dict:
             dest = isolated_period_output_dir(row)
         except OSError:
             dest = None
+        delete_workspace_reconciliation(session, period_id=period_id)
         session.query(ExtractedRow).filter(ExtractedRow.period_id == period_id).delete()
         session.query(DataPack).filter(DataPack.period_id == period_id).delete()
         session.query(ReconDecision).filter(ReconDecision.period_id == period_id).delete()
@@ -193,12 +196,13 @@ def effective_tolerances(period_id: int) -> tuple[int, float]:
 
 
 def create_period(client_id: int, label: str) -> dict:
-    if get_client(client_id) is None:
-        raise ValueError("Client was not found.")
     cleaned = normalize_period_label(label)
 
     session = get_session()
     try:
+        period_id = next_workspace_id(session, "period")
+        if session.get(Client, client_id) is None:
+            raise ValueError("Client was not found.")
         existing = (
             session.query(Period)
             .filter(Period.client_id == client_id, Period.label == cleaned)
@@ -206,7 +210,7 @@ def create_period(client_id: int, label: str) -> dict:
         )
         if existing is not None:
             raise ValueError(f"{cleaned} already exists for this client.")
-        row = Period(client_id=client_id, label=cleaned)
+        row = Period(id=period_id, client_id=client_id, label=cleaned)
         session.add(row)
         session.commit()
         session.refresh(row)

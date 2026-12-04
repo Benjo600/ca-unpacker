@@ -35,7 +35,7 @@ def _books(**overrides) -> dict:
 
 
 def _tally(**overrides) -> dict:
-    row = _books(invoice_number="PUR-88", source="Tally_Daybook.xml")
+    row = _books(invoice_number="PUR-88", source="Tally_Daybook.xml", supplier_invoice_number="ACME/26-27/0142")
     row.update(overrides)
     return row
 
@@ -79,6 +79,23 @@ class SameBillAcrossSourcesTests(unittest.TestCase):
         self.assertEqual(row["invoice_books"], "PUR-88")
         self.assertIn("ACME/26-27/0142", row["reason"])
         self.assertIn("same bill", row["reason"].lower())
+
+    def test_distinct_same_vendor_amount_invoice_remains_visible(self) -> None:
+        from apps.engine.recon import reconcile
+
+        separate = _books(invoice_number="ACME/26-27/0143", source="second-invoice.pdf")
+        result = reconcile([_books(), separate], [_gstr()])
+        self.assertEqual(result["counts"]["same_bill"], 0)
+        self.assertEqual(result["counts"]["books_only"], 1)
+        self.assertEqual(result["totals"]["books_total"], 23600.0)
+        self.assertEqual(result["totals"]["unsupported_credit"], 11800.0)
+
+    def test_missing_date_does_not_hide_other_record(self) -> None:
+        from apps.engine.recon import reconcile
+
+        result = reconcile([_books(), _tally(invoice_date=None)], [_gstr()])
+        self.assertEqual(result["counts"]["same_bill"], 0)
+        self.assertEqual(result["totals"]["unsupported_credit"], 11800.0)
 
     def test_different_amount_is_still_books_only(self) -> None:
         from apps.engine.recon import reconcile

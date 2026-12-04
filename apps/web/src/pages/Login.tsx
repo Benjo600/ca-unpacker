@@ -114,6 +114,7 @@ export default function Login() {
             </button>
           </form>
           <p className="muted" style={{ marginTop: 20 }}>
+            <Link to="/reset-password">Forgot password?</Link><br />
             New firm? <Link to="/signup">Create account</Link>
           </p>
         </div>

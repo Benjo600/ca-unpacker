@@ -1380,25 +1380,38 @@ def narration_mentions_reference(text: str, reference: str) -> bool:
     return len(normalised) >= 6 and normalised in compact
 
 
+def _bank_account_identity(row: Mapping[str, Any]) -> tuple[str, str] | None:
+    account = _first_text(row, ("account_number", "bank_account_number", "bank_account"))
+    if not account:
+        return None
+    branch = _first_text(row, ("ifsc", "routing_number"))
+    return account.upper(), branch.upper()
+
+
 def _bank_duplicate_groups(records: Sequence[EngineRecord]) -> dict[int, list[EngineRecord]]:
-    by_reference: dict[tuple[str, str], list[EngineRecord]] = {}
-    by_description: dict[tuple[str, str, str], list[EngineRecord]] = {}
+    by_reference: dict[tuple, list[EngineRecord]] = {}
+    by_description: dict[tuple, list[EngineRecord]] = {}
     for record in records:
+        if record.amount is None or record.date is None:
+            continue
+        account = _bank_account_identity(record.row)
+        scope = (account, record.currency, record.date, record.amount, record.direction)
         text = f"{record.description} {record.reference_display}"
         refs = sorted(
             (ref for ref in narration_references(text) if len(ref) >= 6),
             key=lambda value: (-len(value), value),
         )
         if refs:
-            key = (refs[0], str(record.amount), record.direction)
-            by_reference.setdefault(key, []).append(record)
-        elif record.description and record.amount is not None and record.date is not None:
-            key = (
-                normalize_text(record.description).upper(),
-                str(record.amount),
-                record.direction,
-            )
-            by_description.setdefault(key, []).append(record)
+            by_reference.setdefault((*scope, refs[0]), []).append(record)
+        elif record.description:
+            description = normalize_text(record.description).upper()
+            # With no reference or account number, only compare narrations
+            # within the same statement. Do not treat two accounts as copies.
+            source = record.file_id or record.file_name or record.source.partition("#")[0]
+            if account or source:
+                by_description.setdefault(
+                    (*scope, "" if account else source, description), []
+                ).append(record)
     groups: dict[int, list[EngineRecord]] = {}
     for group in list(by_reference.values()) + list(by_description.values()):
         if len(group) < 2:
@@ -2213,6 +2226,18 @@ def _summarise(
             unmatched_records += len(proposal.left) + len(proposal.right)
             amount = sum((record.amount or ZERO for record in proposal.left + proposal.right), ZERO)
             unresolved_amount += amount.copy_abs()
+    # Never add unlike units. Keep an explicit unknown bucket when only
+    # one side declares a currency, and never infer an exchange rate.
+    currencies: dict[str, dict[str, Decimal]] = {}
+    for side, records in (("left", left), ("right", right)):
+        for record in records:
+            if record.amount is None:
+                continue
+            totals = currencies.setdefault(
+                record.currency or "unknown", {"left": ZERO, "right": ZERO},
+            )
+            totals[side] += record.amount
+    mixed_currencies = len(currencies) > 1
     left_total = sum((record.amount or ZERO for record in left), ZERO)
     right_total = sum((record.amount or ZERO for record in right), ZERO)
     return {
@@ -2222,13 +2247,22 @@ def _summarise(
         "rows": [proposal.to_payload() for proposal in proposals],
         "counts": counts,
         "totals": {
-            "left_amount": float(left_total),
-            "right_amount": float(right_total),
-            "difference": float(left_total - right_total),
-            "matched_amount": float(matched_amount),
-            "unresolved_amount": float(unresolved_amount),
-            "debit_total": float(debit_total),
-            "credit_total": float(credit_total),
+            "left_amount": None if mixed_currencies else float(left_total),
+            "right_amount": None if mixed_currencies else float(right_total),
+            "difference": None if mixed_currencies else float(left_total - right_total),
+            "matched_amount": None if mixed_currencies else float(matched_amount),
+            "unresolved_amount": None if mixed_currencies else float(unresolved_amount),
+            "debit_total": None if mixed_currencies else float(debit_total),
+            "credit_total": None if mixed_currencies else float(credit_total),
+            "mixed_currencies": mixed_currencies,
+            "by_currency": {
+                code: {
+                    "left_amount": float(values["left"]),
+                    "right_amount": float(values["right"]),
+                    "difference": float(values["left"] - values["right"]),
+                }
+                for code, values in sorted(currencies.items())
+            },
             "left_rows": len(left),
             "right_rows": len(right),
             "matched_records": matched_records,
@@ -2546,6 +2580,27 @@ def match_bank_ledger(
 
 
 def _balance_check(bank_rows: Sequence[Mapping[str, Any]], ledger_rows: Sequence[Mapping[str, Any]]) -> list[dict]:
+    currencies = {
+        normalize_currency(_first_text(row, _CURRENCY_KEYS))
+        for row in itertools.chain(bank_rows or [], ledger_rows or [])
+    }
+    bank_accounts = {
+        account for row in bank_rows or [] if (account := _bank_account_identity(row)) is not None
+    }
+    if len(currencies) > 1 or len(bank_accounts) > 1:
+        return [{
+            "name": "Source movement",
+            "status": "insufficient_data",
+            "left_label": "Bank statement",
+            "right_label": "Accounting ledger",
+            "left": {},
+            "right": {},
+            "difference": None,
+            "explanation": (
+                "A combined movement or closing balance would mix currencies or accounts. "
+                "Reconcile one account and currency at a time."
+            ),
+        }]
     checks: list[dict] = []
     bank_metrics = _movement_metrics(bank_rows)
     ledger_metrics = _movement_metrics(ledger_rows)
@@ -2744,18 +2799,24 @@ def compare_balances(
         left = _aggregate_balance(left_items)
         right = _aggregate_balance(right_items)
         if left and right:
-            difference = None
-            if left["closing"] is not None and right["closing"] is not None:
-                difference = Decimal(str(left["closing"])) - Decimal(str(right["closing"]))
-                if difference.copy_abs() <= tolerance:
-                    status = "matched"
-                    explanation = "Opening, movement and closing balances agree from stored values."
-                else:
-                    status = "review_required"
-                    explanation = f"Closing balances differ by ₹{difference.copy_abs():,.2f}. Investigate the period movement."
-            else:
+            components = ("opening", "movement", "closing")
+            differences = {
+                component: Decimal(str(left[component])) - Decimal(str(right[component]))
+                for component in (*components, "debit", "credit")
+                if left.get(component) is not None and right.get(component) is not None
+            }
+            difference = differences.get("closing")
+            mismatches = [key for key, gap in differences.items() if gap.copy_abs() > tolerance]
+            missing = [key for key in components if key not in differences]
+            if mismatches:
                 status = "review_required"
-                explanation = "One side has no closing balance, so no reconciliation conclusion is claimed."
+                explanation = "Balances differ for: " + ", ".join(mismatches) + "."
+            elif missing:
+                status = "review_required"
+                explanation = "Cannot verify the balance; missing: " + ", ".join(missing) + "."
+            else:
+                status = "matched"
+                explanation = "Opening, movement and closing balances agree from stored values."
             counts[status] += 1
             rows.append(
                 {
@@ -2871,11 +2932,25 @@ def _aggregate_balance(items: Sequence[Mapping[str, Any]]) -> dict | None:
         closing = closing if has_closing else None
     if closing is None and opening is not None and has_movement:
         closing = opening + movement
+    def component_total(key: str) -> float | None:
+        values = [parse_money(item.get(key)) for item in items]
+        return float(sum((value for value in values if value is not None), ZERO)) if all(
+            value is not None for value in values
+        ) else None
+
     return {
         "account": items[0].get("account") or "",
-        "opening": float(opening) if has_opening and opening is not None else None,
-        "movement": float(movement) if has_movement else None,
-        "closing": float(closing) if closing is not None else None,
+        "opening": float(opening) if has_opening and opening is not None and (
+            not subledger_parties or all(item.get("opening") is not None for item in items)
+        ) else None,
+        "movement": float(movement) if has_movement and all(
+            item.get("movement") is not None for item in items
+        ) else None,
+        "closing": float(closing) if closing is not None and (
+            not subledger_parties or all(item.get("closing") is not None for item in items)
+        ) else None,
+        "debit": component_total("debit"),
+        "credit": component_total("credit"),
         "rows": [dict(item) for item in items],
         "source_count": len(items),
     }

@@ -1,16 +1,5 @@
-# Auto-builds the Windows installer on every code push to main.
-#
-# Tests run first (see the `test` job): a red suite stops the installer from
-# ever being built or published. Pull requests run the tests only.
-#
-# What it produces for the operator:
-#   - a prerelease tag v<version> whose only asset is CAUnpacker-Setup-<version>.exe
-#   - the release body carries the exact size + sha256 so the admin dashboard
-#     ("New features" tab) can prefill a Supabase release draft without a token.
-#
-# Nothing user-facing ships from here: installed apps only take updates that
-# the admin publishes from the Supabase control plane.
-
+# Builds a Windows candidate for verification only. No EXE, release or tag is
+# uploaded by CI. A separate reviewed signing/publishing process is required.
 name: build-installer
 
 on:
@@ -73,7 +62,7 @@ jobs:
     needs: test
     if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
     permissions:
-      contents: write
+      contents: read
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -93,10 +82,6 @@ jobs:
 
       - name: Build CAUnpacker.exe
         run: python -m PyInstaller --noconfirm --clean CAUnpacker.spec
-
-      - name: Bundle Tesseract if present
-        run: python installer/bundle_tesseract.py
-        continue-on-error: true
 
       - name: Build CAUnpackerUpdater.exe
         run: |
@@ -120,45 +105,13 @@ jobs:
         env:
           CI_VERSION: ${{ steps.version.outputs.version }}
 
-      - name: Notes, size and fingerprint
+      - name: Record candidate size and SHA-256
         shell: pwsh
         run: |
-          $tag = ""
-          $tags = @(git tag -l "v*")
-          if ($tags.Count -gt 0) {
-            $tag = $tags | Select-Object -Last 1
-          }
-          if ($tag) {
-            $logLines = @(git log "$($tag)..HEAD" --pretty=format:"- %s")
-          } else {
-            $logLines = @(git log -40 --pretty=format:"- %s")
-          }
-          $notes = @(
-            "Auto-built installer pushed by CI from commit $($env:GITHUB_SHA.Substring(0, 7)).",
-            "",
-            "### What changed",
-            ($logLines | Select-Object -First 40),
-            "",
-            "sha256: $((Get-FileHash dist\CAUnpacker-Setup.exe -Algorithm SHA256).Hash.ToLower())",
-            "size: $((Get-Item dist\CAUnpacker-Setup.exe).Length)"
-          )
-          $notes | Out-File -FilePath build-notes.txt -Encoding utf8
-        env:
-          CI_VERSION: ${{ steps.version.outputs.version }}
-
-      - name: Publish prerelease
-        shell: pwsh
-        run: |
-          $version = $env:CI_VERSION
-          $tag = "v$version"
-          $view = gh release view $tag 2>$null
-          if ($LASTEXITCODE -eq 0) {
-            gh release delete $tag --yes --cleanup-tag
-          }
-          gh release create $tag dist\CAUnpacker-Setup.exe `
-            --prerelease `
-            --title "v$version CI build" `
-            --notes-file build-notes.txt
-        env:
-          GH_TOKEN: ${{ github.token }}
-          CI_VERSION: ${{ steps.version.outputs.version }}
+          $path = "dist\CAUnpacker-Setup.exe"
+          $digest = (Get-FileHash $path -Algorithm SHA256).Hash.ToLowerInvariant()
+          $size = (Get-Item $path).Length
+          "Candidate commit: $env:GITHUB_SHA" >> $env:GITHUB_STEP_SUMMARY
+          "Unsigned candidate bytes: $size" >> $env:GITHUB_STEP_SUMMARY
+          "Unsigned candidate SHA-256: $digest" >> $env:GITHUB_STEP_SUMMARY
+          "Candidate was not uploaded, signed or released." >> $env:GITHUB_STEP_SUMMARY

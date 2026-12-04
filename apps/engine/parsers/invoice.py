@@ -89,7 +89,6 @@ CUSTOMER_GSTIN_LABELS = re.compile(
     r"(?:buyer|customer|recipient|billed\s+to|bill\s+to)\s*(?:'s)?\s*gstin\s*[:.\-]?\s*", re.I
 )
 
-_IMAGE_SUFFIXES = {".jpg", ".jpeg", ".png", ".webp", ".tif", ".tiff", ".bmp"}
 _OCR_ENGINES = {"rapidocr", "tesseract"}
 _METADATA_PREFIXES = (
     "warranty",
@@ -322,7 +321,7 @@ def parse_invoice_file(path: Path, filename: str | None = None) -> dict:
     skipped: list[dict] = []
     failed: list[dict] = []
     ignored: list[dict] = []
-    document_flags: list[str] = []
+    document_flags: list[str] = list(extracted.warnings)
 
     if extracted.engine.partition(":")[0] in _OCR_ENGINES:
         document_flags.append("ocr_source")
@@ -386,12 +385,13 @@ def parse_invoice_file(path: Path, filename: str | None = None) -> dict:
 
 
 def _extract(path: Path) -> ExtractedPdf:
+    from apps.engine.classifier import is_raster_path, sniff_file_kind
     from apps.engine.parsers.office import extract_office, is_office_path
 
-    if is_office_path(path):
-        return extract_office(path)
-    if path.suffix.lower() in _IMAGE_SUFFIXES:
+    if is_raster_path(path):
         return extract_image(path)
+    if is_office_path(path) and sniff_file_kind(path) != "pdf":
+        return extract_office(path)
     return extract_pdf(path)
 
 

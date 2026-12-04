@@ -4,6 +4,7 @@ import AdminLayout from "./components/AdminLayout";
 import AppLayout from "./components/AppLayout";
 import AuthGuard from "./components/AuthGuard";
 import Login from "./pages/Login";
+import ResetPassword from "./pages/ResetPassword";
 import Signup from "./pages/Signup";
 import HomeRedirect from "./pages/HomeRedirect";
 import Dashboard from "./pages/Dashboard";
@@ -20,6 +21,7 @@ export default function App() {
       <Route path="/" element={<HomeRedirect />} />
       <Route path="/signup" element={<Signup />} />
       <Route path="/login" element={<Login />} />
+      <Route path="/reset-password" element={<ResetPassword />} />
       <Route
         path="/app"
         element={

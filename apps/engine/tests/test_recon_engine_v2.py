@@ -154,6 +154,12 @@ class InvoiceMatchingTests(unittest.TestCase):
         self.assertEqual(row["reason_code"], "currency_mismatch")
         self.assertTrue(any("no conversion" in item.lower() for item in row["tolerances"]))
         self.assertEqual(row["left"][0]["amount"], 1180.0)
+        totals = result["totals"]
+        self.assertIsNone(totals["difference"])
+        self.assertIsNone(totals["left_amount"])
+        self.assertIsNone(totals["unresolved_amount"])
+        self.assertEqual(totals["by_currency"]["USD"]["left_amount"], 1180.0)
+        self.assertEqual(totals["by_currency"]["INR"]["right_amount"], 1180.0)
 
     def test_invalid_gstin_structure_is_a_review_item(self) -> None:
         from apps.engine.recon_engine import match_records
@@ -322,11 +328,29 @@ class BankMatchingTests(unittest.TestCase):
         from apps.engine.recon_engine import match_bank_ledger
 
         result = match_bank_ledger(
-            [bank(), bank(source="HDFC-copy.pdf")],
+            [bank(account_number="101"), bank(account_number="101", source="HDFC-copy.pdf")],
             [ledger()],
         )
         self.assertEqual(result["counts"]["duplicate"], 2)
         self.assertFalse(any(row["status"] == "matched" for row in result["rows"]))
+
+    def test_recurring_amounts_are_not_duplicates_across_dates_or_accounts(self) -> None:
+        from apps.engine.recon_engine import match_bank_ledger
+
+        first = bank(account_number="101", description="SERVICE FEE")
+        later = dict(first, date="2026-07-21")
+        other = dict(first, account_number="202")
+        result = match_bank_ledger([first, later, other], [])
+        self.assertEqual(result["counts"]["duplicate"], 0)
+        self.assertEqual(result["counts"]["unmatched"], 3)
+        self.assertIsNone(result["checks"][0]["difference"])
+
+    def test_bank_source_movement_is_not_added_across_currencies(self) -> None:
+        from apps.engine.recon_engine import match_bank_ledger
+
+        result = match_bank_ledger([bank(currency="USD")], [ledger(currency="INR")])
+        self.assertIsNone(result["checks"][0]["difference"])
+        self.assertEqual(result["checks"][0]["status"], "insufficient_data")
 
     def test_partial_payment_calculates_outstanding(self) -> None:
         from apps.engine.recon_engine import match_bank_ledger
@@ -377,14 +401,14 @@ class BankMatchingTests(unittest.TestCase):
         from apps.engine.recon_engine import match_bank_ledger
 
         one_sided = match_bank_ledger(
-            [bank(balance=11180, closing_balance=11180)],
+            [bank(balance=11180, closing_balance=11180, currency="INR")],
             [ledger()],
         )
         checks = one_sided["checks"]
         closing = next(item for item in checks if item["name"] == "Closing balance")
         self.assertEqual(closing["status"], "insufficient_data")
         both = match_bank_ledger(
-            [bank(balance=11180, closing_balance=11180)],
+            [bank(balance=11180, closing_balance=11180, currency="INR")],
             [ledger(closing_balance=11180)],
         )
         closing = next(item for item in both["checks"] if item["name"] == "Closing balance")
@@ -414,8 +438,10 @@ class BalanceMatchingTests(unittest.TestCase):
                 {"gl_account": "2100", "vendor_number": "V-2", "opening_balance": 110000, "debit": 38000, "credit": 30000, "closing_balance": 102000},
             ],
         )
-        self.assertEqual(result["counts"]["matched"], 1)
+        self.assertEqual(result["counts"]["matched"], 0)
+        self.assertEqual(result["counts"]["review_required"], 1)
         self.assertAlmostEqual(result["rows"][0]["right"]["closing"], 222000.0)
+        self.assertIn("movement", result["rows"][0]["explanation"])
 
 
 if __name__ == "__main__":

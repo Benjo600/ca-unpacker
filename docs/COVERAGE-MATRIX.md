@@ -102,6 +102,7 @@ sample of that shape exists.
 | GSTR-1 | Tested | Same file, `kind="gstr_1"` |
 | GSTR-3B | Tested | Same file, `kind="gstr_3b"` |
 | GSTR-2A | Tested | `parsers/gstr.py:_parse_2a` reads b2b/b2ba/cdnr/cdnra; written to `GSTR_2A_Provisional.xlsx`, never substituted for a settled 2B |
+| GST return identity check | Tested | Pack intake excludes returns with a missing or mismatched filing GSTIN/month; `test_gstr_return_identity.py` |
 | GSTR-9 / 9C | Not implemented | No reader; an unrecognised GSTR kind is now refused with a reason instead of returning a blank 3B row |
 | E-invoice JSON with IRN | Partial | IRN is read per row and counted by `folder_health.py`; no e-invoice schema validation |
 | E-way bills | Not implemented | No reader |

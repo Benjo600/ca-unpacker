@@ -7,6 +7,7 @@ from pathlib import Path
 from openpyxl import Workbook
 from openpyxl.utils import get_column_letter
 
+from apps.engine.private_workbook import save_workbook
 from apps.engine.row_approvals import bank_export_view, is_inferred
 from apps.engine.currency import (
     currency_label,
@@ -168,7 +169,7 @@ def write_bank_workbook(
             pending_sheets.append((approval_sheet.title, len(pending)))
 
     _cover_multi(cover, files, names, identity, pending_sheets)
-    book.save(path)
+    save_workbook(book, path)
     return path
 
 

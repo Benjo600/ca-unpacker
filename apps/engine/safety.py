@@ -1,9 +1,8 @@
 """Undo insurance for output packs: snapshots, trash, and safe restore.
 
-Everything this module writes lives under ``<library>/safety`` so a snapshot is
-never inside a client or period folder and can never be picked up by a later
-pack run.  Nothing here deletes a pack folder outright: old versions are
-snapshots, and anything that has to be set aside is moved to the trash area.
+Snapshots and trash live under ``<library>/safety``. Restore work lives in a
+transaction directory alongside the output folder so both renames stay on the
+same volume. Soft failures and interrupted moves can put back the old folder.
 
 The important guarantee is ``restore_snapshot``: the live folder is snapshotted
 before it is touched, and if the swap fails half way the folder is put back
@@ -12,10 +11,12 @@ byte-for-byte as it was, so a partial restore never reaches the user.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import shutil
 import stat
+import threading
 import uuid
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -29,6 +30,7 @@ CONTENT_DIR_NAME = "content"
 MANIFEST_NAME = "manifest.json"
 DAILY_REASON = "daily-packs-root"
 DEFAULT_RETENTION_DAYS = 30
+_RESTORE_LOCK = threading.RLock()
 
 
 class UnsafeSafetyPath(ValueError):
@@ -125,7 +127,10 @@ def _write_manifest(folder: Path, manifest: dict) -> None:
     folder.mkdir(parents=True, exist_ok=True)
     target = folder / MANIFEST_NAME
     scratch = folder / f"{MANIFEST_NAME}.tmp"
-    scratch.write_text(json.dumps(manifest, indent=2), encoding="utf-8")
+    with scratch.open("w", encoding="utf-8") as handle:
+        json.dump(manifest, handle, indent=2)
+        handle.flush()
+        os.fsync(handle.fileno())
     scratch.replace(target)
 
 
@@ -432,54 +437,98 @@ def restore_from_trash(entry_id: str, *, now: datetime | None = None) -> dict:
     }
 
 
+def _restore_dir(target: Path) -> Path:
+    key = hashlib.sha256(os.fsencode(os.path.normcase(target.name))).hexdigest()[:24]
+    return target.parent / f".ca_unpacker_transaction_{key}"
+
+
+def _cleanup_restore(work: Path) -> None:
+    # Preserve the journal until old/staged data has been dealt with. A crash
+    # during cleanup then cannot make a committed install look uncommitted.
+    for path in (work / "previous", work / "staging"):
+        if path.exists():
+            shutil.rmtree(path)
+    for name in ("committed", f"{MANIFEST_NAME}.tmp", MANIFEST_NAME):
+        (work / name).unlink(missing_ok=True)
+    work.rmdir()
+
+
+def recover_interrupted_restore(target: str | Path) -> None:
+    """Recover an interrupted swap without reopening a snapshot."""
+    destination = Path(target)
+    with _RESTORE_LOCK:
+        _check_ancestors(destination)
+        work = _restore_dir(destination)
+        _check_ancestors(work)
+        if not work.exists():
+            return
+        manifest = _read_manifest(work)
+        if manifest != {"kind": "pack-restore-v1", "target": destination.name}:
+            if work.is_dir() and not any(work.iterdir()):
+                work.rmdir()
+                return
+            raise ValueError("An unrecognized restore folder was left in the export directory.")
+        previous = work / "previous"
+        staging = work / "staging"
+        committed = work / "committed"
+        for path in (previous, staging, committed):
+            _check_ancestors(path)
+        installed = False
+        if committed.is_file():
+            with committed.open("rb") as marker:
+                installed = marker.read(10) == b"installed"
+        if previous.exists():
+            if destination.exists() and staging.exists():
+                # A different writer repopulated the destination. Keep both copies.
+                raise ValueError("An interrupted restore needs attention; both copies were kept.")
+            if not installed:
+                if destination.exists():
+                    destination.rename(staging)
+                previous.rename(destination)
+            elif not destination.exists():
+                raise ValueError("A restored pack is missing; the earlier copy was kept.")
+        _cleanup_restore(work)
+
+
 def _swap_in(content: Path, target: Path) -> None:
-    """Replace ``target`` with a copy of ``content`` without ever half-writing it."""
-    _check_ancestors(target)
+    """Stage before touching live data, and roll back by rename rather than copying."""
+    recover_interrupted_restore(target)
     target.parent.mkdir(parents=True, exist_ok=True)
-    staging = target.parent / f".ca_unpacker_restore_{uuid.uuid4().hex}"
-    hold = target.parent / f".ca_unpacker_previous_{uuid.uuid4().hex}"
+    work = _restore_dir(target)
+    work.mkdir()
+    staging = work / "staging"
+    previous = work / "previous"
+    installed = False
     try:
+        _write_manifest(work, {"kind": "pack-restore-v1", "target": target.name})
         _copy_plain_tree(content, staging)
         if target.exists():
-            target.rename(hold)
+            target.rename(previous)
+        staging.rename(target)
+        installed = True
+        with (work / "committed").open("xb") as handle:
+            handle.write(b"installed")
+            handle.flush()
+            os.fsync(handle.fileno())
+    except BaseException:
+        # Failed staging leaves the current data untouched. Never repeat the
+        # same large copy under disk pressure or move an untouched pack to Trash.
+        if installed:
+            target.rename(staging)
+        if previous.exists():
+            if not target.exists():
+                previous.rename(target)
+            else:
+                raise  # Preserve both copies for recovery/inspection.
         try:
-            staging.rename(target)
-        except BaseException:
-            if hold.exists():
-                if target.exists():
-                    shutil.rmtree(target, ignore_errors=True)
-                hold.rename(target)
-            raise
-        if hold.exists():
-            shutil.rmtree(hold, ignore_errors=True)
-    finally:
-        if staging.exists():
-            shutil.rmtree(staging, ignore_errors=True)
-
-
-def _set_aside(target: Path) -> bool:
-    """Move a half-written folder into the trash (never delete it outright)."""
-    if not target.exists():
-        return True
+            _cleanup_restore(work)
+        except OSError:
+            pass  # Leave the journal in place for a later retry.
+        raise
     try:
-        trash(target, reason="failed-restore")
-        return True
-    except (OSError, ValueError):
-        return False
-
-
-def _put_back(previous: dict | None, target: Path) -> bool:
-    """Return ``target`` to its pre-restore state; True when that worked."""
-    if previous is None:
-        return _set_aside(target)
-    try:
-        content = snapshots_root() / str(previous["id"]) / CONTENT_DIR_NAME
-        if not content.is_dir():
-            return False
-        _swap_in(content, target)
-    except (OSError, UnsafeSafetyPath):
-        return False
-    return True
+        _cleanup_restore(work)
+    except OSError:
+        pass  # The committed swap is valid; recovery can retry housekeeping.
 
 
 def restore_snapshot(
@@ -507,27 +556,23 @@ def restore_snapshot(
     if not content.is_dir():
         raise ValueError("That version is incomplete and cannot be restored.")
     destination = Path(target)
-    _check_ancestors(destination)
-    previous = (
-        snapshot(destination, reason=f"before-restore:{ident}", now=now)
-        if protect_current
-        else None
-    )
-    try:
-        _swap_in(content, destination)
-    except UnsafeSafetyPath:
-        # The safe copy only raises this before the live directory is changed.
-        raise
-    except BaseException as exc:
-        if previous is not None and _put_back(previous, destination):
+    with _RESTORE_LOCK:
+        recover_interrupted_restore(destination)
+        previous = (
+            # Don't expire the exact version the user picked during the swap.
+            snapshot(destination, reason=f"before-restore:{ident}", now=now, purge_first=False)
+            if protect_current
+            else None
+        )
+        try:
+            _swap_in(content, destination)
+        except UnsafeSafetyPath:
+            raise
+        except OSError as exc:
             raise ValueError(
-                "That version could not be restored. The folder was put back the way it was."
+                "That version could not be restored. Check the export folder and available disk space. "
+                "Any earlier copies were kept for recovery."
             ) from exc
-        _set_aside(destination)
-        raise ValueError(
-            "That version could not be restored. Your earlier copy is still saved under "
-            "previous versions."
-        ) from exc
     return {
         "id": ident,
         "path": str(destination),

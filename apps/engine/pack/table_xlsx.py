@@ -5,6 +5,7 @@ from pathlib import Path
 from openpyxl import Workbook
 from openpyxl.utils import get_column_letter
 
+from apps.engine.private_workbook import save_workbook
 from apps.engine.pack.formatting import (
     DATE_KEYS,
     guard_sheet_capacity,
@@ -124,7 +125,7 @@ def write_table(
         path=path,
         sheet_name=sheet_name,
     )
-    book.save(path)
+    save_workbook(book, path)
     return path
 
 
@@ -157,7 +158,7 @@ def write_purchase_workbook(
         path=path,
         sheet_name="Purchase register",
     )
-    book.save(path)
+    save_workbook(book, path)
     return path
 
 

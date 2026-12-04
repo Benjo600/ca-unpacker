@@ -244,7 +244,7 @@ function FirmDetail({ id }: { id: string }) {
                       <td className="py-3 font-mono" title={device.id}>{device.id.slice(0, 8)}</td>
                       <td>{device.app_version || "Not reported"}</td>
                       <td>{formatDateTime(device.last_seen_at)}</td>
-                      <td>{device.active ? "Active" : "Inactive"}</td>
+                      <td>{device.active ? "Check-in recorded" : "No active check-in"}</td>
                     </tr>
                   ))}
                 </tbody>

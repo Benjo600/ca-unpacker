@@ -5,6 +5,7 @@ import hashlib
 import inspect
 import json
 import stat
+from threading import RLock
 from pathlib import Path
 
 from apps.engine import decisions
@@ -20,11 +21,13 @@ from apps.engine.db import (
     utcnow,
 )
 from apps.engine.firm import get_firm
-from apps.engine.kinds import IMAGE_SUFFIXES, KIND_LABELS
+from apps.engine.kinds import KIND_LABELS
 from apps.engine.periods import effective_tolerances
 from apps.engine.library import init_library, resolve_storage_key
 from apps.engine.outcomes import (
+    FileOutcome, FileOutcomeResult,
     evaluate_file_outcome,
+    has_incomplete_page_coverage,
     failed_file_outcome,
     image_review_outcome,
     persist_file_outcome,
@@ -46,7 +49,7 @@ from apps.engine.profiles import resolve_profile
 from apps.engine.treatment import evaluate_treatment
 from apps.engine.recon import reconcile
 from apps.engine.parsers.bank.parser import attach_currency, parse_bank_statement
-from apps.engine.parsers.gstr import parse_gstr_file
+from apps.engine.parsers.gstr import GSTR_RETURN_KINDS, gst_return_identity_issue, parse_gstr_file
 from apps.engine.parsers.sap import parse_sap_file
 from apps.engine.parsers.tally import parse_tally_file
 from apps.engine.parsers.vendor_statement import parse_vendor_statement_file
@@ -334,7 +337,22 @@ def parse_period_banks(period_id: int, job_id: int | None = None) -> dict | None
     return parse_period(period_id, job_id)
 
 
+# Process-local write coordination. Bounded striped locks avoid a permanent
+# entry per opened period; independent periods usually proceed in parallel.
+_PACK_LOCKS = tuple(RLock() for _ in range(64))
+
+
+def _pack_lock(period_id: int):
+    return _PACK_LOCKS[period_id % len(_PACK_LOCKS)]
+
+
 def parse_period(period_id: int, job_id: int | None = None) -> dict | None:
+    with _pack_lock(period_id):
+        return _parse_period_locked(period_id, job_id)
+
+
+def _parse_period_locked(period_id: int, job_id: int | None = None) -> dict | None:
+    from apps.engine.classifier import is_raster_path
     from apps.engine.dump import JobCancelled
 
     session = get_session()
@@ -346,6 +364,8 @@ def parse_period(period_id: int, job_id: int | None = None) -> dict | None:
             .all()
         )
         _recover_password_unknowns(session, files)
+        period = session.get(Period, period_id)
+        client = session.get(Client, period.client_id) if period else None
         pending_extracted: list[dict] = []
         if job_id is not None:
             from apps.engine.dump import job_cancel_requested
@@ -393,7 +413,7 @@ def parse_period(period_id: int, job_id: int | None = None) -> dict | None:
                 )
                 session.commit()
                 continue
-            if path.suffix.lower() in IMAGE_SUFFIXES:
+            if is_raster_path(path):
                 from apps.engine.ocr import extract_image
 
                 # Assess before dispatch, even if OCR could identify the kind.
@@ -430,6 +450,32 @@ def parse_period(period_id: int, job_id: int | None = None) -> dict | None:
                 persist_file_outcome(
                     stored,
                     failed_file_outcome("parser_error", _friendly_parse_error(message), kind=kind),
+                )
+                session.commit()
+                continue
+            if kind in GSTR_RETURN_KINDS and not extra.get("error"):
+                issue = gst_return_identity_issue(
+                    extra, client.gstin if client else None, period.label if period else ""
+                )
+                if issue is not None:
+                    code, message = issue
+                    stored.classify_reason = message
+                    persist_file_outcome(
+                        stored, FileOutcomeResult(FileOutcome.NEEDS_REVIEW, code, message)
+                    )
+                    # Do not leave rows accepted by an older parser available
+                    # to the reconciliation screen if this pack cannot rebuild.
+                    session.query(ExtractedRow).filter_by(
+                        period_id=period_id, file_id=stored.id,
+                    ).delete()
+                    session.commit()
+                    continue
+                if str(stored.parse_reason_code or "").startswith("gstr_"):
+                    stored.classify_reason = ""
+            if has_incomplete_page_coverage(extra):
+                persist_file_outcome(
+                    stored,
+                    evaluate_file_outcome(kind=kind, rows=[], parser_metadata=extra),
                 )
                 session.commit()
                 continue
@@ -596,8 +642,10 @@ def parse_period(period_id: int, job_id: int | None = None) -> dict | None:
         dest_dir: Path | None = None
         destination_error: str | None = None
         try:
+            dest_dir = isolated_period_output_dir(period)
+            safety.recover_interrupted_restore(dest_dir)
             dest_dir = isolated_period_output_dir(period, create=True)
-        except OSError as exc:
+        except (OSError, ValueError) as exc:
             destination_error = str(exc)
 
         # The gate runs before a single workbook is written. A blocking finding
@@ -995,6 +1043,8 @@ def _review_status(stored: StoredFile) -> str | None:
     image_issue = image_review_outcome(getattr(stored, "parse_reason_code", None))
     if image_issue is not None:
         return "low-quality image" if image_issue.reason_code == "low_quality_image" else "image needs review"
+    if str(stored.parse_reason_code or "").startswith("gstr_"):
+        return "GST return excluded"
     kind = file_kind(stored)
     reason = (stored.classify_reason or "").lower()
     if "password" in reason:
@@ -1235,6 +1285,7 @@ def get_source_crop(file_id: int, page: int, bbox: str | None) -> dict:
     """Resolve StoredFile storage_key and crop a PNG via pdf_render."""
     try:
         from apps.engine import pdf_render
+        from apps.engine.classifier import is_raster_path
     except Exception:
         return {"ok": False, "error": "Crop is not ready."}
 
@@ -1255,7 +1306,7 @@ def get_source_crop(file_id: int, page: int, bbox: str | None) -> dict:
     region = bbox.strip() if isinstance(bbox, str) else (bbox or "")
     dest = _crop_cache_path(int(file_id), int(page), region or None)
     try:
-        if path.suffix.lower() in IMAGE_SUFFIXES:
+        if is_raster_path(path):
             raw = _call_image_render(pdf_render, path, dest, region)
         else:
             raw = _call_pdf_render(pdf_render, path, dest, int(page), region, password)
@@ -1515,13 +1566,28 @@ def _owned_summary(period, path: Path | None) -> dict | None:
 
 
 def get_period_pack(period_id: int) -> dict | None:
+    lock = _pack_lock(period_id)
+    if not lock.acquire(blocking=False):
+        return {"period_id": period_id, "outputs": [], "exists": False, "pack_busy": True}
+    try:
+        return _get_period_pack_locked(period_id)
+    finally:
+        lock.release()
+
+
+def _get_period_pack_locked(period_id: int) -> dict | None:
     session = get_session()
     try:
         period = session.get(Period, period_id)
+        if period is None or session.query(StoredFile.id).filter_by(period_id=period_id).first() is None:
+            # Even when Windows locks a file against deletion, an empty period
+            # cannot present a surviving workbook as historical/current output.
+            return None
         try:
             dest_dir = isolated_period_output_dir(period)
-        except OSError:
-            dest_dir = None
+            safety.recover_interrupted_restore(dest_dir)
+        except (OSError, ValueError):
+            return {"period_id": period_id, "outputs": [], "exists": False, "rebuild_required": True}
         summary_path = dest_dir / "pack_summary.json" if dest_dir is not None else None
         pack = (
             session.query(DataPack)
@@ -1615,12 +1681,19 @@ def list_pack_versions(period_id: int) -> list[dict]:
 
 def restore_pack_version(period_id: int, snapshot_id: str) -> dict:
     """Roll this period's pack folder back to a previous version, safely."""
-    dest_dir = _period_output_folder(period_id)
-    if not any(version.get("id") == snapshot_id for version in safety.list_snapshots(target=dest_dir)):
-        raise ValueError("That version does not belong to this period.")
-    result = safety.restore_snapshot(snapshot_id, dest_dir)
-    result["versions"] = safety.list_snapshots(target=dest_dir)
-    return result
+    lock = _pack_lock(period_id)
+    if not lock.acquire(blocking=False):
+        raise ValueError("This pack is still being rebuilt. Wait for it to finish before restoring.")
+    try:
+        dest_dir = _period_output_folder(period_id)
+        safety.recover_interrupted_restore(dest_dir)
+        if not any(version.get("id") == snapshot_id for version in safety.list_snapshots(target=dest_dir)):
+            raise ValueError("That version does not belong to this period.")
+        result = safety.restore_snapshot(snapshot_id, dest_dir)
+        result["versions"] = safety.list_snapshots(target=dest_dir)
+        return result
+    finally:
+        lock.release()
 
 
 def _sample_review_rows(rows: list[dict], limit: int) -> tuple[list[dict], int, int]:
@@ -1655,13 +1728,24 @@ def _sample_review_rows(rows: list[dict], limit: int) -> tuple[list[dict], int, 
 
 
 def get_period_preview(period_id: int, limit: int = 8) -> dict:
+    lock = _pack_lock(period_id)
+    if not lock.acquire(blocking=False):
+        return {"files": [], "pack_busy": True}
+    try:
+        return _get_period_preview_locked(period_id, limit)
+    finally:
+        lock.release()
+
+
+def _get_period_preview_locked(period_id: int, limit: int = 8) -> dict:
     session = get_session()
     try:
         period = session.get(Period, period_id)
         pack = session.query(DataPack).filter_by(period_id=period_id).order_by(DataPack.id.desc()).first()
         try:
             folder = isolated_period_output_dir(period)
-        except OSError:
+            safety.recover_interrupted_restore(folder)
+        except (OSError, ValueError):
             return {"files": []}
         summary = _owned_summary(period, folder / "pack_summary.json")
         if summary is None or not _same_generation(pack, summary):
@@ -1790,9 +1874,9 @@ def _blocked_payload(period_id: int, dest_dir: Path | None, report: PreflightRep
 def _apply_gstr_2b_matches(gstr_2b: list[dict], result: dict) -> None:
     by_source: dict[str, dict] = {}
     for row in result.get("rows") or []:
-        source = str(row.get("source_2b") or "")
-        if source:
-            by_source[source] = row
+        for source in row.get("source_2b_all") or [row.get("source_2b")]:
+            if source:
+                by_source[str(source)] = row
     for item in gstr_2b:
         rec = by_source.get(str(item.get("source") or ""))
         if rec is None:

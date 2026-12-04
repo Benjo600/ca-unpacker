@@ -1,19 +1,15 @@
 from __future__ import annotations
 
-import os
 import shutil
 from pathlib import Path
 
 
 def main() -> int:
     dest = Path("dist/CAUnpacker/tesseract")
-    srcs = [
-        Path(os.environ.get("LOCALAPPDATA", "")) / "CAUnpacker" / "tesseract",
-        Path.home() / "AppData" / "Local" / "CAUnpacker" / "tesseract",
-        Path(r"C:\Program Files\Tesseract-OCR"),
-    ]
-    src = next((path for path in srcs if (path / "tesseract.exe").is_file()), None)
-    if src is None:
+    # Developer-only convenience, never run by the installer workflows.
+    # Avoid Environment/LOCALAPPDATA lookup for binaries.
+    src = Path(r"C:\Program Files\Tesseract-OCR")
+    if not (src / "tesseract.exe").is_file():
         print("No Tesseract to bundle; scans will need a local install.")
         return 0
     dest.mkdir(parents=True, exist_ok=True)

@@ -214,7 +214,7 @@ class Gstr2aPackTests(unittest.TestCase):
             from apps.engine.dump import ingest_paths, start_job
             from apps.engine.pipeline import get_period_pack
 
-            client = create_client("Portal Client")
+            client = create_client("Portal Client", gstin=CLIENT_GSTIN)
             period = create_period(client["id"], "Jul 2026")
             root = Path(tmp)
 

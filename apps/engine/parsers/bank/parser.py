@@ -10,7 +10,6 @@ from apps.engine.evidence import (
     attach_extraction_evidence as attach_row_evidence,
     confidence_for_bbox,
 )
-from apps.engine.kinds import IMAGE_SUFFIXES
 from apps.engine.pack.formatting import plural
 from apps.engine.parsers.bank.docling_tables import rows_from_docling
 from apps.engine.parsers.bank.layout import _debit_credit, rows_from_words
@@ -127,7 +126,9 @@ def parse_bank_statement(
 ) -> dict:
     path = Path(path)
     name = filename or path.name
-    is_image = path.suffix.lower() in IMAGE_SUFFIXES
+    from apps.engine.classifier import is_raster_path
+
+    is_image = is_raster_path(path)
 
     if extracted is None:
         extracted = _extract_source(path, is_image)

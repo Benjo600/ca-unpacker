@@ -15,7 +15,7 @@ from datetime import datetime, timezone
 from decimal import Decimal
 from typing import Any, Iterable, Mapping, Sequence
 
-from sqlalchemy import and_, func, or_, select
+from sqlalchemy import and_, func, or_, select, text
 
 from apps.engine.db import (
     Client,
@@ -269,13 +269,88 @@ def _audit(
     return event
 
 
+def _live_run():
+    # Old builds could reuse IDs after deletion. A historical record created
+    # before either present-day owner cannot be attributed to those owners.
+    return (
+        select(Period.id)
+        .join(Client, Client.id == Period.client_id)
+        .where(
+            Period.id == ReconRun.period_id,
+            Client.id == ReconRun.client_id,
+            Period.created_at <= ReconRun.created_at,
+            Client.created_at <= ReconRun.created_at,
+        )
+        .correlate(ReconRun)
+        .exists()
+    )
+
+
+def _live_ruleset():
+    return or_(
+        ReconRuleSet.client_id.is_(None),
+        select(Client.id)
+        .where(
+            Client.id == ReconRuleSet.client_id,
+            Client.created_at <= ReconRuleSet.created_at,
+        )
+        .correlate(ReconRuleSet)
+        .exists(),
+    )
+
+
+def _get_live_run(session, run_id: int):
+    return session.query(ReconRun).filter(ReconRun.id == run_id, _live_run()).one_or_none()
+
+
+def _get_live_ruleset(session, ruleset_id: int):
+    return (
+        session.query(ReconRuleSet)
+        .filter(ReconRuleSet.id == ruleset_id, _live_ruleset())
+        .one_or_none()
+    )
+
+
+def _get_live_detail(session, model, record_id: int):
+    return (
+        session.query(model)
+        .join(ReconRun, ReconRun.id == model.run_id)
+        .filter(model.id == record_id, _live_run())
+        .one_or_none()
+    )
+
+
+def delete_workspace_reconciliation(
+    session, *, client_id: int | None = None, period_id: int | None = None
+) -> None:
+    """Delete only reconciliation data owned by the explicitly deleted workspace.
+
+    Pre-existing orphaned rows are left in the database for recovery, but are
+    not returned as active history or used as rules for a different customer.
+    """
+    if (client_id is None) == (period_id is None):
+        raise ValueError("Choose exactly one client or period.")
+    scope = ReconRun.client_id == client_id if client_id is not None else ReconRun.period_id == period_id
+    runs = session.query(ReconRun).filter(scope, _live_run())
+    if runs.filter(ReconRun.status.in_(("queued", "running"))).first() is not None:
+        raise ValueError("A reconciliation is still running. Wait for it to finish.")
+    run_ids = select(ReconRun.id).where(scope, _live_run())
+    for model in (ReconAuditEvent, ReconRecordLink, ReconException, ReconMatch):
+        session.query(model).filter(model.run_id.in_(run_ids)).delete(synchronize_session=False)
+    runs.delete(synchronize_session=False)
+    if client_id is not None:
+        session.query(ReconRuleSet).filter(
+            ReconRuleSet.client_id == client_id, _live_ruleset()
+        ).delete(synchronize_session=False)
+
+
 # ---------------------------------------------------------------------------
 # Rules
 # ---------------------------------------------------------------------------
 
 
 def _latest_rule_set(session, workflow_id: str, client_id: int | None = None):
-    query = session.query(ReconRuleSet)
+    query = session.query(ReconRuleSet).filter(_live_ruleset())
     if client_id is not None:
         exact = (
             query.filter(
@@ -302,7 +377,7 @@ def _latest_rule_set(session, workflow_id: str, client_id: int | None = None):
 def get_ruleset(ruleset_id: int) -> dict:
     session = get_session()
     try:
-        row = session.get(ReconRuleSet, int(ruleset_id))
+        row = _get_live_ruleset(session, int(ruleset_id))
         if row is None:
             raise ValueError("That reconciliation rule set was not found.")
         return _decode_ruleset(row)
@@ -329,7 +404,7 @@ def _decode_ruleset(row: ReconRuleSet) -> dict:
 def list_rule_sets(workflow_id: str | None = None) -> dict:
     session = get_session()
     try:
-        query = session.query(ReconRuleSet)
+        query = session.query(ReconRuleSet).filter(_live_ruleset())
         if workflow_id:
             query = query.filter(ReconRuleSet.workflow_id == str(workflow_id))
         rows = query.order_by(
@@ -369,9 +444,13 @@ def save_rule_set(payload: Mapping[str, Any], actor: str | None = None) -> dict:
         raise ValueError("Client was not found.")
     session = get_session()
     try:
+        session.execute(text("BEGIN IMMEDIATE"))
+        if client_id is not None and session.get(Client, client_id) is None:
+            raise ValueError("Client was not found.")
         existing = (
             session.query(ReconRuleSet)
             .filter(
+                _live_ruleset(),
                 ReconRuleSet.name == name,
                 ReconRuleSet.workflow_id == workflow_id,
                 ReconRuleSet.client_id == client_id,
@@ -382,9 +461,10 @@ def save_rule_set(payload: Mapping[str, Any], actor: str | None = None) -> dict:
         version = (existing.version + 1) if existing else 1
         if payload.get("is_default", True):
             session.query(ReconRuleSet).filter(
+                _live_ruleset(),
                 ReconRuleSet.workflow_id == workflow_id,
                 ReconRuleSet.client_id == client_id,
-            ).update({ReconRuleSet.is_default: 0})
+            ).update({ReconRuleSet.is_default: 0}, synchronize_session=False)
         row = ReconRuleSet(
             name=name,
             workflow_id=workflow_id,
@@ -413,11 +493,11 @@ def _resolve_rules(
     row = None
     if ruleset_id not in (None, ""):
         try:
-            row = session.get(ReconRuleSet, int(ruleset_id))
+            row = _get_live_ruleset(session, int(ruleset_id))
         except (TypeError, ValueError):
             row = None
-        if row is None:
-            raise ValueError("That reconciliation rule set was not found.")
+        if row is None or row.client_id not in (None, client_id):
+            raise ValueError("That reconciliation rule set is not available for this client.")
     if row is None:
         row = _latest_rule_set(session, workflow_id, client_id)
     if row is None:
@@ -504,6 +584,18 @@ def prepare_run(
     meta = period_meta(period, client)
     session = get_session()
     try:
+        session.execute(text("BEGIN IMMEDIATE"))
+        current_period = session.get(Period, period.id)
+        if (
+            current_period is None
+            or current_period.client_id != client.id
+            or current_period.created_at != period.created_at
+        ):
+            raise ValueError("That period changed before reconciliation started.")
+        if parent_run_id is not None:
+            parent = _get_live_run(session, parent_run_id)
+            if parent is None or parent.period_id != period.id:
+                raise ValueError("That prior reconciliation is not available for this period.")
         ruleset, config = _resolve_rules(
             session, workflow["id"], client.id, ruleset_id
         )
@@ -550,8 +642,7 @@ def prepare_run(
             created_at=_now(),
         )
         session.add(run)
-        session.commit()
-        session.refresh(run)
+        session.flush()
         _audit(
             session,
             run.id,
@@ -610,7 +701,7 @@ def start_reconciliation(
 def cancel_run(run_id: int, actor: str | None = None) -> dict:
     session = get_session()
     try:
-        run = session.get(ReconRun, int(run_id))
+        run = _get_live_run(session, int(run_id))
         if run is None:
             raise ValueError("That reconciliation run was not found.")
         if run.status not in {"queued", "running"}:
@@ -643,7 +734,7 @@ def _check_cancelled(run_id: int) -> None:
     if not cancelled:
         session = get_session()
         try:
-            run = session.get(ReconRun, run_id)
+            run = _get_live_run(session, run_id)
             cancelled = run is not None and run.status == "cancelled"
         finally:
             session.close()
@@ -664,7 +755,7 @@ def _execute_run_thread(run_id: int) -> None:
 def _set_progress(run_id: int, progress: int) -> None:
     session = get_session()
     try:
-        run = session.get(ReconRun, run_id)
+        run = _get_live_run(session, run_id)
         if run is not None:
             run.progress = max(0, min(100, int(progress)))
             session.commit()
@@ -677,7 +768,7 @@ def _execute_run(run_id: int) -> None:
         session = get_session()
         run = None
         try:
-            run = session.get(ReconRun, run_id)
+            run = _get_live_run(session, run_id)
             if run is None:
                 return
             with _CANCELLED_LOCK:
@@ -741,7 +832,7 @@ def _execute_run(run_id: int) -> None:
 
             session = get_session()
             try:
-                run = session.get(ReconRun, run_id)
+                run = _get_live_run(session, run_id)
                 if run is None:
                     return
                 # A rerun always gets a new run row; this cleanup only matters
@@ -794,7 +885,7 @@ def _execute_run(run_id: int) -> None:
                 _CANCELLED_RUNS.discard(run_id)
             cleanup = get_session()
             try:
-                current = cleanup.get(ReconRun, run_id)
+                current = _get_live_run(cleanup, run_id)
                 if current is not None and current.status in {"queued", "running"}:
                     current.status = "cancelled"
                     current.completion_status = "cancelled"
@@ -826,7 +917,7 @@ def _input_hash(left_rows: Sequence[Mapping], right_rows: Sequence[Mapping], con
 def _fail_run(run_id: int, message: str) -> None:
     session = get_session()
     try:
-        run = session.get(ReconRun, run_id)
+        run = _get_live_run(session, run_id)
         if run is None:
             return
         previous = run.status
@@ -1208,8 +1299,8 @@ def _refresh_run_summary(session, run: ReconRun) -> dict:
         "unmatched_records": unmatched_records,
         "proposed_records": proposed_records,
         "duplicate_records": duplicate_records,
-        "matched_amount": matched_amount,
-        "unresolved_amount": unresolved_value,
+        "matched_amount": None if base_totals.get("mixed_currencies") else matched_amount,
+        "unresolved_amount": None if base_totals.get("mixed_currencies") else unresolved_value,
         "open_exceptions": len(open_exceptions),
         "total_exceptions": len(exceptions),
         "amount_discrepancies": amount_discrepancies,
@@ -1236,7 +1327,7 @@ def _refresh_run_summary(session, run: ReconRun) -> dict:
 def get_run(run_id: int) -> dict:
     session = get_session()
     try:
-        run = session.get(ReconRun, int(run_id))
+        run = _get_live_run(session, int(run_id))
         if run is None:
             raise ValueError("That reconciliation run was not found.")
         payload = _decode_run(run)
@@ -1267,7 +1358,7 @@ def get_run(run_id: int) -> dict:
 
 def _run_filter_query(session, filters: Mapping[str, Any] | None):
     filters = filters or {}
-    query = session.query(ReconRun)
+    query = session.query(ReconRun).filter(_live_run())
     client_id = _as_int(filters.get("client_id"))
     if client_id:
         query = query.filter(ReconRun.client_id == client_id)
@@ -1445,8 +1536,14 @@ def control_centre(filters: Mapping[str, Any] | None = None) -> dict:
         amount_discrepancies = 0
         debit_total = 0.0
         credit_total = 0.0
+        currencies: set[str] = set()
         for run in scope_runs:
             totals = _json_load(run.totals_json, {})
+            buckets = totals.get("by_currency") or {}
+            if buckets:
+                currencies.update(buckets)
+            elif (totals.get("left_rows") or 0) or (totals.get("right_rows") or 0):
+                currencies.add("unknown")
             records_processed += int(
                 (totals.get("left_rows") or 0) + (totals.get("right_rows") or 0)
             )
@@ -1489,9 +1586,11 @@ def control_centre(filters: Mapping[str, Any] | None = None) -> dict:
                 "duplicate_records": duplicates,
                 "amount_discrepancies": amount_discrepancies,
                 "match_rate": match_rate,
-                "debit_total": debit_total,
-                "credit_total": credit_total,
-                "unresolved_exception_value": unresolved_value,
+                "mixed_currencies": len(currencies) > 1,
+                "total_currency": next(iter(currencies), None) if len(currencies) == 1 else None,
+                "debit_total": None if len(currencies) > 1 else debit_total,
+                "credit_total": None if len(currencies) > 1 else credit_total,
+                "unresolved_exception_value": None if len(currencies) > 1 else unresolved_value,
                 "open_exceptions": open_count,
                 "completion_counts": completion_counts,
             },
@@ -1626,7 +1725,7 @@ def get_run_rows(run_id: int, filters: Mapping[str, Any] | None = None) -> dict:
     page_size = min(500, max(10, int(filters.get("page_size") or 100)))
     session = get_session()
     try:
-        run = session.get(ReconRun, int(run_id))
+        run = _get_live_run(session, int(run_id))
         if run is None:
             raise ValueError("That reconciliation run was not found.")
         query = session.query(ReconMatch).filter(
@@ -1718,10 +1817,10 @@ def get_run_rows(run_id: int, filters: Mapping[str, Any] | None = None) -> dict:
 def get_match_detail(match_id: int) -> dict:
     session = get_session()
     try:
-        match = session.get(ReconMatch, int(match_id))
+        match = _get_live_detail(session, ReconMatch, int(match_id))
         if match is None:
             raise ValueError("That reconciliation row was not found.")
-        run = session.get(ReconRun, match.run_id)
+        run = _get_live_run(session, match.run_id)
         exceptions = (
             session.query(ReconException)
             .filter(ReconException.match_id == match.id)
@@ -1757,7 +1856,7 @@ def get_match_detail(match_id: int) -> dict:
                 if link.match_id == match.id or link.match_id in seen:
                     continue
                 seen.add(link.match_id)
-                other = session.get(ReconMatch, link.match_id)
+                other = _get_live_detail(session, ReconMatch, link.match_id)
                 if other is None:
                     continue
                 previous_attempts.append(
@@ -1839,7 +1938,7 @@ def accept_match(match_id: int, reason: str, actor: str | None = None) -> dict:
     reason = _require_reason(reason, "accept a match")
     session = get_session()
     try:
-        match = session.get(ReconMatch, int(match_id))
+        match = _get_live_detail(session, ReconMatch, int(match_id))
         if match is None:
             raise ValueError("That reconciliation row was not found.")
         if match.is_superseded:
@@ -1883,7 +1982,7 @@ def accept_match(match_id: int, reason: str, actor: str | None = None) -> dict:
                 *_json_load(match.right_row_ids_json, []),
             ],
         )
-        run = session.get(ReconRun, match.run_id)
+        run = _get_live_run(session, match.run_id)
         if run is not None:
             _refresh_run_summary(session, run)
         session.commit()
@@ -1902,7 +2001,7 @@ def _release_match(
     action: str,
     new_status: str = "rejected",
 ) -> None:
-    run = session.get(ReconRun, match.run_id)
+    run = _get_live_run(session, match.run_id)
     if run is None:
         raise ValueError("That reconciliation run was not found.")
     left = _json_load(match.left_records_json, [])
@@ -1996,7 +2095,7 @@ def reject_match(match_id: int, reason: str, actor: str | None = None) -> dict:
     reason = _require_reason(reason, "reject a match")
     session = get_session()
     try:
-        match = session.get(ReconMatch, int(match_id))
+        match = _get_live_detail(session, ReconMatch, int(match_id))
         if match is None:
             raise ValueError("That reconciliation row was not found.")
         if match.is_superseded:
@@ -2014,7 +2113,7 @@ def unmatch(match_id: int, reason: str, actor: str | None = None) -> dict:
     reason = _require_reason(reason, "unmatch records")
     session = get_session()
     try:
-        match = session.get(ReconMatch, int(match_id))
+        match = _get_live_detail(session, ReconMatch, int(match_id))
         if match is None:
             raise ValueError("That reconciliation row was not found.")
         if match.is_superseded:
@@ -2040,7 +2139,7 @@ def manual_match(payload: Mapping[str, Any], actor: str | None = None) -> dict:
     allocations = payload.get("allocations") or []
     session = get_session()
     try:
-        run = session.get(ReconRun, run_id)
+        run = _get_live_run(session, run_id)
         if run is None:
             raise ValueError("That reconciliation run was not found.")
         links = (
@@ -2064,7 +2163,7 @@ def manual_match(payload: Mapping[str, Any], actor: str | None = None) -> dict:
             link = by_row[row_id]
             if link.side != "left":
                 raise ValueError("A selected record is on the wrong side of the comparison.")
-            old = session.get(ReconMatch, link.match_id)
+            old = _get_live_detail(session, ReconMatch, link.match_id)
             if old is not None and old.status in MATCHED_STATUSES:
                 raise ValueError(
                     "One of the selected records is already accepted or matched. Unmatch it first."
@@ -2074,7 +2173,7 @@ def manual_match(payload: Mapping[str, Any], actor: str | None = None) -> dict:
             link = by_row[row_id]
             if link.side != "right":
                 raise ValueError("A selected record is on the wrong side of the comparison.")
-            old = session.get(ReconMatch, link.match_id)
+            old = _get_live_detail(session, ReconMatch, link.match_id)
             if old is not None and old.status in MATCHED_STATUSES:
                 raise ValueError(
                     "One of the selected records is already accepted or matched. Unmatch it first."
@@ -2082,7 +2181,7 @@ def manual_match(payload: Mapping[str, Any], actor: str | None = None) -> dict:
             old_match_ids.add(link.match_id)
         selected_ids = set(left_ids) | set(right_ids)
         for old_id in old_match_ids:
-            old = session.get(ReconMatch, old_id)
+            old = _get_live_detail(session, ReconMatch, old_id)
             if old is None:
                 continue
             old_ids = {
@@ -2116,7 +2215,7 @@ def manual_match(payload: Mapping[str, Any], actor: str | None = None) -> dict:
             differences["allocated_total"] = round(allocated_total, 2)
         previous_status = "proposed" if old_match_ids else "unmatched"
         for old_id in old_match_ids:
-            old = session.get(ReconMatch, old_id)
+            old = _get_live_detail(session, ReconMatch, old_id)
             if old is None:
                 continue
             old.is_superseded = 1
@@ -2297,7 +2396,7 @@ def get_exceptions(filters: Mapping[str, Any] | None = None) -> dict:
     try:
         query = session.query(ReconException, ReconRun).join(
             ReconRun, ReconException.run_id == ReconRun.id
-        )
+        ).filter(_live_run())
         run_id = _as_int(filters.get("run_id"))
         if run_id:
             query = query.filter(ReconException.run_id == run_id)
@@ -2376,11 +2475,11 @@ def get_exceptions(filters: Mapping[str, Any] | None = None) -> dict:
 def get_exception_detail(exception_id: int) -> dict:
     session = get_session()
     try:
-        exception = session.get(ReconException, int(exception_id))
+        exception = _get_live_detail(session, ReconException, int(exception_id))
         if exception is None:
             raise ValueError("That exception was not found.")
-        run = session.get(ReconRun, exception.run_id)
-        match = session.get(ReconMatch, exception.match_id) if exception.match_id else None
+        run = _get_live_run(session, exception.run_id)
+        match = _get_live_detail(session, ReconMatch, exception.match_id) if exception.match_id else None
         events = (
             session.query(ReconAuditEvent)
             .filter(
@@ -2417,7 +2516,7 @@ def update_exception(payload: Mapping[str, Any], actor: str | None = None) -> di
         raise ValueError("Record a reason before changing an exception status.")
     session = get_session()
     try:
-        exception = session.get(ReconException, exception_id)
+        exception = _get_live_detail(session, ReconException, exception_id)
         if exception is None:
             raise ValueError("That exception was not found.")
         previous = exception.status
@@ -2457,7 +2556,7 @@ def update_exception(payload: Mapping[str, Any], actor: str | None = None) -> di
             evidence_refs=evidence if isinstance(evidence, list) else ([evidence] if evidence else []),
         )
         if exception.match_id and new_status in {"timing_difference", "approved_adjustment"}:
-            match = session.get(ReconMatch, exception.match_id)
+            match = _get_live_detail(session, ReconMatch, exception.match_id)
             if match is not None:
                 match.status = new_status
                 match.requires_review = 0
@@ -2466,7 +2565,7 @@ def update_exception(payload: Mapping[str, Any], actor: str | None = None) -> di
                 match.decision_reason = reason
                 match.updated_at = _now()
         if exception.match_id and new_status in {"reopened", "investigating", "open"}:
-            match = session.get(ReconMatch, exception.match_id)
+            match = _get_live_detail(session, ReconMatch, exception.match_id)
             if match is not None and match.status in {
                 "accepted",
                 "manual",
@@ -2476,7 +2575,7 @@ def update_exception(payload: Mapping[str, Any], actor: str | None = None) -> di
                 match.status = "proposed"
                 match.requires_review = 1
                 match.updated_at = _now()
-        run = session.get(ReconRun, exception.run_id)
+        run = _get_live_run(session, exception.run_id)
         if run is not None:
             _refresh_run_summary(session, run)
         session.commit()
@@ -2495,7 +2594,7 @@ def add_exception_note(payload: Mapping[str, Any], actor: str | None = None) -> 
         raise ValueError("Write a note before saving it.")
     session = get_session()
     try:
-        exception = session.get(ReconException, exception_id)
+        exception = _get_live_detail(session, ReconException, exception_id)
         if exception is None:
             raise ValueError("That exception was not found.")
         _audit(
@@ -2526,7 +2625,7 @@ def add_match_note(payload: Mapping[str, Any], actor: str | None = None) -> dict
         raise ValueError("Write a note before saving it.")
     session = get_session()
     try:
-        match = session.get(ReconMatch, match_id)
+        match = _get_live_detail(session, ReconMatch, match_id)
         if match is None:
             raise ValueError("That reconciliation row was not found.")
         _audit(
@@ -2555,7 +2654,7 @@ def add_match_note(payload: Mapping[str, Any], actor: str | None = None) -> dict
 def rerun(run_id: int, actor: str | None = None, *, background: bool = True) -> dict:
     session = get_session()
     try:
-        run = session.get(ReconRun, int(run_id))
+        run = _get_live_run(session, int(run_id))
         if run is None:
             raise ValueError("That reconciliation run was not found.")
         return start_reconciliation(
@@ -2573,8 +2672,8 @@ def rerun(run_id: int, actor: str | None = None, *, background: bool = True) -> 
 def compare_runs(run_a: int, run_b: int) -> dict:
     session = get_session()
     try:
-        first = session.get(ReconRun, int(run_a))
-        second = session.get(ReconRun, int(run_b))
+        first = _get_live_run(session, int(run_a))
+        second = _get_live_run(session, int(run_b))
         if first is None or second is None:
             raise ValueError("Both reconciliation runs are needed for a comparison.")
         if first.period_id != second.period_id or first.workflow_id != second.workflow_id:
@@ -2667,7 +2766,7 @@ def _delta(before: Mapping, after: Mapping) -> dict:
 def run_audit(run_id: int) -> dict:
     session = get_session()
     try:
-        run = session.get(ReconRun, int(run_id))
+        run = _get_live_run(session, int(run_id))
         if run is None:
             raise ValueError("That reconciliation run was not found.")
         events = (

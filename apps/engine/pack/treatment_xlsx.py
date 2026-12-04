@@ -8,6 +8,7 @@ from typing import Mapping, Sequence
 from openpyxl import Workbook
 from openpyxl.utils import get_column_letter
 
+from apps.engine.private_workbook import save_workbook
 from apps.engine.pack.formatting import plural
 from apps.engine.pack.style import (
     LABEL_FONT,
@@ -307,5 +308,5 @@ def write_treatment_workbook(
         identity,
     )
     _write_profile(book.create_sheet("Profile"), treatment, identity)
-    book.save(path)
+    save_workbook(book, path)
     return path

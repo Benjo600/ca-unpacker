@@ -5,6 +5,7 @@ from pathlib import Path
 from openpyxl import Workbook
 from openpyxl.utils import get_column_letter
 
+from apps.engine.private_workbook import save_workbook
 from apps.engine.pack.formatting import (
     guard_sheet_capacity,
     parse_date_value,
@@ -166,7 +167,7 @@ def write_master_grid(
     _write_table(book.create_sheet("Unmatched"), unmatched, identity)
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    book.save(path)
+    save_workbook(book, path)
     return path
 
 
@@ -254,7 +255,11 @@ def _write_table(sheet, rows: list[dict], identity: dict | None = None) -> None:
         values = [
             _date_cell(value) if index in DATE_COLS else value
             for index, value in enumerate(
-                (row.get(key) for key in GRID_KEYS), start=1
+                (
+                    "; ".join(row.get("source_2b_all") or []) or row.get(key)
+                    if key == "source_2b" else row.get(key)
+                    for key in GRID_KEYS
+                ), start=1
             )
         ]
         append_row(sheet, values)

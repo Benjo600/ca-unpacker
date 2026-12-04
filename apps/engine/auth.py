@@ -27,6 +27,9 @@ from apps.version import APP_VERSION
 # time, so the first paint must not pay for them.
 
 OFFLINE_GRACE_DAYS = 7
+_AUTH_LOCK = threading.RLock()
+_REFRESH_LOCK = threading.Lock()
+_SIGN_IN_AGAIN = "Your session ended. Sign in again before processing more files."
 
 # Settings keys that belong to the login, not to client data. The wipe/Reset
 # flow snapshots these so "Delete everything" clears the library without
@@ -37,6 +40,7 @@ _AUTH_SETTING_KEYS = (
     "auth_access_token_enc",
     "auth_refresh_token_enc",
     "auth_email",
+    "auth_generation",
     "auth_quota_cache",
 )
 
@@ -194,35 +198,55 @@ def _access_expired(access_token: str, leeway_seconds: int = 60) -> bool:
 
 
 def get_session() -> dict | None:
+    with _AUTH_LOCK:
+        return _get_session_unlocked()
+
+
+def _get_session_unlocked() -> dict | None:
     data = load_settings()
     access = _read_access_token(data)
     refresh_enc = (data.get("auth_refresh_token_enc") or "").strip()
     refresh = _decrypt_and_upgrade(refresh_enc, "auth_refresh_token_enc")
     if not access or not refresh:
         return None
+    generation = str(data.get("auth_generation") or "")
+    if not generation:
+        # Do not inherit an old, account-independent entitlement on upgrade.
+        generation = uuid.uuid4().hex
+        save_settings({"auth_generation": generation, "auth_quota_cache": {}})
     email = (data.get("auth_email") or "").strip() or _email_from_jwt(access)
     return {
         "access_token": access,
         "refresh_token": refresh,
         "email": email,
+        "generation": generation,
     }
 
 
+def _session_is_current(session: dict) -> bool:
+    generation = session.get("generation")
+    return bool(generation and generation == load_settings().get("auth_generation"))
+
+
 def _clear_session() -> None:
-    save_settings(
-        {
-            "auth_access_token": "",
-            "auth_access_token_enc": "",
-            "auth_refresh_token_enc": "",
-            "auth_email": "",
-        }
-    )
+    with _AUTH_LOCK:
+        save_settings(
+            {
+                "auth_access_token": "",
+                "auth_access_token_enc": "",
+                "auth_refresh_token_enc": "",
+                "auth_email": "",
+                "auth_generation": "",
+                "auth_quota_cache": {},
+            }
+        )
 
 
 def snapshot_auth_settings() -> dict:
     """Copy the login-related settings before the library folder is wiped."""
-    data = load_settings()
-    return {key: data[key] for key in _AUTH_SETTING_KEYS if key in data}
+    with _AUTH_LOCK:
+        data = load_settings()
+        return {key: data[key] for key in _AUTH_SETTING_KEYS if key in data}
 
 
 def restore_auth_settings(snapshot: dict) -> None:
@@ -233,7 +257,8 @@ def restore_auth_settings(snapshot: dict) -> None:
         key: value for key, value in snapshot.items() if key in _AUTH_SETTING_KEYS
     }
     if payload:
-        save_settings(payload)
+        with _AUTH_LOCK:
+            save_settings(payload)
 
 
 def login_via_tokens(access_token: str, refresh_token: str) -> dict:
@@ -242,14 +267,17 @@ def login_via_tokens(access_token: str, refresh_token: str) -> dict:
     if not access or not refresh:
         raise ValueError("Sign-in did not return a valid session.")
     email = _email_from_jwt(access) or ""
-    save_settings(
-        {
-            "auth_access_token": "",
-            "auth_access_token_enc": _encrypt_access_token(access),
-            "auth_refresh_token_enc": _encrypt_refresh_token(refresh),
-            "auth_email": email,
-        }
-    )
+    with _AUTH_LOCK:
+        save_settings(
+            {
+                "auth_access_token": "",
+                "auth_access_token_enc": _encrypt_access_token(access),
+                "auth_refresh_token_enc": _encrypt_refresh_token(refresh),
+                "auth_email": email,
+                "auth_generation": uuid.uuid4().hex,
+                "auth_quota_cache": {},
+            }
+        )
     return get_auth_state()
 
 
@@ -299,11 +327,21 @@ def send_password_reset(email: str) -> None:
     if not address:
         return None
     try:
-        _post_auth("/auth/v1/recover", {"email": address})
-    except (httpx.HTTPError, ValueError):
+        from urllib.parse import urlencode
+
+        query = urlencode({"redirect_to": f"{CA_UNPACKER_AUTH_URL}/reset-password"})
+        _post_auth(f"/auth/v1/recover?{query}", {"email": address})
+    except httpx.RequestError:
+        raise ValueError(_NO_CONNECTION_MESSAGE) from None
+    except httpx.HTTPStatusError as exc:
+        if exc.response.status_code == 429:
+            raise ValueError(_RATE_LIMITED_MESSAGE) from None
+        if exc.response.status_code >= 500:
+            raise ValueError(_NO_CONNECTION_MESSAGE) from None
         # Never reveal whether the address is registered.
-        return None
-    return None
+    except ValueError:
+        # Responses that are not actionable without knowing account membership.
+        pass
 
 
 def _session_tokens(payload: dict) -> tuple[str, str] | None:
@@ -378,11 +416,13 @@ def login_with_password(email: str, password: str) -> dict:
 
 
 def logout() -> None:
-    session = get_session()
+    with _AUTH_LOCK:
+        session = get_session()
+        _clear_session()
     if session and _network_available():
         try:
             _post_auth(
-                "/auth/v1/logout",
+                "/auth/v1/logout?scope=local",
                 {"refresh_token": session["refresh_token"]},
                 session=session,
             )
@@ -391,10 +431,15 @@ def logout() -> None:
             # (403 raises ValueError, not HTTPError) must never strand the user
             # signed in locally, so the session is cleared either way.
             pass
-    _clear_session()
 
 
-def refresh_session() -> dict | None:
+def refresh_session(expected: dict | None = None) -> dict | None:
+    """Single-flight refresh. A late server response must not resurrect an old login."""
+    with _REFRESH_LOCK:
+        return _refresh_session(expected)
+
+
+def _refresh_session(expected: dict | None) -> dict | None:
     """Refresh the stored session only when the access token is expiring.
 
     A failed refresh must almost never destroy the saved login: a dropped
@@ -406,9 +451,12 @@ def refresh_session() -> dict | None:
     import httpx
 
     session = get_session()
-    if session is None:
+    if session is None or (expected is not None and session.get("generation") != expected.get("generation")):
         return None
-    if not _access_expired(session["access_token"]):
+    # A caller may already have received a definitive 401 before the local
+    # expiry timer. Don't retry the same rejected token in that case.
+    force = expected is not None and session["access_token"] == expected["access_token"]
+    if not force and not _access_expired(session["access_token"]):
         return session
     if not _network_available():
         # Processing already runs on the offline grace timer until the next
@@ -423,7 +471,9 @@ def refresh_session() -> dict | None:
         if exc.response.status_code in (400, 401):
             # Supabase answers an invalid / revoked / reused refresh token
             # with 400 invalid_grant. Only then is signing out correct.
-            _clear_session()
+            with _AUTH_LOCK:
+                if _session_is_current(session):
+                    _clear_session()
             return None
         # 429 and 5xx are server trouble — keep the session and let quota
         # callers fall back to the offline grace path.
@@ -435,19 +485,22 @@ def refresh_session() -> dict | None:
         return session
     access = str(payload.get("access_token") or "").strip()
     refresh = str(payload.get("refresh_token") or session["refresh_token"]).strip()
-    if not access:
-        _clear_session()
-        return None
-    email = _email_from_jwt(access) or session.get("email") or ""
-    save_settings(
-        {
-            "auth_access_token": "",
-            "auth_access_token_enc": _encrypt_access_token(access),
-            "auth_refresh_token_enc": _encrypt_refresh_token(refresh),
-            "auth_email": email,
-        }
-    )
-    return get_session()
+    with _AUTH_LOCK:
+        if not _session_is_current(session):
+            return None
+        if not access:
+            _clear_session()
+            return None
+        email = _email_from_jwt(access) or session.get("email") or ""
+        save_settings(
+            {
+                "auth_access_token": "",
+                "auth_access_token_enc": _encrypt_access_token(access),
+                "auth_refresh_token_enc": _encrypt_refresh_token(refresh),
+                "auth_email": email,
+            }
+        )
+        return get_session()
 
 
 def call_authenticated_function(name: str, body: dict[str, Any]) -> dict:
@@ -460,28 +513,35 @@ def call_authenticated_function(name: str, body: dict[str, Any]) -> dict:
     session = get_session()
     if session is None:
         raise ValueError("Sign in to check for updates.")
-    import httpx
-
     try:
         return _call_function(name, body, session)
-    except httpx.HTTPStatusError as exc:
-        if exc.response.status_code != 401:
-            raise
-    refreshed = refresh_session()
-    if refreshed is None:
+    except _InvalidSession:
         raise ValueError("Sign in again to check for updates.") from None
-    try:
-        return _call_function(name, body, refreshed)
-    except httpx.HTTPStatusError as exc:
-        if exc.response.status_code == 401:
-            raise ValueError("Sign in again to check for updates.") from None
-        raise
+
+
+class _InvalidSession(ValueError):
+    pass
+
+
+class _SuspendedSession(ValueError):
+    pass
+
+
+def _save_current_quota(session: dict, cache: dict) -> dict:
+    with _AUTH_LOCK:
+        if not _session_is_current(session):
+            raise _InvalidSession(_SIGN_IN_AGAIN)
+        return save_quota_cache(cache)
 
 
 def load_quota_cache() -> dict:
     data = load_settings()
     cache = data.get("auth_quota_cache")
-    return dict(cache) if isinstance(cache, dict) else {}
+    if not isinstance(cache, dict) or not data.get("auth_generation"):
+        return {}
+    if cache.get("generation") != data["auth_generation"]:
+        return {}
+    return {key: value for key, value in cache.items() if key != "generation"}
 
 
 def save_quota_cache(cache: dict) -> dict:
@@ -493,8 +553,22 @@ def save_quota_cache(cache: dict) -> dict:
     }
     if payload["file_limit"] is not None:
         payload["file_limit"] = int(payload["file_limit"])
-    save_settings({"auth_quota_cache": payload})
+    with _AUTH_LOCK:
+        generation = load_settings().get("auth_generation")
+        if generation:
+            save_settings({"auth_quota_cache": {**payload, "generation": generation}})
     return payload
+
+
+def _save_suspended_quota(session: dict) -> dict:
+    return _save_current_quota(
+        session,
+        {
+            "files_used": load_quota_cache().get("files_used", 0),
+            "file_limit": 0,
+            "plan": "suspended",
+        },
+    )
 
 
 def fetch_quota() -> dict:
@@ -509,20 +583,12 @@ def fetch_quota() -> dict:
         result = _call_function("check-quota", {"file_count": 0}, session)
     except httpx.HTTPError:
         return load_quota_cache()
-    except ValueError as exc:
-        if "suspend" in str(exc).lower():
-            cached = load_quota_cache()
-            return save_quota_cache(
-                {
-                    "files_used": cached.get("files_used", 0),
-                    "file_limit": 0,
-                    "plan": "suspended",
-                    "synced_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
-                }
-            )
+    except _SuspendedSession:
+        return _save_suspended_quota(session)
+    except _InvalidSession:
         return load_quota_cache()
-    cache = save_quota_cache(
-        {
+    cache = _save_current_quota(
+        session, {
             "files_used": result.get("files_used", 0),
             "file_limit": result.get("file_limit"),
             "plan": result.get("plan", "starter"),
@@ -557,6 +623,8 @@ def check_can_ingest_offline(file_count: int, today: date | None = None) -> None
     if count <= 0:
         return
     cache = load_quota_cache()
+    if cache.get("plan") == "suspended":
+        raise ValueError(_SUSPENDED_MESSAGE)
     synced_raw = str(cache.get("synced_at") or "").strip()
     if not synced_raw:
         raise ValueError(_OFFLINE_EXPIRED)
@@ -564,8 +632,8 @@ def check_can_ingest_offline(file_count: int, today: date | None = None) -> None
         synced_at = datetime.fromisoformat(synced_raw)
     except ValueError:
         raise ValueError(_OFFLINE_EXPIRED) from None
-    when = today or date.today()
-    if when - synced_at.date() > timedelta(days=OFFLINE_GRACE_DAYS):
+    when = today or datetime.now(timezone.utc).date()
+    if not timedelta(0) <= when - synced_at.date() <= timedelta(days=OFFLINE_GRACE_DAYS):
         raise ValueError(_OFFLINE_EXPIRED)
     limit = cache.get("file_limit")
     used = int(cache.get("files_used") or 0)
@@ -582,14 +650,24 @@ def check_can_ingest(file_count: int, today: date | None = None) -> None:
     if count <= 0:
         return
     session = get_session()
-    if session and _network_available():
+    if session is None:
+        raise _InvalidSession(_SIGN_IN_AGAIN)
+    if _network_available():
         try:
             result = _call_function("check-quota", {"file_count": count}, session)
-        except httpx.HTTPError:
-            check_can_ingest_offline(count, today=today)
+        except _SuspendedSession:
+            _save_suspended_quota(session)
+            raise
+        except httpx.HTTPStatusError as exc:
+            if exc.response.status_code < 500 and exc.response.status_code != 429:
+                raise _InvalidSession(_SIGN_IN_AGAIN) from None
+            _check_current_offline(session, count, today)
             return
-        save_quota_cache(
-            {
+        except httpx.RequestError:
+            _check_current_offline(session, count, today)
+            return
+        _save_current_quota(
+            session, {
                 "files_used": result.get("files_used", 0),
                 "file_limit": result.get("file_limit"),
                 "plan": result.get("plan", "starter"),
@@ -599,7 +677,14 @@ def check_can_ingest(file_count: int, today: date | None = None) -> None:
         if not result.get("allowed", False):
             raise ValueError(_QUOTA_MESSAGE)
         return
-    check_can_ingest_offline(count, today=today)
+    _check_current_offline(session, count, today)
+
+
+def _check_current_offline(session: dict, count: int, today: date | None) -> None:
+    with _AUTH_LOCK:
+        if not _session_is_current(session):
+            raise _InvalidSession(_SIGN_IN_AGAIN)
+        check_can_ingest_offline(count, today=today)
 
 
 def record_usage(file_count: int) -> dict:
@@ -609,27 +694,39 @@ def record_usage(file_count: int) -> dict:
     if count <= 0:
         return load_quota_cache()
     session = get_session()
-    if session and _network_available():
+    if session is None:
+        raise _InvalidSession(_SIGN_IN_AGAIN)
+    if _network_available():
         try:
             result = _call_function(
                 "record-usage",
                 {"files_processed": count},
                 session,
             )
-            return save_quota_cache(
-                {
+            return _save_current_quota(
+                session, {
                     "files_used": result.get("files_used", 0),
                     "file_limit": result.get("file_limit"),
                     "plan": result.get("plan", "starter"),
                     "synced_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
                 }
             )
-        except httpx.HTTPError:
+        except _SuspendedSession:
+            _save_suspended_quota(session)
+            raise
+        except httpx.HTTPStatusError as exc:
+            if exc.response.status_code < 500 and exc.response.status_code != 429:
+                raise _InvalidSession(_SIGN_IN_AGAIN) from None
+        except httpx.RequestError:
             pass
-    cache = load_quota_cache()
-    cache["files_used"] = int(cache.get("files_used") or 0) + count
-    cache["synced_at"] = str(cache.get("synced_at") or datetime.now(timezone.utc).isoformat(timespec="seconds"))
-    return save_quota_cache(cache)
+    with _AUTH_LOCK:
+        if not _session_is_current(session):
+            raise _InvalidSession(_SIGN_IN_AGAIN)
+        cache = load_quota_cache()
+        if not cache.get("synced_at"):
+            raise ValueError(_OFFLINE_EXPIRED)
+        cache["files_used"] = int(cache.get("files_used") or 0) + count
+        return _save_current_quota(session, cache)
 
 
 def get_auth_state() -> dict:
@@ -761,7 +858,7 @@ def _post_function(name: str, body: dict[str, Any], session: dict | None) -> dic
             json=body,
         )
     if response.status_code == 403:
-        raise ValueError(_SUSPENDED_MESSAGE)
+        raise _SuspendedSession(_SUSPENDED_MESSAGE)
     response.raise_for_status()
     data = response.json()
     return data if isinstance(data, dict) else {}
@@ -776,11 +873,16 @@ def _call_function(name: str, body: dict[str, Any], session: dict) -> dict:
     except httpx.HTTPStatusError as exc:
         if exc.response.status_code != 401:
             raise
-        # The access token aged out mid-session. Refresh once and retry;
-        # if the refresh token itself was revoked, refresh_session clears
-        # the session and the original 401 still travels to the caller,
-        # which falls back to the offline grace path.
-        refreshed = refresh_session()
+        # Never retry an old account's request with a newer account's token.
+        refreshed = refresh_session(expected=session)
         if refreshed is None:
-            raise
-        return _post_function(name, body, refreshed)
+            raise _InvalidSession(_SIGN_IN_AGAIN) from None
+        try:
+            return _post_function(name, body, refreshed)
+        except httpx.HTTPStatusError as retry_error:
+            if retry_error.response.status_code != 401:
+                raise
+            with _AUTH_LOCK:
+                if _session_is_current(session):
+                    _clear_session()
+            raise _InvalidSession(_SIGN_IN_AGAIN) from None

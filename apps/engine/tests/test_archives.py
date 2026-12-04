@@ -10,6 +10,8 @@ import zipfile
 from pathlib import Path
 from unittest import mock
 
+import pytest
+
 ROOT = Path(__file__).resolve().parents[3]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
@@ -17,6 +19,11 @@ if str(ROOT) not in sys.path:
 from apps.engine import archives
 from apps.engine.dump import MAX_FOLDER_FILES, preflight_paths
 from make_test_dump import pdf_with_text
+
+
+@pytest.fixture(autouse=True)
+def isolated_archive_staging(tmp_path, monkeypatch):
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "ca-library"))
 
 
 def _zip(path: Path, members: dict[str, bytes]) -> Path:

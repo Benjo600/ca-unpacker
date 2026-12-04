@@ -9,7 +9,8 @@ import re
 import shutil
 import stat
 import uuid
-from contextlib import ExitStack
+from contextlib import ExitStack, contextmanager
+from threading import RLock
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
@@ -21,7 +22,7 @@ from apps.engine.currency import currency_label, is_known
 from apps.engine.db import Job, Period, StoredFile, get_session, utcnow
 from apps.engine.license import assert_can_ingest, record_ingested
 from apps.engine.kinds import KIND_LABELS, KINDS
-from apps.engine.library import files_root
+from apps.engine.library import files_root, resolve_storage_key
 from apps.engine.outcomes import derive_job_status, failed_file_outcome, persist_file_outcome
 from apps.engine.pdf_passwords import redact_known_passwords
 from apps.engine.periods import get_period
@@ -466,6 +467,11 @@ def finish_cancelled_job(job_id: int) -> None:
         job = session.get(Job, int(job_id))
         if job is None or job.status != "cancel_requested":
             return
+        session.query(StoredFile).filter(
+            StoredFile.job_id == job.id,
+            StoredFile.storage_key == "",
+            StoredFile.processed_at.is_(None),
+        ).delete(synchronize_session=False)
         job.status = "cancelled"
         job.error_message = _CANCEL_MESSAGE
         job.finished_at = utcnow()
@@ -494,7 +500,33 @@ def _mark_interrupted(job: Job) -> None:
     job.finished_at = utcnow()
 
 
+_JOB_ADMISSION = RLock()
+_RUNNING_JOBS: set[int] = set()
+
+
+@contextmanager
+def _claim_job(job_id: int):
+    with _JOB_ADMISSION:
+        with get_session() as session:
+            job = session.get(Job, job_id)
+            if job is None or job.status not in _ACTIVE_JOB_STATUSES:
+                raise ValueError("This import is no longer active. Start a new import.")
+        if job_id in _RUNNING_JOBS:
+            raise ValueError("This import is already running.")
+        _RUNNING_JOBS.add(job_id)
+    try:
+        yield
+    finally:
+        with _JOB_ADMISSION:
+            _RUNNING_JOBS.discard(job_id)
+
+
 def reconcile_interrupted_work(grace_minutes: int = 0) -> int:
+    with _JOB_ADMISSION:
+        return _reconcile_interrupted_work_locked(grace_minutes)
+
+
+def _reconcile_interrupted_work_locked(grace_minutes: int) -> int:
     """Fail jobs left running by a crash or a restart.
 
     Only one process may write the library, so at startup every active job is
@@ -511,6 +543,8 @@ def reconcile_interrupted_work(grace_minutes: int = 0) -> int:
             session.query(Job).filter(Job.status.in_(_ACTIVE_JOB_STATUSES)).all()
         )
         for job in active:
+            if job.id in _RUNNING_JOBS:
+                continue
             created = _as_naive_utc(job.created_at)
             if created is not None and created > cutoff:
                 continue
@@ -542,6 +576,8 @@ def _fail_stale_jobs(session, period_id: int) -> None:
     )
     changed = False
     for job in active:
+        if job.id in _RUNNING_JOBS:
+            continue
         created = _as_naive_utc(job.created_at)
         if created is not None and created > cutoff:
             continue
@@ -552,6 +588,11 @@ def _fail_stale_jobs(session, period_id: int) -> None:
 
 
 def start_job(period_id: int) -> dict:
+    with _JOB_ADMISSION:
+        return _start_job_locked(period_id)
+
+
+def _start_job_locked(period_id: int) -> dict:
     period = get_period(period_id)
     if period is None:
         raise ValueError("Period was not found.")
@@ -580,6 +621,9 @@ def start_job(period_id: int) -> dict:
 
 def _safe_name(name: str) -> str:
     cleaned = re.sub(r"[^\w.\-]+", "_", name, flags=re.A).strip("._")
+    stem, suffix = os.path.splitext(cleaned)
+    if suffix and len(suffix) <= 20:
+        return f"{(stem or 'file')[:120 - len(suffix)]}{suffix}"
     return (cleaned or "file")[:120]
 
 
@@ -604,21 +648,33 @@ def _split_already_present(session, period_id: int, sources, check_cancel):
             pass  # Preserve the per-file warning path.
         candidates.append((source, digest))
     digests = {digest for _, digest in candidates if digest}
-    present = dict(
-        session.query(StoredFile.content_sha256, StoredFile.original_name)
-        .filter(StoredFile.period_id == period_id, StoredFile.content_sha256.in_(digests))
-        .all()
-    ) if digests else {}
+    present: dict[str, str] = {}
+    matches = session.query(StoredFile).filter(
+        StoredFile.period_id == period_id, StoredFile.content_sha256.in_(digests)
+    ).all() if digests else []
+    for row in matches:
+        check_cancel()
+        if row.content_sha256 in present or not row.storage_key:
+            continue
+        try:
+            stored = resolve_storage_key(row.storage_key)
+            if (
+                stored.is_file() and stored.stat().st_size == row.size <= MAX_FILE_BYTES
+                and _sha256_of(stored) == row.content_sha256
+            ):
+                present[row.content_sha256] = row.original_name
+        except (OSError, ValueError):
+            continue
     unique = []
     skipped = []
     for source, digest in candidates:
         if digest and digest in present:
             skipped.append({"name": source.name, "of": present[digest]})
         else:
-            if digest:
-                present[digest] = source.name
-            unique.append(source)
-    return unique, skipped
+            # Equal sources in a single batch are only redundant after the first
+            # candidate has actually been copied and verified.
+            unique.append((source, digest))
+    return unique, skipped, present
 
 
 def copy_verified(source: Path, dest: Path) -> tuple[str | None, str | None]:
@@ -667,22 +723,13 @@ def copy_verified(source: Path, dest: Path) -> tuple[str | None, str | None]:
     return digest.hexdigest(), None
 
 
-def _find_duplicate_content(session, period_id: int, file_id: int, sha256: str | None):
-    """Another file in this period with identical bytes, if any."""
-    if not sha256:
-        return None
-    return (
-        session.query(StoredFile)
-        .filter(
-            StoredFile.period_id == period_id,
-            StoredFile.id != file_id,
-            StoredFile.content_sha256 == sha256,
-        )
-        .first()
-    )
-
 
 def ingest_paths(job_id: int, paths: list[str]) -> dict:
+    with _claim_job(job_id):
+        return _ingest_paths_claimed(job_id, paths)
+
+
+def _ingest_paths_claimed(job_id: int, paths: list[str]) -> dict:
     from sqlalchemy import case, func
 
     session = get_session()
@@ -700,18 +747,20 @@ def ingest_paths(job_id: int, paths: list[str]) -> dict:
                 raise JobCancelled()
 
         preflight = preflight_paths(paths, allow_missing=True, check_cancel=check_cancel, staging=staging)
-        to_copy, already_present = _split_already_present(session, period.id, preflight.paths, check_cancel)
+        to_copy, already_present, verified_present = _split_already_present(
+            session, period.id, preflight.paths, check_cancel
+        )
         accepted_count = max(0, preflight.accepted_count - len(already_present))
         count, size = (
             session.query(
-                func.count(StoredFile.id),
+                func.coalesce(func.sum(case((StoredFile.storage_key != "", 1), else_=0)), 0),
                 func.coalesce(func.sum(case((StoredFile.storage_key != "", StoredFile.size), else_=0)), 0),
             )
             .filter(StoredFile.period_id == period.id)
             .one()
         )
         incoming_bytes = 0
-        for source in to_copy:
+        for source, _ in to_copy:
             try:
                 size_bytes = source.stat().st_size
                 if size_bytes <= MAX_FILE_BYTES:
@@ -734,8 +783,8 @@ def ingest_paths(job_id: int, paths: list[str]) -> dict:
         job.intake_discovered_count = preflight.discovered_count
         job.intake_accepted_count = accepted_count
         job.intake_duplicate_names_json = json.dumps(already_present[:50])
-        manifest: list[tuple[Path, StoredFile]] = []
-        for source in to_copy:
+        manifest = []
+        for source, digest in to_copy:
             mime, _ = mimetypes.guess_type(source.name)
             row = StoredFile(
                 job_id=job.id,
@@ -749,16 +798,24 @@ def ingest_paths(job_id: int, paths: list[str]) -> dict:
                 classify_reason="",
             )
             session.add(row)
-            manifest.append((source, row))
+            manifest.append((source, digest, row))
         session.commit()
         dest_root = files_root() / str(period.client_id) / str(period.id)
         dest_root.mkdir(parents=True, exist_ok=True)
 
-        for source, row in manifest:
-            session.expire(job)
-            session.refresh(job)
-            if job.status == "cancel_requested":
-                raise JobCancelled()
+        def record_duplicate(row, prior_name):
+            already_present.append({"name": row.original_name, "of": prior_name})
+            job.intake_accepted_count -= 1
+            job.intake_duplicate_names_json = json.dumps(already_present[:50])
+            session.delete(row)
+            session.commit()
+
+        copied_count = 0
+        for source, digest, row in manifest:
+            check_cancel()
+            if digest and digest in verified_present:
+                record_duplicate(row, verified_present[digest])
+                continue
             try:
                 size = source.stat().st_size
             except OSError:
@@ -800,15 +857,15 @@ def ingest_paths(job_id: int, paths: list[str]) -> dict:
                 )
                 session.commit()
                 continue
+            if sha256 in verified_present:
+                # The source may have changed since preflight. Only remove the
+                # exact new duplicate which this job just verified and owns.
+                dest.unlink()
+                record_duplicate(row, verified_present[sha256])
+                continue
             row.content_sha256 = sha256
-
-            duplicate = _find_duplicate_content(session, period.id, row.id, sha256)
-            if duplicate is not None:
-                # Never silently drop the file: ingest, parse and flag it so a
-                # human can decide whether both copies belong in the register.
-                row.classify_reason = (
-                    f"duplicate content of {duplicate.original_name} (identical bytes)"
-                )
+            copied_count += 1
+            verified_present[sha256] = row.original_name
 
             try:
                 result = classify_path(dest)
@@ -822,10 +879,7 @@ def ingest_paths(job_id: int, paths: list[str]) -> dict:
                 continue
             row.detected_kind = result.kind
             row.confidence = result.confidence
-            if duplicate is not None:
-                row.classify_reason = f"{row.classify_reason} · {result.reason}"[:300]
-            else:
-                row.classify_reason = result.reason
+            row.classify_reason = result.reason
             session.commit()
 
         session.expire(job)
@@ -854,7 +908,7 @@ def ingest_paths(job_id: int, paths: list[str]) -> dict:
                     job.status = "done_with_warnings"
             job.finished_at = utcnow()
             session.commit()
-        record_ingested(sum(1 for _, row in manifest if row.storage_key))
+        record_ingested(copied_count)
         return get_job(job_id) or {"id": job_id, "status": "done", "files": []}
     except JobCancelled:
         try:
@@ -934,19 +988,21 @@ def set_file_currency(file_id: int, code: str | None) -> dict:
 
 def reparse_period(period_id: int, job_id: int | None = None) -> dict:
     if job_id is None:
-        started = start_job(period_id)
-        job_id = started["id"]
-    elif get_period(period_id) is None:
-        raise ValueError("Period was not found.")
+        job_id = start_job(period_id)["id"]
+    with _claim_job(job_id):
+        return _reparse_period_claimed(period_id, job_id)
 
+
+def _reparse_period_claimed(period_id: int, job_id: int) -> dict:
     session = get_session()
     try:
         job = session.get(Job, job_id)
-        if job is None:
-            raise ValueError("Job was not found.")
+        if job is None or job.period_id != period_id:
+            raise ValueError("This job does not belong to the selected period.")
         session.expire(job)
         session.refresh(job)
         if job.status == "cancel_requested":
+            finish_cancelled_job(job_id)
             raise JobCancelled()
         job.status = "parsing"
         session.commit()

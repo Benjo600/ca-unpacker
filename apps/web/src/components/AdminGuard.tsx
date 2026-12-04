@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { Fragment, useEffect, useState, type ReactNode } from "react";
 import { Link, Navigate, useLocation } from "react-router-dom";
 import AuthShell from "./AuthShell";
 import { Alert } from "./ui";
@@ -14,40 +14,51 @@ export default function AdminGuard({ children }: AdminGuardProps) {
   const [status, setStatus] = useState<
     "loading" | "ok" | "forbidden" | "anon" | "error"
   >("loading");
+  const [adminId, setAdminId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    let cancelled = false;
+    let generation = 0;
+    let verifiedAccount: string | null = null;
 
-    async function verify(sessionExists: boolean) {
-      if (!sessionExists) {
-        if (!cancelled) setStatus("anon");
-        return;
-      }
-
+    async function verify(accountId: string, started: number) {
       try {
         await fetchAdminOrgs();
-        if (!cancelled) setStatus("ok");
+        if (started !== generation) return;
+        verifiedAccount = accountId;
+        setAdminId(accountId);
+        setStatus("ok");
       } catch (err) {
-        if (cancelled) return;
+        if (started !== generation) return;
+        verifiedAccount = null;
+        setAdminId(null);
         if (err instanceof AdminForbiddenError) {
           setStatus("forbidden");
           return;
         }
         setError(err instanceof Error ? err.message : "Could not verify admin access.");
         setStatus("error");
-        console.error(err);
       }
     }
 
-    const {
-      data: { subscription },
-    } = supabase.auth.onAuthStateChange((_event, session) => {
-      void verify(Boolean(session));
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
+      const accountId = session?.user.id ?? null;
+      const started = ++generation;
+      if (!accountId) {
+        verifiedAccount = null;
+        setAdminId(null);
+        setStatus("anon");
+        return;
+      }
+      if (accountId !== verifiedAccount) {
+        setAdminId(null);
+        setStatus("loading");
+      }
+      void verify(accountId, started);
     });
 
     return () => {
-      cancelled = true;
+      generation += 1;
       subscription.unsubscribe();
     };
   }, []);
@@ -101,5 +112,5 @@ export default function AdminGuard({ children }: AdminGuardProps) {
     );
   }
 
-  return <>{children}</>;
+  return <Fragment key={adminId}>{children}</Fragment>;
 }
