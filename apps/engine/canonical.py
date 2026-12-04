@@ -73,7 +73,7 @@ class FileItem:
         return str(self.path)
 
     def quality(self) -> tuple:
-        """Canonical-copy ranking.  Bigger is better, ties broken by path."""
+        """Canonical-copy ranking.  Bigger is better; see ``_choose_canonical``."""
         return (
             _READ_RANK.get(self.read_via, 0),
             self.line_count,
@@ -259,6 +259,17 @@ def _words(text: str) -> set[str]:
     return {word for word in cleaned.split() if len(word) > 2}
 
 
+def _money_tokens(text: str) -> frozenset[str]:
+    """Every amount printed on the page, separators removed.
+
+    Two copies that disagree about any money are different documents, even when
+    97% of their words match: an edited export must never be dismissed as "the
+    same statement, another copy" while one of its rows disappears.
+    """
+
+    return frozenset(match.replace(",", "") for match in AMOUNT_RE.findall(text))
+
+
 def _similar(a: str, b: str, threshold: float) -> bool:
     left, right = _words(a), _words(b)
     if not left or not right:
@@ -277,8 +288,60 @@ def _identity(item: FileItem) -> tuple[str, ...] | None:
     return None
 
 
+_COPY_MARKER_RE = re.compile(r"\b(copy|duplicate|backup|old)\b", re.I)
+
+
+def _copy_penalty(name: str) -> tuple[int, int]:
+    """Sort weight for a file's name: (copy markers, then shorter first).
+
+    ``statement.pdf`` and ``statement (1).pdf`` are the same document; the
+    download suffix is a reason to prefer the other one, not a virtue.  Without
+    this, an alphabetical tie-break handed the keeper title to ``Copy of
+    statement.pdf`` or to whatever sorted last.
+    """
+
+    stem = Path(name).stem.lower()
+    markers = 1 if _COPY_MARKER_RE.search(stem) or re.search(r"\(\d+\)$", stem) else 0
+    return (markers, len(stem))
+
+
 def _choose_canonical(group: list[FileItem]) -> FileItem:
-    return sorted(group, key=lambda item: (item.quality(), item.path.name), reverse=True)[0]
+    def rank(item: FileItem) -> tuple:
+        return (
+            0 if item.usable else 1,  # an unreadable keeper helps nobody
+            -item.quality()[0],
+            -item.quality()[1],
+            -item.quality()[2],
+            *_copy_penalty(item.path.name),
+            str(item.path).lower(),  # stable, predictable last resort
+        )
+
+    return min(group, key=rank)
+
+
+def _mark_similar(items: list[FileItem], threshold: float = 0.97) -> None:
+    """Collapse text-almost-equal copies in place (the near-duplicate pass)."""
+
+    pool = [item for item in items if item.duplicate_of is None and item.usable and item.text]
+    for index, item in enumerate(pool):
+        if item.duplicate_of:
+            continue
+        for other in pool[index + 1 :]:
+            if other.duplicate_of or other.kind != item.kind:
+                continue
+            if item.kind == "invoice" and _identity(item) and _identity(other):
+                continue
+            if _money_tokens(item.text) != _money_tokens(other.text):
+                continue
+            if _similar(item.text, other.text, threshold):
+                keeper = _choose_canonical([item, other])
+                loser = other if keeper is item else item
+                loser.duplicate_of = str(keeper.path)
+                loser.duplicate_reason = (
+                    f"almost the same text as {keeper.path.name} (same document, different copy)"
+                )
+                if loser is item:
+                    break
 
 
 def plan_folder(paths: list[Path | str]) -> FolderPlan:
@@ -293,10 +356,12 @@ def plan_folder(paths: list[Path | str]) -> FolderPlan:
         elif path.is_file():
             plan.items.append(inspect_file(path))
 
-    # Exact duplicates: same bytes, whatever the names say.
+    # Exact duplicates: same bytes, whatever the names say.  Only readable
+    # copies are collapsed: "this one is a duplicate" is a claim the reader can
+    # act on, and no one can act on a duplicate of a file that will not open.
     by_hash: dict[str, list[FileItem]] = {}
     for item in plan.items:
-        if item.sha256:
+        if item.sha256 and item.usable:
             by_hash.setdefault(item.sha256, []).append(item)
     for group in by_hash.values():
         if len(group) < 2:
@@ -329,22 +394,7 @@ def plan_folder(paths: list[Path | str]) -> FolderPlan:
             )
 
     # Text-similarity near-duplicates for kinds with no identity key.
-    pool = [item for item in plan.items if item.duplicate_of is None and item.usable and item.text]
-    for index, item in enumerate(pool):
-        if item.duplicate_of:
-            continue
-        for other in pool[index + 1 :]:
-            if other.duplicate_of or other.kind != item.kind:
-                continue
-            if item.kind == "invoice" and _identity(item) and _identity(other):
-                continue
-            if _similar(item.text, other.text, 0.97):
-                keeper = _choose_canonical([item, other])
-                loser = other if keeper is item else item
-                loser.duplicate_of = str(keeper.path)
-                loser.duplicate_reason = (
-                    f"almost the same text as {keeper.path.name} (same document, different copy)"
-                )
+    _mark_similar(plan.items)
     return plan
 
 

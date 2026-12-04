@@ -218,7 +218,7 @@ sample of that shape exists.
 | 23 | Data validation | Tested | GSTIN checksum, HSN rate, invoice math, balance check |
 | 24 | Error detection | Tested | Preflight + file review, plain-language reasons |
 | 25 | Missing-field detection | Tested | `file_review.py`, preflight issues |
-| 26 | Data normalisation | Tested | `canonical.py` |
+| 26 | Data normalisation | Tested | Dates and text read and normalised in `canonical.py` (`test_canonical.py`, `test_folder_health.py`); a comma decimal separator is not handled |
 | 27 | Excel export | Tested | `pack/*_xlsx.py` |
 | 28 | CSV export | Not implemented | No CSV writer; reconciliation exports are Excel + PDF |
 | 29 | PDF report generation | Tested | `recon_report.py` (ReportLab) |
