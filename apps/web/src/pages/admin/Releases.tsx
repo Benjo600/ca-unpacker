@@ -1,3 +1,4 @@
+import ReleaseHealth from "./ReleaseHealth";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import {
@@ -302,6 +303,7 @@ export default function Releases() {
       {message && <p className="success">{message}</p>}
       {error && <p className="error">{error}</p>}
       {actionError && <p className="error">{actionError}</p>}
+      <ReleaseHealth key={lastPublishedAt ?? "unpublished"} />
 
       <section className="docket docket-wide" style={{ margin: "24px 0" }}>
         <div className="page-head" style={{ marginBottom: 12 }}>

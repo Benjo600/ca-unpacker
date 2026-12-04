@@ -381,3 +381,23 @@ export function installerHost(url: string | null): string {
     return "—";
   }
 }
+
+export interface ReleaseHealthSummary {
+  as_of: string;
+  window_days: number;
+  published_version: string | null;
+  recent_devices: number;
+  published_devices: number;
+  unknown_version_devices: number;
+  versions_truncated: boolean;
+  versions: Array<{ version: string; devices: number }>;
+}
+
+export async function fetchReleaseHealth(signal?: AbortSignal): Promise<ReleaseHealthSummary> {
+  const res = await fetch(`${functionsBaseUrl()}/admin-release-health`, {
+    headers: await authHeaders(), signal, cache: "no-store",
+  });
+  if (res.status === 403) throw new AdminForbiddenError();
+  if (!res.ok) throw new Error(await readErrorMessage(res) || "Could not load release adoption");
+  return (await res.json()) as ReleaseHealthSummary;
+}
