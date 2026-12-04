@@ -31,7 +31,7 @@ from .config import (
     PLANNED_TOTAL,
     default_root,
 )
-from .generate import NotEnoughSpace, generate_shard, verify_shard, worker_job
+from .generate import NotEnoughSpace, generate_shard, pool_result_action, verify_shard, worker_job
 from .plan import describe, plan, shard_dir
 from .state import (
     DOCUMENTS_INDEX,
@@ -122,7 +122,12 @@ def cmd_generate(args: argparse.Namespace) -> int:
             context = multiprocessing.get_context("spawn")
             with context.Pool(args.workers) as pool:
                 for result in pool.imap_unordered(worker_job, jobs):
-                    if result["ok"]:
+                    action = pool_result_action(result)
+                    if action == "stop":
+                        print(f"Stopping: {result['error']}", file=sys.stderr)
+                        pool.terminate()
+                        break
+                    if action == "done":
                         marker = result["marker"]
                         record_shard(root, state, marker)
                         done += 1

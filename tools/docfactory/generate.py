@@ -431,5 +431,22 @@ def worker_job(job: tuple[str, ShardSpec, int]) -> dict:
     root, spec, min_free_bytes = job
     try:
         return {"ok": True, "marker": generate_shard(Path(root), spec, min_free_bytes=min_free_bytes)}
+    except NotEnoughSpace as exc:
+        # Running out of disk is a stop signal for the whole run, not a fault
+        # of this shard: recording it as a failure would inflate the failure
+        # count once per queued job and hide the real reason.
+        return {"ok": False, "space": True, "shard": spec.name, "error": str(exc)}
     except Exception as exc:  # noqa: BLE001 - reported to the parent, not swallowed
         return {"ok": False, "shard": spec.name, "error": f"{type(exc).__name__}: {exc}"}
+
+
+def pool_result_action(result: dict) -> str:
+    """What the parent does with one worker result: "done", "failed" or "stop".
+
+    Running out of disk is a stop signal for the whole batch; any other error
+    belongs to one shard and must not end the run.
+    """
+
+    if result.get("space"):
+        return "stop"
+    return "done" if result.get("ok") else "failed"

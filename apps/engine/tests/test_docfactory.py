@@ -20,7 +20,14 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from tools.docfactory.config import BY_KEY, CATEGORIES, PLANNED_TOTAL, SUPPORTED, SUPPORTED_TARGET
-from tools.docfactory.generate import NotEnoughSpace, _build, generate_shard, verify_shard
+from tools.docfactory.generate import (
+    NotEnoughSpace,
+    _build,
+    generate_shard,
+    pool_result_action,
+    worker_job,
+    verify_shard,
+)
 from tools.docfactory.plan import ShardSpec, allocate, plan, shard_dir, split_counts
 from tools.docfactory.state import FactoryBusy, FactoryLock, shard_marker
 
@@ -136,6 +143,22 @@ class GenerationTests(unittest.TestCase):
         with self.assertRaises(NotEnoughSpace):
             generate_shard(self.root, spec, min_free_bytes=10**18)
         self.assertFalse(shard_dir(self.root, spec).exists())
+
+    def test_a_worker_that_runs_out_of_disk_asks_the_pool_to_stop(self) -> None:
+        # A full disk is not this shard's fault: if it were reported as a
+        # failure, every queued shard would add one and the run would look
+        # broken instead of simply stopped.
+        spec = ShardSpec(index=0, category="bank_statements", count=4, seed=1)
+        result = worker_job((str(self.root), spec, 10**18))
+
+        self.assertFalse(result["ok"])
+        self.assertTrue(result.get("space"))
+        self.assertEqual(pool_result_action(result), "stop")
+        self.assertFalse(shard_dir(self.root, spec).exists())
+
+    def test_an_ordinary_shard_failure_does_not_stop_the_pool(self) -> None:
+        self.assertEqual(pool_result_action({"ok": False, "shard": "s", "error": "boom"}), "failed")
+        self.assertEqual(pool_result_action({"ok": True, "marker": {}}), "done")
 
     def test_a_second_writer_is_refused(self) -> None:
         with FactoryLock(self.root):
