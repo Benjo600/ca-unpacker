@@ -235,19 +235,25 @@ class DesktopAuthApiContractTests(unittest.TestCase):
         self.assertFalse(blank["ok"])
         self.assertTrue(blank["error"])
 
-    def test_login_with_password_returns_error_without_network(self) -> None:
+    def test_login_with_password_returns_friendly_error_for_rejected_credentials(self) -> None:
         from unittest.mock import patch
+
+        import httpx
 
         from apps.desktop.app import DesktopApi
 
-        api = DesktopApi()
-        with patch(
-            "apps.engine.auth.login_with_password",
-            side_effect=ValueError("Invalid email or password."),
-        ):
-            result = api.login_with_password("owner@example.com", "wrong")
+        request = httpx.Request("POST", "https://example.invalid/auth/v1/token")
+        response = httpx.Response(
+            400, request=request, json={"msg": "Invalid login credentials"}
+        )
+        rejected = httpx.HTTPStatusError("Rejected", request=request, response=response)
+        with patch("apps.engine.auth._post_auth", side_effect=rejected) as post_auth:
+            result = DesktopApi().login_with_password("owner@example.com", "wrong")
+
+        post_auth.assert_called_once()
         self.assertFalse(result["ok"])
         self.assertEqual(result["error"], "Email or password is incorrect.")
+
 
     def test_open_account_opens_dashboard(self) -> None:
         from unittest.mock import patch
