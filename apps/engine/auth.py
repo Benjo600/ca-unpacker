@@ -137,6 +137,15 @@ def _read_access_token(data: dict) -> str:
 
 
 def _email_from_jwt(access_token: str) -> str | None:
+    """The email claimed by an access token, for display only.
+
+    The payload is read without checking a signature: tokens arrive through a
+    deep link as well as from the server, so this value is a display hint, not
+    evidence of who signed in.  Nothing is authorised by it — the account is
+    whatever the server accepts the *tokens* against, and a forged token dies
+    at the first quota call.
+    """
+
     try:
         payload = access_token.split(".")[1]
         padded = payload + "=" * (-len(payload) % 4)

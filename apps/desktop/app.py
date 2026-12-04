@@ -678,6 +678,26 @@ def _schedule_startup_update_check() -> None:
         _log.warning("Could not start the startup update check: %s", exc)
 
 
+# The sign-in deep link has exactly one shape, the one the web app builds
+# (apps/web/src/lib/admin.ts): the scheme plus the host "auth" and the path
+# "/callback".  Windows hands the app any URL from any website once the
+# protocol handler is registered, so a callback in any other shape is not ours
+# and must not be turned into a session.
+_AUTH_CALLBACK_SCHEME = "caunpacker"
+_AUTH_CALLBACK_HOST = "auth"
+_AUTH_CALLBACK_PATH = "/callback"
+
+
+def is_auth_callback_url(url: str) -> bool:
+    parsed = urlparse(str(url or ""))
+    if parsed.scheme != _AUTH_CALLBACK_SCHEME:
+        return False
+    if (parsed.netloc or "").lower() != _AUTH_CALLBACK_HOST:
+        return False
+    path = (parsed.path or "").rstrip("/")
+    return path == _AUTH_CALLBACK_PATH
+
+
 def extract_deep_link_url(argv: list[str] | None = None) -> str | None:
     args = argv if argv is not None else sys.argv
     for arg in args[1:]:
@@ -1077,6 +1097,8 @@ class DesktopApi:
         return {"ok": True, **auth.get_auth_state()}
 
     def handle_auth_callback(self, url: str) -> dict:
+        if not is_auth_callback_url(url):
+            return {"ok": False, "error": "That sign-in link was not recognised. Sign in again from the app."}
         parsed = urlparse(str(url or ""))
         frag_or_q = (parsed.fragment or parsed.query or "").lstrip("?#")
         params = parse_qs(frag_or_q)

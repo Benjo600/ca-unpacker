@@ -61,6 +61,41 @@ class DesktopAuthApiContractTests(unittest.TestCase):
             self.assertTrue(result["signed_in"])
             self.assertEqual(api.get_auth_state()["signed_in"], True)
 
+    def test_a_callback_in_any_other_shape_is_refused(self) -> None:
+        from unittest.mock import patch
+
+        from apps.desktop.app import DesktopApi
+
+        api = DesktopApi()
+        impostors = (
+            # Windows offers the registered handler to every website, so the
+            # link must be the exact one the web app builds before tokens in
+            # it are turned into a session.
+            "https://auth.example/callback#access_token=a&refresh_token=b",
+            "caunpacker://evil/callback#access_token=a&refresh_token=b",
+            "caunpacker://auth/other#access_token=a&refresh_token=b",
+            "caunpacker://auth/callback/extra#access_token=a&refresh_token=b",
+            "",
+        )
+        for url in impostors:
+            with self.subTest(url=url):
+                with patch("apps.engine.auth._network_available", return_value=False):
+                    result = api.handle_auth_callback(url)
+                self.assertFalse(result["ok"], url)
+                self.assertFalse(api.get_auth_state()["signed_in"], url)
+
+    def test_the_callback_trailing_slash_is_tolerated(self) -> None:
+        from unittest.mock import patch
+
+        from apps.desktop.app import DesktopApi
+
+        api = DesktopApi()
+        with patch("apps.engine.auth._network_available", return_value=False):
+            result = api.handle_auth_callback(
+                "caunpacker://auth/callback/#access_token=access.abc&refresh_token=refresh.xyz"
+            )
+        self.assertTrue(result["ok"], result.get("error"))
+
     def test_legacy_browser_auth_methods_direct_users_to_in_app_form(self) -> None:
         from apps.desktop.app import DesktopApi
 

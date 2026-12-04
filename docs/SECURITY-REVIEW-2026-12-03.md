@@ -118,7 +118,13 @@ killed primary instance leaves the tokens on disk in the clear.
 Fix: delete aggressively (write consumed flag first), or store only the essential
 params encrypted, and clear the file at startup before polling.
 
-**L-2. Deep-link login CSRF / token injection.**
+**L-2. Deep-link login CSRF / token injection.** — **Status (4 Dec 2026):
+closed.** `handle_auth_callback` now accepts only the exact shape the web app
+builds (`caunpacker://auth/callback`, trailing slash tolerated); any other
+scheme, host or path is refused before a token is read, and the session state
+is unchanged. Pinned by tests in `test_auth_api_contract.py`. The display email
+decoded from the token payload is documented as an unverified display hint —
+nothing is authorised by it, and a forged token dies at the first server call.
 Evidence: `apps/desktop/app.py:910-935` — `handle_auth_callback` accepts any URL's
 fragment/query tokens with no scheme-host validation (any `caunpacker://…` works);
 any website can invoke the registered protocol handler (Windows shows a confirm).
