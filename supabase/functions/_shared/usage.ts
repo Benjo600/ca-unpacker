@@ -17,29 +17,16 @@ export async function loadMonthlyUsage(orgId: string, month = currentMonth()) {
   return data?.files_processed ?? 0;
 }
 
-export async function incrementMonthlyUsage(
-  orgId: string,
+export async function recordOrgUsage(
+  userId: string,
   filesProcessed: number,
-  month = currentMonth(),
+  operationId: string | null,
 ) {
-  const admin = serviceClient();
-  const current = await loadMonthlyUsage(orgId, month);
-  const filesUsed = current + filesProcessed;
-  const now = new Date().toISOString();
-
-  const { error } = await admin.from("usage_monthly").upsert(
-    {
-      org_id: orgId,
-      month,
-      files_processed: filesUsed,
-      updated_at: now,
-    },
-    { onConflict: "org_id,month" },
-  );
-
-  if (error) {
-    throw errorResponse("Failed to record usage", 500);
-  }
-
-  return filesUsed;
+  const { data, error } = await serviceClient().rpc("record_org_usage", {
+    actor: userId,
+    delta: filesProcessed,
+    operation_id: operationId,
+  }).single();
+  if (error || !data) throw errorResponse("Failed to record usage", 500);
+  return data as { outcome: string; files_used: number; file_limit: number | null; plan: string };
 }

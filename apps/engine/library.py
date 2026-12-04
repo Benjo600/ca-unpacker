@@ -4,6 +4,7 @@ import ctypes
 import json
 import os
 import shutil
+import stat
 import time
 from pathlib import Path
 
@@ -141,7 +142,29 @@ def packs_root() -> Path:
 
 
 def resolve_storage_key(storage_key: str) -> Path:
-    return files_root() / storage_key
+    """Resolve only a regular source inside this workspace's files root."""
+    if not isinstance(storage_key, str) or "\x00" in storage_key:
+        raise ValueError("Invalid source storage key.")
+    parts = storage_key.replace("\\", "/").split("/")
+    if any(not part or part in {".", ".."} or ":" in part or part.endswith((" ", "."))
+           for part in parts):
+        raise ValueError("Invalid source storage key.")
+    path = get_library_path() / "files"
+    for index, component in enumerate((None, *parts)):
+        if component is not None:
+            path = path / component
+        try:
+            info = path.lstat()
+        except FileNotFoundError:
+            continue
+        if (stat.S_ISLNK(info.st_mode)
+                or getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT):
+            raise ValueError("Linked source locations are not allowed.")
+        if index < len(parts) and not stat.S_ISDIR(info.st_mode):
+            raise ValueError("Invalid source directory.")
+        if index == len(parts) and not stat.S_ISREG(info.st_mode):
+            raise ValueError("Invalid source file.")
+    return path
 
 
 def delete_library_folder() -> None:

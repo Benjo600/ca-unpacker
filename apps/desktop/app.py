@@ -1,18 +1,17 @@
 from __future__ import annotations
 
 import json
+import hashlib
 import logging
 import os
 import shutil
 import subprocess
 import sys
-import tempfile
 import threading
 import time
 import webbrowser
 from pathlib import Path
 from typing import TYPE_CHECKING
-from urllib.parse import parse_qs, urlparse
 
 import webview
 from sqlalchemy import func
@@ -32,10 +31,13 @@ from apps.engine.dashboard import get_dashboard as dashboard_state
 from apps.engine.db import Client, ExtractedRow, Period, StoredFile, get_engine, get_session
 from apps.engine.firm import get_firm, save_firm
 from apps.engine.kinds import KIND_LABELS, KINDS
-from apps.desktop.protocol import ensure_registered, is_registered
 from apps.engine import auth
 from apps.engine.auth_config import CA_UNPACKER_AUTH_URL
-from apps.engine.license import activate_key, assert_can_ingest, get_license_status
+from apps.engine.license import activate_key, assert_can_ingest, get_license_status, _require_cloud_auth
+from apps.desktop.workspace_access import (
+    OWNER_KEY, VERIFY_KEY, enforce_workspace_on_bridge, status_fields,
+    workspace_access as local_workspace_access,
+)
 from apps.engine.library import (
     get_library_path,
     init_library,
@@ -73,6 +75,8 @@ from apps.engine.reports import list_reports as report_packs
 from apps.engine import decisions
 from apps.engine.settings import (
     get_output_root,
+    load_settings,
+    save_settings,
     get_snapshot_retention_days,
     get_ui_location,
     is_guide_dismissed,
@@ -275,9 +279,7 @@ def write_audit_summary(
 
 
 _WINDOW: webview.Window | None = None
-_PENDING_AUTH_CALLBACK_FILE = "pending_auth_callback.url"
 _SINGLE_INSTANCE_MUTEX_NAME = "Global\\CAUnpackerSingleInstance"
-_startup_deep_link: str | None = None
 _mutex_handle: int | None = None
 
 # Job admission and library reset share a gate. Register workers before
@@ -584,11 +586,19 @@ class UpdateController:
         helper_source = Path(sys.executable).resolve().parent / _UPDATE_HELPER_NAME
         if not helper_source.is_file():
             raise UpdateRefused(_HELPER_MISSING)
-        helper_target = installer.parent / _UPDATE_HELPER_NAME
+        from tempfile import mkdtemp
+
+        helper_dir = None
         try:
+            updater.verify_publisher(helper_source)
+            helper_dir = Path(mkdtemp(prefix="verified-helper-", dir=installer.parent))
+            helper_target = helper_dir / _UPDATE_HELPER_NAME
             shutil.copyfile(helper_source, helper_target)
-        except OSError:
-            raise UpdateRefused(_HELPER_MISSING)
+            updater.verify_publisher(helper_target)
+        except (OSError, updater.UpdaterError) as exc:
+            if helper_dir is not None:
+                shutil.rmtree(helper_dir, ignore_errors=True)
+            raise UpdateRefused("Could not verify the update helper. Reinstall from a signed release.") from exc
 
         command = [
             str(helper_target),
@@ -608,8 +618,10 @@ class UpdateController:
         try:
             process = subprocess.Popen(command, cwd=str(helper_target.parent))
         except OSError:
+            shutil.rmtree(helper_target.parent, ignore_errors=True)
             raise UpdateRefused(_LAUNCH_FAILED)
         if process is None:
+            shutil.rmtree(helper_target.parent, ignore_errors=True)
             raise UpdateRefused(_LAUNCH_FAILED)
 
         with self._lock:
@@ -777,12 +789,15 @@ def _profile_extras(profile_json: str | None) -> dict:
     return parsed if isinstance(parsed, dict) else {}
 
 
+@enforce_workspace_on_bridge
 class DesktopApi:
     def __init__(self) -> None:
         self._current_period_id: int | None = None
+        self._workspace_lock = threading.RLock()
+        self._workspace_prepared = False
 
     def get_auth_state(self) -> dict:
-        return auth.get_auth_state()
+        return auth.get_auth_state() | status_fields(local_workspace_access())
 
     def support_summary(self) -> dict:
         """Generate only allowlisted status fields, with no file or network access."""
@@ -851,12 +866,7 @@ class DesktopApi:
         return {"ok": False, "error": "Use the in-app login form."}
 
     def check_protocol_registered(self) -> dict:
-        """Check if the caunpacker:// protocol is registered for browser handoff."""
-        try:
-            registered = is_registered()
-        except Exception:
-            registered = False
-        return {"ok": True, "registered": registered}
+        return {"ok": True, "registered": False}
 
     def login_with_password(self, email: str, password: str) -> dict:
         address = str(email or "").strip()
@@ -923,44 +933,11 @@ class DesktopApi:
         auth.logout()
         return {"ok": True, **auth.get_auth_state()}
 
-    def handle_auth_callback(self, url: str) -> dict:
-        try:
-            parsed = urlparse(str(url or ""))
-        except ValueError:
-            return {"ok": False, "error": "Invalid sign-in callback."}
-        if (parsed.scheme, parsed.netloc, parsed.path) != ("caunpacker", "auth", "/callback"):
-            return {"ok": False, "error": "Invalid sign-in callback."}
-        frag_or_q = (parsed.fragment or parsed.query or "").lstrip("?#")
-        params = parse_qs(frag_or_q)
-        access = (params.get("access_token") or [None])[0]
-        refresh = (params.get("refresh_token") or [None])[0]
-        try:
-            if access and refresh:
-                auth.login_via_tokens(str(access), str(refresh))
-            else:
-                # tolerate callbacks without tokens (e.g. some confirmation redirects); refresh any session
-                try:
-                    auth.refresh_session()
-                except Exception:
-                    pass
-            try:
-                auth.fetch_quota()
-                auth.send_heartbeat()
-            except Exception:
-                pass
-            state = auth.get_auth_state()
-            if not state.get("signed_in"):
-                return {"ok": False, "error": "Sign-in callback did not include tokens and no active session."}
-            return {"ok": True, **state}
-        except ValueError as exc:
-            return {"ok": False, "error": str(exc)}
+    def handle_auth_callback(self, _url: str) -> dict:
+        return {"ok": False, "error": "Sign in directly in the CA Unpacker app."}
 
     def check_pending_auth_callback(self) -> dict:
-        """Manual check for pending deep-link auth (e.g. browser signup complete button in gate)."""
-        pending = _read_pending_deep_link()
-        if pending:
-            return _process_deep_link(self, pending)
-        return {"ok": False, "error": "No pending auth callback found."}
+        return self.handle_auth_callback("")
 
     def drain_ui_events(self) -> list:
         """Background work waiting for the UI thread (auth refresh, errors).
@@ -970,7 +947,16 @@ class DesktopApi:
         return _drain_ui_events()
 
     def get_state(self) -> dict:
+        access = local_workspace_access()
+        auth_state = auth.get_auth_state() | status_fields(access)
+        if access != "allowed":
+            return {"app_version": APP_VERSION, "firm": None, "clients": [], "output_path": "",
+                    "auth": auth_state, **status_fields(access)}
         init_library()
+        if _require_cloud_auth() and not self._workspace_prepared:
+            get_engine()
+            reconcile_interrupted_work()
+            self._workspace_prepared = True
         output = get_output_root()
         library = get_library_path()
         return {
@@ -982,7 +968,7 @@ class DesktopApi:
             "snapshot_retention_days": get_snapshot_retention_days(),
             "guide_dismissed": is_guide_dismissed(),
             "license": get_license_status(),
-            "auth": auth.get_auth_state(),
+            "auth": auth_state,
             "profile_options": profile_options(),
             "path_warnings": path_sync_warnings(
                 str(library), str(output) if output else ""
@@ -1878,6 +1864,8 @@ class DesktopApi:
                     "error": "An import or rebuild is still running. Wait for it to finish or cancel it before resetting.",
                 }
             login_snapshot = auth.snapshot_auth_settings()
+            owner_snapshot = {key: value for key, value in load_settings().items()
+                              if key in (OWNER_KEY, VERIFY_KEY)}
             # Windows cannot remove app.log while our native fault handler
             # retains its file handle. Reopen diagnostics after the reset.
             logging_was_active = _close_fault_handler()
@@ -1892,6 +1880,9 @@ class DesktopApi:
                 if logging_was_active:
                     _enable_fault_handler()
             auth.restore_auth_settings(login_snapshot)
+            if owner_snapshot:
+                save_settings(owner_snapshot)
+            self._workspace_prepared = False
             self._current_period_id = None
             state = self.get_state()
             return {"ok": True, **state}
@@ -2306,10 +2297,6 @@ def _startup_auth_sync() -> None:
         pass
 
 
-def _pending_deep_link_path() -> Path:
-    return get_library_path() / _PENDING_AUTH_CALLBACK_FILE
-
-
 def _acquire_single_instance_mutex() -> bool:
     """Return True when this process is the primary desktop instance."""
     global _mutex_handle
@@ -2317,56 +2304,24 @@ def _acquire_single_instance_mutex() -> bool:
         return True
     import ctypes
 
-    kernel32 = ctypes.windll.kernel32
-    _mutex_handle = kernel32.CreateMutexW(None, True, _SINGLE_INSTANCE_MUTEX_NAME)
-    return kernel32.GetLastError() != 183
+    from ctypes import wintypes
 
-
-def _delegate_deep_link_to_running_instance(url: str) -> None:
-    path = _pending_deep_link_path()
-    path.parent.mkdir(parents=True, exist_ok=True)
-    if sys.platform != "win32":
-        return
-    from apps.engine.windows_secrets import protect
-
-    protected = protect(url.encode("utf-8"))
-    with tempfile.NamedTemporaryFile(dir=path.parent, prefix=".auth-", delete=False) as handle:
-        tmp = Path(handle.name)
-        try:
-            handle.write(protected)
-            handle.close()
-            tmp.replace(path)
-        finally:
-            tmp.unlink(missing_ok=True)
-
-
-def _read_pending_deep_link() -> str | None:
-    path = _pending_deep_link_path()
-    if not path.is_file():
-        return None
-    for _ in range(6):
-        try:
-            if not path.is_file():
-                return None
-            with path.open("rb") as handle:
-                protected = handle.read(65537)
-            path.unlink(missing_ok=True)
-            if sys.platform != "win32" or not 0 < len(protected) <= 65536:
-                return None
-            from apps.engine.windows_secrets import unprotect
-            try:
-                url = unprotect(protected).decode("utf-8")
-            except (OSError, UnicodeError):
-                # Leftovers from old builds contained plaintext. Never reuse them.
-                return None
-            return url if url.startswith("caunpacker://") else None
-        except OSError:
-            time.sleep(0.04)
-    try:
-        path.unlink(missing_ok=True)
-    except Exception:
-        pass
-    return None
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.CreateMutexW.argtypes = (wintypes.LPVOID, wintypes.BOOL, wintypes.LPCWSTR)
+    kernel32.CreateMutexW.restype = wintypes.HANDLE
+    kernel32.CloseHandle.argtypes = (wintypes.HANDLE,)
+    kernel32.CloseHandle.restype = wintypes.BOOL
+    library = os.path.normcase(str(get_library_path().resolve()))
+    suffix = hashlib.sha256(library.encode("utf-8")).hexdigest()[:32]
+    ctypes.set_last_error(0)
+    handle = kernel32.CreateMutexW(None, True, _SINGLE_INSTANCE_MUTEX_NAME + "-" + suffix)
+    if not handle:
+        return False
+    if ctypes.get_last_error() == 183:
+        kernel32.CloseHandle(handle)
+        return False
+    _mutex_handle = handle
+    return True
 
 
 _UI_EVENTS: list[dict] = []
@@ -2396,62 +2351,10 @@ def _drain_ui_events() -> list[dict]:
     return events
 
 
-def _notify_auth_ui_refresh(result: dict) -> None:
-    """Queue the post-sign-in refresh; the page applies it on the UI thread."""
-    if not result:
-        return
-    if result.get("ok"):
-        _queue_ui_event({"type": "auth_refresh"})
-    elif result.get("error"):
-        _queue_ui_event({"type": "auth_error", "message": str(result["error"])})
-
-
-def _process_deep_link(api: DesktopApi, url: str) -> dict:
-    result = api.handle_auth_callback(url)
-    _notify_auth_ui_refresh(result)
-    return result
-
-
-def _check_pending_now(api: DesktopApi) -> None:
-    try:
-        pending = _read_pending_deep_link()
-        if pending:
-            _process_deep_link(api, pending)
-    except Exception as exc:
-        # A dropped sign-in callback looks like nothing happened at all.
-        _log.warning("Could not process a pending sign-in link: %s", exc)
-
-
-def _start_deep_link_poller(api: DesktopApi) -> None:
-    def poll() -> None:
-        while True:
-            time.sleep(0.5)
-            pending = _read_pending_deep_link()
-            if pending:
-                _process_deep_link(api, pending)
-
-    threading.Thread(target=poll, daemon=True).start()
-
-
 def _on_window_shown(api: DesktopApi) -> None:
     apply_window_icon()
     _bind_explorer_drop(api)
-    if _startup_deep_link:
-        _process_deep_link(api, _startup_deep_link)
-    # immediate pending check (handles race between poller start and arrival / shown timing)
-    try:
-        pending = _read_pending_deep_link()
-        if pending:
-            _process_deep_link(api, pending)
-    except Exception as exc:
-        _log.warning("Could not process a pending sign-in link: %s", exc)
-    _start_deep_link_poller(api)
-    # also check on load (helps if deep link processed after initial render)
     if _WINDOW is not None:
-        try:
-            _WINDOW.events.loaded += lambda: _check_pending_now(api)
-        except Exception:
-            pass
         try:
             # WebView2 can reset the frame icon when the document loads.
             _WINDOW.events.loaded += lambda: apply_window_icon()
@@ -2464,51 +2367,21 @@ def main() -> None:
     _enable_fault_handler()
     _install_crash_hooks()
 
-    global _startup_deep_link
-    deep_link = extract_deep_link_url()
-    is_primary = _acquire_single_instance_mutex()
-    if not is_primary:
-        if deep_link:
-            try:
-                _delegate_deep_link_to_running_instance(deep_link)
-            except OSError:
-                _show_fatal("Could not securely hand off this sign-in. Sign in directly in CA Unpacker.")
-        else:
-            # A second double-click used to exit silently and look like a crash.
-            _show_fatal(
-                "CA Unpacker is already open.\n\n"
-                "Switch to the window that is already running, or close it and "
-                "try again."
-            )
+    if not _acquire_single_instance_mutex():
+        _show_fatal("CA Unpacker is already open. Switch to the running window.")
         return
-    _startup_deep_link = deep_link
 
     try:
         init_library()
         cleanup_stale()
-        get_engine()
-        # Free any period left mid-parse by the last crash or restart.
-        try:
-            reconcile_interrupted_work()
-        except Exception as exc:
-            # Otherwise the period keeps saying it is already being processed.
-            _log.warning("Could not reconcile interrupted work at startup: %s", exc)
-        # Claim caunpacker:// so browser sign-in can hand the session back.
-        # Best effort: the in-app form still works if this fails.
-        registered, err = ensure_registered()
-        if err:
-            # Log but don't fail - in-app form still works
-            import logging
-
-            logging.getLogger(__name__).warning(
-                "Failed to register caunpacker:// protocol: %s", err
-            )
-        elif registered:
-            import logging
-
-            logging.getLogger(__name__).info(
-                "Registered caunpacker:// protocol for browser handoff"
-            )
+        if not _require_cloud_auth():
+            get_engine()
+            # Free any period left mid-parse by the last crash or restart.
+            try:
+                reconcile_interrupted_work()
+            except Exception as exc:
+                # Otherwise the period keeps saying it is already being processed.
+                _log.warning("Could not reconcile interrupted work at startup: %s", exc)
         # Auth sync talks to the network (up to three round trips). Do it in the
         # background so the window appears immediately instead of after ~45s.
         threading.Thread(target=_startup_auth_sync, daemon=True).start()

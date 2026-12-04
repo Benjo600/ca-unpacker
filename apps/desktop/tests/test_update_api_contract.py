@@ -379,7 +379,6 @@ class UpdateApiContractTests(unittest.TestCase):
             / VERSION
             / f"CAUnpacker-Setup-{VERSION}.exe"
         )
-        copied_helper = installer.parent / "CAUnpackerUpdater.exe"
 
         with patch.object(sys, "frozen", True, create=True), patch.object(
             sys, "executable", str(app_exe)
@@ -391,6 +390,10 @@ class UpdateApiContractTests(unittest.TestCase):
         self.assertTrue(result["update"]["available"])
         popen.assert_called_once()
         command = popen.call_args.args[0]
+        copied_helper = Path(command[0])
+        self.assertEqual(copied_helper.parent.parent, installer.parent)
+        self.assertTrue(copied_helper.parent.name.startswith("verified-helper-"))
+        self.assertEqual(copied_helper.name, "CAUnpackerUpdater.exe")
         self.assertEqual(
             command,
             [

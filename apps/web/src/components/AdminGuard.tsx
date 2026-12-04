@@ -2,7 +2,7 @@ import { Fragment, useEffect, useState, type ReactNode } from "react";
 import { Link, Navigate, useLocation } from "react-router-dom";
 import AuthShell from "./AuthShell";
 import { Alert } from "./ui";
-import { AdminForbiddenError, fetchAdminOrgs } from "../lib/admin";
+import { AdminForbiddenError, AdminMfaRequiredError, fetchAdminOrgs } from "../lib/admin";
 import { supabase } from "../lib/supabase";
 
 interface AdminGuardProps {
@@ -12,7 +12,7 @@ interface AdminGuardProps {
 export default function AdminGuard({ children }: AdminGuardProps) {
   const location = useLocation();
   const [status, setStatus] = useState<
-    "loading" | "ok" | "forbidden" | "anon" | "error"
+    "loading" | "ok" | "forbidden" | "mfa" | "anon" | "error"
   >("loading");
   const [adminId, setAdminId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -32,6 +32,10 @@ export default function AdminGuard({ children }: AdminGuardProps) {
         if (started !== generation) return;
         verifiedAccount = null;
         setAdminId(null);
+        if (err instanceof AdminMfaRequiredError) {
+          setStatus("mfa");
+          return;
+        }
         if (err instanceof AdminForbiddenError) {
           setStatus("forbidden");
           return;
@@ -62,6 +66,8 @@ export default function AdminGuard({ children }: AdminGuardProps) {
       subscription.unsubscribe();
     };
   }, []);
+
+  if (status === "mfa") return <Navigate to="/admin-mfa" replace />;
 
   if (status === "loading") {
     return (
@@ -106,7 +112,7 @@ export default function AdminGuard({ children }: AdminGuardProps) {
         }
       >
         <Alert variant="error">
-          Your email is not on the operator allowlist.
+          This account does not have operator access.
         </Alert>
       </AuthShell>
     );

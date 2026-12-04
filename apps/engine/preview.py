@@ -13,18 +13,16 @@ from __future__ import annotations
 
 import base64
 import csv
-import hashlib
 import io
 import json
 import logging
-import uuid
 import zipfile
 from datetime import date, datetime
 from pathlib import Path
 
 from apps.engine.db import StoredFile, get_session
 from apps.engine.kinds import IMAGE_SUFFIXES, KIND_LABELS
-from apps.engine.library import init_library, resolve_storage_key
+from apps.engine.library import resolve_storage_key
 from apps.engine.pdf_passwords import get_file_password, redact_known_passwords
 
 _log = logging.getLogger(__name__)
@@ -87,7 +85,7 @@ def preview_file(
         if suffix in PDF_SUFFIXES:
             return _pdf_preview(base, path, int(file_id), int(page or 1), password)
         if suffix in IMAGE_SUFFIXES:
-            return _image_preview(base, path, int(file_id))
+            return _image_preview(base, path)
         if suffix in XLSX_SUFFIXES:
             return _xlsx_preview(base, path, sheet)
         if suffix in CSV_SUFFIXES:
@@ -126,12 +124,19 @@ def _load_records(file_id: int) -> tuple[dict, Path] | None:
         }
     finally:
         session.close()
-    return record, resolve_storage_key(record["storage_key"])
+    try:
+        return record, resolve_storage_key(record["storage_key"])
+    except (OSError, ValueError):
+        return None
 
 
 def _pdf_preview(base: dict, path: Path, file_id: int, page: int, password: str) -> dict:
     from apps.engine import pdf_render
 
+    from apps.engine.legacy_preview_cache import purge_previews
+
+    # Derivative files from older builds are obsolete, including when this PDF is locked.
+    purge_previews((file_id,))
     secret = str(password or "") or get_file_password(file_id)
     try:
         total = pdf_render.page_count(path, secret)
@@ -144,7 +149,8 @@ def _pdf_preview(base: dict, path: Path, file_id: int, page: int, password: str)
         return _fail(f"This PDF has no page {page}.", "range")
 
     try:
-        image_path = _render_pdf_page(pdf_render, path, page, secret, file_id)
+        with pdf_render.render_page_image(path, page, password=secret, scale=PDF_SCALE) as image:
+            rendered = _image_payload(image, png_first=True)
     except Exception as exc:  # noqa: BLE001
         return _pdf_failure(exc, bool(secret), file_id)
 
@@ -152,7 +158,7 @@ def _pdf_preview(base: dict, path: Path, file_id: int, page: int, password: str)
         "preview_type": "pdf",
         "page": page,
         "page_count": total,
-        "image": _image_payload(image_path),
+        "image": rendered,
     }
     if not payload["image"]:
         return _fail("Could not render this page.", "unreadable")
@@ -168,76 +174,28 @@ def _pdf_failure(exc: BaseException, had_password: bool, file_id: int) -> dict:
     return _fail(message or "Could not open this PDF.", "unreadable")
 
 
-def _render_pdf_page(pdf_render, path: Path, page: int, secret: str | None, file_id: int) -> Path:
-    stat = path.stat()
-    stamp = f"{stat.st_mtime_ns}:{stat.st_size}"
-    digest = hashlib.sha1(
-        f"{file_id}:{page}:{PDF_SCALE}:{stamp}".encode("utf-8")
-    ).hexdigest()[:16]
-    folder = _cache_dir()
-    png_path = folder / f"{file_id}_p{page}_{digest}.png"
-    jpg_path = png_path.with_suffix(".jpg")
-    if jpg_path.is_file():
-        return jpg_path
-    if png_path.is_file():
-        return png_path
-
-    # Render to a private temp name so two rapid page clicks cannot write the
-    # same PNG at the same time.
-    temp_png = png_path.with_name(f".{png_path.stem}.{uuid.uuid4().hex[:8]}.tmp")
-    try:
-        pdf_render.render_page_png(path, page, temp_png, password=secret, scale=PDF_SCALE)
-        if temp_png.stat().st_size > PNG_KEEP_BYTES:
-            temp_jpg = jpg_path.with_name(f".{jpg_path.stem}.{uuid.uuid4().hex[:8]}.tmp")
-            try:
-                _png_to_jpeg(temp_png, temp_jpg)
-                temp_jpg.replace(jpg_path)
-            finally:
-                temp_jpg.unlink(missing_ok=True)
-            _prune_cache(folder)
-            return jpg_path
-        temp_png.replace(png_path)
-    finally:
-        temp_png.unlink(missing_ok=True)
-    _prune_cache(folder)
-    return png_path
-
-
-def _image_preview(base: dict, path: Path, file_id: int) -> dict:
+def _image_preview(base: dict, path: Path) -> dict:
     from PIL import Image, ImageOps
 
-    stat = path.stat()
-    stamp = f"{stat.st_mtime_ns}:{stat.st_size}"
-    digest = hashlib.sha1(f"{file_id}:image:{stamp}".encode("utf-8")).hexdigest()[:16]
-    dest = _cache_dir() / f"{file_id}_img_{digest}.jpg"
-    if not dest.is_file():
-        temp = dest.with_name(f".{dest.stem}.{uuid.uuid4().hex[:8]}.tmp")
-        try:
-            with Image.open(path) as source:
-                image = ImageOps.exif_transpose(source)
-                if image.mode in {"RGBA", "LA", "P"}:
-                    rgba = image.convert("RGBA")
-                    canvas = Image.new("RGB", rgba.size, (255, 255, 255))
-                    canvas.paste(rgba, mask=rgba.split()[-1])
-                    image = canvas
-                else:
-                    image = image.convert("RGB")
-                image.thumbnail((IMAGE_MAX_EDGE, IMAGE_MAX_EDGE))
-                image.save(temp, "JPEG", quality=90, optimize=True)
-            temp.replace(dest)
-        finally:
-            temp.unlink(missing_ok=True)
-        _prune_cache(dest.parent)
-
-    payload = base | {
+    with Image.open(path) as source:
+        if source.width * source.height > 12_000_000:
+            return _fail("This image is too large to preview safely.", "unreadable")
+        image = ImageOps.exif_transpose(source)
+        if image.mode in {"RGBA", "LA", "P"}:
+            rgba = image.convert("RGBA")
+            canvas = Image.new("RGB", rgba.size, (255, 255, 255))
+            canvas.paste(rgba, mask=rgba.split()[-1])
+            image = canvas
+        else:
+            image = image.convert("RGB")
+        image.thumbnail((IMAGE_MAX_EDGE, IMAGE_MAX_EDGE))
+        payload = _image_payload(image)
+    return base | {
         "preview_type": "image",
         "page": 1,
         "page_count": 1,
-        "image": _image_payload(dest),
+        "image": payload,
     }
-    if not payload["image"]:
-        return _fail("Could not open this image.", "unreadable")
-    return payload
 
 
 def _json_preview(base: dict, path: Path, formatted: bool) -> dict:
@@ -425,52 +383,23 @@ def _unsupported(base: dict) -> dict:
     }
 
 
-def _image_payload(path: Path) -> dict | None:
-    from PIL import Image
-
-    try:
-        if not path.is_file():
-            return None
-        with Image.open(path) as image:
-            width, height = image.size
-        media = "image/jpeg" if path.suffix.lower() in {".jpg", ".jpeg"} else "image/png"
-        data = path.read_bytes()
-    except Exception:  # noqa: BLE001
-        return None
+def _image_payload(image, *, png_first: bool = False) -> dict:
+    data = io.BytesIO()
+    media = "image/jpeg"
+    if png_first:
+        image.save(data, "PNG")
+        if data.tell() <= PNG_KEEP_BYTES:
+            media = "image/png"
+    if media == "image/jpeg":
+        data.seek(0)
+        data.truncate()
+        image.save(data, "JPEG", quality=JPEG_QUALITY, optimize=True)
     return {
-        "data_url": f"data:{media};base64,{base64.b64encode(data).decode('ascii')}",
+        "data_url": f"data:{media};base64,{base64.b64encode(data.getvalue()).decode('ascii')}",
         "media": media,
-        "width": int(width),
-        "height": int(height),
+        "width": image.width,
+        "height": image.height,
     }
-
-
-def _png_to_jpeg(source: Path, dest: Path) -> None:
-    from PIL import Image
-
-    with Image.open(source) as image:
-        image.convert("RGB").save(dest, "JPEG", quality=JPEG_QUALITY, optimize=True)
-
-
-def _cache_dir() -> Path:
-    folder = init_library() / "cache" / "previews"
-    folder.mkdir(parents=True, exist_ok=True)
-    return folder
-
-
-def _prune_cache(folder: Path, keep: int = 400) -> None:
-    """Keep the preview cache from growing without limit on a busy laptop."""
-    try:
-        files = sorted(folder.iterdir(), key=lambda item: item.stat().st_mtime)
-    except OSError:
-        return
-    if len(files) <= keep:
-        return
-    for old in files[: len(files) - keep]:
-        try:
-            old.unlink()
-        except OSError:
-            continue
 
 
 def _read_text(path: Path, limit: int) -> tuple[str, bool]:

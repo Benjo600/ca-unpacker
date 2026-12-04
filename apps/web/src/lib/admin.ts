@@ -71,6 +71,7 @@ export async function fetchAdminOrgs(): Promise<AdminOrg[]> {
   });
 
   if (res.status === 403) {
+    if (await readErrorMessage(res) === "MFA required") throw new AdminMfaRequiredError();
     throw new AdminForbiddenError();
   }
 
@@ -131,6 +132,8 @@ export async function updateOrgPlan(
   return (await res.json()) as AdminUpdatePlanResponse;
 }
 
+export class AdminMfaRequiredError extends Error {}
+
 export class AdminForbiddenError extends Error {
   constructor() {
     super("Not an admin");
@@ -165,19 +168,12 @@ export function currentMonthLabel(): string {
   return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}`;
 }
 
-export function redirectToDesktop(session: {
-  access_token: string;
-  refresh_token: string;
-}): void {
-  const { access_token, refresh_token } = session;
-  window.location.href = `caunpacker://auth/callback#access_token=${encodeURIComponent(access_token)}&refresh_token=${encodeURIComponent(refresh_token)}`;
-}
-
 export async function probeIsAdmin(): Promise<boolean> {
   try {
     await fetchAdminOrgs();
     return true;
   } catch (err) {
+    if (err instanceof AdminMfaRequiredError) return true;
     if (err instanceof AdminForbiddenError) return false;
     if (err instanceof Error && err.message === "Not signed in") return false;
     throw err;
@@ -215,6 +211,7 @@ export type ReleaseStatus = "draft" | "published" | "withdrawn";
 
 export interface AppRelease {
   id: string;
+  revision: string;
   version: string;
   title: string;
   release_notes: string;
@@ -326,10 +323,11 @@ export async function saveReleaseDraft(
 
 export async function publishRelease(
   id: string,
+  revision: string,
 ): Promise<AdminReleaseMutationResponse> {
   return postAdminFunction<AdminReleaseMutationResponse>(
     "admin-publish-release",
-    { release_id: id },
+    { release_id: id, revision },
     "Failed to publish the release",
   );
 }

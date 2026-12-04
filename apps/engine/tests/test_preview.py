@@ -142,6 +142,45 @@ class PreviewTests(unittest.TestCase):
         opened = preview_file(file_id, password="hunter2")
         self.assertTrue(opened["ok"], opened)
         self.assertIsNone(get_file_password(file_id))
+        from apps.engine.library import get_library_path
+
+        self.assertFalse((get_library_path() / "cache").exists())
+        again_without_password = preview_file(file_id)
+        self.assertFalse(again_without_password["ok"])
+        self.assertEqual(again_without_password["reason"], "password_required")
+
+    def test_network_and_sync_paths_name_privacy_consequences(self) -> None:
+        from apps.engine.settings import path_sync_warnings
+
+        slash = chr(92)
+        unc = slash * 2 + slash.join(("firm", "share", "client-output"))
+        self.assertIn("network folder", path_sync_warnings(unc)[0])
+        sync = slash.join(("C:", "Users", "Firm", "Dropbox", "output"))
+        self.assertIn("may remain", path_sync_warnings(sync)[0])
+
+    def test_legacy_derivatives_removed_by_id_only(self) -> None:
+        from apps.engine.legacy_preview_cache import purge_previews
+        from apps.engine.library import get_library_path
+
+        root = get_library_path() / "cache"
+        previews = root / "previews"
+        crops = root / "crops"
+        previews.mkdir(parents=True)
+        crops.mkdir()
+        derivative = previews / "12_p1_1234567812345678.jpg"
+        stage = previews / ".12_p1_1234567812345678.12345678.tmp"
+        crop = crops / "12_p1_1234567812345678.png"
+        unrelated = previews / "123_p1_1234567812345678.jpg"
+        arbitrary = previews / "12_customer_file.jpg"
+        for path in (derivative, stage, crop, unrelated, arbitrary):
+            path.write_bytes(b"synthetic derivative")
+        purge_previews((12,))
+        self.assertFalse(derivative.exists())
+        self.assertFalse(stage.exists())
+        self.assertFalse(crop.exists())
+        self.assertTrue(unrelated.exists())
+        self.assertTrue(arbitrary.exists())
+
 
     # images / text -------------------------------------------------------
 
@@ -288,88 +327,6 @@ class PreviewTests(unittest.TestCase):
         unknown = preview_file(999999)
         self.assertFalse(unknown["ok"])
         self.assertEqual(unknown["reason"], "missing")
-
-
-class PreviewCacheTests(unittest.TestCase):
-    def setUp(self) -> None:
-        self._tmp = tempfile.TemporaryDirectory()
-        self._original_localappdata = os.environ.get("LOCALAPPDATA")
-        os.environ["LOCALAPPDATA"] = self._tmp.name
-
-        from apps.engine.db import reset_engine
-
-        reset_engine()
-
-        from apps.engine.clients import create_client
-        from apps.engine.dump import start_job
-        from apps.engine.firm import save_firm
-        from apps.engine.periods import create_period
-
-        save_firm("Cache firm")
-        self.period = create_period(create_client("Acme")["id"], "Jul 2026")
-        self.job = start_job(self.period["id"])
-
-    def tearDown(self) -> None:
-        from apps.engine.db import reset_engine
-
-        reset_engine()
-        self._tmp.cleanup()
-        if self._original_localappdata is None:
-            os.environ.pop("LOCALAPPDATA", None)
-        else:
-            os.environ["LOCALAPPDATA"] = self._original_localappdata
-
-    def test_second_preview_reuses_the_rendered_page(self) -> None:
-        from make_test_dump import pdf_with_text
-
-        from apps.engine.db import StoredFile, get_session
-        from apps.engine.library import files_root
-        from apps.engine.preview import preview_file
-
-        source = files_root() / "cachetest.pdf"
-        source.parent.mkdir(parents=True, exist_ok=True)
-        source.write_bytes(pdf_with_text(["HDFC Bank Account Statement"]))
-        session = get_session()
-        try:
-            row = StoredFile(
-                job_id=self.job["id"],
-                period_id=self.period["id"],
-                original_name="cachetest.pdf",
-                size=source.stat().st_size,
-                storage_key="cachetest.pdf",
-                detected_kind="bank",
-            )
-            session.add(row)
-            session.commit()
-            session.refresh(row)
-            file_id = row.id
-        finally:
-            session.close()
-
-        first = preview_file(file_id)
-        self.assertTrue(first["ok"], first)
-        cache_files = list((files_root().parent / "cache" / "previews").iterdir())
-        self.assertEqual(len(cache_files), 1)
-        stamp = cache_files[0].stat().st_mtime_ns
-
-        second = preview_file(file_id)
-        self.assertTrue(second["ok"], second)
-        self.assertEqual(second["image"]["data_url"], first["image"]["data_url"])
-        self.assertEqual(cache_files[0].stat().st_mtime_ns, stamp)
-
-    def test_preview_cache_keeps_the_newest_files(self) -> None:
-        from apps.engine.preview import _prune_cache
-
-        folder = Path(self._tmp.name) / "prune"
-        folder.mkdir()
-        for index in range(6):
-            item = folder / f"f{index}.png"
-            item.write_bytes(b"x")
-            os.utime(item, (1000 + index, 1000 + index))
-
-        _prune_cache(folder, keep=3)
-
-        self.assertEqual(sorted(path.name for path in folder.iterdir()), ["f3.png", "f4.png", "f5.png"])
 
 
 if __name__ == "__main__":

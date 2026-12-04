@@ -1,4 +1,5 @@
 import { Navigate, Route, Routes } from "react-router-dom";
+import AdminMfa from "./pages/AdminMfa";
 import AdminGuard from "./components/AdminGuard";
 import AdminLayout from "./components/AdminLayout";
 import AppLayout from "./components/AppLayout";
@@ -20,6 +21,7 @@ export default function App() {
     <Routes>
       <Route path="/" element={<HomeRedirect />} />
       <Route path="/signup" element={<Signup />} />
+      <Route path="/admin-mfa" element={<AuthGuard><AdminMfa /></AuthGuard>} />
       <Route path="/login" element={<Login />} />
       <Route path="/reset-password" element={<ResetPassword />} />
       <Route

@@ -208,6 +208,7 @@ def _clean_amount(value) -> float:
 
 
 def delete_client(client_id: int) -> None:
+    from apps.engine.legacy_preview_cache import purge_previews
     from apps.engine.recon_service import delete_workspace_reconciliation
 
     session = get_session()
@@ -233,6 +234,7 @@ def delete_client(client_id: int) -> None:
             raise ValueError("This client is still being processed. Wait for it to finish.")
         delete_workspace_reconciliation(session, client_id=cid)
         folders = []
+        preview_file_ids = []
         for period in session.query(Period).filter(Period.client_id == cid).all():
             period_id = period.id
             try:
@@ -243,6 +245,8 @@ def delete_client(client_id: int) -> None:
             session.query(DataPack).filter(DataPack.period_id == period_id).delete()
             session.query(ReconDecision).filter(ReconDecision.period_id == period_id).delete()
             session.query(RowApproval).filter(RowApproval.period_id == period_id).delete()
+            files = session.query(StoredFile.id).filter(StoredFile.period_id == period_id)
+            preview_file_ids.extend(file_id for (file_id,) in files)
             session.query(StoredFile).filter(StoredFile.period_id == period_id).delete()
             session.query(Job).filter(Job.period_id == period_id).delete()
         session.query(Period).filter(Period.client_id == cid).delete()
@@ -251,6 +255,7 @@ def delete_client(client_id: int) -> None:
     finally:
         session.close()
 
+    purge_previews(preview_file_ids)
     disk = get_library_path() / "files" / str(cid)
     if disk.exists():
         shutil.rmtree(disk, ignore_errors=True)

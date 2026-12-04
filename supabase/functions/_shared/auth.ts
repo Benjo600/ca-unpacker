@@ -27,34 +27,18 @@ export async function requireUser(req: Request) {
 }
 
 export async function requireAdmin(req: Request) {
-  const { user } = await requireUser(req);
-  const email = (user.email ?? "").trim().toLowerCase();
-  if (!email || !user.email_confirmed_at) {
+  const token = /^Bearer ([^\s]+)$/i.exec(req.headers.get("Authorization") ?? "")?.[1];
+  if (!token) throw errorResponse("Unauthorized", 401);
+  const { supabase, user } = await requireUser(req);
+  if (!user.email || !user.email_confirmed_at) throw errorResponse("Forbidden", 403);
+  const { data: jwt, error: jwtError } = await supabase.auth.getClaims(token);
+  if (jwtError || !jwt || jwt.claims.sub !== user.id || jwt.claims.role !== "authenticated") {
     throw errorResponse("Forbidden", 403);
   }
-
-  const fromEnv = (Deno.env.get("ADMIN_ALLOWED_EMAILS") ?? "")
-    .split(",")
-    .map((e) => e.trim().toLowerCase())
-    .filter(Boolean);
-  if (fromEnv.includes(email)) {
-    return user;
-  }
-
-  const admin = serviceClient();
-  const { data, error } = await admin
-    .from("admin_users")
-    .select("email")
-    .eq("email", email)
-    .maybeSingle();
-
-  if (error) {
-    console.error(error);
-    throw errorResponse("Forbidden", 403);
-  }
-  if (!data) {
-    throw errorResponse("Forbidden", 403);
-  }
+  const { data: grant, error } = await serviceClient()
+    .from("admin_account_grants").select("user_id").eq("user_id", user.id).maybeSingle();
+  if (error || !grant) throw errorResponse("Forbidden", 403);
+  if (jwt.claims.aal !== "aal2") throw errorResponse("MFA required", 403);
   return user;
 }
 

@@ -130,6 +130,7 @@ def delete_period(period_id: int) -> dict:
 
     from apps.engine.db import DataPack, ExtractedRow, Job, ReconDecision, RowApproval, StoredFile
     from apps.engine.library import get_library_path
+    from apps.engine.legacy_preview_cache import purge_previews
     from apps.engine.recon_service import delete_workspace_reconciliation
     from apps.engine.settings import isolated_period_output_dir
 
@@ -160,6 +161,8 @@ def delete_period(period_id: int) -> dict:
         session.query(DataPack).filter(DataPack.period_id == period_id).delete()
         session.query(ReconDecision).filter(ReconDecision.period_id == period_id).delete()
         session.query(RowApproval).filter(RowApproval.period_id == period_id).delete()
+        files = session.query(StoredFile.id).filter(StoredFile.period_id == period_id)
+        preview_file_ids = [file_id for (file_id,) in files]
         session.query(StoredFile).filter(StoredFile.period_id == period_id).delete()
         session.query(Job).filter(Job.period_id == period_id).delete()
         session.delete(row)
@@ -167,6 +170,7 @@ def delete_period(period_id: int) -> dict:
     finally:
         session.close()
 
+    purge_previews(preview_file_ids)
     disk = get_library_path() / "files" / str(client_id) / str(period_id)
     if disk.exists():
         shutil.rmtree(disk, ignore_errors=True)

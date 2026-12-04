@@ -24,6 +24,7 @@ from apps.engine.license import assert_can_ingest, record_ingested
 from apps.engine.kinds import KIND_LABELS, KINDS
 from apps.engine.library import files_root, resolve_storage_key
 from apps.engine.outcomes import derive_job_status, failed_file_outcome, persist_file_outcome
+from apps.engine.parse_budget import BudgetExceeded, ParseCancelled, parsing_budget
 from apps.engine.pdf_passwords import redact_known_passwords
 from apps.engine.periods import get_period
 from apps.engine.preflight import load_report
@@ -286,16 +287,20 @@ def _intake_candidates(raw_paths, *, allow_missing=False, check_cancel=None):
                             yield from walk(child, depth + 1)
                         elif entry.is_file(follow_symlinks=False):
                             yield child
-                    except FileNotFoundError:
+                    except OSError:
                         if allow_missing:
                             yield folder / entry.name
+                        else:
+                            raise
         except FileNotFoundError:
-            if root:
-                if allow_missing:
-                    yield folder
-                else:
-                    raise ValueError("A selected folder no longer exists.") from None
+            if allow_missing:
+                yield folder
+            elif root:
+                raise ValueError("A selected folder no longer exists.") from None
         except OSError as exc:
+            if allow_missing:
+                yield folder
+                return
             raise ValueError(
                 f"Could not read the selected folder {folder.name!r}. Check its location and permissions."
             ) from exc
@@ -364,7 +369,7 @@ def preflight_paths(
             continue
         if len(collected) >= MAX_FOLDER_FILES:
             raise ValueError(f"Choose at most {MAX_FOLDER_FILES} files at a time. No files were imported.")
-        if path.suffix.lower() == ".xls" and path.is_file():
+        if not allow_missing and path.suffix.lower() == ".xls" and path.is_file():
             from apps.engine.parsers.office import anydoc_available
 
             if not anydoc_available():
@@ -817,7 +822,10 @@ def _ingest_paths_claimed(job_id: int, paths: list[str]) -> dict:
                 record_duplicate(row, verified_present[digest])
                 continue
             try:
-                size = source.stat().st_size
+                source_info = source.stat()
+                if not stat.S_ISREG(source_info.st_mode):
+                    raise OSError("not a readable regular file")
+                size = source_info.st_size
             except OSError:
                 row.classify_reason = "File moved or could not be read. Add it again if available."
                 persist_file_outcome(
@@ -842,21 +850,27 @@ def _ingest_paths_claimed(job_id: int, paths: list[str]) -> dict:
                 continue
 
             key_name = f"{uuid.uuid4().hex[:8]}_{_safe_name(source.name)}"
-            row.storage_key = f"{period.client_id}/{period.id}/{key_name}"
             dest = dest_root / key_name
-            session.commit()
-            sha256, copy_error = copy_verified(source, dest)
+            partial = dest.with_suffix(dest.suffix + ".incoming")
+            sha256, copy_error = copy_verified(source, partial)
+            if not copy_error and sha256 is not None:
+                try:
+                    partial.replace(dest)
+                except OSError:
+                    copy_error = "Could not publish the verified library copy."
             if copy_error or sha256 is None:
-                row.storage_key = ""
+                try:
+                    partial.unlink(missing_ok=True)
+                except OSError:
+                    pass
                 row.classify_reason = copy_error or "could not copy file into the library"
                 persist_file_outcome(
                     row,
-                    failed_file_outcome(
-                        "copy_failed", "The file could not be copied into the library."
-                    ),
+                    failed_file_outcome("copy_failed", "The file could not be copied into the library."),
                 )
                 session.commit()
                 continue
+            row.storage_key = f"{period.client_id}/{period.id}/{key_name}"
             if sha256 in verified_present:
                 # The source may have changed since preflight. Only remove the
                 # exact new duplicate which this job just verified and owns.
@@ -867,8 +881,23 @@ def _ingest_paths_claimed(job_id: int, paths: list[str]) -> dict:
             copied_count += 1
             verified_present[sha256] = row.original_name
 
+            if source.suffix.lower() == ".xls":
+                from apps.engine.parsers.office import anydoc_available
+                if not anydoc_available():
+                    row.classify_reason = "Legacy .xls reader unavailable. Convert this file to .xlsx or .csv."
+                    persist_file_outcome(row, failed_file_outcome("classification_failed", row.classify_reason))
+                    session.commit()
+                    continue
             try:
-                result = classify_path(dest)
+                with parsing_budget(lambda: job_cancel_requested(job_id)):
+                    result = classify_path(dest)
+            except ParseCancelled:
+                raise JobCancelled() from None
+            except BudgetExceeded:
+                row.classify_reason = "This document exceeded the parsing limit."
+                persist_file_outcome(row, failed_file_outcome("parser_budget", row.classify_reason))
+                session.commit()
+                continue
             except Exception as exc:
                 _log.warning("File classification failed (%s)", type(exc).__name__)
                 row.classify_reason = "Could not identify this document. Review the file type and retry."
