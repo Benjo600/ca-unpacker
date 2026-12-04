@@ -1,11 +1,11 @@
 from __future__ import annotations
 
-import json
 import re
 import zipfile
 from dataclasses import dataclass
 from pathlib import Path
 
+from apps.engine.import_limits import ImportTooLarge, load_gstr_json
 from apps.engine.kinds import IMAGE_SUFFIXES, SPREADSHEET_SUFFIXES, TALLY_SUFFIXES
 from apps.engine.parsers.office import OFFICE_SUFFIXES
 from apps.engine.parsers.sap.signatures import SapSignature, detect_sap, detect_sap_text
@@ -251,8 +251,10 @@ def _classify_json(path: Path, name: str) -> Classification:
         return Classification("gstr_1", 0.9, "filename is GSTR-1 JSON")
 
     try:
-        payload = json.loads(path.read_text(encoding="utf-8-sig"))
-    except (OSError, UnicodeError, json.JSONDecodeError):
+        payload = load_gstr_json(path)
+    except ImportTooLarge:
+        return Classification("unknown", 0.2, "JSON exceeds the import size limit")
+    except (OSError, ValueError, RecursionError):
         return Classification("unknown", 0.2, "JSON could not be read")
 
     if not isinstance(payload, dict):
@@ -288,7 +290,8 @@ def _classify_tally_text(path: Path, name: str) -> Classification:
     if "zoho" in name:
         return Classification("zoho", 0.7, "filename mentions Zoho")
     try:
-        sample = path.read_text(encoding="utf-8", errors="ignore")[:8000].lower()
+        with path.open("rb") as stream:
+            sample = stream.read(8000).decode("utf-8", errors="ignore").lower()
     except OSError:
         return Classification("unknown", 0.2, "file could not be read")
     if any(marker in sample for marker in TALLY_MARKERS):

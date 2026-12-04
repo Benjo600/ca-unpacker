@@ -242,8 +242,8 @@ class DesktopAuthApiContractTests(unittest.TestCase):
 
         api = DesktopApi()
         with patch(
-            "apps.engine.auth.login_with_password",
-            side_effect=ValueError("Invalid email or password."),
+            "apps.engine.auth.sign_in_with_password",
+            side_effect=ValueError("Email or password is incorrect."),
         ):
             result = api.login_with_password("owner@example.com", "wrong")
         self.assertFalse(result["ok"])

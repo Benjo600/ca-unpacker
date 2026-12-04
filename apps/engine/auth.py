@@ -5,6 +5,7 @@ import hashlib
 import json
 import platform
 import secrets
+import sys
 import threading
 import time
 import uuid
@@ -93,7 +94,17 @@ def _fernet() -> Fernet:
     return Fernet(base64.urlsafe_b64encode(digest))
 
 
+_WINDOWS_TOKEN_PREFIX = "dpapi:"
+
+
 def _encrypt_refresh_token(token: str) -> str:
+    if sys.platform == "win32":
+        from apps.engine.windows_secrets import protect
+
+        try:
+            return _WINDOWS_TOKEN_PREFIX + base64.b64encode(protect(token.encode("utf-8"))).decode("ascii")
+        except OSError as exc:
+            raise ValueError("Windows could not protect this sign-in session.") from exc
     return _fernet().encrypt(token.encode("utf-8")).decode("ascii")
 
 
@@ -108,12 +119,29 @@ def _encrypt_access_token(token: str) -> str:
 def _decrypt_token(token_enc: str) -> str | None:
     if not token_enc:
         return None
+    if token_enc.startswith(_WINDOWS_TOKEN_PREFIX):
+        from apps.engine.windows_secrets import unprotect
+
+        try:
+            return unprotect(base64.b64decode(token_enc[len(_WINDOWS_TOKEN_PREFIX):], validate=True)).decode("utf-8")
+        except (OSError, ValueError):
+            return None
     from cryptography.fernet import InvalidToken
 
     try:
         return _fernet().decrypt(token_enc.encode("ascii")).decode("utf-8")
-    except InvalidToken:
+    except (InvalidToken, UnicodeError):
         return None
+
+
+def _decrypt_and_upgrade(stored: str, key: str) -> str | None:
+    value = _decrypt_token(stored)
+    if value and sys.platform == "win32" and not stored.startswith(_WINDOWS_TOKEN_PREFIX):
+        try:
+            save_settings({key: _encrypt_refresh_token(value)})
+        except (OSError, ValueError):
+            return None
+    return value
 
 
 def _read_access_token(data: dict) -> str:
@@ -124,7 +152,7 @@ def _read_access_token(data: dict) -> str:
     """
     encrypted = str(data.get("auth_access_token_enc") or "").strip()
     if encrypted:
-        return (_decrypt_token(encrypted) or "").strip()
+        return (_decrypt_and_upgrade(encrypted, "auth_access_token_enc") or "").strip()
     legacy = str(data.get("auth_access_token") or "").strip()
     if legacy:
         save_settings(
@@ -169,7 +197,7 @@ def get_session() -> dict | None:
     data = load_settings()
     access = _read_access_token(data)
     refresh_enc = (data.get("auth_refresh_token_enc") or "").strip()
-    refresh = _decrypt_refresh_token(refresh_enc)
+    refresh = _decrypt_and_upgrade(refresh_enc, "auth_refresh_token_enc")
     if not access or not refresh:
         return None
     email = (data.get("auth_email") or "").strip() or _email_from_jwt(access)

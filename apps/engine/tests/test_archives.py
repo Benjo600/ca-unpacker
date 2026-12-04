@@ -139,6 +139,28 @@ class ZipExpansionTests(unittest.TestCase):
             self.assertEqual(len(paths), 2)
             self.assertEqual(len({Path(path).name for path in paths}), 2)
 
+    def test_windows_unsafe_member_names_are_skipped(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            source = _zip(Path(tmp) / "dump.zip", {
+                "CON.csv": b"bad", "LPT².csv": b"bad",
+                "ignored.csv:stream": b"bad", "statement.csv. ": b"good",
+                "other/statement.csv": b"also good",
+            })
+            result = archives.expand(source)
+            self.assertTrue(result.ok)
+            self.assertEqual([p.name for p in result.paths],
+                             ["statement.csv", "statement (2).csv"])
+            self.assertEqual([p.read_bytes() for p in result.paths], [b"good", b"also good"])
+
+    def test_each_expansion_uses_fresh_staging(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            source = _zip(Path(tmp) / "dump.zip", {"statement.csv": b"original"})
+            first = archives.expand(source).paths[0]
+            first.write_bytes(b"stale")
+            second = archives.expand(source).paths[0]
+            self.assertNotEqual(first.parent, second.parent)
+            self.assertEqual(second.read_bytes(), b"original")
+
     def test_entry_cap_stops_a_bomb(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             members = {f"doc{index}.csv": b"a,b\n" for index in range(5)}
@@ -272,13 +294,15 @@ class IntakeIntegrationTests(unittest.TestCase):
             self.assertEqual(len(preflight.archives), 1)
             self.assertEqual(classify_path(preflight.paths[0]).kind, "bank")
 
-    def test_expanding_the_same_archive_twice_does_not_duplicate_files(self) -> None:
+    def test_each_preflight_returns_only_original_member_content(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             source = _zip(Path(tmp) / "dump.zip", {"statement.csv": b"a,b\n"})
             first = preflight_paths([str(source)]).paths
             second = preflight_paths([str(source)]).paths
-            self.assertEqual([str(path) for path in first], [str(path) for path in second])
-            self.assertEqual(len(list(Path(first[0]).parent.iterdir())), 2, "one member and the marker")
+            self.assertEqual([p.name for p in first], ["statement.csv"])
+            self.assertEqual([p.name for p in second], ["statement.csv"])
+            self.assertEqual(first[0].read_bytes(), second[0].read_bytes())
+            self.assertNotEqual(first[0].parent, second[0].parent)
 
 
 if __name__ == "__main__":

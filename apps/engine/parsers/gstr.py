@@ -1,10 +1,10 @@
 from __future__ import annotations
 
-import json
 import re
 from pathlib import Path
 from typing import Any
 
+from apps.engine.import_limits import ImportTooLarge, load_gstr_json
 from apps.engine.validators.gstin import gstin_flags
 from apps.engine.validators.hsn_rates import hsn_rate_flags
 from apps.engine.validators.states import is_intra_utgst
@@ -22,8 +22,10 @@ def parse_gstr_file(path: Path, kind: str, filename: str | None = None) -> dict:
     path = Path(path)
     name = filename or path.name
     try:
-        payload = json.loads(path.read_text(encoding="utf-8-sig"))
-    except (OSError, UnicodeError, json.JSONDecodeError, TypeError, ValueError):
+        payload = load_gstr_json(path)
+    except ImportTooLarge as exc:
+        return {"kind": kind, "rows": [], "error": str(exc)}
+    except (OSError, TypeError, ValueError, RecursionError):
         return {"kind": kind, "rows": [], "error": "not valid JSON"}
     if not isinstance(payload, dict):
         return {"kind": kind, "rows": [], "error": "not valid JSON"}

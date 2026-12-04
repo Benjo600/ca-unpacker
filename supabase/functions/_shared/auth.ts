@@ -29,7 +29,7 @@ export async function requireUser(req: Request) {
 export async function requireAdmin(req: Request) {
   const { user } = await requireUser(req);
   const email = (user.email ?? "").trim().toLowerCase();
-  if (!email) {
+  if (!email || !user.email_confirmed_at) {
     throw errorResponse("Forbidden", 403);
   }
 
@@ -45,7 +45,7 @@ export async function requireAdmin(req: Request) {
   const { data, error } = await admin
     .from("admin_users")
     .select("email")
-    .ilike("email", email)
+    .eq("email", email)
     .maybeSingle();
 
   if (error) {

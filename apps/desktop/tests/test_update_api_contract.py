@@ -383,7 +383,7 @@ class UpdateApiContractTests(unittest.TestCase):
 
         with patch.object(sys, "frozen", True, create=True), patch.object(
             sys, "executable", str(app_exe)
-        ), patch("apps.desktop.app.subprocess.Popen") as popen:
+        ), patch("apps.desktop.updater.verify_publisher"), patch("apps.desktop.app.subprocess.Popen") as popen:
             result = self.api.install_update()
 
         self.assertTrue(result["ok"])
@@ -426,7 +426,7 @@ class UpdateApiContractTests(unittest.TestCase):
 
         with patch.object(sys, "frozen", True, create=True), patch.object(
             sys, "executable", str(app_exe)
-        ), patch(
+        ), patch("apps.desktop.updater.verify_publisher"), patch(
             "apps.desktop.app.subprocess.Popen", side_effect=OSError("no access")
         ):
             result = self.api.install_update()

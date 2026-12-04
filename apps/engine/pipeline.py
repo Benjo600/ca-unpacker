@@ -4,7 +4,7 @@ import base64
 import hashlib
 import inspect
 import json
-import traceback
+import stat
 from pathlib import Path
 
 from apps.engine import decisions
@@ -1085,33 +1085,43 @@ def _redact_secret(text: str, file_id: int) -> str:
 
 
 def _log_parse_failure(stored, kind: str, exc: BaseException) -> None:
-    """Append the full traceback of a per-file parse failure to the library log.
-
-    The UI only shows a short message; this keeps the real cause for support.
-    """
+    """Log code location and error type, never document-derived exception text."""
     try:
         from apps.engine.library import get_library_path
 
-        log_path = get_library_path() / "app.log"
+        log_path = get_library_path() / "parse-diagnostics.log"
         try:
             if log_path.exists() and log_path.stat().st_size > 400_000:
-                log_path.read_text(encoding="utf-8", errors="replace")[-100_000:]
-                text = log_path.read_text(encoding="utf-8", errors="replace")[-100_000:]
-                log_path.write_text(text, encoding="utf-8")
+                with log_path.open("rb") as handle:
+                    handle.seek(-100_000, 2)
+                    tail = handle.read(100_000)
+                # Drop the first partial line from the truncated tail.
+                log_path.write_bytes(tail.partition(b"\n")[2])
         except OSError:
             pass
-        entry = "\n".join(
-            [
-                f"[{utcnow().isoformat()}] parse failure file={stored.id} "
-                f"name={stored.original_name!r} kind={kind}",
-                "".join(traceback.format_exception(type(exc), exc, exc.__traceback__)),
-                "-" * 60,
-            ]
+
+        frames = []
+        frame = exc.__traceback__
+        while frame is not None:
+            code = frame.tb_frame.f_code
+            # No source lines, absolute paths, exception arguments or locals.
+            frames.append(f"{Path(code.co_filename).name}:{frame.tb_lineno}:{code.co_name}")
+            frame = frame.tb_next
+        entry = (
+            f"[{utcnow().isoformat()}] parse diagnostic: file={int(stored.id)} "
+            f"kind={kind if kind in _DIAGNOSTIC_KINDS else 'unknown'} "
+            f"error={type(exc).__name__} frames={' > '.join(frames[-12:])}\n"
         )
         with log_path.open("a", encoding="utf-8") as handle:
             handle.write(entry)
     except Exception:
         pass  # never let logging break processing
+
+
+_DIAGNOSTIC_KINDS = frozenset({
+    "bank", "invoice", "gstr_1", "gstr_2a", "gstr_2b", "gstr_3b", "tally", "zoho",
+    "sap", "vendor_statement", "unknown",
+})
 
 
 _INTERNAL_ERROR_MARKERS = (
@@ -1465,8 +1475,8 @@ def get_period_pack(period_id: int) -> dict | None:
         )
         summary = _read_summary(summary_path) if summary_path is not None else None
         report = load_report(period_id)
-        outputs = (summary or {}).get("outputs") or []
-        xlsx_exists = any(Path(item.get("path") or "").exists() for item in outputs)
+        outputs = _pack_outputs(summary, dest_dir)
+        xlsx_exists = any(Path(item["path"]).is_file() for item in outputs)
         blocked = bool(report and report.blocked)
         has_files = bool(
             session.query(StoredFile).filter(StoredFile.period_id == period_id).first()
@@ -1618,7 +1628,7 @@ def get_period_preview(period_id: int, limit: int = 8) -> dict:
 
 
 def pack_dict(pack: DataPack, path: Path, summary: dict | None = None) -> dict:
-    outputs = (summary or {}).get("outputs") or []
+    outputs = _pack_outputs(summary, path.parent if path.suffix == ".json" else path)
     bank = next((item for item in outputs if item["key"] == "bank"), None)
     payload = {
         "id": pack.id,
@@ -1689,19 +1699,66 @@ def _apply_gstr_2b_matches(gstr_2b: list[dict], result: dict) -> None:
         item["books_ref"] = rec.get("invoice_books") or ""
 
 
+_PACK_OUTPUT_NAMES = {
+    "bank": "Bank_Statement_Cleaned.xlsx",
+    "purchase": "Purchase_Register_Extracted.xlsx",
+    "needs_review": "Needs_Review.xlsx",
+    "sales": "Sales_Register_Extracted.xlsx",
+    "gstr_2b": "GSTR_2B_Formatted.xlsx",
+    "gstr_2a": "GSTR_2A_Provisional.xlsx",
+    "gstr_1": "GSTR_1_Formatted.xlsx",
+    "gstr_3b": "GSTR_3B_Formatted.xlsx",
+    "books": "Books_Register_Extracted.xlsx",
+    "sap": "SAP_Reports_Extracted.xlsx",
+    "master": "Master_Reconciliation_Grid.xlsx",
+    "preflight": "Preflight_Report.xlsx",
+    "treatment": "Treatment_Review.xlsx",
+    "file_review": "File_Review.xlsx",
+    "gstr_1_json": "GSTR_1_Upload.json",
+    "gstr_3b_json": "GSTR_3B_Upload.json",
+    "gstr_cannot_include": "GSTR_Upload_Cannot_Include.xlsx",
+}
+
+
+def _pack_outputs(summary: dict | None, folder: Path | None) -> list[dict]:
+    if folder is None or not isinstance(summary, dict):
+        return []
+    items = summary.get("outputs")
+    if not isinstance(items, list):
+        return []
+    result = []
+    for item in items:
+        if not isinstance(item, dict) or not isinstance(item.get("key"), str):
+            continue
+        filename = _PACK_OUTPUT_NAMES.get(item["key"])
+        raw = item.get("path")
+        if not filename or not isinstance(raw, str):
+            continue
+        expected = folder / filename
+        # Compare before hitting the filesystem: do not probe metadata paths.
+        if Path(raw) != expected:
+            continue
+        try:
+            meta = expected.lstat()
+            if (not stat.S_ISREG(meta.st_mode)
+                    or getattr(meta, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
+                    or expected.resolve().parent != folder.resolve()):
+                continue
+        except (OSError, RuntimeError, ValueError):
+            continue
+        result.append({**item, "path": str(expected), "label": filename})
+    return result
+
+
 def open_pack_path(period_id: int, key: str | None = None) -> str:
     pack = get_period_pack(period_id)
     if pack is None:
         raise ValueError("No pack for this period yet.")
-    outputs = pack.get("outputs") or []
-    if key:
-        for item in outputs:
-            if item["key"] == key:
-                return item["path"]
-        raise ValueError("That Excel is not in this pack.")
-    if outputs:
-        return outputs[0]["path"]
-    raise ValueError("No pack for this period yet.")
+    outputs = _pack_outputs({"outputs": pack.get("outputs")}, _period_output_folder(period_id))
+    for item in outputs:
+        if key is None or item["key"] == key:
+            return item["path"]
+    raise ValueError("That export is not available in this pack.")
 
 
 def open_pack_folder(period_id: int) -> str:
