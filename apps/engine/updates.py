@@ -8,6 +8,7 @@ the desktop shell. Nothing in this module sends document data anywhere.
 from __future__ import annotations
 
 import hashlib
+import hmac
 import json
 import os
 import platform
@@ -525,7 +526,9 @@ def _file_matches(path: Path, size: int, checksum: str) -> bool:
                 hasher.update(chunk)
     except OSError:
         return False
-    return hasher.hexdigest() == checksum
+    # compare_digest: constant time, so a wrong checksum cannot be probed byte
+    # by byte even in principle (security review L-4).
+    return hmac.compare_digest(hasher.hexdigest(), checksum or "")
 
 
 def _write_stream(

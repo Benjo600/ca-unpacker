@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import hmac
 import os
 import subprocess
 import sys
@@ -75,7 +76,7 @@ def verify_installer(
             f"The installer size is {size} bytes, expected {int(expected_size)}."
         )
     digest = sha256_file(path)
-    if digest.lower() != str(expected_sha256 or "").strip().lower():
+    if not hmac.compare_digest(digest.lower(), str(expected_sha256 or "").strip().lower()):
         raise UpdaterError("The installer fingerprint does not match.")
     if not digest.isalnum() or len(digest) != 64:
         raise UpdaterError("The installer fingerprint is malformed.")

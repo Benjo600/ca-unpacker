@@ -71,7 +71,14 @@ Fix: sign release manifests with a pinned ed25519/minisign key and verify before
 additionally verify the installer's Authenticode publisher certificate before running it;
 consider pinning the release repo in the allowlist.
 
-**M-3. Token "encryption" at rest is obfuscation, not protection.**
+**M-3. Token "encryption" at rest is obfuscation, not protection.** —
+**Status (4 Dec 2026): closed on Windows.** Access and refresh tokens (and any
+secret through `encrypt_for_storage`) are now protected with
+`CryptProtectData`/`CryptUnprotectData` in user scope and marked `dpapi:`;
+the fingerprint+salt Fernet key remains as the fallback on non-Windows machines
+and for reading ciphertext written by older builds, so an existing library
+keeps working and is upgraded as it is read. A copied `settings.json` alone no
+longer recovers a session.
 Evidence: `apps/engine/auth.py:84-93` — Fernet key = SHA-256(device fingerprint + salt),
 and the salt is stored in the same `settings.json` next to the ciphertext
 (`apps/engine/settings.py:17-18`; fingerprint inputs are machine properties).
@@ -144,7 +151,11 @@ while the in-memory `used` set thinks they differ, and a `.gz` inner name like `
 reaches the same code (`:239-263`). Fix: reject reserved device names (also with any
 extension) and strip trailing dots/spaces before the collision loop.
 
-**L-4. Non-constant-time secret comparisons (informational in practice).**
+**L-4. Non-constant-time secret comparisons (informational in practice).** —
+**Status (4 Dec 2026): done.** The digest comparisons in
+`apps/desktop/updater.py` and `apps/engine/updates.py` now use
+`hmac.compare_digest`, which costs nothing and removes the "informational"
+asterisk.
 Evidence: `apps/desktop/updater.py:78` and `apps/engine/updates.py:560` compare SHA-256
 digests with `!=`; licence keys use dict membership (`apps/engine/license.py:147`).
 No comparison pits a real secret against attacker-chosen input where timing is
