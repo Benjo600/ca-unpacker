@@ -43,7 +43,7 @@ def load_bundled_config() -> dict:
 
 def resolve_setting(env_name: str, config_key: str, default: str) -> str:
     """Resolve in order: environment variable, bundled config.json, built-in default."""
-    value = os.environ.get(env_name)
+    value = None if getattr(sys, "frozen", False) else os.environ.get(env_name)
     if not value:
         value = load_bundled_config().get(config_key)
     if not value:

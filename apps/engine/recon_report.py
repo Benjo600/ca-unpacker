@@ -35,7 +35,7 @@ from apps.engine.pack.style import (
     SECTION_FONT,
     mark_exception,
     print_setup,
-    sanitize_value,
+    put,
     style_body,
     style_header,
 )
@@ -92,7 +92,7 @@ def _write_title(sheet, title: str, subtitle: str = "") -> int:
 
 def _write_header(sheet, row: int, headers: Sequence[str]) -> int:
     for column, value in enumerate(headers, start=1):
-        sheet.cell(row, column, sanitize_value(value))
+        put(sheet, row, column, value)
     style_header(sheet, len(headers), row)
     return row + 1
 
@@ -127,10 +127,10 @@ def _finish_table(sheet, header_row: int, last_row: int, last_column: int) -> No
 
 
 def _write_kv(sheet, row: int, key: str, value: Any) -> int:
-    label = sheet.cell(row, 1, sanitize_value(key))
+    label = put(sheet, row, 1, key)
     label.font = LABEL_FONT
     label.border = BORDER
-    cell = sheet.cell(row, 2, sanitize_value(value))
+    cell = put(sheet, row, 2, value)
     cell.font = BODY_FONT
     cell.border = BORDER
     return row + 1
@@ -316,7 +316,7 @@ def _write_summary(
     for key, value in details:
         row = _write_kv(sheet, row, key, value)
     row += 1
-    sheet.cell(row, 1, "Run metrics").font = SECTION_FONT
+    put(sheet, row, 1, "Run metrics").font = SECTION_FONT
     row += 1
     row = _write_header(
         sheet,
@@ -338,14 +338,14 @@ def _write_summary(
         ("Unresolved exception value", _money(totals.get("unresolved_amount"))),
     ]
     for label, value in metrics:
-        sheet.cell(row, 1, label).border = BORDER
-        cell = sheet.cell(row, 2, value)
+        put(sheet, row, 1, label).border = BORDER
+        cell = put(sheet, row, 2, value)
         cell.border = BORDER
         if "value" in label.lower() or "amount" in label.lower():
             cell.number_format = MONEY_FORMAT
         row += 1
     row += 1
-    sheet.cell(row, 1, "Source totals").font = SECTION_FONT
+    put(sheet, row, 1, "Source totals").font = SECTION_FONT
     row += 1
     row = _write_header(sheet, row, ["Side", "Rows", "Amount", "Debit", "Credit"])
     for side_key, label in (("left", "Source A"), ("right", "Source B")):
@@ -358,46 +358,46 @@ def _write_summary(
             None,
         ]
         for column, value in enumerate(values, start=1):
-            cell = sheet.cell(row, column, value)
+            cell = put(sheet, row, column, value)
             cell.border = BORDER
             if column == 3:
                 cell.number_format = MONEY_FORMAT
         row += 1
     row += 1
-    sheet.cell(row, 1, "Balance and source checks").font = SECTION_FONT
+    put(sheet, row, 1, "Balance and source checks").font = SECTION_FONT
     row += 1
     if checks:
         row = _write_header(sheet, row, ["Check", "Status", "Difference", "Explanation"])
         for check in checks:
-            sheet.cell(row, 1, check.get("name") or "").border = BORDER
-            sheet.cell(row, 2, _status_label(str(check.get("status") or ""))).border = BORDER
-            cell = sheet.cell(row, 3, _money(check.get("difference")))
+            put(sheet, row, 1, check.get("name") or "").border = BORDER
+            put(sheet, row, 2, _status_label(str(check.get("status") or ""))).border = BORDER
+            cell = put(sheet, row, 3, _money(check.get("difference")))
             cell.border = BORDER
             cell.number_format = MONEY_FORMAT
-            sheet.cell(row, 4, check.get("explanation") or "").border = BORDER
+            put(sheet, row, 4, check.get("explanation") or "").border = BORDER
             row += 1
     else:
-        sheet.cell(row, 1, "No balance check was applicable to this workflow.")
+        put(sheet, row, 1, "No balance check was applicable to this workflow.")
         row += 1
     row += 1
-    sheet.cell(row, 1, "Rules snapshot").font = SECTION_FONT
+    put(sheet, row, 1, "Rules snapshot").font = SECTION_FONT
     row += 1
     for note in rules.get("summary") or []:
-        sheet.cell(row, 1, note)
+        put(sheet, row, 1, note)
         row += 1
     row += 1
-    sheet.cell(row, 1, "Source documents").font = SECTION_FONT
+    put(sheet, row, 1, "Source documents").font = SECTION_FONT
     row += 1
     if source_files:
         row = _write_header(sheet, row, ["File ID", "File name", "Type", "Rows"])
         for source in source_files:
-            sheet.cell(row, 1, source.get("file_id")).border = BORDER
-            sheet.cell(row, 2, source.get("file_name")).border = BORDER
-            sheet.cell(row, 3, source.get("kind")).border = BORDER
-            sheet.cell(row, 4, source.get("rows")).border = BORDER
+            put(sheet, row, 1, source.get("file_id")).border = BORDER
+            put(sheet, row, 2, source.get("file_name")).border = BORDER
+            put(sheet, row, 3, source.get("kind")).border = BORDER
+            put(sheet, row, 4, source.get("rows")).border = BORDER
             row += 1
     else:
-        sheet.cell(row, 1, "No source file metadata was recorded.")
+        put(sheet, row, 1, "No source file metadata was recorded.")
     sheet.column_dimensions["A"].width = 38
     sheet.column_dimensions["B"].width = 34
     sheet.column_dimensions["C"].width = 22
@@ -489,7 +489,7 @@ def _write_match_sheet(workbook: Workbook, title: str, matches: Sequence[ReconMa
             match.decision_reason or "",
         ]
         for column, value in enumerate(values, start=1):
-            cell = sheet.cell(row, column, sanitize_value(value))
+            cell = put(sheet, row, column, value)
             cell.border = BORDER
             if column in {15, 21, 22}:
                 cell.alignment = Alignment(vertical="top", wrap_text=True)
@@ -499,20 +499,20 @@ def _write_match_sheet(workbook: Workbook, title: str, matches: Sequence[ReconMa
             mark_exception(sheet, row, 1)
         row += 1
     if matches:
-        sheet.cell(row, 1, "TOTAL").font = LABEL_FONT
+        put(sheet, row, 1, "TOTAL").font = LABEL_FONT
         for column, total in (
             (10, sum(float(match.left_amount or 0) for match in matches)),
             (11, sum(float(match.right_amount or 0) for match in matches)),
             (12, sum(float(match.difference_amount or 0) for match in matches)),
         ):
-            cell = sheet.cell(row, column, _money(total))
+            cell = put(sheet, row, column, _money(total))
             cell.number_format = MONEY_FORMAT
             cell.font = LABEL_FONT
         for column in range(1, len(MATCH_HEADERS) + 1):
             sheet.cell(row, column).border = BORDER
         row += 1
     else:
-        sheet.cell(row, 1, "No rows in this section.")
+        put(sheet, row, 1, "No rows in this section.")
     _finish_table(sheet, header_row, max(header_row, row - 1), len(MATCH_HEADERS))
 
 
@@ -566,7 +566,7 @@ def _write_exceptions_sheet(
             exception.resolved_at.strftime("%d-%b-%Y %H:%M") if exception.resolved_at else "",
         ]
         for column, value in enumerate(values, start=1):
-            cell = sheet.cell(row, column, sanitize_value(value))
+            cell = put(sheet, row, column, value)
             cell.border = BORDER
             if column == 6:
                 cell.number_format = MONEY_FORMAT
@@ -574,7 +574,7 @@ def _write_exceptions_sheet(
             mark_exception(sheet, row, 3)
         row += 1
     if exceptions:
-        sheet.cell(row, 1, "TOTAL").font = LABEL_FONT
+        put(sheet, row, 1, "TOTAL").font = LABEL_FONT
         total_cell = sheet.cell(
             row, 6, _money(sum(float(exception.amount or 0) for exception in exceptions))
         )
@@ -584,7 +584,7 @@ def _write_exceptions_sheet(
             sheet.cell(row, column).border = BORDER
         row += 1
     else:
-        sheet.cell(row, 1, "No exceptions in this run.")
+        put(sheet, row, 1, "No exceptions in this run.")
     _finish_table(sheet, header_row, max(header_row, row - 1), len(headers))
 
 
@@ -632,16 +632,16 @@ def _write_adjustments_sheet(
             match.decision_reason or "",
         ]
         for column, value in enumerate(values, start=1):
-            cell = sheet.cell(row, column, value)
+            cell = put(sheet, row, column, value)
             cell.border = BORDER
             if column in {4, 5, 6}:
                 cell.number_format = MONEY_FORMAT
         row += 1
     if not decisions:
-        sheet.cell(row, 1, "No manual decisions were recorded.")
+        put(sheet, row, 1, "No manual decisions were recorded.")
     _finish_table(sheet, header_row, max(header_row, row - 1), len(headers))
     row += 2
-    sheet.cell(row, 1, "Decision audit events").font = SECTION_FONT
+    put(sheet, row, 1, "Decision audit events").font = SECTION_FONT
     row += 1
     headers = ["Timestamp", "Actor", "Action", "Previous", "New", "Reason", "Record refs"]
     row = _write_header(sheet, row, headers)
@@ -667,7 +667,7 @@ def _write_adjustments_sheet(
             ", ".join(str(item) for item in _json_load(event.record_refs_json, [])),
         ]
         for column, value in enumerate(values, start=1):
-            sheet.cell(row, column, value).border = BORDER
+            put(sheet, row, column, value).border = BORDER
         row += 1
     _finish_table(sheet, header_row, max(header_row, row - 1), len(headers))
 
@@ -709,10 +709,10 @@ def _write_audit_sheet(workbook: Workbook, audit: Sequence[ReconAuditEvent], run
             ", ".join(str(item) for item in _json_load(event.evidence_refs_json, [])),
         ]
         for column, value in enumerate(values, start=1):
-            sheet.cell(row, column, value).border = BORDER
+            put(sheet, row, column, value).border = BORDER
         row += 1
     if not audit:
-        sheet.cell(row, 1, "The audit trail is empty.")
+        put(sheet, row, 1, "The audit trail is empty.")
     _finish_table(sheet, header_row, max(header_row, row - 1), len(headers))
 
 
@@ -754,13 +754,13 @@ def _write_sources_sheet(workbook: Workbook, matches: Sequence[ReconMatch], run:
                     ),
                 ]
                 for column, value in enumerate(values, start=1):
-                    cell = sheet.cell(row, column, value)
+                    cell = put(sheet, row, column, value)
                     cell.border = BORDER
                     if column == 13:
                         cell.number_format = MONEY_FORMAT
                 row += 1
     if row == header_row + 1:
-        sheet.cell(row, 1, "No source records were stored for this run.")
+        put(sheet, row, 1, "No source records were stored for this run.")
     _finish_table(sheet, header_row, max(header_row, row - 1), len(headers))
 
 

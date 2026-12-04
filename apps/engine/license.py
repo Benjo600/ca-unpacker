@@ -55,6 +55,16 @@ def _month_key(today: date | None = None) -> str:
 
 
 def _dev_mode() -> bool:
+    """Development overrides exist only in an unfrozen checkout.
+
+    The environment variable must never unlock anything on an installed
+    (frozen) copy: a stranger setting it there would switch off payment and
+    the sign-in gate.  Guarding on ``sys.frozen`` keeps test runs and source
+    checkouts working while closing that door.
+    """
+
+    if getattr(sys, "frozen", False):
+        return False
     return os.environ.get("CA_UNPACKER_DEV") == "1"
 
 

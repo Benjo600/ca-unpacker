@@ -164,10 +164,19 @@ def set_output_root(raw: str) -> Path:
     return path
 
 
+_WINDOWS_DEVICE_NAME = re.compile(
+    r"^(?:CON|PRN|AUX|NUL|CONIN\$|CONOUT\$|COM[1-9¹²³]|LPT[1-9¹²³])$", re.IGNORECASE
+)
+
+
 def safe_folder_name(value: str) -> str:
-    cleaned = re.sub(r'[<>:"/\\\\|?*]+', " ", value or "").strip()
-    cleaned = re.sub(r"\s+", " ", cleaned)
-    return (cleaned or "Untitled")[:80]
+    cleaned = re.sub(r'[<>:"/\\|?*\x00-\x1f]+', " ", value or "").strip()
+    cleaned = re.sub(r"\s+", " ", cleaned)[:80].rstrip(" .")
+    if not cleaned:
+        return "Untitled"
+    if _WINDOWS_DEVICE_NAME.fullmatch(cleaned.split(".", 1)[0].rstrip(" ")):
+        return f"_{cleaned}"
+    return cleaned
 
 
 def period_output_dir(client_name: str, period_label: str) -> Path:
@@ -175,5 +184,8 @@ def period_output_dir(client_name: str, period_label: str) -> Path:
     if root is None:
         root = get_library_path() / "packs"
     dest = root / safe_folder_name(client_name) / safe_folder_name(period_label)
+    resolved_root = root.resolve()
+    if resolved_root not in dest.resolve().parents:
+        raise OSError("The pack folder must stay inside the configured export folder.")
     dest.mkdir(parents=True, exist_ok=True)
     return dest

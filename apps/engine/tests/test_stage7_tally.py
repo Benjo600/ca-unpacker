@@ -104,3 +104,25 @@ class Stage7TallyParserTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_tally_disallows_document_type_declarations(tmp_path):
+    from apps.engine.parsers.tally import parse_tally_file
+
+    path = tmp_path / "tally.xml"
+    path.write_bytes(b"<!DOCTYPE ENVELOPE><ENVELOPE/>")
+    parsed = parse_tally_file(path)
+    assert parsed["rows"] == []
+    assert "document type" in parsed["error"]
+
+
+def test_tally_zip_respects_cumulative_size_limit(tmp_path, monkeypatch):
+    import zipfile
+    from apps.engine.parsers import tally
+
+    path = tmp_path / "tally.zip"
+    with zipfile.ZipFile(path, "w") as archive:
+        archive.writestr("a.xml", "<ENVELOPE/>")
+        archive.writestr("b.xml", "<ENVELOPE/>")
+    monkeypatch.setattr(tally, "_MAX_XML_BYTES", 20)
+    assert "expanded import size limit" in tally.parse_tally_file(path)["error"]

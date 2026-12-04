@@ -6,6 +6,7 @@ import os
 import shutil
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import webbrowser
@@ -576,6 +577,11 @@ class UpdateController:
                 self._installer = None
             raise UpdateRefused(_DAMAGED_INSTALLER)
 
+        try:
+            updater.verify_publisher(installer)
+        except updater.UpdaterError as exc:
+            raise UpdateRefused(str(exc)) from exc
+
         helper_source = Path(sys.executable).resolve().parent / _UPDATE_HELPER_NAME
         if not helper_source.is_file():
             raise UpdateRefused(_HELPER_MISSING)
@@ -908,7 +914,12 @@ class DesktopApi:
         return {"ok": True, **auth.get_auth_state()}
 
     def handle_auth_callback(self, url: str) -> dict:
-        parsed = urlparse(str(url or ""))
+        try:
+            parsed = urlparse(str(url or ""))
+        except ValueError:
+            return {"ok": False, "error": "Invalid sign-in callback."}
+        if (parsed.scheme, parsed.netloc, parsed.path) != ("caunpacker", "auth", "/callback"):
+            return {"ok": False, "error": "Invalid sign-in callback."}
         frag_or_q = (parsed.fragment or parsed.query or "").lstrip("?#")
         params = parse_qs(frag_or_q)
         access = (params.get("access_token") or [None])[0]
@@ -1283,29 +1294,6 @@ class DesktopApi:
                 "source_page": extracted.source_page,
                 "source_bbox": extracted.source_bbox,
             }
-        finally:
-            session.close()
-
-    def open_source_file(self, file_id: int) -> dict:
-        try:
-            file_pk = int(file_id)
-        except (TypeError, ValueError):
-            return {"ok": False, "error": "That source file was not found."}
-        session = get_session()
-        try:
-            stored = session.get(StoredFile, file_pk)
-            if stored is None:
-                return {"ok": False, "error": "That source file was not found."}
-            path = resolve_storage_key(stored.storage_key)
-            if not path.is_file():
-                return {
-                    "ok": False,
-                    "error": "The stored source file is missing.",
-                }
-            _open_path(str(path))
-            return {"ok": True, "name": stored.original_name}
-        except OSError as exc:
-            return {"ok": False, "error": f"Could not open the source file. {exc}"}
         finally:
             session.close()
 
@@ -1847,13 +1835,15 @@ class DesktopApi:
             return {"ok": False, "error": "Could not open that file.", "reason": "unreadable"}
 
     def open_source_file(self, file_id: int) -> dict:
-        path = source_file_path(int(file_id))
-        if path is None:
-            return {"ok": False, "error": "The stored source file is missing."}
         try:
+            path = source_file_path(int(file_id))
+            if path is None:
+                return {"ok": False, "error": "The stored source file is missing."}
+            if not _external_source_allowed(path):
+                return {"ok": False, "error": "For safety, only PDF and standard image sources can be opened externally. Use the in-app preview for other files."}
             _open_path(str(path))
-        except OSError as exc:
-            return {"ok": False, "error": f"Could not open that file. {exc}"}
+        except (OSError, TypeError, ValueError):
+            return {"ok": False, "error": "Could not open the stored source file."}
         return {"ok": True}
 
     def tesseract_status(self) -> dict:
@@ -1892,6 +1882,23 @@ def _firm_name() -> str:
         return "Firm"
     name = str((firm or {}).get("name") or "").strip()
     return name or "Firm"
+
+
+def _external_source_allowed(path: Path) -> bool:
+    """Do not hand user-imported executables, shortcuts or Office files to Shell."""
+    magic = {
+        ".pdf": (b"%PDF-",),
+        ".png": (b"\x89PNG\r\n\x1a\n",),
+        ".jpg": (b"\xff\xd8\xff",),
+        ".jpeg": (b"\xff\xd8\xff",),
+        ".tif": (b"II*\x00", b"MM\x00*"),
+        ".tiff": (b"II*\x00", b"MM\x00*"),
+        ".bmp": (b"BM",),
+    }.get(path.suffix.lower())
+    if not magic:
+        return False
+    with path.open("rb") as handle:
+        return handle.read(8).startswith(magic)
 
 
 def _open_path(path: str) -> None:
@@ -2284,9 +2291,19 @@ def _acquire_single_instance_mutex() -> bool:
 def _delegate_deep_link_to_running_instance(url: str) -> None:
     path = _pending_deep_link_path()
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(".tmp")
-    tmp.write_text(url, encoding="utf-8")
-    tmp.replace(path)
+    if sys.platform != "win32":
+        return
+    from apps.engine.windows_secrets import protect
+
+    protected = protect(url.encode("utf-8"))
+    with tempfile.NamedTemporaryFile(dir=path.parent, prefix=".auth-", delete=False) as handle:
+        tmp = Path(handle.name)
+        try:
+            handle.write(protected)
+            handle.close()
+            tmp.replace(path)
+        finally:
+            tmp.unlink(missing_ok=True)
 
 
 def _read_pending_deep_link() -> str | None:
@@ -2297,16 +2314,18 @@ def _read_pending_deep_link() -> str | None:
         try:
             if not path.is_file():
                 return None
-            url = path.read_text(encoding="utf-8").strip()
-            if url and url.startswith("caunpacker://"):
-                path.unlink(missing_ok=True)
-                return url
-            if url:
-                # non matching content, discard
-                path.unlink(missing_ok=True)
+            with path.open("rb") as handle:
+                protected = handle.read(65537)
+            path.unlink(missing_ok=True)
+            if sys.platform != "win32" or not 0 < len(protected) <= 65536:
                 return None
-            # empty, retry shortly
-            time.sleep(0.04)
+            from apps.engine.windows_secrets import unprotect
+            try:
+                url = unprotect(protected).decode("utf-8")
+            except (OSError, UnicodeError):
+                # Leftovers from old builds contained plaintext. Never reuse them.
+                return None
+            return url if url.startswith("caunpacker://") else None
         except OSError:
             time.sleep(0.04)
     try:
@@ -2418,7 +2437,10 @@ def main() -> None:
     is_primary = _acquire_single_instance_mutex()
     if not is_primary:
         if deep_link:
-            _delegate_deep_link_to_running_instance(deep_link)
+            try:
+                _delegate_deep_link_to_running_instance(deep_link)
+            except OSError:
+                _show_fatal("Could not securely hand off this sign-in. Sign in directly in CA Unpacker.")
         else:
             # A second double-click used to exit silently and look like a crash.
             _show_fatal(
