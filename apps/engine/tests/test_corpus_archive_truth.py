@@ -175,10 +175,10 @@ class MiniCorpusEndToEndTests(unittest.TestCase):
                       {"scan1.png": _tiny_png(), "scan2.png": _tiny_png(128)})
             corpus.add("junk/05-archives/photos.zip",
                        Entry(path="junk/05-archives/photos.zip", family="junk", kind="unknown",
-                             outcome="unclassified", stored_name="scan1.png"))
+                             outcome="needs_review", stored_name="scan1.png"))
             corpus.add("junk/05-archives/photos.zip",
                        Entry(path="junk/05-archives/photos.zip", family="junk", kind="unknown",
-                             outcome="unclassified", stored_name="scan2.png"))
+                             outcome="needs_review", stored_name="scan2.png"))
             corpus.write_manifest()
 
             code = corpus_run.main(
