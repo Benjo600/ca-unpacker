@@ -1,8 +1,6 @@
 from __future__ import annotations
 
 import base64
-import hashlib
-import inspect
 import json
 import stat
 from threading import RLock
@@ -23,7 +21,7 @@ from apps.engine.db import (
 from apps.engine.firm import get_firm
 from apps.engine.kinds import KIND_LABELS
 from apps.engine.periods import effective_tolerances
-from apps.engine.library import init_library, resolve_storage_key
+from apps.engine.library import resolve_storage_key
 from apps.engine.outcomes import (
     FileOutcome, FileOutcomeResult,
     evaluate_file_outcome,
@@ -32,6 +30,7 @@ from apps.engine.outcomes import (
     image_review_outcome,
     persist_file_outcome,
 )
+from apps.engine.parse_budget import BudgetExceeded, ParseCancelled, parsing_budget
 from apps.engine.pdf_passwords import get_file_password, redact_known_passwords
 from apps.engine.preflight import PreflightReport, load_report, run_preflight, save_report
 from apps.engine.settings import isolated_period_output_dir
@@ -353,7 +352,10 @@ def parse_period(period_id: int, job_id: int | None = None) -> dict | None:
 
 def _parse_period_locked(period_id: int, job_id: int | None = None) -> dict | None:
     from apps.engine.classifier import is_raster_path
-    from apps.engine.dump import JobCancelled
+    from apps.engine.dump import JobCancelled, job_cancel_requested
+
+    def cancelled():
+        return job_cancel_requested(job_id)
 
     session = get_session()
     try:
@@ -363,7 +365,7 @@ def _parse_period_locked(period_id: int, job_id: int | None = None) -> dict | No
             .order_by(StoredFile.id.asc())
             .all()
         )
-        _recover_password_unknowns(session, files)
+        _recover_password_unknowns(session, files, cancelled)
         period = session.get(Period, period_id)
         client = session.get(Client, period.client_id) if period else None
         pending_extracted: list[dict] = []
@@ -403,7 +405,14 @@ def _parse_period_locked(period_id: int, job_id: int | None = None) -> dict | No
                 )
                 session.commit()
                 continue
-            path = resolve_storage_key(stored.storage_key)
+            try:
+                path = resolve_storage_key(stored.storage_key)
+            except (OSError, ValueError):
+                message = "The stored source path is not valid for this workspace. Re-add the original."
+                stored.classify_reason = message
+                persist_file_outcome(stored, failed_file_outcome("source_missing", message, kind=kind))
+                session.commit()
+                continue
             if not path.exists():
                 persist_file_outcome(
                     stored,
@@ -419,7 +428,12 @@ def _parse_period_locked(period_id: int, job_id: int | None = None) -> dict | No
                 # Assess before dispatch, even if OCR could identify the kind.
                 # No suspect values may reach row storage, reports or exports.
                 try:
-                    image_issue = image_review_outcome(extract_image(path).image_review_code)
+                    with parsing_budget(cancelled):
+                        image_issue = image_review_outcome(extract_image(path).image_review_code)
+                except ParseCancelled:
+                    raise JobCancelled() from None
+                except BudgetExceeded:
+                    image_issue = FileOutcomeResult(FileOutcome.NEEDS_REVIEW, "parser_budget", "Document exceeded parsing limits.")
                 except Exception as exc:
                     _log_parse_failure(stored, kind, exc)
                     image_issue = image_review_outcome("image_ocr_failed")
@@ -428,7 +442,7 @@ def _parse_period_locked(period_id: int, job_id: int | None = None) -> dict | No
                     session.commit()
                     continue
             if kind == "unknown":
-                if stored.parse_reason_code == "classification_failed":
+                if stored.parse_reason_code in {"classification_failed", "parser_budget"}:
                     continue  # Keep the file and the actionable diagnosis until its type is set.
                 persist_file_outcome(
                     stored,
@@ -442,7 +456,16 @@ def _parse_period_locked(period_id: int, job_id: int | None = None) -> dict | No
                 session.commit()
                 continue
             try:
-                rows, extra = _dispatch_stored(stored, path, kind)
+                with parsing_budget(cancelled):
+                    rows, extra = _dispatch_stored(stored, path, kind)
+            except ParseCancelled:
+                raise JobCancelled() from None
+            except BudgetExceeded:
+                message = "Document exceeded parsing limits and was excluded. Try a smaller document."
+                stored.classify_reason = message
+                persist_file_outcome(stored, FileOutcomeResult(FileOutcome.NEEDS_REVIEW, "parser_budget", message))
+                session.commit()
+                continue
             except Exception as exc:
                 _log_parse_failure(stored, kind, exc)
                 message = _redact_secret(str(exc), stored.id)
@@ -643,7 +666,7 @@ def _parse_period_locked(period_id: int, job_id: int | None = None) -> dict | No
         destination_error: str | None = None
         try:
             dest_dir = isolated_period_output_dir(period)
-            safety.recover_interrupted_restore(dest_dir)
+            _recover_period_output(session, period_id, dest_dir)
             dest_dir = isolated_period_output_dir(period, create=True)
         except (OSError, ValueError) as exc:
             destination_error = str(exc)
@@ -676,17 +699,21 @@ def _parse_period_locked(period_id: int, job_id: int | None = None) -> dict | No
         if dest_dir is None:  # pragma: no cover - the gate blocks this case
             raise OSError(destination_error or "The output folder is not available.")
 
-        # A re-run overwrites this folder in place, so keep the version the CA
-        # already had before a single Excel is touched.
+        live_dir = dest_dir
+        # Keep the earlier version as a user-selectable snapshot.
         try:
-            previous = safety.snapshot(dest_dir, reason="before-rewrite")
+            safety.snapshot(live_dir, reason="before-rewrite")
         except OSError as exc:
             raise RuntimeError(
                 "Packing stopped before it started: this PC could not keep a copy of the "
                 "current pack, so nothing in the folder was touched."
             ) from exc
 
+        committing = False
         try:
+            generated = utcnow()
+            generation = _generation(generated)
+            dest_dir = safety.begin_pack_publish(live_dir, generation)
             outputs: list[dict] = []
             # openpyxl lives behind these writers and costs about a second of
             # import time. They are imported the first time a month is packed,
@@ -920,15 +947,16 @@ def _parse_period_locked(period_id: int, job_id: int | None = None) -> dict | No
                         _simple_out("file_review", dest.name, dest, len(file_review["checks"]))
                     )
 
-            generated = utcnow()
+            for item in outputs:
+                item["path"] = str(live_dir / Path(item["path"]).name)
             summary = {
                 "period_id": period_id,
                 "client_id": period.client_id,
-                "generation": _generation(generated),
+                "generation": generation,
                 "bank_approval_version": approval_version(approvals),
                 "outputs": outputs,
                 "total_rows": total_rows,
-                "folder": str(dest_dir),
+                "folder": str(live_dir),
                 "preflight": report.to_dict(),
             }
             summary["gstr_json"] = gstr_json_summary
@@ -955,32 +983,40 @@ def _parse_period_locked(period_id: int, job_id: int | None = None) -> dict | No
                 summary["file_review"] = file_review
             (dest_dir / "pack_summary.json").write_text(json.dumps(summary, indent=2), encoding="utf-8")
 
+            safety.seal_pack_publish(
+                live_dir, dest_dir, {"pack_summary.json", *(Path(item["path"]).name for item in outputs)}
+            )
             session.query(ExtractedRow).filter(ExtractedRow.period_id == period_id).delete()
             for spec in pending_extracted:
                 session.add(ExtractedRow(**spec))
 
             session.query(DataPack).filter(DataPack.period_id == period_id).delete()
-            if not outputs:
-                session.commit()
-                return None
-
             pack = DataPack(
                 period_id=period_id,
                 job_id=job_id,
-                bank_xlsx_key=str(dest_dir / "pack_summary.json"),
+                bank_xlsx_key=str(live_dir / "pack_summary.json"),
                 balance_status=bank_status,
                 row_count=total_rows,
                 created_at=generated,
             )
             session.add(pack)
+            committing = True
             session.commit()
+            safety.recover_interrupted_publish(live_dir, generation)
             session.refresh(pack)
             return _attach_preflight(
-                pack_dict(pack, dest_dir / "pack_summary.json", summary), summary, report
+                pack_dict(pack, live_dir / "pack_summary.json", summary), summary, report
             )
         except Exception as exc:
             session.rollback()
-            raise RuntimeError(_recover_pack_folder(previous, dest_dir)) from exc
+            try:
+                with get_session() as recovery:
+                    _recover_period_output(recovery, period_id, live_dir)
+            except (OSError, ValueError):
+                pass  # Keep both copies for recovery on next access.
+            if not committing:
+                raise RuntimeError("Packing stopped before it finished. The earlier pack was left unchanged.") from exc
+            raise RuntimeError("Packing could not finish. Earlier copies were kept. Close open exports and retry.") from exc
 
     finally:
         session.close()
@@ -1045,6 +1081,8 @@ def _review_status(stored: StoredFile) -> str | None:
         return "low-quality image" if image_issue.reason_code == "low_quality_image" else "image needs review"
     if str(stored.parse_reason_code or "").startswith("gstr_"):
         return "GST return excluded"
+    if stored.parse_reason_code == "parser_budget":
+        return "document limit exceeded"
     kind = file_kind(stored)
     reason = (stored.classify_reason or "").lower()
     if "password" in reason:
@@ -1249,7 +1287,7 @@ def _dispatch_stored(stored: StoredFile, path: Path, kind: str) -> tuple[list[di
     return _dispatch(path, kind, stored.original_name, client_id)
 
 
-def _recover_password_unknowns(session, files: list[StoredFile]) -> None:
+def _recover_password_unknowns(session, files: list[StoredFile], cancelled=None) -> None:
     """Re-classify password-protected files once a password has been set.
 
     An encrypted PDF used to classify as ``unknown`` and then be skipped
@@ -1269,11 +1307,23 @@ def _recover_password_unknowns(session, files: list[StoredFile]) -> None:
             continue
         if not stored.storage_key:
             continue
-        path = resolve_storage_key(stored.storage_key)
+        try:
+            path = resolve_storage_key(stored.storage_key)
+        except (OSError, ValueError):
+            continue
         if not path.exists():
             continue
-        with using_password(get_file_password(stored.id)):
-            result = classify_path(path)
+        try:
+            with using_password(get_file_password(stored.id)), parsing_budget(cancelled):
+                result = classify_path(path)
+        except ParseCancelled:
+            from apps.engine.dump import JobCancelled
+            raise JobCancelled() from None
+        except BudgetExceeded:
+            message = "The document exceeded parsing limits after unlocking."
+            persist_file_outcome(stored, FileOutcomeResult(FileOutcome.NEEDS_REVIEW, "parser_budget", message))
+            session.commit()
+            continue
         if result.kind != "unknown":
             stored.detected_kind = result.kind
             stored.confidence = result.confidence
@@ -1296,177 +1346,28 @@ def get_source_crop(file_id: int, page: int, bbox: str | None) -> dict:
             return {"ok": False, "error": "File was not found."}
         if not stored.storage_key:
             return {"ok": False, "error": "The source file is missing."}
-        path = resolve_storage_key(stored.storage_key)
+        try:
+            path = resolve_storage_key(stored.storage_key)
+        except (OSError, ValueError):
+            return {"ok": False, "error": "The source location is not valid."}
         if not path.exists():
             return {"ok": False, "error": "The source file is missing."}
     finally:
         session.close()
 
-    password = get_file_password(int(file_id))
-    region = bbox.strip() if isinstance(bbox, str) else (bbox or "")
-    dest = _crop_cache_path(int(file_id), int(page), region or None)
+    region = bbox.strip() if isinstance(bbox, str) else ""
     try:
         if is_raster_path(path):
-            raw = _call_image_render(pdf_render, path, dest, region)
+            raw = pdf_render.crop_image_png_bytes(path, region)
         else:
-            raw = _call_pdf_render(pdf_render, path, dest, int(page), region, password)
+            password = get_file_password(int(file_id))
+            raw = pdf_render.crop_png_bytes(path, int(page), region, password=password)
     except Exception as exc:
-        message = str(exc).strip()
-        if message == "Crop is not ready.":
-            return {"ok": False, "error": "Crop is not ready."}
-        return {"ok": False, "error": _redact_secret(message, int(file_id))[:300] or "Could not crop this page."}
-    return _normalize_crop_result(raw, dest, int(file_id))
-
-
-def _crop_cache_path(file_id: int, page: int, bbox: str | None) -> Path:
-    digest = hashlib.sha1(f"{file_id}:{page}:{bbox or ''}".encode("utf-8")).hexdigest()[:16]
-    folder = init_library() / "cache" / "crops"
-    folder.mkdir(parents=True, exist_ok=True)
-    return folder / f"{file_id}_p{page}_{digest}.png"
-
-
-def _data_url(png: bytes) -> str:
-    return "data:image/png;base64," + base64.b64encode(png).decode("ascii")
-
-
-def _normalize_crop_result(raw, dest: Path, file_id: int) -> dict:
-    if isinstance(raw, dict) and ("ok" in raw or "path" in raw or "data_url" in raw):
-        if raw.get("ok") is False:
-            error = _redact_secret(str(raw.get("error") or "Could not crop this page."), file_id)
-            return {"ok": False, "error": error[:300]}
-        result = {"ok": True}
-        if raw.get("path"):
-            result["path"] = str(raw["path"])
-        if raw.get("data_url"):
-            result["data_url"] = raw["data_url"]
-        if "path" not in result and dest.is_file():
-            result["path"] = str(dest)
-        if "data_url" not in result:
-            source = Path(result["path"]) if result.get("path") else dest
-            if source.is_file():
-                result["data_url"] = _data_url(source.read_bytes())
-        return result if result.get("path") or result.get("data_url") else {
-            "ok": False,
-            "error": "Could not crop this page.",
-        }
-    if isinstance(raw, (bytes, bytearray)):
-        dest.write_bytes(raw)
-        return {"ok": True, "path": str(dest), "data_url": _data_url(bytes(raw))}
-    if isinstance(raw, Path) or (isinstance(raw, str) and raw):
-        source = Path(raw)
-        if source.is_file():
-            return {"ok": True, "path": str(source), "data_url": _data_url(source.read_bytes())}
-    if dest.is_file():
-        return {"ok": True, "path": str(dest), "data_url": _data_url(dest.read_bytes())}
-    return {"ok": False, "error": "Could not crop this page."}
-
-
-def _call_image_render(pdf_render, path: Path, dest: Path, bbox: str | None):
-    bytes_fn = getattr(pdf_render, "crop_image_png_bytes", None)
-    path_fn = getattr(pdf_render, "crop_image_png", None)
-    if bytes_fn is None and path_fn is None:
-        raise RuntimeError("Crop is not ready.")
-    region = bbox or ""
-    last_type_error: TypeError | None = None
-    if bytes_fn is not None:
-        try:
-            return bytes_fn(path, region)
-        except TypeError as exc:
-            last_type_error = exc
-            try:
-                return _invoke_render(bytes_fn, path=path, bbox=region)
-            except TypeError as inner:
-                last_type_error = inner
-    if path_fn is not None:
-        try:
-            return path_fn(path, region, dest)
-        except TypeError as exc:
-            last_type_error = exc
-            try:
-                return _invoke_render(path_fn, path=path, dest=dest, bbox=region)
-            except TypeError as inner:
-                last_type_error = inner
-    if last_type_error is not None:
-        raise last_type_error
-    raise RuntimeError("Crop is not ready.")
-
-
-def _call_pdf_render(pdf_render, path: Path, dest: Path, page: int, bbox: str | None, password: str | None):
-    bytes_fn = getattr(pdf_render, "crop_png_bytes", None)
-    path_fn = getattr(pdf_render, "crop_png", None)
-    if bytes_fn is None and path_fn is None:
-        raise RuntimeError("Crop is not ready.")
-    region = bbox or ""
-    last_type_error: TypeError | None = None
-    if bytes_fn is not None:
-        try:
-            return bytes_fn(path, page, region, password=password)
-        except TypeError as exc:
-            last_type_error = exc
-            try:
-                return _invoke_render(bytes_fn, path=path, page=page, bbox=region, password=password)
-            except TypeError as inner:
-                last_type_error = inner
-    if path_fn is not None:
-        try:
-            return path_fn(path, page, region, dest, password=password)
-        except TypeError as exc:
-            last_type_error = exc
-            try:
-                return _invoke_render(
-                    path_fn, path=path, dest=dest, page=page, bbox=region, password=password
-                )
-            except TypeError as inner:
-                last_type_error = inner
-    if last_type_error is not None:
-        raise last_type_error
-    raise RuntimeError("Crop is not ready.")
-
-
-def _invoke_render(fn, **values):
-    aliases = {
-        "path": ("path", "pdf", "pdf_path", "source", "file_path"),
-        "dest": ("dest", "out", "output", "dest_path", "output_path"),
-        "page": ("page", "page_number", "pageno"),
-        "bbox": ("bbox", "box", "rect", "region"),
-        "password": ("password", "pwd", "user_password"),
-    }
-    try:
-        sig = inspect.signature(fn)
-    except (TypeError, ValueError):
-        sig = None
-    if sig is not None:
-        names = [name for name in sig.parameters if name not in {"self", "cls"}]
-        accepts_kwargs = any(
-            param.kind == inspect.Parameter.VAR_KEYWORD for param in sig.parameters.values()
-        )
-        kwargs = {}
-        for key, value in values.items():
-            for alias in aliases.get(key, (key,)):
-                if alias in sig.parameters:
-                    kwargs[alias] = value
-                    break
-            else:
-                if accepts_kwargs and key in values:
-                    kwargs[key] = value
-        if kwargs:
-            return fn(**kwargs)
-        args = []
-        leftover = dict(values)
-        for name in names:
-            matched = None
-            for key, options in aliases.items():
-                if name in options and key in leftover:
-                    matched = leftover.pop(key)
-                    break
-            if matched is None and leftover:
-                matched = leftover.pop(next(iter(leftover)))
-            if matched is not None:
-                args.append(matched)
-        return fn(*args)
-    if "dest" in values:
-        return fn(values["path"], values["dest"], values["page"], values.get("bbox"), values.get("password"))
-    return fn(values["path"], values["page"], values.get("bbox"), values.get("password"))
+        message = _redact_secret(str(exc).strip(), int(file_id))
+        return {"ok": False, "error": message[:300] or "Could not crop this page."}
+    if not raw:
+        return {"ok": False, "error": "Could not crop this page."}
+    return {"ok": True, "data_url": "data:image/png;base64," + base64.b64encode(raw).decode("ascii")}
 
 
 def _dispatch(path: Path, kind: str, filename: str, client_id: int | None = None) -> tuple[list[dict], dict]:
@@ -1551,6 +1452,13 @@ def _same_generation(pack: DataPack | None, summary: dict) -> bool:
     return bool(pack and pack.created_at and summary.get("generation") == _generation(pack.created_at))
 
 
+def _recover_period_output(session, period_id: int, target: Path):
+    pack = session.query(DataPack).filter_by(period_id=period_id).order_by(DataPack.id.desc()).first()
+    safety.recover_interrupted_restore(target)
+    safety.recover_interrupted_publish(target, _generation(pack.created_at) if pack and pack.created_at else None)
+    return pack
+
+
 def _owned_summary(period, path: Path | None) -> dict | None:
     if period is None or path is None:
         return None
@@ -1585,16 +1493,10 @@ def _get_period_pack_locked(period_id: int) -> dict | None:
             return None
         try:
             dest_dir = isolated_period_output_dir(period)
-            safety.recover_interrupted_restore(dest_dir)
+            pack = _recover_period_output(session, period_id, dest_dir)
         except (OSError, ValueError):
             return {"period_id": period_id, "outputs": [], "exists": False, "rebuild_required": True}
         summary_path = dest_dir / "pack_summary.json" if dest_dir is not None else None
-        pack = (
-            session.query(DataPack)
-            .filter(DataPack.period_id == period_id)
-            .order_by(DataPack.id.desc())
-            .first()
-        )
         summary = _owned_summary(period, summary_path)
         report = load_report(period_id)
         outputs = _pack_outputs(summary, dest_dir)
@@ -1641,30 +1543,6 @@ def _get_period_pack_locked(period_id: int) -> dict | None:
         session.close()
 
 
-def _recover_pack_folder(previous: dict | None, dest_dir: Path) -> str:
-    """Undo a half-finished pack run and return the sentence the UI should show."""
-    if previous is not None:
-        try:
-            safety.restore_snapshot(previous["id"], dest_dir, protect_current=False)
-        except (OSError, ValueError):
-            return (
-                "Packing stopped before it finished, and the earlier pack could not be put "
-                "back automatically. It is still saved under previous versions."
-            )
-        return (
-            "Packing stopped before it finished. The earlier pack in this folder was put "
-            "back unchanged."
-        )
-    try:
-        safety.trash(dest_dir, reason="failed-run")
-    except (OSError, ValueError):
-        pass
-    return (
-        "Packing stopped before it finished. The half-written files were moved aside, so no "
-        "partial pack is left in the output folder."
-    )
-
-
 def _period_output_folder(period_id: int) -> Path:
     session = get_session()
     try:
@@ -1686,7 +1564,8 @@ def restore_pack_version(period_id: int, snapshot_id: str) -> dict:
         raise ValueError("This pack is still being rebuilt. Wait for it to finish before restoring.")
     try:
         dest_dir = _period_output_folder(period_id)
-        safety.recover_interrupted_restore(dest_dir)
+        with get_session() as session:
+            _recover_period_output(session, period_id, dest_dir)
         if not any(version.get("id") == snapshot_id for version in safety.list_snapshots(target=dest_dir)):
             raise ValueError("That version does not belong to this period.")
         result = safety.restore_snapshot(snapshot_id, dest_dir)
@@ -1744,7 +1623,7 @@ def _get_period_preview_locked(period_id: int, limit: int = 8) -> dict:
         pack = session.query(DataPack).filter_by(period_id=period_id).order_by(DataPack.id.desc()).first()
         try:
             folder = isolated_period_output_dir(period)
-            safety.recover_interrupted_restore(folder)
+            pack = _recover_period_output(session, period_id, folder)
         except (OSError, ValueError):
             return {"files": []}
         summary = _owned_summary(period, folder / "pack_summary.json")

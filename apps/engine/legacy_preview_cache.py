@@ -1,0 +1,49 @@
+"""Conservative cleanup of regenerated legacy preview files by stored file ID."""
+from __future__ import annotations
+
+import re
+import stat
+from collections.abc import Iterable
+
+from apps.engine.library import get_library_path
+
+_CACHE_NAME = re.compile(
+    r"(?:([1-9][0-9]*)_(?:p[1-9][0-9]*|img)_[0-9a-f]{16}\.(?:jpg|png)|"
+    r"\.([1-9][0-9]*)_(?:p[1-9][0-9]*|img)_[0-9a-f]{16}\.[0-9a-f]{8}\.tmp)"
+)
+
+
+def _regular(info, *, directory: bool) -> bool:
+    check = stat.S_ISDIR if directory else stat.S_ISREG
+    return check(info.st_mode) and not (
+        getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
+    )
+
+
+def purge_previews(file_ids: Iterable[int]) -> None:
+    """Remove only known derivative files. Never clean backups, exports or logs."""
+    owned = {str(file_id) for file_id in file_ids}
+    if not owned:
+        return
+    library = get_library_path()
+    root = library / "cache"
+    try:
+        if not all(_regular(path.lstat(), directory=True) for path in (library, root)):
+            return
+    except OSError:
+        return
+    for folder in (root / "previews", root / "crops"):
+        try:
+            if not _regular(folder.lstat(), directory=True):
+                continue
+            for path in folder.iterdir():
+                matched = _CACHE_NAME.fullmatch(path.name)
+                if not matched or (matched.group(1) or matched.group(2)) not in owned:
+                    continue
+                try:
+                    if _regular(path.lstat(), directory=False):
+                        path.unlink()
+                except OSError:
+                    continue
+        except OSError:
+            continue

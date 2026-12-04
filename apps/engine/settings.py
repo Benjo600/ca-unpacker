@@ -8,7 +8,7 @@ import stat
 import tempfile
 import threading
 import uuid
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 
 from apps.engine.library import get_library_path, init_library
 
@@ -128,24 +128,64 @@ def set_guide_dismissed(dismissed: bool = True) -> None:
     save_settings({"guide_dismissed": bool(dismissed)})
 
 
+def _windows_remote_drive(path: PureWindowsPath) -> bool:
+    drive = path.drive
+    slash = chr(92)
+    unc_prefix = slash * 2
+    extended_prefix = unc_prefix + "?" + slash
+    device_prefix = unc_prefix + "." + slash
+    # A UNC share does not require a connectivity check.
+    if drive.upper().startswith(extended_prefix + "UNC" + slash):
+        return True
+    if drive.startswith(unc_prefix) and not drive.startswith((extended_prefix, device_prefix)):
+        return True
+    if os.name != "nt" or not path.anchor:
+        return False
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        get_drive_type = ctypes.WinDLL("kernel32", use_last_error=True).GetDriveTypeW
+        get_drive_type.argtypes = (wintypes.LPCWSTR,)
+        get_drive_type.restype = wintypes.UINT
+        return get_drive_type(path.anchor) == 4  # DRIVE_REMOTE
+    except (AttributeError, OSError):
+        return False
+
+
 def path_sync_warnings(*raw_paths: str) -> list[str]:
-    """Warn when a library or output folder sits on OneDrive or Desktop sync."""
+    """Identify likely shared/synced export destinations without writing to them."""
     notes: list[str] = []
     for raw in raw_paths:
         text = str(raw or "").strip()
         if not text:
             continue
-        lowered = text.replace("/", "\\").lower()
-        if "onedrive" in lowered and not any("onedrive" in n.lower() for n in notes):
-            notes.append(
-                "This folder is in OneDrive. Packs can sync or clash if two PCs write at once. "
-                "Prefer a local folder, or keep only one writer."
+        win_path = PureWindowsPath(text)
+        parts = tuple(part.casefold() for part in win_path.parts)
+        candidates: list[str] = []
+        if _windows_remote_drive(win_path):
+            candidates.append(
+                "This is a network folder. Client packs can leave this PC and may be visible "
+                "to people who have access to the share. Use a private local folder if unsure."
             )
-        desktopish = "\\desktop\\" in lowered or lowered.endswith("\\desktop")
-        if desktopish and not any("desktop" in n.lower() for n in notes):
-            notes.append(
-                "Desktop is often OneDrive-backed. A local Documents folder is safer for this firm."
+        if any("onedrive" in part for part in parts):
+            candidates.append(
+                "This folder appears to be in OneDrive. Client packs can sync off this PC, "
+                "and OneDrive may keep previous copies. Use a private local folder if unsure."
             )
+        if any(part in {"dropbox", "google drive", "icloud drive", "box sync"} for part in parts):
+            candidates.append(
+                "This appears to be a cloud-synced folder. Client packs can leave this PC "
+                "and synced copies may remain after deletion here."
+            )
+        if "desktop" in parts:
+            candidates.append(
+                "Windows Desktop can be backed up or shared. Use a private local folder "
+                "if client packs must stay on this PC."
+            )
+        for note in candidates:
+            if note not in notes:
+                notes.append(note)
     return notes
 
 

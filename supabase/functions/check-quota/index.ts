@@ -31,6 +31,7 @@ Deno.serve(async (req) => {
     }
 
     const fileCount = requireNonNegativeInt(body.file_count, "file_count");
+    if (fileCount > 400) return errorResponse("Batch exceeds 400 documents", 400);
     const { orgId, plan } = await loadUserOrg(user.id);
 
     if (plan === "suspended") {

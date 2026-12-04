@@ -45,6 +45,12 @@ Deno.serve(async (req) => {
       body.fingerprint_sha256,
       "fingerprint_sha256",
     );
+    if (
+      appVersion.length > 48 || deviceLabel.length > 128 ||
+      !/^[0-9a-f]{64}$/i.test(fingerprintSha256)
+    ) {
+      return errorResponse("Invalid device metadata", 400);
+    }
     const { orgId } = await loadUserOrg(user.id);
     const admin = serviceClient();
     const now = new Date().toISOString();
@@ -53,7 +59,7 @@ Deno.serve(async (req) => {
       {
         org_id: orgId,
         user_id: user.id,
-        fingerprint_sha256: fingerprintSha256,
+        fingerprint_sha256: fingerprintSha256.toLowerCase(),
         label: deviceLabel,
         app_version: appVersion,
         last_seen_at: now,

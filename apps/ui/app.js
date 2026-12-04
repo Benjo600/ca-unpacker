@@ -1114,8 +1114,8 @@ async function deletePeriodRow(period) {
   pendingPeriodDelete = period;
   titleEl.textContent = `Delete ${period.label}?`;
   copyEl.textContent =
-    `Every file, row and Excel pack for ${clientName} in ${period.label} is deleted ` +
-    "from this PC, and the month's output folder is removed. Other months are not touched.";
+    `This removes ${clientName}'s ${period.label} records from the app and attempts to remove its current files. ` +
+    "Backups, logs, earlier output folders, synced copies and files shared elsewhere may remain.";
   showError(errorEl, "");
   confirmBtn.disabled = false;
   modal.classList.remove("hidden");
@@ -1792,17 +1792,35 @@ function applyDevMode(license) {
   if (devMode) installDevUpdateMocks();
 }
 
+let workspaceWasAllowed = false;
+const switchWorkspaceAccount = document.getElementById("workspace-switch-account");
+switchWorkspaceAccount?.addEventListener("click", async () => {
+  try {
+    await desktopApi().logout();
+    window.location.reload();
+  } catch {
+    showError(authErrorEl, "Could not switch accounts. Close the app and try again.");
+  }
+});
 async function refreshAuthState() {
   const api = desktopApi();
   if (!api || !api.get_auth_state) return null;
-  const prevSigned = Boolean(authState && authState.signed_in);
+  const prevSigned = workspaceWasAllowed;
   try {
     authState = await api.get_auth_state();
   } catch {
     authState = { signed_in: false };
   }
-  const locked = !devMode && authState && !authState.signed_in;
-  setAuthLocked(locked);
+  const denied = Boolean(authState?.workspace_access && authState.workspace_access !== "allowed");
+  workspaceWasAllowed = !denied && (devMode || Boolean(authState?.signed_in));
+  setAuthLocked(!workspaceWasAllowed);
+  const workspaceMessage = denied && authState?.signed_in ? authState.workspace_error : "";
+  showError(document.getElementById("workspace-error"), workspaceMessage);
+  if (switchWorkspaceAccount) switchWorkspaceAccount.hidden = !workspaceMessage;
+  if (prevSigned && !workspaceWasAllowed) {
+    window.location.reload();
+    return authState;
+  }
   renderQuotaBanner(authState);
   if (isUpdateSignedIn()) {
     scheduleUpdateChecks();
@@ -1818,10 +1836,11 @@ async function refreshAuthState() {
     updateState = null;
     renderUpdateCard(null);
   }
-  if (!prevSigned && authState && authState.signed_in) {
+  if (!prevSigned && workspaceWasAllowed) {
     const api2 = desktopApi();
     if (api2 && api2.get_state) {
       api2.get_state().then((s) => {
+        if (!workspaceWasAllowed || (s?.workspace_access && s.workspace_access !== "allowed")) return;
         if (s && s.firm && s.output_path) showDesk(s);
         else showSetup(s || lastAppState);
       }).catch(() => {});
@@ -1833,9 +1852,11 @@ async function refreshAuthState() {
 async function ensurePostAuth() {
   try {
     await refreshAuthState();
+    if (!workspaceWasAllowed) return;
     const api = desktopApi();
     if (api && api.get_state) {
       const state = await api.get_state();
+      if (!workspaceWasAllowed || (state?.workspace_access && state.workspace_access !== "allowed")) return;
       if (state && state.firm && state.output_path) {
         if (typeof showDesk === "function") showDesk(state);
         else if (typeof showScreen === "function") showScreen("desk");
@@ -4983,8 +5004,8 @@ async function deleteClientRow(client) {
   pendingClientDelete = client;
   titleEl.textContent = `Delete ${client.name}?`;
   copyEl.textContent =
-    "Their periods, every dumped file and the Excels in this client's output folder " +
-    "are deleted from this PC. Files you already copied elsewhere are not touched.";
+    "This removes the client and periods from the app and attempts to remove their current files. " +
+    "Backups, logs, earlier output folders, synced copies and files shared elsewhere may remain.";
   showError(errorEl, "");
   confirmBtn.disabled = false;
   modal.classList.remove("hidden");
@@ -5042,7 +5063,7 @@ async function boot(prefetched) {
   authState = state.auth || null;
   applyDevMode(state.license);
   await refreshAuthState();
-  const isSignedIn = devMode || Boolean(authState && authState.signed_in);
+  const isSignedIn = workspaceWasAllowed;
   if (!isSignedIn) {
     // Strict in-app auth: gate is shown by refreshAuthState.
     // Do not show folder/firm setup or desk until signed in.

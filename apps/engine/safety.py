@@ -579,3 +579,100 @@ def restore_snapshot(
         "restored_at": (now or utcnow()).isoformat(),
         "pre_restore_snapshot_id": previous["id"] if previous else None,
     }
+
+
+def _publish_dir(target: Path) -> Path:
+    restore_dir = _restore_dir(target)
+    return restore_dir.with_name(restore_dir.name + "_publish")
+
+
+def begin_pack_publish(target: Path, generation: str) -> Path:
+    with _RESTORE_LOCK:
+        work = _publish_dir(target)
+        _check_ancestors(work)
+        work.mkdir()
+        try:
+            _write_manifest(work, {"kind": "pack-publish-v1", "target": target.name, "generation": generation})
+            staging = work / "staging"
+            staging.mkdir()
+        except BaseException:
+            shutil.rmtree(work, ignore_errors=True)
+            raise
+        return staging
+
+
+def seal_pack_publish(target: Path, staging: Path, names: set[str]) -> None:
+    with _RESTORE_LOCK:
+        work = _publish_dir(target)
+        manifest = _read_manifest(work)
+        if staging != work / "staging" or not manifest or manifest.get("kind") != "pack-publish-v1":
+            raise ValueError("Pack publication journal is incomplete.")
+        files = {}
+        for path in staging.iterdir():
+            info = _plain_stat(path)
+            if not stat.S_ISREG(info.st_mode):
+                raise ValueError("Pack staging contains an unexpected non-file entry.")
+            if path.name not in names:
+                path.unlink()  # Only unreferenced files from this new run.
+                continue
+            with path.open("r+b") as handle:
+                os.fsync(handle.fileno())
+            files[path.name] = info.st_size
+        if set(files) != names or any(size <= 0 for size in files.values()):
+            raise OSError("Pack staging did not contain every completed output.")
+        _write_manifest(work, {**manifest, "files": files})
+
+
+def recover_interrupted_publish(target: Path, expected_generation: str | None) -> None:
+    """Finish only the directory swap authorized by the committed SQLite generation."""
+    with _RESTORE_LOCK:
+        work = _publish_dir(target)
+        _check_ancestors(target)
+        _check_ancestors(work)
+        if not work.exists():
+            return
+        staging = work / "staging"
+        previous = work / "previous"
+        _check_ancestors(staging)
+        _check_ancestors(previous)
+        manifest = _read_manifest(work)
+        if manifest is None and work.is_dir() and all(p.name == f"{MANIFEST_NAME}.tmp" for p in work.iterdir()):
+            _cleanup_restore(work)
+            return
+        if (not manifest or manifest.get("kind") != "pack-publish-v1" or manifest.get("target") != target.name
+                or not isinstance(manifest.get("generation"), str)):
+            raise ValueError("Unrecognized pack publication journal; earlier copies were kept.")
+        if manifest["generation"] != expected_generation:
+            if previous.exists():
+                if target.exists():
+                    raise ValueError("Pack publication conflicts with the saved workspace; both copies were kept.")
+                previous.rename(target)
+            _cleanup_restore(work)
+            return
+        files = manifest.get("files")
+        candidate = staging if staging.exists() else target
+        if (not isinstance(files, dict) or "pack_summary.json" not in files or not candidate.is_dir()
+                or {p.name for p in candidate.iterdir()} != set(files)):
+            raise ValueError("The committed pack is incomplete; earlier copies were kept.")
+        for path in candidate.iterdir():
+            info = _plain_stat(path)
+            if not stat.S_ISREG(info.st_mode) or files[path.name] != info.st_size:
+                raise ValueError("The committed pack is incomplete; earlier copies were kept.")
+        summary = json.loads((candidate / "pack_summary.json").read_text(encoding="utf-8"))
+        if not isinstance(summary, dict) or summary.get("generation") != expected_generation:
+            raise ValueError("The staged pack's generation did not match the database.")
+        if staging.exists():
+            if target.exists():
+                if previous.exists():
+                    raise ValueError("The export folder changed during publication; both copies were kept.")
+                target.rename(previous)
+            try:
+                staging.rename(target)
+            except OSError:
+                if previous.exists() and not target.exists():
+                    previous.rename(target)
+                raise
+        try:
+            _cleanup_restore(work)
+        except OSError:
+            pass

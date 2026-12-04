@@ -1,6 +1,5 @@
 import { FormEvent, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
-import { redirectToDesktop } from "../lib/admin";
 import { pathAfterAuth } from "../lib/postAuth";
 import { supabase } from "../lib/supabase";
 
@@ -20,14 +19,7 @@ export default function Signup() {
     setMessage(null);
     setLoading(true);
 
-    const wantsDesktop = searchParams.get("redirect") === "desktop";
-    // This project requires email confirmation, so signUp returns no session
-    // and cannot hand off here. Point the confirmation link back at the login
-    // page carrying the desktop redirect, so clicking it lands the user in the
-    // app instead of dead-ending in the browser.
-    const emailRedirectTo = `${window.location.origin}/login${
-      wantsDesktop ? "?redirect=desktop" : ""
-    }`;
+    const emailRedirectTo = window.location.origin + "/login";
 
     const { data, error: signUpError } = await supabase.auth.signUp({
       email,
@@ -42,14 +34,8 @@ export default function Signup() {
       return;
     }
 
-    if (wantsDesktop && data.session) {
-      redirectToDesktop(data.session);
-      return;
-    }
-
     if (data.session) {
-      const next = await pathAfterAuth(data.session, searchParams);
-      if (next === "desktop") return;
+      const next = await pathAfterAuth(searchParams);
       navigate(next, { replace: true });
       return;
     }

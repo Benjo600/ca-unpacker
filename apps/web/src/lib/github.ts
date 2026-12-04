@@ -193,28 +193,26 @@ export async function fetchCiBuilds(limit = 5): Promise<GitHubBuild[]> {
       html_url?: unknown;
       body?: unknown;
       created_at?: unknown;
-      assets?: Array<{ browser_download_url?: unknown; size?: unknown }>;
+      immutable?: unknown;
+      assets?: Array<{ name?: unknown; browser_download_url?: unknown; size?: unknown; digest?: unknown; state?: unknown }>;
     };
-    if (release.draft) continue;
-    // Only CI auto-builds are actionable here; hand-published stable
-    // releases have no sha/size lines and never reach users' apps.
-    if (!release.prerelease) continue;
-
+    if (release.draft !== false || release.prerelease !== false || release.immutable !== true) continue;
     const tagName = String(release.tag_name ?? "");
-    if (!/^v\d+\.\d+\.\d+$/.test(tagName)) continue;
+    if (!/^v[0-9]+[.][0-9]+[.][0-9]+$/.test(tagName)) continue;
 
-    const asset = release.assets?.[0];
-    const body = String(release.body ?? "");
-    const shaMatch = body.match(/sha256:\s*([0-9a-f]{64})/i);
-    const sizeMatch = body.match(/size:\s*(\d+)/i);
+    const asset = release.assets?.find((item) => item.name === "CAUnpacker-Setup.exe");
+    const assetUrl = `https://github.com/${REPO_OWNER}/${REPO_NAME}/releases/download/${tagName}/CAUnpacker-Setup.exe`;
+    if (!asset || asset.state !== "uploaded" || asset.browser_download_url !== assetUrl ||
+        typeof asset.size !== "number" || !Number.isSafeInteger(asset.size) || asset.size <= 0 ||
+        typeof asset.digest !== "string" || !/^sha256:[0-9a-f]{64}$/.test(asset.digest)) continue;
 
     builds.push({
       tagName,
       version: tagName.slice(1),
-      url: String(asset?.browser_download_url ?? ""),
+      url: assetUrl,
       htmlUrl: String(release.html_url ?? ""),
-      size: asset?.size ? Number(asset.size) : sizeMatch ? Number(sizeMatch[1]) : 0,
-      sha256: shaMatch ? shaMatch[1].toLowerCase() : "",
+      size: asset.size,
+      sha256: asset.digest.slice(7),
       createdAt: String(release.created_at ?? ""),
       isPrerelease: Boolean(release.prerelease),
     });

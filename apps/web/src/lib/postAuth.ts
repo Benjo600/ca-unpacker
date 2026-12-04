@@ -1,19 +1,6 @@
-import type { Session } from "@supabase/supabase-js";
-import {
-  defaultSignedInPath,
-  isSafeNextPath,
-  redirectToDesktop,
-} from "./admin";
+import { defaultSignedInPath, isSafeNextPath } from "./admin";
 
-export async function pathAfterAuth(
-  session: Session | null,
-  searchParams: URLSearchParams,
-): Promise<"desktop" | string> {
-  if (searchParams.get("redirect") === "desktop" && session) {
-    redirectToDesktop(session);
-    return "desktop";
-  }
-
+export async function pathAfterAuth(searchParams: URLSearchParams): Promise<string> {
   const next = searchParams.get("next");
   if (isSafeNextPath(next)) {
     return next;
