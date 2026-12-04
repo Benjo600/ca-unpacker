@@ -1,22 +1,18 @@
 import { useEffect, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { Link } from "react-router-dom";
 import { ChevronRight } from "lucide-react";
 import PlanBadge from "../../components/PlanBadge";
 import {
   fetchAdminOrgs,
   formatDate,
   formatFileLimit,
-  updateOrgPlan,
   type AdminOrg,
-  type PlanType,
 } from "../../lib/admin";
 
 export default function Users() {
   const [orgs, setOrgs] = useState<AdminOrg[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
-  const [updatingId, setUpdatingId] = useState<string | null>(null);
-  const navigate = useNavigate();
 
   useEffect(() => {
     fetchAdminOrgs()
@@ -24,29 +20,6 @@ export default function Users() {
       .catch((err) => setError(err instanceof Error ? err.message : "Failed to load"))
       .finally(() => setLoading(false));
   }, []);
-
-  async function handlePlanChange(orgId: string, plan: PlanType) {
-    setUpdatingId(orgId);
-    setError(null);
-    try {
-      await updateOrgPlan(orgId, plan);
-      setOrgs((prev) =>
-        prev.map((o) =>
-          o.id === orgId
-            ? {
-                ...o,
-                plan,
-                file_limit: plan === "pro" ? null : plan === "starter" ? 100 : 0,
-              }
-            : o,
-        ),
-      );
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to update plan");
-    } finally {
-      setUpdatingId(null);
-    }
-  }
 
   if (loading) {
     return <div className="h-64 animate-pulse rounded-xl bg-rule/40" />;
@@ -62,7 +35,7 @@ export default function Users() {
           Firms
         </h1>
         <p className="mt-2 text-sm text-mute">
-          Click a row for details. Change plan from the dropdown.
+          Open a firm to see devices, plan controls, and change history.
         </p>
       </header>
 
@@ -83,7 +56,6 @@ export default function Users() {
                 <th className="px-5 py-3.5">Usage</th>
                 <th className="px-5 py-3.5">Last active</th>
                 <th className="px-5 py-3.5">Devices</th>
-                <th className="px-5 py-3.5">Plan control</th>
                 <th className="px-5 py-3.5" />
               </tr>
             </thead>
@@ -91,10 +63,11 @@ export default function Users() {
               {orgs.map((org) => (
                 <tr
                   key={org.id}
-                  onClick={() => navigate(`/admin/users/${org.id}`)}
-                  className="group cursor-pointer transition hover:bg-paper-bright/80"
+                  className="group transition hover:bg-paper-bright/80"
                 >
-                  <td className="px-5 py-4 font-semibold text-ink">{org.name}</td>
+                  <td className="px-5 py-4">
+                    <Link className="font-semibold text-ink hover:text-accent" to={`/admin/users/${org.id}`}>{org.name}</Link>
+                  </td>
                   <td className="px-5 py-4 text-mute">{org.email || "—"}</td>
                   <td className="px-5 py-4">
                     <PlanBadge plan={org.plan} />
@@ -108,25 +81,11 @@ export default function Users() {
                   <td className="tabular-nums px-5 py-4 text-mute">
                     {org.device_count}
                   </td>
-                  <td
-                    className="px-5 py-4"
-                    onClick={(e) => e.stopPropagation()}
-                  >
-                    <select
-                      value={org.plan}
-                      disabled={updatingId === org.id}
-                      onChange={(e) =>
-                        handlePlanChange(org.id, e.target.value as PlanType)
-                      }
-                      className="h-9 rounded-lg border border-rule bg-white px-2.5 text-xs font-semibold outline-none focus:border-accent focus:ring-2 focus:ring-accent/20"
-                    >
-                      <option value="starter">Starter</option>
-                      <option value="pro">Pro</option>
-                      <option value="suspended">Suspended</option>
-                    </select>
-                  </td>
                   <td className="px-5 py-4 text-mute">
-                    <ChevronRight className="h-4 w-4 opacity-0 transition group-hover:opacity-100" />
+                    <Link to={`/admin/users/${org.id}`} className="inline-flex text-mute hover:text-accent"
+                      aria-label={`View ${org.name}`}>
+                      <ChevronRight className="h-4 w-4" />
+                    </Link>
                   </td>
                 </tr>
               ))}

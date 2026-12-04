@@ -44,3 +44,10 @@ export function requireString(value: unknown, field: string): string {
   }
   return value;
 }
+
+export function requireUuid(value: unknown, field: string): string {
+  if (typeof value !== "string" || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(value)) {
+    throw errorResponse(`${field} must be a UUID`, 400);
+  }
+  return value;
+}

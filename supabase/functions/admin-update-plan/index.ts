@@ -6,7 +6,7 @@ import {
   withCors,
 } from "../_shared/cors.ts";
 import { VALID_PLANS } from "../_shared/plans.ts";
-import { parseJsonBody, rejectExtraKeys } from "../_shared/validate.ts";
+import { parseJsonBody, rejectExtraKeys, requireUuid } from "../_shared/validate.ts";
 
 Deno.serve(async (req) => {
   const cors = handleCors(req);
@@ -17,45 +17,36 @@ Deno.serve(async (req) => {
       return errorResponse("Method not allowed", 405);
     }
 
-    await requireAdmin(req);
+    const actor = await requireAdmin(req);
     const body = await parseJsonBody(req);
-    rejectExtraKeys(body, ["org_id", "plan"]);
-
-    if (!("org_id" in body) || !("plan" in body)) {
-      return errorResponse("org_id and plan are required", 400);
-    }
-
-    const orgId = body.org_id;
+    rejectExtraKeys(body, ["org_id", "plan", "expected_plan"]);
+    const orgId = requireUuid(body.org_id, "org_id");
     const plan = body.plan;
+    const expected = body.expected_plan;
+    const isPlan = (value: unknown): value is typeof VALID_PLANS[number] =>
+      typeof value === "string" && VALID_PLANS.includes(value as typeof VALID_PLANS[number]);
 
-    if (typeof orgId !== "string" || orgId.trim() === "") {
-      return errorResponse("org_id must be a non-empty string", 400);
+    if (!isPlan(plan) || (expected !== undefined && !isPlan(expected))) {
+      return errorResponse("Plan must be starter, pro, or suspended", 400);
     }
 
-    if (typeof plan !== "string" || !VALID_PLANS.includes(plan as typeof VALID_PLANS[number])) {
-      return errorResponse("plan must be starter, pro, or suspended", 400);
-    }
-
-    const admin = serviceClient();
-    const now = new Date().toISOString();
-
-    const { data, error } = await admin
-      .from("organizations")
-      .update({ plan, updated_at: now })
-      .eq("id", orgId)
-      .select("plan")
-      .maybeSingle();
-
+    const { data, error } = await serviceClient().rpc("admin_change_org_plan", {
+      p_org_id: orgId,
+      p_plan: plan,
+      p_actor_id: actor.id,
+      p_actor_email: actor.email!,
+      p_expected_plan: expected ?? null,
+    });
     if (error) {
+      if (error.code === "P0002") return errorResponse("Firm not found", 404);
+      if (error.code === "40001") {
+        return errorResponse("The plan changed. Reload the firm before saving.", 409);
+      }
       console.error(error);
       return errorResponse("Failed to update plan", 500);
     }
+    return jsonResponse({ ok: true, plan: data });
 
-    if (!data) {
-      return errorResponse("Organization not found", 404);
-    }
-
-    return jsonResponse({ ok: true, plan: data.plan });
   } catch (err) {
     if (err instanceof Response) return withCors(err);
     console.error(err);
