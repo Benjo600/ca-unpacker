@@ -1654,6 +1654,10 @@ def build_books(corpus: Corpus, plan: list[tuple[str, int]] | None = None, scale
         ("zoho_xlsx", 6),
         ("sap_csv", 4),
         ("sap_pdf", 2),
+        ("sap_renamed_headers", 3),
+        ("sap_unicode", 2),
+        ("zoho_semicolon", 2),
+        ("zoho_amount_text", 2),
     ]
     if scale != 1:
         variants = [(variant, count * scale) for variant, count in variants]
@@ -1685,38 +1689,63 @@ def build_books(corpus: Corpus, plan: list[tuple[str, int]] | None = None, scale
                           notes=f"Tally export with {vouchers} vouchers"),
                 )
                 continue
-            if variant in {"zoho_csv", "zoho_xlsx"}:
+            if variant in {"zoho_csv", "zoho_xlsx", "zoho_semicolon", "zoho_amount_text"}:
                 rows = rng.choice((5, 20, 60, 300))
                 purchases = index % 3 == 0
                 records, totals = _zoho_rows(rng, rows, purchases=purchases)
-                extension = "csv" if variant == "zoho_csv" else "xlsx"
+                if variant == "zoho_amount_text":
+                    # A spreadsheet where every number arrived as text, the way
+                    # Excel stores a paste that was never converted.
+                    records = [
+                        [str(cell) if isinstance(cell, (int, float, Decimal)) else cell for cell in record]
+                        for record in records
+                    ]
+                extension = "csv" if variant in {"zoho_csv", "zoho_semicolon"} else "xlsx"
                 if extension == "csv":
-                    name = f"Zoho_Books_{'Bills' if purchases else 'Invoices'}_{index:03d}.csv"
+                    name = f"Zoho_Books_{'Bills' if purchases else 'Invoices'}_{variant}_{index:03d}.csv"
                     import io
 
                     buffer = io.StringIO()
-                    writer = csv.writer(buffer, lineterminator="\n")
+                    writer = csv.writer(
+                        buffer,
+                        lineterminator="\n",
+                        delimiter=";" if variant == "zoho_semicolon" else ",",
+                    )
                     writer.writerows(records)
                     corpus.path(f"books/{name}").write_text(buffer.getvalue(), encoding="utf-8")
                 else:
-                    name = f"Zoho_Books_{'Bills' if purchases else 'Invoices'}_{index:03d}.xlsx"
+                    name = f"Zoho_Books_{'Bills' if purchases else 'Invoices'}_{variant}_{index:03d}.xlsx"
                     write_xlsx(corpus.path(f"books/{name}"), "Invoices", records)
                 corpus.add(
                     f"books/{name}",
                     Entry(path=f"books/{name}", family="books", kind="zoho", rows=rows,
                           totals=totals,
-                          notes=f"Zoho {'bills (purchase)' if purchases else 'invoices (sales)'} export"),
+                          notes=f"Zoho {'bills (purchase)' if purchases else 'invoices (sales)'} export, variant {variant}"),
                 )
                 continue
             rows = rng.choice((3, 8, 30, 120))
             debit_total = 0.0
             credit_total = 0.0
             body = []
+            header = ["Company Code", "GL Account", "Account Name", "Posting Date", "Document Number",
+                      "Document Type", "Reference", "Description", "Debit", "Credit", "Currency"]
+            if variant == "sap_renamed_headers":
+                # Column titles the way a real export titles them after a
+                # company renames its layout: the aliases must still find them.
+                header = ["Company Code", "G/L Acct", "Account Name", "Post. Date", "Doc. No",
+                          "Doc. Type", "Reference", "Description", "Debit Amt", "Credit Amt", "Curr."]
             for row_index in range(1, rows + 1):
                 debit = 1250.0 * row_index if row_index % 2 else 0.0
                 credit = 0.0 if row_index % 2 else 750.5 * row_index
                 debit_total += debit
                 credit_total += credit
+                narration = f"Synthetic line {row_index} of file {index}"
+                if variant == "sap_unicode" and row_index == max(1, rows // 2):
+                    # One narration in a regional script with a rupee sign: the
+                    # row must survive, not vanish into an encoding error.
+                    narration = (
+                        f"Synthetic line {row_index} — हिन्दी विवरण ₹{1250 * row_index:,.2f}"
+                    )
                 body.append(
                     [
                         "1000",
@@ -1726,26 +1755,14 @@ def build_books(corpus: Corpus, plan: list[tuple[str, int]] | None = None, scale
                         f"{1000000000 + row_index}",
                         "KR" if debit else "KZ",
                         f"REF-{1000 + row_index}-{index:03d}",
-                        f"Synthetic line {row_index} of file {index}",
+                        narration,
                         f"{debit:,.2f}",
                         f"{credit:,.2f}",
                         "INR",
                     ]
                 )
             title = "SAP General Ledger Line Item Report - SYNTHETIC TEST DATA"
-            header = ["Company Code", "GL Account", "Account Name", "Posting Date", "Document Number",
-                      "Document Type", "Reference", "Description", "Debit", "Credit", "Currency"]
-            if variant == "sap_csv":
-                name = f"SAP_GL_{index:03d}.csv"
-                import io
-
-                buffer = io.StringIO()
-                buffer.write(title + "\n")
-                writer = csv.writer(buffer, lineterminator="\n")
-                writer.writerow(header)
-                writer.writerows(body)
-                corpus.path(f"books/{name}").write_text(buffer.getvalue(), encoding="utf-8")
-            else:
+            if variant == "sap_pdf":
                 name = f"SAP_GL_{index:03d}.pdf"
                 # Positioned columns, the way SAP's own PDF export lays them out.
                 doc = pymupdf.open()
@@ -1772,11 +1789,23 @@ def build_books(corpus: Corpus, plan: list[tuple[str, int]] | None = None, scale
                 doc.set_metadata({})
                 doc.save(corpus.path(f"books/{name}"), garbage=3, deflate=True, no_new_id=1)
                 doc.close()
+            else:
+                name = f"SAP_GL_{variant}_{index:03d}.csv"
+                import io
+
+                buffer = io.StringIO()
+                buffer.write(title + "\n")
+                writer = csv.writer(buffer, lineterminator="\n")
+                writer.writerow(header)
+                writer.writerows(body)
+                corpus.path(f"books/{name}").write_text(buffer.getvalue(), encoding="utf-8")
             corpus.add(
                 f"books/{name}",
                 Entry(path=f"books/{name}", family="books", kind="sap", rows=rows,
                       totals={"debit": debit_total, "credit": credit_total},
-                      notes="SAP general ledger export"),
+                      notes=("SAP general ledger export"
+                             if variant in {"sap_csv", "sap_pdf"}
+                             else f"SAP general ledger export, variant {variant}")),
             )
 
 
