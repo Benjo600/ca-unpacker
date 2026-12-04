@@ -5442,7 +5442,15 @@ supportCopy?.addEventListener("click", async () => {
   } catch {
     supportReport.focus();
     supportReport.select();
-    supportCopy.textContent = "Selected — press Ctrl+C";
+    supportCopy.textContent = "Selected - press Ctrl+C";
+  }
+});
+
+window.CADefaultProfession.bindDefaultProfession(document, desktopApi, async () => {
+  try {
+    await refreshCurrentView();
+  } catch {
+    // The preference is already saved even if the pane could not refresh.
   }
 });
 

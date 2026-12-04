@@ -87,6 +87,7 @@ from apps.engine.recon_workflows import (
 from apps.engine.reports import list_reports as report_packs
 from apps.engine import decisions
 from apps.engine.settings import (
+    get_default_profession,
     get_last_import_folder,
     get_output_root,
     load_settings,
@@ -96,6 +97,7 @@ from apps.engine.settings import (
     is_guide_dismissed,
     path_sync_warnings,
     save_ui_location,
+    set_default_profession,
     set_guide_dismissed,
     set_last_import_folder,
     set_output_root,
@@ -115,7 +117,7 @@ from apps.engine.pdf_passwords import (
 )
 from apps.engine.private_staging import cleanup_stale
 from apps.engine.privacy_logs import diagnostic
-from apps.engine.profiles import profile_options
+from apps.engine.profiles import profession_options, profile_options
 from apps.engine.preview import preview_file as build_preview, source_file_path
 from apps.engine.wipe import wipe_all
 from apps.version import APP_VERSION
@@ -2232,6 +2234,22 @@ class DesktopApi:
         except (OSError, ValueError) as exc:
             return {"ok": False, "error": str(exc)}
         return {"ok": True, **result, "pack": get_period_pack(int(period_id))}
+
+    def get_default_profession(self) -> dict:
+        return {
+            "ok": True,
+            "profession_key": get_default_profession(),
+            "professions": profession_options(),
+        }
+
+    def set_default_profession(self, key: str) -> dict:
+        try:
+            value = set_default_profession(key)
+        except ValueError as exc:
+            return {"ok": False, "error": str(exc)}
+        except OSError:
+            return {"ok": False, "error": "Could not save the default profession."}
+        return {"ok": True, "profession_key": value}
 
     def set_snapshot_retention(self, days: int) -> dict:
         try:

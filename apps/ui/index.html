@@ -299,6 +299,7 @@
           <button type="button" class="rail-link" id="guide-open">Help / How to use</button>
           <button type="button" class="rail-link" id="support-open">Support summary</button>
           <button type="button" class="rail-link" id="license-open">Licence</button>
+          <button type="button" class="rail-link" id="settings-open" aria-haspopup="dialog">Settings</button>
           <button type="button" class="rail-link" id="change-output">Change output folder</button>
           <button type="button" class="danger-link" id="wipe-open">Delete library</button>
         </div>
@@ -815,6 +816,24 @@
     </div>
   </dialog>
 
+  <dialog id="settings-dialog" class="modal-card settings-dialog" aria-labelledby="settings-title">
+    <p class="eyebrow">This PC</p>
+    <h1 id="settings-title">Settings</h1>
+    <form id="default-profession-form">
+      <label for="default-profession">Default profession</label>
+      <select id="default-profession" class="ui-select" aria-describedby="default-profession-help" disabled>
+        <option value="">No default</option>
+      </select>
+      <p class="mute-note" id="default-profession-help">Use this profession's review rules when a client has no profession set. A profession on the client's profile takes priority. Existing exports are not updated automatically.</p>
+      <p id="default-profession-error" class="error" role="alert" hidden></p>
+      <p id="default-profession-status" class="mute-note" role="status"></p>
+      <div class="drop-actions">
+        <button type="submit" id="default-profession-save" disabled>Save</button>
+        <button type="button" class="ghost" id="settings-close" autofocus>Close</button>
+      </div>
+    </form>
+  </dialog>
+
   <div id="license-modal" class="modal hidden">
     <div class="modal-card">
       <p class="eyebrow">Licence</p>
@@ -1066,6 +1085,7 @@
   <script src="reports-view.js" defer></script>
   <script src="support-bot.js" defer></script>
   <script src="boot.js" defer></script>
+  <script src="default-profession.js" defer></script>
   <script src="app.js" defer></script>
 </body>
 </html>

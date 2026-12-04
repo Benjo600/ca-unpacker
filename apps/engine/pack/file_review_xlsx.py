@@ -54,7 +54,7 @@ STATUS_TEXT = {
     "verified": "Read this period",
 }
 
-_GRADE_TEXT = {"essential": "Essential", "recommended": "Recommended"}
+_GRADE_TEXT = {"essential": "Essential", "recommended": "Recommended", "optional": "Optional"}
 
 LEGEND = (
     (
@@ -137,7 +137,8 @@ def _write_checklist(sheet, checklist: Sequence[Mapping], identity: dict) -> Non
         if row.get("escalated"):
             row["grade_text"] += " (upgraded)"
         append_row(sheet, [row.get(key) or "" for _title, key in CHECKLIST_COLS])
-        if str(item.get("status")) in {"missing", "attached"}:
+        status = item.get("status")
+        if status == "attached" or (status == "missing" and item.get("grade") != "optional"):
             flagged.append(sheet.max_row)
 
     if not checklist:
