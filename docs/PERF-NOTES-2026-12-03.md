@@ -160,6 +160,33 @@ fixed OCR model load per shard, (3) the pack writer, for non-bank shards.
 classification happens before a file is stored and is invisible there. Do not use that column to
 estimate a shard's true cost.
 
+## Books-family profile, corrected (2026-12-04 17:20 and 18:05)
+
+Method: one 100-document SAP/books shard (shard-000003) through
+`corpus_run.py --no-isolate`, once under cProfile, then two unprofiled runs
+with the pack styling changed (A/B).
+
+| stage | cum s (profiled) | share |
+|---|---|---|
+| `extract_pdf` (pdfplumber + PyMuPDF + inspector) | 428 | 60% |
+| of which pdfplumber table extraction (`char_in_bbox`, 23.8M calls) | ~160 | 22% |
+| OCR of scans (onnxruntime) | 46 | 6% |
+| `parse_sap_file` header matching (`_segment_header_tokens`, `field_for_header`) | ~62 | 9% |
+| pack writing (`_fill_sheet` + style assignment) | 160 profiled / ~35 real | 5% real |
+
+**Correction:** under the profiler, pack styling looked like the dominant cost
+(160 s); that is tracing distortion — every `cell.font =` assignment explodes
+into dozens of traced calls.  Unprofiled A/B on the same shard under the same
+load: **368.9 s (old style loop) vs 339.8 s (captured style-array templates)**,
+about 8% faster, and a cell-by-cell pack comparison (values, number formats,
+fonts, borders, alignment, fills, widths, heights) is identical apart from the
+generated stamp.  The style-array change is kept (`41fa7f0`); the real books
+bottleneck is pdfplumber's table finding and SAP header matching, which is
+where a further perf change would have to aim.
+
+**Held lesson:** cProfile inflates per-call-heavy Python loops enormously;
+rank hotspots by wall clock on an A/B pair before believing a profile share.
+
 ## Grading throughput on this machine (2026-12-04)
 
 10 shards (1,000 documents) with 2 workers: 2,272 s → **0.44 documents/s**. Generation with 8
