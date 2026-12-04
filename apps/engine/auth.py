@@ -689,6 +689,7 @@ def _check_current_offline(session: dict, count: int, today: date | None) -> Non
 
 def record_usage(file_count: int) -> dict:
     import httpx
+    import uuid
 
     count = int(file_count or 0)
     if count <= 0:
@@ -700,7 +701,7 @@ def record_usage(file_count: int) -> dict:
         try:
             result = _call_function(
                 "record-usage",
-                {"files_processed": count},
+                {"files_processed": count, "operation_id": str(uuid.uuid4())},
                 session,
             )
             return _save_current_quota(
@@ -715,6 +716,8 @@ def record_usage(file_count: int) -> dict:
             _save_suspended_quota(session)
             raise
         except httpx.HTTPStatusError as exc:
+            if exc.response.status_code == 409:
+                raise ValueError(_QUOTA_MESSAGE) from None
             if exc.response.status_code < 500 and exc.response.status_code != 429:
                 raise _InvalidSession(_SIGN_IN_AGAIN) from None
         except httpx.RequestError:
