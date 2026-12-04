@@ -135,6 +135,25 @@ def _effective_target(state: dict) -> tuple[int | None, str]:
     return target, ""
 
 
+def _storage_per_document(state: dict) -> str:
+    """Actual storage per generated document, so growth is predictable."""
+
+    documents = state.get("documents")
+    size = state.get("bytes")
+    if (
+        not isinstance(documents, int)
+        or isinstance(documents, bool)
+        or documents <= 0
+        or not isinstance(size, int)
+        or size <= 0
+    ):
+        return "unknown"
+    per_doc = size / documents
+    if per_doc >= 1024:
+        return f"{per_doc / 1024:.1f} KB"
+    return f"{per_doc:.0f} bytes"
+
+
 def _run_target_line(state: dict) -> str:
     target, note = _effective_target(state)
     if target is None:
@@ -300,6 +319,7 @@ def build_report(
         f"- Shards done: {_fmt(state.get('shards_done'))}",
         f"- Shard failures: {_fmt(state.get('shards_failed'))}",
         f"- Bytes on disk: {_bytes(state.get('bytes'))}",
+        f"- Storage per document: {_storage_per_document(state)}",
         _run_target_line(state),
     ]
     lines += _plan_block(state)
