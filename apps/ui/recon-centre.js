@@ -381,6 +381,7 @@
     panel.append(head, body, footer);
     overlay.append(panel);
     document.body.append(overlay);
+    document.body.classList.add("rc-modal-open");
 
     let closed = false;
     function close() {
@@ -388,6 +389,9 @@
       closed = true;
       document.removeEventListener("keydown", onKey);
       overlay.remove();
+      // A drawer can open a second modal on top; only drop the class once the
+      // last overlay is gone.
+      document.body.classList.toggle("rc-modal-open", Boolean(document.querySelector(".rc-overlay")));
       if (typeof config.onClose === "function") config.onClose();
     }
     function onKey(event) {
@@ -711,7 +715,7 @@
       metricCard("Matched records", fmtInt(metrics.matched_records), "Exact, strong and reviewed matches", "ok"),
       metricCard("Unmatched records", fmtInt(metrics.unmatched_records), "Still visible, never discarded", "bad"),
       metricCard("Requires investigation", fmtInt(metrics.requires_investigation), "Open exception positions", "warn"),
-      metricCard("Duplicate records", fmtInt(metrics.duplicate_records), "Never paired arbitrarily", metrics.duplicate_records ? "bad" : ""),
+      metricCard("Duplicate records", fmtInt(metrics.duplicate_records), metrics.duplicate_records ? "Identical copies — remove them to reconcile" : "None found", metrics.duplicate_records ? "bad" : ""),
       metricCard("Amount discrepancies", fmtInt(metrics.amount_discrepancies), "Amount and partial-settlement exceptions", metrics.amount_discrepancies ? "warn" : ""),
       metricCard(
         "Match rate",
@@ -721,6 +725,22 @@
       ),
       metricCard("Total debit value", metrics.mixed_currencies ? "Not combined" : fmtMoney(metrics.debit_total, metrics.total_currency), "From stored source values"),
       metricCard("Total credit value", metrics.mixed_currencies ? "Not combined" : fmtMoney(metrics.credit_total, metrics.total_currency), "From stored source values"),
+      // Rows that carry one unsigned amount (GST 2B, purchase and sales
+      // registers) have no debit/credit direction. They used to disappear from
+      // both totals, which is why two screens could report different money for
+      // the same run. Show them as their own figure instead of losing them.
+      ...(Number(metrics.undirected_total) > 0
+        ? [
+            metricCard(
+              "No debit or credit",
+              metrics.mixed_currencies
+                ? "Not combined"
+                : fmtMoney(metrics.undirected_total, metrics.total_currency),
+              "One unsigned amount - GST 2B, registers",
+              "warn"
+            ),
+          ]
+        : []),
       metricCard(
         "Unresolved exception value",
         metrics.mixed_currencies ? "Not combined" : fmtMoney(metrics.unresolved_exception_value, metrics.total_currency),
@@ -1292,12 +1312,24 @@
       metricCard("Matched", fmtInt(totals.matched_records), "Confirmed or reviewed", "ok"),
       metricCard("Unmatched", fmtInt(totals.unmatched_records), "Both sides retained", "bad"),
       metricCard("Requires review", fmtInt(totals.proposed_records), "Proposed, partial and reversal positions", "warn"),
-      metricCard("Duplicate records", fmtInt(totals.duplicate_records), "Not paired automatically", totals.duplicate_records ? "bad" : ""),
+      metricCard("Duplicate records", fmtInt(totals.duplicate_records), totals.duplicate_records ? "Identical copies — remove them to reconcile" : "None found", totals.duplicate_records ? "bad" : ""),
       metricCard("Amount discrepancies", fmtInt(totals.amount_discrepancies), "Exception count"),
       metricCard("Open exceptions", fmtInt(totals.open_exceptions), `${fmtInt(totals.total_exceptions)} total`),
       metricCard("Match rate", `${Number(totals.match_rate || 0).toFixed(1)}%`, "Matched records ÷ processed", Number(totals.match_rate || 0) >= 80 ? "ok" : "warn"),
       metricCard("Debit value", totals.mixed_currencies ? "Not combined" : fmtMoney(totals.debit_total, Object.keys(totals.by_currency || {})[0]), "Stored source values"),
       metricCard("Credit value", totals.mixed_currencies ? "Not combined" : fmtMoney(totals.credit_total, Object.keys(totals.by_currency || {})[0]), "Stored source values"),
+      ...(Number(totals.undirected_total) > 0
+        ? [
+            metricCard(
+              "No debit or credit",
+              totals.mixed_currencies
+                ? "Not combined"
+                : fmtMoney(totals.undirected_total, Object.keys(totals.by_currency || {})[0]),
+              `${fmtInt(totals.undirected_records)} row(s) with one unsigned amount`,
+              "warn"
+            ),
+          ]
+        : []),
       metricCard("Unresolved value", totals.mixed_currencies ? "Not combined" : fmtMoney(totals.unresolved_amount, Object.keys(totals.by_currency || {})[0]), "Open exception value", totals.unresolved_amount ? "warn" : "ok"),
       statusCard
     );
@@ -1488,8 +1520,8 @@
           !row.exceptions.length ? node("span", { class: "rc-subtle", text: "—" }) : null
         ),
         node("td", { class: "rc-source-cell" },
-          node("span", { class: "rc-subtle rc-block rc-wrap", text: [left.file_name, left.source_page ? `p.${left.source_page}` : ""].filter(Boolean).join(" · ") || "—" }),
-          node("span", { class: "rc-subtle rc-block rc-wrap", text: [right.file_name, right.source_page ? `p.${right.source_page}` : ""].filter(Boolean).join(" · ") || "—" })
+          node("span", { class: "rc-subtle rc-block rc-wrap", title: [left.file_name, left.source_page ? `p.${left.source_page}` : ""].filter(Boolean).join(" · "), text: [left.file_name, left.source_page ? `p.${left.source_page}` : ""].filter(Boolean).join(" · ") || "—" }),
+          node("span", { class: "rc-subtle rc-block rc-wrap", title: [right.file_name, right.source_page ? `p.${right.source_page}` : ""].filter(Boolean).join(" · "), text: [right.file_name, right.source_page ? `p.${right.source_page}` : ""].filter(Boolean).join(" · ") || "—" })
         ),
         node("td", {}, runActionButton("Investigate", () => openMatch(row.id)))
       );
@@ -2331,7 +2363,7 @@
       ["investigating", "Start investigating"],
       ["resolved", "Resolve"],
       ["timing_difference", "Mark timing difference"],
-      ["approved_adjustment", "Approved adjustment"],
+      ["approved_adjustment", "Approve adjustment"],
       ["reopened", "Reopen"],
     ];
     for (const [status, label] of quick) {
@@ -2384,7 +2416,12 @@
     );
     const assignee = node("input", { class: "rc-input", placeholder: "Reviewer email or name", value: exception.assigned_to || "" });
     const reason = node("textarea", { class: "rc-textarea", rows: "3", placeholder: "Reason for this update" });
+    // The rejection prints in the form, under the fields it belongs to. A toast
+    // here used to land on top of "Save update" in the bottom-right corner.
+    const statusError = node("p", { class: "error", hidden: true });
     const update = modalButton("Save update", "ui-btn-primary", async () => {
+      statusError.hidden = true;
+      statusError.textContent = "";
       const response = await call("recon_update_exception", {
         id: exception.id,
         status: statusSelect.value,
@@ -2392,7 +2429,9 @@
         reason: reason.value,
       });
       if (!response || !response.ok) {
-        toast((response && response.error) || "Could not update the exception.", "bad");
+        statusError.hidden = false;
+        statusError.textContent = (response && response.error) || "Could not update the exception.";
+        reason.focus();
         return;
       }
       toast("Exception updated.", "ok");
@@ -2400,17 +2439,29 @@
       openException(exception.id);
       if (state.tab === "exceptions") loadExceptions();
     });
-    statusForm.append(field("Status", statusSelect), field("Assign to", assignee), field("Reason", reason), node("div", { class: "rc-inline-form-actions" }, update));
+    statusForm.append(
+      field("Status", statusSelect),
+      field("Assign to", assignee),
+      field("Reason", reason),
+      statusError,
+      node("div", { class: "rc-inline-form-actions" }, update)
+    );
     const note = node("textarea", { class: "rc-textarea", rows: "3", placeholder: "Add an investigation note" });
+    const noteError = node("p", { class: "error", hidden: true });
     const noteButton = modalButton("Add note", "ui-btn-secondary", async () => {
+      noteError.hidden = true;
+      noteError.textContent = "";
       const text = note.value.trim();
       if (text.length < 2) {
-        toast("Write a note first.", "bad");
+        noteError.hidden = false;
+        noteError.textContent = "Write a note first.";
+        note.focus();
         return;
       }
       const response = await call("recon_add_note", { exception_id: exception.id, note: text });
       if (!response || !response.ok) {
-        toast((response && response.error) || "Could not save the note.", "bad");
+        noteError.hidden = false;
+        noteError.textContent = (response && response.error) || "Could not save the note.";
         return;
       }
       toast("Note added to the audit trail.", "ok");
@@ -2419,9 +2470,14 @@
     });
     const evidenceLabel = node("input", { class: "rc-input", placeholder: "Evidence label (e.g. supplier confirmation)" });
     const evidenceRef = node("input", { class: "rc-input", placeholder: "Reference, filename or note" });
+    const evidenceError = node("p", { class: "error", hidden: true });
     const evidenceButton = modalButton("Attach evidence reference", "ui-btn-secondary", async () => {
+      evidenceError.hidden = true;
+      evidenceError.textContent = "";
       if (!evidenceLabel.value.trim() && !evidenceRef.value.trim()) {
-        toast("Add a label or reference first.", "bad");
+        evidenceError.hidden = false;
+        evidenceError.textContent = "Add a label or reference first.";
+        evidenceLabel.focus();
         return;
       }
       const response = await call("recon_update_exception", {
@@ -2433,7 +2489,8 @@
         }],
       });
       if (!response || !response.ok) {
-        toast((response && response.error) || "Could not attach evidence.", "bad");
+        evidenceError.hidden = false;
+        evidenceError.textContent = (response && response.error) || "Could not attach evidence.";
         return;
       }
       toast("Evidence reference attached.", "ok");
@@ -2462,6 +2519,7 @@
       node("section", { class: "rc-drawer-section" },
         node("h3", { text: "Investigation note" }),
         note,
+        noteError,
         node("div", { class: "rc-inline-form-actions" }, noteButton)
       ),
       node("section", { class: "rc-drawer-section" },
@@ -2469,7 +2527,8 @@
         (exception.evidence || []).length
           ? node("ul", { class: "rc-evidence-list" }, ...exception.evidence.map((item) => node("li", { text: [item.label, item.reference, item.added_at ? fmtDate(item.added_at) : ""].filter(Boolean).join(" · ") })))
           : node("p", { class: "rc-subtle", text: "No evidence references attached yet. Evidence references do not modify the source file." }),
-        node("div", { class: "rc-evidence-form" }, evidenceLabel, evidenceRef, evidenceButton)
+        node("div", { class: "rc-evidence-form" }, evidenceLabel, evidenceRef, evidenceButton),
+        evidenceError
       ),
       node("section", { class: "rc-drawer-section" },
         node("h3", { text: "Source references" }),
@@ -2590,7 +2649,7 @@
         })
       )
     );
-    const table = node("table", { class: "rc-table" });
+    const table = node("table", { class: "rc-table rc-run-history-table" });
     table.append(
       node("thead", {}, node("tr", {},
         ...["", "Run", "Client / period", "Type", "Status", "Rules", "Records", "Matched", "Unmatched", "Exceptions", "Created", ""].map((label) => node("th", { text: label }))
@@ -2757,7 +2816,7 @@
           node("p", { class: "rc-eyebrow", text: "Configuration" }),
           node("h2", { text: selected ? `${selected.name} · v${selected.version}` : "Create a rule set" })
         ),
-        node("button", { type: "button", class: "rc-link-btn", text: "Use built-in defaults", onclick: () => { state.rulesDraft = null; renderRules(); } })
+        node("button", { type: "button", class: "rc-link-btn", text: "Use the built-in defaults", onclick: () => { state.rulesDraft = null; renderRules(); } })
       )
     );
     const name = node("input", { class: "rc-input", value: selected ? selected.name : "Firm reconciliation rules" });

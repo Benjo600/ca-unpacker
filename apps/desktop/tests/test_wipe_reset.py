@@ -122,8 +122,12 @@ class WipeAndResetTests(unittest.TestCase):
     def test_fault_log_is_closed_during_reset_and_reopened(self) -> None:
         import apps.desktop.app as desktop_app
 
+        # Native crash logging is opt-in: the log can contain source paths.
+        previous = os.environ.get("CA_UNPACKER_NATIVE_CRASH_LOG")
+        os.environ["CA_UNPACKER_NATIVE_CRASH_LOG"] = "1"
         desktop_app._enable_fault_handler()
         old_log = desktop_app._FAULT_LOG
+        self.assertIsNotNone(old_log)
         actual_wipe = desktop_app.wipe_all
 
         def checked_wipe():
@@ -137,6 +141,10 @@ class WipeAndResetTests(unittest.TestCase):
             self.assertFalse(desktop_app._FAULT_LOG.closed)
         finally:
             desktop_app._close_fault_handler()
+            if previous is None:
+                os.environ.pop("CA_UNPACKER_NATIVE_CRASH_LOG", None)
+            else:
+                os.environ["CA_UNPACKER_NATIVE_CRASH_LOG"] = previous
 
     def test_wipe_and_reset_leaves_a_usable_engine(self) -> None:
         import apps.desktop.app as desktop_app

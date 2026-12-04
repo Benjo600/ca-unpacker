@@ -121,7 +121,7 @@ def main() -> None:
     (ROOT / "GSTR-2B_July.json").write_text(
         json.dumps(
             {
-                "gstin": "29ABCDE1234F1Z5",
+                "gstin": "29AABCR9603R1ZM",
                 "rtnprd": "072026",
                 "data": {
                     "docdata": {
@@ -153,7 +153,7 @@ def main() -> None:
     (ROOT / "GSTR1_July.json").write_text(
         json.dumps(
             {
-                "gstin": "29ABCDE1234F1Z5",
+                "gstin": "29AABCR9603R1ZM",
                 "fp": "072026",
                 "b2b": [{"ctin": "27AAPFU0939F1ZV", "inv": [{"inum": "BN/101", "val": 5000}]}],
                 "hsn": {"data": [{"hsn_sc": "9983", "txval": 5000}]},
@@ -166,7 +166,7 @@ def main() -> None:
     (ROOT / "GSTR3B_July.json").write_text(
         json.dumps(
             {
-                "gstin": "29ABCDE1234F1Z5",
+                "gstin": "29AABCR9603R1ZM",
                 "ret_period": "072026",
                 "sup_details": {"osup_det": {"txval": 50000, "iamt": 0, "camt": 4500, "samt": 4500}},
                 "inward_sup": {},

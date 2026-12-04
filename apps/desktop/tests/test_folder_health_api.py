@@ -36,7 +36,7 @@ class DesktopFolderHealthApiTests(unittest.TestCase):
                 "Tax Invoice",
                 "Invoice No: INV-2026-0421",
                 "Invoice Date: 02/07/2026",
-                "Supplier GSTIN: 29ABCDE1234F1Z5",
+                "Supplier GSTIN: 29AABCR9603R1ZM",
                 "Place of Supply: Karnataka",
             ],
             [

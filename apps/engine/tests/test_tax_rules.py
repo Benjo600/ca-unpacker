@@ -148,7 +148,7 @@ class IntegrationTests(unittest.TestCase):
                     "Tax Invoice",
                     "Invoice No: INV-1",
                     "Invoice Date: 02/07/2026",
-                    "Supplier GSTIN: 29ABCDE1234F1Z5",
+                    "Supplier GSTIN: 29AABCR9603R1ZM",
                 ],
                 [["Description", "HSN", "Amount"], ["Consulting", "998221", "2,500.00"]],
             )

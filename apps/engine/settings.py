@@ -8,6 +8,7 @@ import stat
 import tempfile
 import threading
 import uuid
+from collections.abc import Sequence
 from pathlib import Path, PureWindowsPath
 
 from apps.engine.library import get_library_path, init_library
@@ -94,6 +95,48 @@ def save_ui_location(entry: dict | None) -> None:
         save_settings({"ui_last_nav": None})
         return
     save_settings({"ui_last_nav": entry})
+
+
+def forget_ui_location(
+    client_id: int | None = None, period_ids: Sequence[int] = ()
+) -> None:
+    """Drop the remembered screen once the row it points at is gone.
+
+    The desk saves where the user was so a restart can return there. Deleting
+    that client (or month) used to leave the pointer behind, and the next
+    launch then tried to reopen a row that no longer existed — a red "Client
+    was not found." that survived every reload because the pointer was saved
+    again on the way out. Forgetting it is the whole fix.
+    """
+    entry = get_ui_location()
+    if not entry:
+        return
+    known = {int(value) for value in (client_id, *period_ids) if value is not None}
+    try:
+        pointed = {int(entry.get("clientId") or 0), int(entry.get("periodId") or 0)}
+    except (TypeError, ValueError):
+        # A hand-edited settings file must not keep the desk from opening.
+        save_ui_location(None)
+        return
+    pointed.discard(0)
+    if pointed & known:
+        save_ui_location(None)
+
+
+def get_last_import_folder() -> Path | None:
+    """The folder the last import came from, so the next picker starts there."""
+    raw = str(load_settings().get("last_import_folder") or "").strip()
+    if not raw:
+        return None
+    path = Path(raw)
+    return path if path.exists() else None
+
+
+def set_last_import_folder(path) -> None:
+    text = str(path or "").strip()
+    if not text:
+        return
+    save_settings({"last_import_folder": text})
 
 
 def get_snapshot_retention_days() -> int:

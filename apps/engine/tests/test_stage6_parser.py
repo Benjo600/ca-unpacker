@@ -32,7 +32,7 @@ class Stage6GstrParserTests(unittest.TestCase):
         from apps.engine.parsers.gstr import parse_gstr_file
 
         payload = {
-            "gstin": "29ABCDE1234F1Z5",
+            "gstin": "29AABCR9603R1ZM",
             "rtnprd": "072026",
             "data": {
                 "docdata": {
@@ -110,7 +110,7 @@ class Stage6GstrParserTests(unittest.TestCase):
         from apps.engine.parsers.gstr import parse_gstr_file
 
         payload = {
-            "gstin": "29ABCDE1234F1Z5",
+            "gstin": "29AABCR9603R1ZM",
             "fp": "072026",
             "b2b": [
                 {

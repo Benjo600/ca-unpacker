@@ -29,7 +29,7 @@ def _gstr2b_json(path: Path, invoices: list[dict]) -> Path:
     import json
 
     payload = {
-        "gstin": "29ABCDE1234F1Z5",
+        "gstin": "29AABCR9603R1ZM",
         "rtnprd": "072026",
         "data": {
             "docdata": {
@@ -80,7 +80,7 @@ class _IsolatedApp(unittest.TestCase):
         from apps.engine.periods import create_period
 
         save_firm("Gate firm")
-        client = create_client("Gate client", gstin="29ABCDE1234F1Z5")
+        client = create_client("Gate client", gstin="29AABCR9603R1ZM")
         return create_period(client["id"], "Jul 2026")
 
     def _bill(self, name: str, invoice_no: str, total: str) -> Path:

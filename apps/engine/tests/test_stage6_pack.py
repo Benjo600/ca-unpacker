@@ -144,7 +144,7 @@ class GstrDumpPackTests(unittest.TestCase):
         from apps.engine.pipeline import get_period_pack
 
         save_firm("Test firm")
-        client = create_client("Acme")
+        client = create_client("Acme", gstin="29AABCR9603R1ZM")
         period = create_period(client["id"], "Jul 2026")
         job = start_job(period["id"])
         ingest_paths(job["id"], [str(GSTR_2B_JSON)])

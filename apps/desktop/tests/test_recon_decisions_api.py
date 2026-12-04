@@ -45,7 +45,7 @@ class ReconDecisionApiContractTests(unittest.TestCase):
         from apps.desktop.app import DesktopApi
 
         result = DesktopApi().set_recon_decision(
-            self.period["id"], "29ABCDE1234F1Z5|INV-1", "maybe"
+            self.period["id"], "29AABCR9603R1ZM|INV-1", "maybe"
         )
 
         self.assertFalse(result["ok"])
@@ -65,7 +65,7 @@ class ReconDecisionApiContractTests(unittest.TestCase):
         from apps.engine.db import get_session
 
         api = DesktopApi()
-        key = "29ABCDE1234F1Z5|INV-1"
+        key = "29AABCR9603R1ZM|INV-1"
 
         saved = api.set_recon_decision(
             self.period["id"],

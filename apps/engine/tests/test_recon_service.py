@@ -14,7 +14,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 GSTIN = "27AAPFU0939F1ZV"
-OTHER_GSTIN = "29ABCDE1234F1Z5"
+OTHER_GSTIN = "29AABCR9603R1ZM"
 
 
 class ReconServiceTestBase(unittest.TestCase):
@@ -157,7 +157,10 @@ class RunPersistenceTests(ReconServiceTestBase):
         self.assertEqual(result["counts"]["matched"], 1)
         self.assertEqual(result["totals"]["records_processed"], 2)
         self.assertTrue(result["rules_snapshot"]["config"]["amount_tolerance"] >= 0)
-        self.assertEqual(result["rules_snapshot"]["ruleset"]["name"], "Default reconciliation rules")
+        self.assertEqual(
+            result["rules_snapshot"]["ruleset"]["name"],
+            "Default rules for GSTR-2B vs Purchase Register",
+        )
 
         from apps.engine.recon_service import get_run, get_run_rows, run_audit
 
@@ -622,3 +625,127 @@ class RulesHistoryExportTests(ReconServiceTestBase):
         self.assertIn("2026-27", options["financial_years"])
         self.assertGreaterEqual(len(options["workflows"]), 7)
         self.assertTrue(options["source_files"])
+
+
+class RuleSetNamingAndMoneyTests(ReconServiceTestBase):
+    def _seed_sales_match(self) -> None:
+        gstr_file = self.add_file("GSTR-1_July.json", "gstr_1")
+        self.add_row(
+            gstr_file,
+            "gstr_1",
+            {
+                "gstin": GSTIN,
+                "invoice_number": "S/001",
+                "invoice_date": "12-07-2026",
+                "invoice_value": 2360,
+                "taxable": 2000,
+                "igst": 360,
+                "trade_name": "Acme Traders",
+                "source": "GSTR-1_July.json#b2b[0]",
+                "document_type": "B2B",
+            },
+        )
+        sales_file = self.add_file("Sales_July.xml", "tally")
+        self.add_row(
+            sales_file,
+            "tally",
+            {
+                "gstin": GSTIN,
+                "invoice_number": "S-1",
+                "invoice_date": "2026-07-12",
+                "taxable_value": 2000,
+                "igst": 360,
+                "amount": 2360,
+                "party_name": "Acme Traders",
+                "voucher_type": "Sales",
+                "register": "sales",
+                "source": "Sales_July.xml",
+            },
+        )
+
+    def test_two_auto_created_defaults_are_named_by_workflow(self) -> None:
+        self.seed_gst_match()
+        self._seed_sales_match()
+        self.run_workflow("gst_2b_purchase_register")
+        self.run_workflow("gstr_1_sales_register")
+        from apps.engine.recon_service import list_rule_sets
+
+        rulesets = list_rule_sets()["rulesets"]
+        named = {(item["workflow_id"], item["name"]) for item in rulesets}
+        self.assertIn(
+            ("gst_2b_purchase_register", "Default rules for GSTR-2B vs Purchase Register"),
+            named,
+        )
+        self.assertIn(
+            ("gstr_1_sales_register", "Default rules for GSTR-1 vs Sales Register"),
+            named,
+        )
+        default_names = [item["name"] for item in rulesets if item["is_default"]]
+        self.assertEqual(len(default_names), len(set(default_names)))
+
+    def test_legacy_default_name_still_loads_and_is_relabelled(self) -> None:
+        self.seed_gst_match()
+        import json as json_lib
+        from datetime import datetime, timezone
+
+        from apps.engine.db import ReconRuleSet, get_session
+        from apps.engine.recon_engine import DEFAULT_RULES, normalise_rules
+
+        session = get_session()
+        try:
+            row = ReconRuleSet(
+                name="Default reconciliation rules",
+                workflow_id="gst_2b_purchase_register",
+                client_id=None,
+                version=1,
+                is_default=1,
+                config_json=json_lib.dumps(normalise_rules(DEFAULT_RULES)),
+                notes="Created automatically from the built-in safe defaults.",
+                created_by="system",
+                created_at=datetime.now(timezone.utc),
+            )
+            session.add(row)
+            session.commit()
+            legacy_id = row.id
+        finally:
+            session.close()
+        from apps.engine.recon_service import get_ruleset
+
+        expected = "Default rules for GSTR-2B vs Purchase Register"
+        self.assertEqual(get_ruleset(legacy_id)["name"], expected)
+        result = self.run_workflow("gst_2b_purchase_register")
+        self.assertEqual(result["rules_snapshot"]["ruleset"]["name"], expected)
+
+    def test_persisted_totals_report_undirected_money(self) -> None:
+        # A GST run where neither side says debit or credit: the exact shape
+        # that used to report zero for every rupee.
+        self.seed_gst_match(
+            register_overrides={"voucher_type": "", "document_type": "", "type": ""}
+        )
+        result = self.run_workflow("gst_2b_purchase_register")
+        totals = result["totals"]
+        self.assertEqual(totals["debit_total"], 0.0)
+        self.assertEqual(totals["credit_total"], 0.0)
+        self.assertEqual(totals["undirected_total"], 2360.0)
+        self.assertEqual(totals["records_amount_total"], 2360.0)
+        self.assertEqual(totals["undirected_records"], 2)
+
+        from apps.engine.recon_report import export_reconciliation
+        from apps.engine.recon_service import control_centre
+
+        metrics = control_centre()["metrics"]
+        self.assertEqual(metrics["undirected_total"], 2360.0)
+        self.assertEqual(metrics["records_amount_total"], 2360.0)
+
+        exported = export_reconciliation(result["id"])
+        book = load_workbook(Path(exported["xlsx"]))
+        labels = {
+            row[0].value: row[1].value
+            for row in book["Executive Summary"].iter_rows(min_row=1, max_col=2)
+            if row[0].value
+        }
+        self.assertEqual(labels.get("Total value of all records"), 2360.0)
+        self.assertEqual(labels.get("Total value with no debit/credit direction"), 2360.0)
+        self.assertNotIn("Total debit value", labels)
+        self.assertNotIn("Total credit value", labels)
+

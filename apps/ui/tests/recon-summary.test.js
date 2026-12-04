@@ -14,6 +14,7 @@ const {
   reconInvoiceDisplay,
   toleranceText,
   filterReconRows,
+  reconFilterGroups,
   sortReconRows,
   reconReason,
   formatINR,
@@ -172,6 +173,34 @@ assert.deepEqual(
 assert.deepEqual(
   filterReconRows(rows, "credit_note").map((row) => row.status),
   ["credit_note"]
+);
+// "Only in 2B" and "Only in books" are separate views: a missing purchase
+// invoice and an unfiled supplier invoice are different jobs for the clerk.
+assert.deepEqual(
+  filterReconRows(rows, "books_only").map((row) => row.status),
+  ["books_only"]
+);
+assert.deepEqual(
+  filterReconRows(rows, "portal_only").map((row) => row.status),
+  ["portal_only"]
+);
+
+// --- filter chips only offer categories the run actually contains ---
+assert.deepEqual(
+  reconFilterGroups([
+    { status: "duplicate" },
+    { status: "duplicate" },
+    { status: "duplicate" },
+    { status: "unmatched" },
+  ]).map((group) => [group.key, group.count]),
+  [["duplicate", 3]],
+  "a category with no rows must not become a chip, and unknown statuses are ignored"
+);
+assert.deepEqual(reconFilterGroups([]), []);
+assert.deepEqual(
+  reconFilterGroups([{ status: "portal_only" }, { status: "matched" }]).map((group) => group.key),
+  ["matched", "portal_only"],
+  "chips follow the reviewer's working order, not row order"
 );
 // An unknown status is not swept into any narrow view.
 assert.deepEqual(

@@ -79,7 +79,7 @@ def invoice_docx(path: Path) -> Path:
             "Tax Invoice",
             "Invoice No: INV-2026-0421",
             "Invoice Date: 14/07/2026",
-            "Supplier GSTIN: 29ABCDE1234F1Z5",
+            "Supplier GSTIN: 29AABCR9603R1ZM",
             "Place of Supply: Karnataka",
         ],
         [
@@ -180,7 +180,7 @@ class DocxParsingTests(unittest.TestCase):
             record = parsed["rows"][0]
             self.assertEqual(record["invoice_number"], "INV-2026-0421")
             self.assertEqual(record["invoice_date"], "2026-07-14")
-            self.assertEqual(record["supplier_gstin"], "29ABCDE1234F1Z5")
+            self.assertEqual(record["supplier_gstin"], "29AABCR9603R1ZM")
             self.assertEqual(len(parsed["line_items"]), 2)
             self.assertEqual(parsed["line_items"][0]["amount"], 10000.0)
             self.assertEqual(parsed["line_items"][0]["hsn"], "998221")

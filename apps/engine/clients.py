@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import json
-import re
 import shutil
 
 from apps.engine.db import (
@@ -19,9 +18,13 @@ from apps.engine.db import (
 from apps.engine.firm import get_firm, save_firm
 from apps.engine.library import get_library_path
 from apps.engine.profiles import EXTRA_FIELDS, normalize_profile, resolve_profile
-from apps.engine.settings import isolated_period_output_dir
-
-GSTIN_RE = re.compile(r"^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][A-Z0-9]Z[A-Z0-9]$")
+from apps.engine.settings import (
+    forget_ui_location,
+    get_output_root,
+    isolated_period_output_dir,
+    safe_folder_name,
+)
+from apps.engine.validators.gstin import GSTIN_RE, gstin_checksum_ok
 
 
 def _normalize_gstin(value: str | None) -> str | None:
@@ -34,6 +37,22 @@ def _normalize_gstin(value: str | None) -> str | None:
         raise ValueError("GSTIN must be 15 characters if you enter one.")
     if not GSTIN_RE.match(cleaned):
         raise ValueError("That does not look like a GSTIN.")
+    if not gstin_checksum_ok(cleaned):
+        # A single mistyped character still looks like a GSTIN, so only the
+        # check digit catches it. Storing it would break every GSTR upload for
+        # this client, and editing is the only way back.
+        raise ValueError(
+            "That GSTIN's last character does not match its check digit. Check for a typo."
+        )
+    return cleaned
+
+
+def _clean_client_name(name: str | None) -> str:
+    cleaned = (name or "").strip()
+    if not cleaned:
+        raise ValueError("Client name is required.")
+    if len(cleaned) > 200:
+        raise ValueError("Client name is too long.")
     return cleaned
 
 
@@ -126,11 +145,7 @@ def create_client(name: str, gstin: str | None = None, profile: dict | None = No
     if firm is None:
         firm = save_firm("My firm")
 
-    cleaned = (name or "").strip()
-    if not cleaned:
-        raise ValueError("Client name is required.")
-    if len(cleaned) > 200:
-        raise ValueError("Client name is too long.")
+    cleaned = _clean_client_name(name)
 
     gstin_value = _normalize_gstin(gstin)
 
@@ -148,6 +163,44 @@ def create_client(name: str, gstin: str | None = None, profile: dict | None = No
         row = Client(id=client_id, firm_id=firm["id"], name=cleaned, gstin=gstin_value)
         _apply_profile(row, profile)
         session.add(row)
+        session.commit()
+        session.refresh(row)
+        return client_to_dict(row)
+    finally:
+        session.close()
+
+
+def update_client_identity(
+    client_id: int, name: str | None, gstin: str | None = None
+) -> dict:
+    """Correct a client's legal name and GSTIN without deleting the client.
+
+    The name is printed on every workbook cover and the GSTIN heads every GSTR
+    upload file, so a typo used to mean deleting the client and starting the
+    months again. The checks here are the create screen's own, run through the
+    same helpers, so an edit cannot slip in an identity that create would have
+    refused.
+    """
+    cleaned = _clean_client_name(name)
+    gstin_value = _normalize_gstin(gstin)
+    session = get_session()
+    try:
+        row = session.get(Client, client_id)
+        if row is None:
+            raise ValueError("Client was not found.")
+        duplicate = (
+            session.query(Client)
+            .filter(
+                Client.firm_id == row.firm_id,
+                Client.name == cleaned,
+                Client.id != row.id,
+            )
+            .first()
+        )
+        if duplicate is not None:
+            raise ValueError("A client with that name already exists.")
+        row.name = cleaned
+        row.gstin = gstin_value
         session.commit()
         session.refresh(row)
         return client_to_dict(row)
@@ -235,8 +288,10 @@ def delete_client(client_id: int) -> None:
         delete_workspace_reconciliation(session, client_id=cid)
         folders = []
         preview_file_ids = []
+        period_ids = []
         for period in session.query(Period).filter(Period.client_id == cid).all():
             period_id = period.id
+            period_ids.append(period_id)
             try:
                 folders.append(isolated_period_output_dir(period))
             except OSError:
@@ -256,6 +311,11 @@ def delete_client(client_id: int) -> None:
         session.close()
 
     purge_previews(preview_file_ids)
+    # The desk remembers the client it was last showing. Left behind, that
+    # pointer reopens a row that no longer exists and the Clients screen keeps
+    # a red "Client was not found." that no reload can clear.
+    forget_ui_location(client_id=cid, period_ids=period_ids)
+
     disk = get_library_path() / "files" / str(cid)
     if disk.exists():
         shutil.rmtree(disk, ignore_errors=True)

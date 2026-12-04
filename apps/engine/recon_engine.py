@@ -2191,16 +2191,26 @@ def _summarise(
     unresolved_amount = ZERO
     debit_total = ZERO
     credit_total = ZERO
-    for record in left:
+    undirected_total = ZERO
+    debit_records = 0
+    credit_records = 0
+    undirected_records = 0
+    # Every record lands in exactly one bucket.  GSTR-2B, purchase-register and
+    # sales-register rows carry a single unsigned amount with no debit/credit
+    # column and no voucher marker, so their direction is "".  Those rows are
+    # not drops and are not forced into debit or credit: they get their own
+    # bucket, and debit/credit/undirected together are the whole run.
+    for record in (*left, *right):
+        amount = record.amount or ZERO
         if record.direction == "debit":
-            debit_total += record.amount or ZERO
+            debit_total += amount
+            debit_records += 1
         elif record.direction == "credit":
-            credit_total += record.amount or ZERO
-    for record in right:
-        if record.direction == "debit":
-            debit_total += record.amount or ZERO
-        elif record.direction == "credit":
-            credit_total += record.amount or ZERO
+            credit_total += amount
+            credit_records += 1
+        else:
+            undirected_total += amount
+            undirected_records += 1
     for proposal in proposals:
         counts[proposal.classification] = counts.get(proposal.classification, 0) + 1
         if proposal.status == "matched":
@@ -2240,6 +2250,7 @@ def _summarise(
     mixed_currencies = len(currencies) > 1
     left_total = sum((record.amount or ZERO for record in left), ZERO)
     right_total = sum((record.amount or ZERO for record in right), ZERO)
+    records_amount_total = left_total + right_total
     return {
         "engine_version": ENGINE_VERSION,
         "rules": rules,
@@ -2252,8 +2263,13 @@ def _summarise(
             "difference": None if mixed_currencies else float(left_total - right_total),
             "matched_amount": None if mixed_currencies else float(matched_amount),
             "unresolved_amount": None if mixed_currencies else float(unresolved_amount),
+            # debit + credit + undirected always equals records_amount_total,
+            # which equals left_amount + right_amount. No amount is counted
+            # twice and none is silently dropped.
             "debit_total": None if mixed_currencies else float(debit_total),
             "credit_total": None if mixed_currencies else float(credit_total),
+            "undirected_total": None if mixed_currencies else float(undirected_total),
+            "records_amount_total": None if mixed_currencies else float(records_amount_total),
             "mixed_currencies": mixed_currencies,
             "by_currency": {
                 code: {
@@ -2265,6 +2281,9 @@ def _summarise(
             },
             "left_rows": len(left),
             "right_rows": len(right),
+            "debit_records": debit_records,
+            "credit_records": credit_records,
+            "undirected_records": undirected_records,
             "matched_records": matched_records,
             "unmatched_records": unmatched_records,
             "proposed_records": proposed_records,
@@ -2883,8 +2902,13 @@ def compare_balances(
             "unresolved_amount": float((left_total - right_total).copy_abs()),
             "debit_total": 0.0,
             "credit_total": 0.0,
+            "undirected_total": 0.0,
+            "records_amount_total": 0.0,
             "left_rows": sum(len(items) for items in control.values()),
             "right_rows": sum(len(items) for items in subledger.values()),
+            "debit_records": 0,
+            "credit_records": 0,
+            "undirected_records": 0,
             "matched_records": counts["matched"],
             "unmatched_records": counts["left_only"] + counts["right_only"],
             "proposed_records": counts["review_required"],

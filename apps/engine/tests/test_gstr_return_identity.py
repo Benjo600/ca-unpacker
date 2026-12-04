@@ -9,7 +9,7 @@ from apps.engine.db import ExtractedRow, get_session, reset_engine
 from apps.engine.dump import ingest_paths, start_job
 from apps.engine.periods import create_period
 
-CLIENT = "29ABCDE1234F1Z5"
+CLIENT = "29AABCR9603R1ZM"
 VENDOR = "27AAPFU0939F1ZV"
 
 

@@ -39,7 +39,7 @@ from apps.engine.tests.fixtures_stage5 import invoice_lines, write_invoice_pdf
 from make_test_dump import JPEG, PNG, pdf_with_text
 
 GSTIN = "27AAPFU0939F1ZV"
-CLIENT_GSTIN = "29ABCDE1234F1Z5"
+CLIENT_GSTIN = "29AABCR9603R1ZM"
 
 
 def _write_readme(folder: Path, title: str, intro: str, rows: list[tuple[str, str, str, str]]) -> None:

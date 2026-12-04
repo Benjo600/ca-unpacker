@@ -13,7 +13,7 @@ from apps.engine.folder_health import analyse, format_report
 
 from apps.engine.tests.test_office_documents import write_docx
 
-GSTIN = "29ABCDE1234F1Z5"
+GSTIN = "29AABCR9603R1ZM"
 
 
 def bank_docx(path: Path, *, closing: str = "1,11,299.50") -> Path:

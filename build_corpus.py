@@ -1389,7 +1389,7 @@ def build_gst(corpus: Corpus, plan: list[tuple[str, int]] | None = None, scale: 
                     continue
                 if variant == "2b_malformed":
                     _write_json(corpus, f"gst/{name}",
-                                '{"gstin": "29ABCDE1234F1Z5", "file": "%s", '
+                                '{"gstin": "29AABCR9603R1ZM", "file": "%s", '
                                 '"data": {"docdata": {"b2b": [' % name)
                     corpus.add(
                         f"gst/{name}",
@@ -1451,7 +1451,7 @@ def build_gst(corpus: Corpus, plan: list[tuple[str, int]] | None = None, scale: 
                               notes="valid empty GSTR-1"),
                     )
                     continue
-                _write_json(corpus, f"gst/{name}", '{"gstin": "29ABCDE1234F1Z5", "file": "%s", "fp": "072026", "b2b": [' % name)
+                _write_json(corpus, f"gst/{name}", '{"gstin": "29AABCR9603R1ZM", "file": "%s", "fp": "072026", "b2b": [' % name)
                 corpus.add(
                     f"gst/{name}",
                     Entry(path=f"gst/{name}", family="gst", kind="gstr_1",
@@ -1480,7 +1480,7 @@ def build_gst(corpus: Corpus, plan: list[tuple[str, int]] | None = None, scale: 
                           notes="GSTR-3B with no blocks: one placeholder row"),
                 )
                 continue
-            _write_json(corpus, f"gst/{name}", '{"gstin": "29ABCDE1234F1Z5", "file": "%s", "ret_period": ' % name)
+            _write_json(corpus, f"gst/{name}", '{"gstin": "29AABCR9603R1ZM", "file": "%s", "ret_period": ' % name)
             corpus.add(
                 f"gst/{name}",
                 Entry(path=f"gst/{name}", family="gst", kind="gstr_3b",
@@ -1765,7 +1765,7 @@ def build_junk(corpus: Corpus) -> None:
                      outcome="unclassified", rows=None, notes="50 MB binary blob"))
 
     # 02 - text-shaped junk ----------------------------------------------
-    corpus.path("junk/02-text/truncated.json").write_text('{"gstin": "29ABCDE1234F1Z5", "data": ', encoding="utf-8")
+    corpus.path("junk/02-text/truncated.json").write_text('{"gstin": "29AABCR9603R1ZM", "data": ', encoding="utf-8")
     corpus.add("junk/02-text/truncated.json",
                Entry(path="junk/02-text/truncated.json", family="junk", kind="unknown",
                      outcome="unclassified", rows=None, notes="truncated JSON"))
@@ -1969,7 +1969,7 @@ def build_junk(corpus: Corpus) -> None:
                Entry(path="junk/08-edge/unknown_bank_document.pdf", family="junk", kind="invoice",
                      rows=1, line_items=1, totals={}, notes="invoice named like a bank document"))
     corpus.path("junk/08-edge/gstr_with_no_rows.json").write_text(
-        json.dumps({"gstin": "29ABCDE1234F1Z5", "data": {"docdata": {"b2b": []}}}), encoding="utf-8")
+        json.dumps({"gstin": "29AABCR9603R1ZM", "data": {"docdata": {"b2b": []}}}), encoding="utf-8")
     corpus.add("junk/08-edge/gstr_with_no_rows.json",
                Entry(path="junk/08-edge/gstr_with_no_rows.json", family="junk", kind="gstr_2b",
                      outcome="needs_review", rows=0, notes="valid 2B with no invoices"))

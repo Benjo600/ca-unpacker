@@ -83,7 +83,8 @@ class VendorStatementPipelineTests(unittest.TestCase):
         self.assertEqual(stored["parser_id"], "vendor_statement")
         self.assertEqual(stored["parse_row_count"], 2)
 
-        rows = get_session().query(ExtractedRow).all()
+        with get_session() as session:
+            rows = session.query(ExtractedRow).all()
         self.assertEqual(len(rows), 2)
         self.assertTrue(all(row.kind == "vendor_statement" for row in rows))
 

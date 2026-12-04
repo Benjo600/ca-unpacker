@@ -196,7 +196,7 @@ class _IsolatedApp(unittest.TestCase):
             self.skipTest(f"firm/clients/periods not ready: {exc}")
 
         save_firm("Test firm")
-        client = create_client("Acme", gstin="29ABCDE1234F1Z5")
+        client = create_client("Acme", gstin="29AABCR9603R1ZM")
         return create_period(client["id"], "Jul 2026")
 
     def _require_dump_json(self, *paths: Path) -> None:

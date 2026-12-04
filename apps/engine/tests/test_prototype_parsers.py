@@ -88,7 +88,7 @@ class MixedDumpPackTests(unittest.TestCase):
         from apps.engine.pipeline import get_period_pack
 
         save_firm("Test firm")
-        client = create_client("Acme")
+        client = create_client("Acme", gstin="29AABCR9603R1ZM")
         period = create_period(client["id"], "Jul 2026")
         job = start_job(period["id"])
         mixed = [HDFC, ACME, GSTR_2B, GSTR_1, GSTR_3B, TALLY_XML, ZOHO_CSV]

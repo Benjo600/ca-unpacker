@@ -195,7 +195,7 @@ class CrossCheckTests(unittest.TestCase):
             {"supplier_name": "Acme", "invoice_value": 1180, "taxable_value": 1000},
         ]
         portal = [
-            {"gstin": "29ABCDE1234F1Z5", "trade_name": "Acme", "invoice_value": 1180, "taxable": 1000},
+            {"gstin": "29AABCR9603R1ZM", "trade_name": "Acme", "invoice_value": 1180, "taxable": 1000},
         ]
         review = evaluate_file_review(
             profile=_profile(gst_registered=True),
@@ -212,7 +212,7 @@ class CrossCheckTests(unittest.TestCase):
                 {"supplier_name": "Acme", "invoice_value": 1180, "taxable_value": 1000},
             ],
             gstr_2b_rows=[
-                {"gstin": "29ABCDE1234F1Z5", "trade_name": "Acme", "invoice_value": 11800, "taxable": 10000},
+                {"gstin": "29AABCR9603R1ZM", "trade_name": "Acme", "invoice_value": 11800, "taxable": 10000},
             ],
         )
         flag = next(x for x in review["checks"] if x["code"] == "review_purchases_vs_2b")
@@ -249,7 +249,7 @@ class CrossCheckTests(unittest.TestCase):
                 {"supplier_name": "Acme", "invoice_number": "101", "invoice_value": 1180},
             ],
             gstr_2b_rows=[
-                {"gstin": "29ABCDE1234F1Z5", "invoice_number": "101", "invoice_value": 1180},
+                {"gstin": "29AABCR9603R1ZM", "invoice_number": "101", "invoice_value": 1180},
             ],
         )
         flag = next(x for x in review["checks"] if x["code"] == "check_duplicate_invoice")

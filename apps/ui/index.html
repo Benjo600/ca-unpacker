@@ -417,6 +417,7 @@
           </nav>
           <p class="eyebrow type-kicker">Client</p>
           <h1 class="type-page-title" id="period-client-name">Client</h1>
+          <button type="button" class="text-btn" id="edit-client-identity">Edit name or GSTIN</button>
         </header>
 
         <form id="profile-form" class="profile-card ui-card-compact" autocomplete="off">
@@ -551,10 +552,12 @@
             <p class="eyebrow">Earlier versions</p>
             <div id="pack-history-list"></div>
           </div>
+          <p id="duplicate-note" class="notice" role="status" aria-live="polite" hidden></p>
         </div>
         <div class="drop-actions">
           <button type="button" id="open-pack">Open in Excel</button>
           <button type="button" class="ghost" id="open-folder">Open pack folder</button>
+          <button type="button" class="ghost" id="remove-duplicates">Remove duplicate files</button>
         </div>
       </section>
 
@@ -879,6 +882,25 @@
     </div>
   </div>
 
+  <div id="client-identity-modal" class="modal hidden">
+    <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="client-identity-title">
+      <p class="eyebrow">Edit client</p>
+      <h1 id="client-identity-title">Fix the name or GSTIN</h1>
+      <p class="lede">The legal name is printed on every Excel cover and the GSTIN heads each GSTR upload. Correcting them here keeps the client's periods, files and packs.</p>
+      <form id="client-identity-form" autocomplete="off">
+        <label for="client-identity-name">Client name</label>
+        <input id="client-identity-name" type="text" maxlength="200" placeholder="Legal name as you file it" />
+        <label for="client-identity-gstin">GSTIN <span class="optional">optional</span></label>
+        <input id="client-identity-gstin" type="text" maxlength="15" placeholder="27AAAAA0000A1Z5" />
+        <p id="client-identity-error" class="error" hidden></p>
+        <div class="drop-actions">
+          <button type="submit" id="client-identity-submit">Save changes</button>
+          <button type="button" class="ghost" id="client-identity-cancel">Cancel</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
   <div id="remove-file-modal" class="modal hidden">
     <div class="modal-card">
       <p class="eyebrow">Remove file</p>
@@ -888,6 +910,19 @@
       <div class="drop-actions">
         <button type="button" class="danger" id="remove-file-confirm">Remove file</button>
         <button type="button" class="ghost" id="remove-file-cancel">Keep file</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="remove-duplicates-modal" class="modal hidden">
+    <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="remove-duplicates-title">
+      <p class="eyebrow">Remove duplicate files</p>
+      <h1 id="remove-duplicates-title">Remove the extra copies in this period?</h1>
+      <p class="lede">A document stored twice is counted twice, so reconciliation reports duplicates and matches nothing. The earliest copy of each document is kept, every extra copy is removed, and the Excels are rebuilt from the files that remain. Other files in this period are not touched.</p>
+      <p id="remove-duplicates-error" class="error" hidden></p>
+      <div class="drop-actions">
+        <button type="button" class="danger" id="remove-duplicates-confirm">Remove extra copies</button>
+        <button type="button" class="ghost" id="remove-duplicates-cancel">Keep them</button>
       </div>
     </div>
   </div>

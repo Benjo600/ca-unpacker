@@ -10,7 +10,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 GSTIN = "27AAPFU0939F1ZV"
-OTHER_GSTIN = "29ABCDE1234F1Z5"
+OTHER_GSTIN = "29AABCR9603R1ZM"
 
 
 def invoice(**overrides):

@@ -10,7 +10,7 @@ ROOT = Path(__file__).resolve().parents[3]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-GSTIN = "29ABCDE1234F1Z5"
+GSTIN = "29ABCDE1234F1ZW"
 
 
 def _row(

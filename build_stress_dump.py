@@ -28,7 +28,7 @@ JUNK = DUMP / "05-junk-stress"
 MIXED = DUMP / "06-mixed-stress"
 
 GSTIN = "27AAPFU0939F1ZV"
-CLIENT_GSTIN = "29ABCDE1234F1Z5"
+CLIENT_GSTIN = "29AABCR9603R1ZM"
 
 
 def indian(value: Decimal | float | int) -> str:
@@ -452,7 +452,7 @@ def build_gst() -> None:
         encoding="utf-8",
     )
 
-    (GST / "GSTR-2B_broken.json").write_text("{ \"gstin\": \"29ABCDE1234F1Z5\", \"data\": ", encoding="utf-8")
+    (GST / "GSTR-2B_broken.json").write_text("{ \"gstin\": \"29AABCR9603R1ZM\", \"data\": ", encoding="utf-8")
 
 
 def build_books() -> None:

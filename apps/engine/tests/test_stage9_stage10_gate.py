@@ -40,7 +40,7 @@ class Stage9UpdateGateTests(unittest.TestCase):
             self.assertIn(gate, body)
             self.assertLess(
                 body.index(gate),
-                body.index("start_job("),
+                body.index("_admit_job("),
                 f"{name} must check the update gate before creating a job",
             )
             self.assertIn('"ok": False, "error": str(exc)', body)

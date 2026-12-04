@@ -116,7 +116,7 @@ def _cover_count_sum(book) -> int | None:
 
 def _gstr2b_json(path: Path, invoices: list[dict]) -> Path:
     payload = {
-        "gstin": "29ABCDE1234F1Z5",
+        "gstin": "29AABCR9603R1ZM",
         "rtnprd": "072026",
         "data": {
             "docdata": {
@@ -190,7 +190,7 @@ class _IsolatedApp(unittest.TestCase):
         from apps.engine.periods import create_period
 
         save_firm("Test firm")
-        client = create_client("Acme", gstin="29ABCDE1234F1Z5")
+        client = create_client("Acme", gstin="29AABCR9603R1ZM")
         return create_period(client["id"], "Jul 2026")
 
     def _dump_paths(self, paths: list[Path]) -> tuple[dict, dict | None, dict]:

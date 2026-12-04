@@ -880,6 +880,10 @@ def _ingest_paths_claimed(job_id: int, paths: list[str]) -> dict:
             row.content_sha256 = sha256
             copied_count += 1
             verified_present[sha256] = row.original_name
+            # The bytes are already published in the library, so record the row
+            # now. If the user cancels during classification, the files copied
+            # so far stay in the period instead of vanishing with the rollback.
+            session.commit()
 
             if source.suffix.lower() == ".xls":
                 from apps.engine.parsers.office import anydoc_available
