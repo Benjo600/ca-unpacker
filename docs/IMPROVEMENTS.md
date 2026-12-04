@@ -158,9 +158,31 @@ Ground rules:
 
 * **M-2 (updater signing)** — needs a signing-key decision from the product
   owner; nothing else in the 3 Dec security review is open.
-* **pdfplumber table finding and SAP header matching** — the real cost in
-  books shards (per the corrected 4 Dec profile); each change needs an A/B
-  wall-clock pair and an output-equality check.
+* **pdfplumber table finding** — still the largest real cost in books shards
+  (per the corrected 4 Dec profile); needs the same A/B + equality discipline.
+
+## 2026-12-05 — SAP header-alias matching walked the whole alias list
+
+* **Bug discovered:** not a correctness bug — `_segment_header_tokens` and
+  `field_for_header` scanned every field alias per header token; the profiler
+  attributed ~62 s of a 717 s books-shard run to these two functions.
+* **Root cause:** linear scans where the match is decided by the header's
+  first (or last) word.
+* **Code change:** both scans are now indexed by the decisive word — the
+  tokeniser looks up aliases by first token, and `field_for_header` looks up
+  aliases that are whole-word prefixes or suffixes of the header, visiting
+  candidates in the original order.
+* **Regression test:** existing SAP parser suite (34 tests) + an exhaustive
+  function-level equivalence check: 1,263 header variants (every alias with
+  realistic decorations and edge cases), 0 mismatches against the previous
+  implementation.
+* **Before/after accuracy:** the same 60-document SAP shard graded before
+  and after: 60/60 pass both ways, **0 field differences** across all
+  result rows.
+* **Before/after speed:** wall-clock A/B on the same shard, same load:
+  **80.1 s / 79.0 s (old) vs 69.4 s / 68.2 s (new)** — about 13% faster.
+* **Verification result:** commit `7c3d3cd`; A/B completed 00:58 IST 5 Dec
+  (the earlier "NOT VERIFIED" marker is now discharged).
 * **Family-level field accuracy** — grade CSVs carry per-file rows/kinds/
   totals/balance evidence; family coverage is banks-heavy so far.  Fresh
   diverse-family shards are generated into the factory's `03_FAMILIES` root
