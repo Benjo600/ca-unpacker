@@ -44,6 +44,7 @@ from apps.engine.pack.gstr_json import (
     build_gstr_report,
 )
 from apps.engine.file_review import evaluate_file_review
+from apps.engine.evidence_review import build_review, profile_signature, read_review, source_signature
 from apps.engine.profiles import resolve_profile
 from apps.engine.treatment import evaluate_treatment
 from apps.engine.recon import reconcile
@@ -991,8 +992,24 @@ def _parse_period_locked(period_id: int, job_id: int | None = None) -> dict | No
                 session.add(ExtractedRow(**spec))
 
             session.query(DataPack).filter(DataPack.period_id == period_id).delete()
+            # Store the evidence review only in the local database, not in
+            # pack_summary.json that may travel with a shared Excel folder.
+            _days, amount_tolerance = effective_tolerances(period_id)
+            evidence_review = build_review(
+                files=files, bank_files=bank_files, books_rows=books_rows,
+                recon_rows=(recon_result or {}).get("rows") or (),
+                amount_tolerance=amount_tolerance,
+            )
+            evidence_review["source_signature"] = source_signature(files)
+            evidence_review["profile_signature"] = profile_signature(client, period)
+            checklist = (file_review or {}).get("checklist") or []
+            evidence_review["expected_missing"] = [
+                str(item.get("label") or "")[:120] for item in checklist
+                if item.get("status") == "missing" and item.get("grade") == "essential"
+            ][:20]
             pack = DataPack(
                 period_id=period_id,
+                review_evidence_json=json.dumps(evidence_review, ensure_ascii=False),
                 job_id=job_id,
                 bank_xlsx_key=str(live_dir / "pack_summary.json"),
                 balance_status=bank_status,
@@ -1406,6 +1423,8 @@ def _dispatch(path: Path, kind: str, filename: str, client_id: int | None = None
             "page_count": parsed.get("page_count"),
             "account_number": parsed.get("account_number"),
             "ifsc": parsed.get("ifsc"),
+            "document_type": parsed.get("document_type"),
+            "card_last4": parsed.get("card_last4"),
             "candidate_count": parsed.get("candidate_count"),
             "dropped_count": dropped,
             "duplicate_count": duplicates,
@@ -1538,7 +1557,14 @@ def _get_period_pack_locked(period_id: int) -> dict | None:
                 payload["files"] = bank.get("files", []) if bank else []
                 return _attach_preflight(payload, summary, None)
             return _attach_preflight(payload, summary, report)
-        return _attach_preflight(pack_dict(pack, summary_path, summary), summary, report)
+        payload = pack_dict(pack, summary_path, summary)
+        if not (report and report.blocked):
+            files = session.query(StoredFile).filter_by(period_id=period_id).all()
+            client = session.get(Client, period.client_id)
+            payload["evidence_review"] = read_review(
+                pack.review_evidence_json, files, client=client, period=period
+            )
+        return _attach_preflight(payload, summary, report)
     finally:
         session.close()
 

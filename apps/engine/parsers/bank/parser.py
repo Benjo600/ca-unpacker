@@ -97,6 +97,19 @@ def deposit_advice_facts(text: str) -> dict:
     return facts
 
 
+def _card_last4(header: str) -> str | None:
+    # Persist just the suffix, never the number. Do not guess from headers
+    # that do not explicitly label the card number.
+    match = re.search(
+        r"\bcard\s*(?:no\.?|number)\s*[:\-]?\s*((?:[x*•0-9][ -]*){4,22})",
+        header, re.I,
+    )
+    if not match:
+        return None
+    raw = re.sub(r"[ -]", "", match.group(1))
+    return raw[-4:] if re.fullmatch(r"[xX*•0-9]{0,15}\d{4}", raw) else None
+
+
 def looks_like_card_statement(header: str) -> bool:
     """A card statement is a ledger with no running balance and two amount columns.
 
@@ -375,6 +388,7 @@ def parse_bank_statement(
         "profile": profile.key,
         "profile_label": profile.label,
         "document_type": "credit_card" if card_statement else "",
+        "card_last4": _card_last4(header) if card_statement else None,
         "engine": extracted.engine,
         "pdf_type": extracted.pdf_type,
         "input_type": "image" if is_image else "pdf",

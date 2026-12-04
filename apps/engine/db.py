@@ -154,6 +154,7 @@ class DataPack(Base):
     period_id: Mapped[int] = mapped_column(ForeignKey("periods.id"))
     job_id: Mapped[int | None] = mapped_column(ForeignKey("jobs.id"), nullable=True)
     bank_xlsx_key: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    review_evidence_json: Mapped[str | None] = mapped_column(String, nullable=True)
     balance_status: Mapped[str | None] = mapped_column(String(20), nullable=True)
     row_count: Mapped[int] = mapped_column(Integer, default=0)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
