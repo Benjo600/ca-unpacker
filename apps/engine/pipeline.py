@@ -32,6 +32,7 @@ from apps.engine.outcomes import (
     image_review_outcome,
     persist_file_outcome,
 )
+from apps.engine.parse_budget import BudgetExceeded, ParseCancelled, parsing_budget
 from apps.engine.pdf_passwords import get_file_password, redact_known_passwords
 from apps.engine.preflight import PreflightReport, load_report, run_preflight, save_report
 from apps.engine.settings import isolated_period_output_dir
@@ -353,7 +354,10 @@ def parse_period(period_id: int, job_id: int | None = None) -> dict | None:
 
 def _parse_period_locked(period_id: int, job_id: int | None = None) -> dict | None:
     from apps.engine.classifier import is_raster_path
-    from apps.engine.dump import JobCancelled
+    from apps.engine.dump import JobCancelled, job_cancel_requested
+
+    def cancelled():
+        return job_cancel_requested(job_id)
 
     session = get_session()
     try:
@@ -363,7 +367,7 @@ def _parse_period_locked(period_id: int, job_id: int | None = None) -> dict | No
             .order_by(StoredFile.id.asc())
             .all()
         )
-        _recover_password_unknowns(session, files)
+        _recover_password_unknowns(session, files, cancelled)
         period = session.get(Period, period_id)
         client = session.get(Client, period.client_id) if period else None
         pending_extracted: list[dict] = []
@@ -419,7 +423,12 @@ def _parse_period_locked(period_id: int, job_id: int | None = None) -> dict | No
                 # Assess before dispatch, even if OCR could identify the kind.
                 # No suspect values may reach row storage, reports or exports.
                 try:
-                    image_issue = image_review_outcome(extract_image(path).image_review_code)
+                    with parsing_budget(cancelled):
+                        image_issue = image_review_outcome(extract_image(path).image_review_code)
+                except ParseCancelled:
+                    raise JobCancelled() from None
+                except BudgetExceeded:
+                    image_issue = FileOutcomeResult(FileOutcome.NEEDS_REVIEW, "parser_budget", "Document exceeded parsing limits.")
                 except Exception as exc:
                     _log_parse_failure(stored, kind, exc)
                     image_issue = image_review_outcome("image_ocr_failed")
@@ -428,7 +437,7 @@ def _parse_period_locked(period_id: int, job_id: int | None = None) -> dict | No
                     session.commit()
                     continue
             if kind == "unknown":
-                if stored.parse_reason_code == "classification_failed":
+                if stored.parse_reason_code in {"classification_failed", "parser_budget"}:
                     continue  # Keep the file and the actionable diagnosis until its type is set.
                 persist_file_outcome(
                     stored,
@@ -442,7 +451,16 @@ def _parse_period_locked(period_id: int, job_id: int | None = None) -> dict | No
                 session.commit()
                 continue
             try:
-                rows, extra = _dispatch_stored(stored, path, kind)
+                with parsing_budget(cancelled):
+                    rows, extra = _dispatch_stored(stored, path, kind)
+            except ParseCancelled:
+                raise JobCancelled() from None
+            except BudgetExceeded:
+                message = "Document exceeded parsing limits and was excluded. Try a smaller document."
+                stored.classify_reason = message
+                persist_file_outcome(stored, FileOutcomeResult(FileOutcome.NEEDS_REVIEW, "parser_budget", message))
+                session.commit()
+                continue
             except Exception as exc:
                 _log_parse_failure(stored, kind, exc)
                 message = _redact_secret(str(exc), stored.id)
@@ -1045,6 +1063,8 @@ def _review_status(stored: StoredFile) -> str | None:
         return "low-quality image" if image_issue.reason_code == "low_quality_image" else "image needs review"
     if str(stored.parse_reason_code or "").startswith("gstr_"):
         return "GST return excluded"
+    if stored.parse_reason_code == "parser_budget":
+        return "document limit exceeded"
     kind = file_kind(stored)
     reason = (stored.classify_reason or "").lower()
     if "password" in reason:
@@ -1249,7 +1269,7 @@ def _dispatch_stored(stored: StoredFile, path: Path, kind: str) -> tuple[list[di
     return _dispatch(path, kind, stored.original_name, client_id)
 
 
-def _recover_password_unknowns(session, files: list[StoredFile]) -> None:
+def _recover_password_unknowns(session, files: list[StoredFile], cancelled=None) -> None:
     """Re-classify password-protected files once a password has been set.
 
     An encrypted PDF used to classify as ``unknown`` and then be skipped
@@ -1272,8 +1292,17 @@ def _recover_password_unknowns(session, files: list[StoredFile]) -> None:
         path = resolve_storage_key(stored.storage_key)
         if not path.exists():
             continue
-        with using_password(get_file_password(stored.id)):
-            result = classify_path(path)
+        try:
+            with using_password(get_file_password(stored.id)), parsing_budget(cancelled):
+                result = classify_path(path)
+        except ParseCancelled:
+            from apps.engine.dump import JobCancelled
+            raise JobCancelled() from None
+        except BudgetExceeded:
+            message = "The document exceeded parsing limits after unlocking."
+            persist_file_outcome(stored, FileOutcomeResult(FileOutcome.NEEDS_REVIEW, "parser_budget", message))
+            session.commit()
+            continue
         if result.kind != "unknown":
             stored.detected_kind = result.kind
             stored.confidence = result.confidence

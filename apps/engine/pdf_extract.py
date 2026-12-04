@@ -11,6 +11,8 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from apps.engine.parse_budget import checkpoint
+
 _log = logging.getLogger(__name__)
 
 
@@ -369,7 +371,9 @@ def _extract_with_pymupdf(path: Path, password: str | None = None) -> ExtractedP
     try:
         if doc.needs_pass and not (password and doc.authenticate(password)):
             return None
+        checkpoint(len(doc))
         for index, page in enumerate(doc, start=1):
+            checkpoint(index)
             text = page.get_text() or ""
             height = float(page.rect.height)
             width = float(page.rect.width)
@@ -528,7 +532,9 @@ def _extract_with_pdfplumber(path: Path, password: str | None = None) -> Extract
             pages: list[PageText] = []
             words: list[WordBox] = []
             tables: list[ExtractedTable] = []
+            checkpoint(len(pdf.pages))
             for index, page in enumerate(pdf.pages, start=1):
+                checkpoint(index)
                 try:
                     text = page.extract_text() or ""
                 except Exception:
@@ -707,7 +713,9 @@ def _extract_with_pypdf(path: Path, password: str | None = None) -> ExtractedPdf
             return ExtractedPdf(pdf_type="encrypted", page_count=_reader_page_count(reader), engine="pypdf")
     pages: list[PageText] = []
     lines: list[LineBox] = []
+    checkpoint(len(reader.pages))
     for index, page in enumerate(reader.pages, start=1):
+        checkpoint(index)
         try:
             text = page.extract_text() or ""
         except Exception:

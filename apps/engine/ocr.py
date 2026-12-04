@@ -13,6 +13,7 @@ from collections import OrderedDict
 from pathlib import Path
 from apps.engine import private_staging
 
+from apps.engine.parse_budget import checkpoint
 from apps.engine.imageprep import (
     assess as _assess_image,
     deskew as _deskew_image,
@@ -683,7 +684,9 @@ def ocr_pdf(path: Path, password: str | None = None) -> ExtractedPdf:
     warnings: list[str] = []
     engine_name = "none"
     try:
+        checkpoint(len(document))
         for index in range(len(document)):
+            checkpoint(index + 1)
             page = document[index]
             page_no = index + 1
             try:
@@ -845,7 +848,9 @@ def ocr_pdf_pages(
     total_pages = 0
     try:
         total_pages = len(document)
+        checkpoint(total_pages)
         for index in wanted:
+            checkpoint(index)
             if index > len(document):
                 warnings.append(f"page {index} does not exist in this document")
                 continue
