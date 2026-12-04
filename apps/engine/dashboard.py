@@ -3,7 +3,8 @@ from __future__ import annotations
 import json
 from datetime import datetime, timezone
 
-from apps.engine.db import Client, Job, Period, ReconRun, StoredFile, get_session
+from apps.engine.db import Client, DataPack, Job, Period, ReconRun, StoredFile, get_session
+from apps.engine.evidence_review import read_review
 from apps.engine.kinds import KIND_LABELS
 from apps.engine.recon_datasets import reconciliation_workspace
 from apps.engine.recon_workflows import latest_reconciliation_summary
@@ -120,6 +121,7 @@ def get_dashboard() -> dict:
             }
             for period in periods
         }
+        clients_by_id = {client.id: client for client in clients}
         client_map = {client.id: client.name for client in clients}
         outcome_counts = _outcome_counts(files)
         kind_counts: dict[str, dict] = {}
@@ -195,6 +197,32 @@ def get_dashboard() -> dict:
                 }
             )
 
+        files_by_period = {}
+        for row in files:
+            files_by_period.setdefault(row.period_id, []).append(row)
+        latest_packs = {}
+        for pack in session.query(DataPack.period_id, DataPack.review_evidence_json).order_by(DataPack.id.desc()):
+            latest_packs.setdefault(pack.period_id, pack.review_evidence_json)
+        queue = []
+        for period in periods:
+            sources = files_by_period.get(period.id) or []
+            if not sources:
+                continue
+            review = read_review(
+                latest_packs.get(period.id), sources, client=clients_by_id.get(period.client_id), period=period
+            )
+            counts = (review or {}).get("finding_counts") or {}
+            queue.append({
+                "period_id": period.id, "client_name": client_map.get(period.client_id) or "",
+                "period_label": period.label, "checked": review is not None,
+                "review": int(counts.get("review") or 0),
+                "needs_evidence": int(counts.get("needs_evidence") or 0),
+                "expected_missing": (review or {}).get("expected_missing") or [],
+            })
+        queue.sort(key=lambda item: (-len(item["expected_missing"]), -item["review"],
+                                     -item["needs_evidence"], item["checked"],
+                                     item["client_name"], -item["period_id"]))
+
         total_rows = sum(
             int(getattr(row, "parse_row_count", 0) or 0) for row in files
         )
@@ -236,6 +264,8 @@ def get_dashboard() -> dict:
         "document_types": document_types,
         "recent_activity": activity,
         "attention": attention,
+        "evidence_queue": queue[:100],
+        "evidence_period_count": len(queue),
         "latest_reconciliation": latest_reconciliation,
         "periods": [
             {

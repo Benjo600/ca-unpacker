@@ -1996,7 +1996,44 @@ function moneyCell(value, currency) {
   return td;
 }
 
+function renderEvidenceReview(pack) {
+  const block = document.getElementById("evidence-review-block");
+  const list = document.getElementById("evidence-review-items");
+  if (!block || !list) return;
+  clearNode(list);
+  const review = pack?.evidence_review;
+  block.classList.toggle("hidden", !review);
+  if (!review) return;
+  const counts = review.finding_counts || {};
+  const total = (counts.review || 0) + (counts.needs_evidence || 0);
+  setText("evidence-review-summary", total
+    ? `${counts.review || 0} to review · ${counts.needs_evidence || 0} need evidence${review.truncated ? " · list capped" : ""}`
+    : "No findings from the checks run. This does not mean all documents are present.");
+  if (review.expected_missing?.length) {
+    const missing = document.createElement("p");
+    missing.className = "mute-note";
+    missing.textContent = "Expected by the client checklist: " + review.expected_missing.join(" · ");
+    list.append(missing);
+  }
+  for (const finding of review.findings || []) {
+    const item = document.createElement("details");
+    item.className = "practice-row";
+    const heading = document.createElement("summary");
+    heading.textContent = finding.title || "Evidence review";
+    const detail = document.createElement("p");
+    detail.textContent = finding.detail || "";
+    const question = document.createElement("p");
+    question.textContent = finding.question || "";
+    const source = document.createElement("p");
+    source.className = "mute-note";
+    source.textContent = (finding.sources || []).length ? "Sources: " + finding.sources.join(" · ") : "";
+    item.append(heading, detail, question, source);
+    list.append(item);
+  }
+}
+
 function renderPack(pack) {
+  renderEvidenceReview(pack);
   renderFileReview(pack);
   renderTreatment(pack);
   packHasBank = false;
@@ -2540,12 +2577,49 @@ function renderDashboard(data) {
   );
   renderDashboardActivity(data.recent_activity || []);
   renderDashboardAttention(data.attention || []);
+  renderEvidenceQueue(data.evidence_queue || [], data.evidence_period_count || 0);
   renderDashboardTypes(data.document_types || []);
   renderDashboardRecon(data.latest_reconciliation);
   dashboardEmptyEl.classList.toggle(
     "hidden",
     (Number(totals.documents) || 0) > 0
   );
+}
+
+function renderEvidenceQueue(items, total) {
+  const list = document.getElementById("evidence-queue");
+  if (!list) return;
+  clearNode(list);
+  setText("evidence-queue-note", total > items.length
+    ? `Showing ${items.length} of ${total} periods`
+    : "Review prompts, not filing clearance");
+  if (!items.length) {
+    const line = document.createElement("p");
+    line.className = "empty";
+    line.textContent = "Add client documents and build a pack to run the checks.";
+    list.append(line);
+    return;
+  }
+  for (const item of items) {
+    const row = document.createElement("button");
+    row.type = "button";
+    row.className = "practice-row";
+    const name = document.createElement("span");
+    name.className = "practice-row-title";
+    name.textContent = `${item.client_name || "Client"} · ${item.period_label || "Period"}`;
+    const state = document.createElement("span");
+    state.className = "practice-row-meta";
+    state.textContent = !item.checked ? "Not checked against current files"
+      : item.review || item.needs_evidence
+      ? `${item.review} to review · ${item.needs_evidence} need evidence`
+      : "No findings from checks run";
+    if (item.checked && item.expected_missing?.length) {
+      state.textContent = `Expected: ${item.expected_missing.slice(0, 2).join(", ")}${item.expected_missing.length > 2 ? " and more" : ""} · ${item.review} to review · ${item.needs_evidence} need evidence`;
+    }
+    row.append(name, state);
+    row.addEventListener("click", () => openPeriod(item.period_id));
+    list.append(row);
+  }
 }
 
 function renderDashboardActivity(activity) {

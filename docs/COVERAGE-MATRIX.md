@@ -272,3 +272,7 @@ Each item lands as its own branch, its own tests, and a stated accuracy number.
 Pack isolation, inferred-row approval, and historical restores are covered by `test_pack_integrity.py`; see [Pack identity and review](PACK-INTEGRITY.md).
 
 Bulk intake limits and regression coverage: [Bulk import boundaries](BULK-IMPORT-RESILIENCE.md).
+
+## Evidence review v1
+
+See [the review rules and coverage](evidence-review-rules.md). The client follow-up queue surfaces private, source-linked observations after a pack is built. This is not a statutory rules engine or an ITR submission check.

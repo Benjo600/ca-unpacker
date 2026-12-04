@@ -506,6 +506,15 @@
       <p id="dump-error" class="error" hidden></p>
       <p id="dump-skipped" class="notice" hidden></p>
 
+      <section id="evidence-review-block" class="treatment hidden">
+        <div class="treatment-head">
+          <div><p class="eyebrow">Evidence review</p><h2>Cross-document findings</h2>
+          <p id="evidence-review-summary"></p></div>
+        </div>
+        <div id="evidence-review-items"></div>
+        <p class="mute-note">These are prompts for the CA. They are not findings of non-compliance or proof the file is complete.</p>
+      </section>
+
       <section id="file-review-block" class="treatment hidden">
         <div class="treatment-head">
           <div>
@@ -669,6 +678,14 @@
             </div>
             <div id="dashboard-attention" class="practice-rows"></div>
             <p id="dashboard-attention-empty" class="empty hidden">No files are waiting for review.</p>
+          </section>
+
+          <section class="practice-panel">
+            <div class="practice-panel-head">
+              <h2>Client follow-ups</h2>
+              <span class="practice-note" id="evidence-queue-note"></span>
+            </div>
+            <div id="evidence-queue" class="practice-rows"></div>
           </section>
 
           <section class="practice-panel">

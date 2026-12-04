@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import re
+from math import isfinite
 import zipfile
 from pathlib import Path
 from xml.etree.ElementTree import Element, ParseError
@@ -92,10 +93,12 @@ def _parse_xml(raw: bytes, source: str) -> list[dict]:
     except ParseError:
         return []
     rows = []
+    voucher_index = 0
     for voucher in root.iter():
         tag = voucher.tag.split("}")[-1].upper()
         if tag != "VOUCHER":
             continue
+        voucher_index += 1
         vtype = voucher.attrib.get("VCHTYPE") or _child(voucher, "VOUCHERTYPENAME")
         voucher_number = _child(voucher, "VOUCHERNUMBER")
         invoice_number = (
@@ -130,9 +133,11 @@ def _parse_xml(raw: bytes, source: str) -> list[dict]:
             or _child(voucher, "PLACEOFSUPPLYNAME")
             or _child(voucher, "PLACEOFSUPPLYCODE")
         )
+        cash_signal = _review_cash_deposit(voucher, vtype)
         rows.append(
             {
                 "register": _register(vtype),
+                **({"review_cash_deposit": cash_signal, "review_source": f"{source}#voucher{voucher_index}"} if cash_signal else {}),
                 "supplier_name": party_name,
                 "party_name": party_name,
                 "supplier_gstin": gstin,
@@ -162,6 +167,41 @@ def _parse_xml(raw: bytes, source: str) -> list[dict]:
             }
         )
     return rows
+
+
+def _review_cash_deposit(voucher: Element, voucher_type: str | None) -> dict | None:
+    """Identify a narrowly supported cash-to-bank voucher, not cash income."""
+    if str(voucher_type or "").strip().casefold() != "contra":
+        return None
+    narration = _child(voucher, "NARRATION") or ""
+    if not re.search(r"\bcash\s+(?:deposit(?:ed)?|paid in)\b", narration, re.I):
+        return None
+    if re.search(r"\b(?:revers(?:ed|al)|withdraw(?:al|n)?|refund)\b", narration, re.I):
+        return None
+    currency = (
+        _child(voucher, "CURRENCYNAME") or _child(voucher, "VOUCHERCURRENCY") or ""
+    ).strip().upper()
+    if not re.fullmatch(r"[A-Z]{3}", currency):
+        return None
+    entries = []
+    for entry in voucher:
+        if entry.tag.split("}")[-1].upper() not in _LEDGER_TAGS:
+            continue
+        name = (_child(entry, "LEDGERNAME") or "").strip()
+        amount = _amount_signed(_child(entry, "AMOUNT"))
+        entries.append((name, amount))
+    if len(entries) != 2 or any(amount is None or not amount or not isfinite(amount) for _, amount in entries):
+        return None
+    cash = [entry for entry in entries if entry[0].casefold() in {"cash", "cash in hand", "cash-in-hand"}]
+    if len(cash) != 1:
+        return None
+    bank = next(entry for entry in entries if entry != cash[0])
+    match = re.search(r"(?<!\d)\d{8,20}(?!\d)", bank[0])
+    if not match or not re.search(r"\b(?:bank|a/c|account)\b", bank[0], re.I):
+        return None
+    if abs(cash[0][1] + bank[1]) > 0.005:
+        return None
+    return {"account": match.group(0), "currency": currency, "amount": abs(bank[1])}
 
 
 def _direction_from_sign(amount_signed: float | None) -> str | None:
