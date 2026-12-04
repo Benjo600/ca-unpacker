@@ -350,7 +350,7 @@ class PipelineUndoTests(SafetyCase):
             with self.assertRaises(RuntimeError) as ctx:
                 parse_period(period["id"])
 
-        self.assertIn("put back unchanged", str(ctx.exception))
+        self.assertIn("left unchanged", str(ctx.exception))
         self.assertEqual(bytes_of(dest), before)
         versions = list_pack_versions(period["id"])
         self.assertEqual(len(versions), len(versions_before) + 1)

@@ -643,7 +643,7 @@ def _parse_period_locked(period_id: int, job_id: int | None = None) -> dict | No
         destination_error: str | None = None
         try:
             dest_dir = isolated_period_output_dir(period)
-            safety.recover_interrupted_restore(dest_dir)
+            _recover_period_output(session, period_id, dest_dir)
             dest_dir = isolated_period_output_dir(period, create=True)
         except (OSError, ValueError) as exc:
             destination_error = str(exc)
@@ -676,17 +676,21 @@ def _parse_period_locked(period_id: int, job_id: int | None = None) -> dict | No
         if dest_dir is None:  # pragma: no cover - the gate blocks this case
             raise OSError(destination_error or "The output folder is not available.")
 
-        # A re-run overwrites this folder in place, so keep the version the CA
-        # already had before a single Excel is touched.
+        live_dir = dest_dir
+        # Keep the earlier version as a user-selectable snapshot.
         try:
-            previous = safety.snapshot(dest_dir, reason="before-rewrite")
+            safety.snapshot(live_dir, reason="before-rewrite")
         except OSError as exc:
             raise RuntimeError(
                 "Packing stopped before it started: this PC could not keep a copy of the "
                 "current pack, so nothing in the folder was touched."
             ) from exc
 
+        committing = False
         try:
+            generated = utcnow()
+            generation = _generation(generated)
+            dest_dir = safety.begin_pack_publish(live_dir, generation)
             outputs: list[dict] = []
             # openpyxl lives behind these writers and costs about a second of
             # import time. They are imported the first time a month is packed,
@@ -920,15 +924,16 @@ def _parse_period_locked(period_id: int, job_id: int | None = None) -> dict | No
                         _simple_out("file_review", dest.name, dest, len(file_review["checks"]))
                     )
 
-            generated = utcnow()
+            for item in outputs:
+                item["path"] = str(live_dir / Path(item["path"]).name)
             summary = {
                 "period_id": period_id,
                 "client_id": period.client_id,
-                "generation": _generation(generated),
+                "generation": generation,
                 "bank_approval_version": approval_version(approvals),
                 "outputs": outputs,
                 "total_rows": total_rows,
-                "folder": str(dest_dir),
+                "folder": str(live_dir),
                 "preflight": report.to_dict(),
             }
             summary["gstr_json"] = gstr_json_summary
@@ -955,32 +960,40 @@ def _parse_period_locked(period_id: int, job_id: int | None = None) -> dict | No
                 summary["file_review"] = file_review
             (dest_dir / "pack_summary.json").write_text(json.dumps(summary, indent=2), encoding="utf-8")
 
+            safety.seal_pack_publish(
+                live_dir, dest_dir, {"pack_summary.json", *(Path(item["path"]).name for item in outputs)}
+            )
             session.query(ExtractedRow).filter(ExtractedRow.period_id == period_id).delete()
             for spec in pending_extracted:
                 session.add(ExtractedRow(**spec))
 
             session.query(DataPack).filter(DataPack.period_id == period_id).delete()
-            if not outputs:
-                session.commit()
-                return None
-
             pack = DataPack(
                 period_id=period_id,
                 job_id=job_id,
-                bank_xlsx_key=str(dest_dir / "pack_summary.json"),
+                bank_xlsx_key=str(live_dir / "pack_summary.json"),
                 balance_status=bank_status,
                 row_count=total_rows,
                 created_at=generated,
             )
             session.add(pack)
+            committing = True
             session.commit()
+            safety.recover_interrupted_publish(live_dir, generation)
             session.refresh(pack)
             return _attach_preflight(
-                pack_dict(pack, dest_dir / "pack_summary.json", summary), summary, report
+                pack_dict(pack, live_dir / "pack_summary.json", summary), summary, report
             )
         except Exception as exc:
             session.rollback()
-            raise RuntimeError(_recover_pack_folder(previous, dest_dir)) from exc
+            try:
+                with get_session() as recovery:
+                    _recover_period_output(recovery, period_id, live_dir)
+            except (OSError, ValueError):
+                pass  # Keep both copies for recovery on next access.
+            if not committing:
+                raise RuntimeError("Packing stopped before it finished. The earlier pack was left unchanged.") from exc
+            raise RuntimeError("Packing could not finish. Earlier copies were kept. Close open exports and retry.") from exc
 
     finally:
         session.close()
@@ -1551,6 +1564,13 @@ def _same_generation(pack: DataPack | None, summary: dict) -> bool:
     return bool(pack and pack.created_at and summary.get("generation") == _generation(pack.created_at))
 
 
+def _recover_period_output(session, period_id: int, target: Path):
+    pack = session.query(DataPack).filter_by(period_id=period_id).order_by(DataPack.id.desc()).first()
+    safety.recover_interrupted_restore(target)
+    safety.recover_interrupted_publish(target, _generation(pack.created_at) if pack and pack.created_at else None)
+    return pack
+
+
 def _owned_summary(period, path: Path | None) -> dict | None:
     if period is None or path is None:
         return None
@@ -1585,16 +1605,10 @@ def _get_period_pack_locked(period_id: int) -> dict | None:
             return None
         try:
             dest_dir = isolated_period_output_dir(period)
-            safety.recover_interrupted_restore(dest_dir)
+            pack = _recover_period_output(session, period_id, dest_dir)
         except (OSError, ValueError):
             return {"period_id": period_id, "outputs": [], "exists": False, "rebuild_required": True}
         summary_path = dest_dir / "pack_summary.json" if dest_dir is not None else None
-        pack = (
-            session.query(DataPack)
-            .filter(DataPack.period_id == period_id)
-            .order_by(DataPack.id.desc())
-            .first()
-        )
         summary = _owned_summary(period, summary_path)
         report = load_report(period_id)
         outputs = _pack_outputs(summary, dest_dir)
@@ -1641,30 +1655,6 @@ def _get_period_pack_locked(period_id: int) -> dict | None:
         session.close()
 
 
-def _recover_pack_folder(previous: dict | None, dest_dir: Path) -> str:
-    """Undo a half-finished pack run and return the sentence the UI should show."""
-    if previous is not None:
-        try:
-            safety.restore_snapshot(previous["id"], dest_dir, protect_current=False)
-        except (OSError, ValueError):
-            return (
-                "Packing stopped before it finished, and the earlier pack could not be put "
-                "back automatically. It is still saved under previous versions."
-            )
-        return (
-            "Packing stopped before it finished. The earlier pack in this folder was put "
-            "back unchanged."
-        )
-    try:
-        safety.trash(dest_dir, reason="failed-run")
-    except (OSError, ValueError):
-        pass
-    return (
-        "Packing stopped before it finished. The half-written files were moved aside, so no "
-        "partial pack is left in the output folder."
-    )
-
-
 def _period_output_folder(period_id: int) -> Path:
     session = get_session()
     try:
@@ -1686,7 +1676,8 @@ def restore_pack_version(period_id: int, snapshot_id: str) -> dict:
         raise ValueError("This pack is still being rebuilt. Wait for it to finish before restoring.")
     try:
         dest_dir = _period_output_folder(period_id)
-        safety.recover_interrupted_restore(dest_dir)
+        with get_session() as session:
+            _recover_period_output(session, period_id, dest_dir)
         if not any(version.get("id") == snapshot_id for version in safety.list_snapshots(target=dest_dir)):
             raise ValueError("That version does not belong to this period.")
         result = safety.restore_snapshot(snapshot_id, dest_dir)
@@ -1744,7 +1735,7 @@ def _get_period_preview_locked(period_id: int, limit: int = 8) -> dict:
         pack = session.query(DataPack).filter_by(period_id=period_id).order_by(DataPack.id.desc()).first()
         try:
             folder = isolated_period_output_dir(period)
-            safety.recover_interrupted_restore(folder)
+            pack = _recover_period_output(session, period_id, folder)
         except (OSError, ValueError):
             return {"files": []}
         summary = _owned_summary(period, folder / "pack_summary.json")
