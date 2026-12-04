@@ -58,6 +58,27 @@ def save_settings(data: dict) -> dict:
     return current
 
 
+def get_default_profession() -> str:
+    """Return the local default preset, or a blank value when no preset applies."""
+    from apps.engine.profiles import is_profession_preset
+
+    key = load_settings().get("default_profession")
+    return key if isinstance(key, str) and is_profession_preset(key) else ""
+
+
+def set_default_profession(key: str) -> str:
+    """Save a catalog preset (or clear the default with a blank key)."""
+    from apps.engine.profiles import is_profession_preset
+
+    if not isinstance(key, str):
+        raise ValueError("Choose a profession from the list.")
+    key = key.strip()
+    if key and not is_profession_preset(key):
+        raise ValueError("Choose a profession from the list.")
+    save_settings({"default_profession": key})
+    return key
+
+
 def get_output_root() -> Path | None:
     raw = (load_settings().get("output_root") or "").strip()
     if not raw:

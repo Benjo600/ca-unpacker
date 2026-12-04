@@ -17,7 +17,7 @@ Statuses:
 | **Not implemented** | Nothing reads it. The app reports it as unsupported rather than pretending. |
 | **Depends** | Needs a component or a decision we do not have (licence, Windows, model). |
 
-**The number:** of the 107 items checked, **42 are fully supported and tested, 42 are partial, 21 are not implemented**, 2 are refused by design, and 0 depend on a component we do not ship. That is the honest position on 30 Nov 2026.
+**The number:** of the 107 items checked, **42 are fully supported and tested, 42 are partial, 21 are not implemented**, 2 are refused by design, and 0 depend on a component we do not ship. This is the 30 Nov 2026 audit baseline; later additions are listed below.
 
 Two hard rules for this table:
 
@@ -231,6 +231,7 @@ sample of that shape exists.
 | 38 | Confidence scores | Partial | Classification confidence is stored; per-row extraction confidence is not surfaced |
 | 39 | Human review and correction | Tested | Field overrides, kind override, approve/reject invented rows, recon decisions |
 | 40 | Secure document handling | Tested | Local-only by design; library lock, encrypted tokens, no document leaves the PC (`docs/PRIVACY-INCIDENT-2026-11-23.md`) |
+| 41 | Default profession for reviews | Tested | Settings applies the existing treatment and file-review rules only when a client has no profession. Explicit client profiles win; saved packs change only when rebuilt. See `test_default_profession_api.py`. |
 
 ## 12. Testing coverage
 

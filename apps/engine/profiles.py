@@ -11,6 +11,8 @@ import re
 from dataclasses import dataclass
 from typing import Any, Mapping
 
+from apps.engine.settings import get_default_profession
+
 RULES_AS_OF = "FY 2026-27"
 
 RULES_DISCLAIMER = (
@@ -822,7 +824,7 @@ def _public_profession(profession: Profession, *, custom: bool = False) -> dict:
 
 
 def resolve_profile(client: Any) -> dict:
-    """Return the stored profile plus the rule pack that applies to it.
+    """Resolve the stored client profile, inheriting the default profession if blank.
 
     Never raises: a hand-edited or legacy row should not break the desk.
     """
@@ -842,6 +844,15 @@ def resolve_profile(client: Any) -> dict:
         profile = normalize_profile({})
 
     key = profile["profession_key"]
+    # A legacy label is a custom choice even when its key is missing. Do not
+    # replace an explicit but malformed or retired profession with the default.
+    inherits_default = False
+    if not _text(stored["profession_key"]) and not _text(stored["profession_label"]):
+        default = get_default_profession()
+        if default:
+            key = default
+            profile["profession_label"] = _PROFESSION_BY_KEY[default].label
+            inherits_default = True
     custom = key == CUSTOM_KEY
     profession = _PROFESSION_BY_KEY.get(key) or GENERIC_PROFESSION
     if custom:
@@ -859,7 +870,8 @@ def resolve_profile(client: Any) -> dict:
     display_label = profile["profession_label"] or (profession.label if key else "")
     is_set = bool(key or entity or profile["gst_registered"] is not None)
     if is_set:
-        parts = [part for part in (display_label, entity_label, gst_label) if part]
+        summary_label = f"{display_label} (default)" if inherits_default else display_label
+        parts = [part for part in (summary_label, entity_label, gst_label) if part]
         summary = " · ".join(parts)
     else:
         summary = "No profile set"
@@ -890,6 +902,11 @@ def presumptive_allowed(entity_type: str) -> bool:
     if not entity_type:
         return True
     return entity_type in _PRESUMPTIVE_ENTITIES
+
+
+def is_profession_preset(key: str) -> bool:
+    """Only catalog professions have an available profession-specific rule pack."""
+    return key in _PROFESSION_BY_KEY
 
 
 def profession_options() -> list[dict]:

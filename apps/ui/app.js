@@ -5049,6 +5049,14 @@ saveFirmBtn.addEventListener("click", async () => {
   });
 });
 
+window.CADefaultProfession.bindDefaultProfession(document, desktopApi, async () => {
+  try {
+    await refreshCurrentView();
+  } catch {
+    // The preference is already saved even if the pane could not refresh.
+  }
+});
+
 document.getElementById("pick-output").addEventListener("click", chooseOutputFolder);
 document.getElementById("change-output").addEventListener("click", async () => {
   const path = await chooseOutputFolder();

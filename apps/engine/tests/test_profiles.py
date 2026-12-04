@@ -1,7 +1,10 @@
 from __future__ import annotations
 
 import json
+import os
+import tempfile
 import unittest
+from unittest.mock import patch
 
 from apps.engine.profiles import (
     CUSTOM_KEY,
@@ -144,6 +147,96 @@ class ResolveProfileTests(unittest.TestCase):
         self.assertTrue(presumptive_allowed(""))
         self.assertFalse(presumptive_allowed("llp"))
         self.assertFalse(presumptive_allowed("pvt_ltd"))
+
+
+class DefaultProfessionTests(unittest.TestCase):
+    def setUp(self) -> None:
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        env = patch.dict(os.environ, {"LOCALAPPDATA": directory.name})
+        env.start()
+        self.addCleanup(env.stop)
+
+    def test_setting_round_trip_and_reset(self) -> None:
+        from apps.engine.settings import get_default_profession, load_settings, save_settings, set_default_profession
+
+        save_settings({"keep_me": True})
+        self.assertEqual(get_default_profession(), "")
+        self.assertEqual(set_default_profession(" doctor "), "doctor")
+        self.assertEqual(get_default_profession(), "doctor")
+        self.assertEqual(set_default_profession(""), "")
+        self.assertEqual(get_default_profession(), "")
+        self.assertTrue(load_settings()["keep_me"])
+        self.assertFalse(resolve_profile({})["is_set"])
+
+    def test_rejects_invalid_values_and_ignores_corrupt_saved_values(self) -> None:
+        from apps.engine.settings import get_default_profession, save_settings, set_default_profession
+
+        set_default_profession("doctor")
+        for invalid in ("unknown", CUSTOM_KEY, None, ["doctor"]):
+            with self.subTest(invalid=invalid):
+                with self.assertRaises(ValueError):
+                    set_default_profession(invalid)
+                self.assertEqual(get_default_profession(), "doctor")
+                save_settings({"default_profession": invalid})
+                self.assertEqual(get_default_profession(), "")
+                self.assertFalse(resolve_profile({})["is_set"])
+                set_default_profession("doctor")
+
+    def test_default_keeps_client_details_and_affects_treatment(self) -> None:
+        from apps.engine.settings import set_default_profession
+        from apps.engine.treatment import evaluate_treatment
+
+        client = {
+            "entity_type": "llp",
+            "gst_registered": False,
+            "profile_json": '{"books": "Tally", "banks": ["HDFC"], "notes": "Keep this"}',
+        }
+        rows = [{"tax": 180.0, "invoice_value": 1180.0}]
+        self.assertEqual(resolve_profile(client)["profession_key"], "")
+
+        set_default_profession("doctor")
+        inherited = resolve_profile(client)
+        self.assertEqual(inherited["profession_key"], "doctor")
+        self.assertIn("(default)", inherited["summary"])
+        self.assertEqual(inherited["entity_type"], "llp")
+        self.assertIs(inherited["gst_registered"], False)
+        self.assertEqual(inherited["details"]["books"], "Tally")
+        self.assertEqual(inherited["details"]["banks"], ["HDFC"])
+        self.assertEqual(inherited["details"]["notes"], "Keep this")
+        treatment = evaluate_treatment(profile=inherited, sales_rows=rows)
+        self.assertIn("gst_tax_on_exempt", {flag["code"] for flag in treatment["flags"]})
+
+        set_default_profession("ca_firm")
+        inherited = resolve_profile(client)
+        self.assertEqual(inherited["profession_key"], "ca_firm")
+        treatment = evaluate_treatment(profile=inherited, sales_rows=rows)
+        codes = {flag["code"] for flag in treatment["flags"]}
+        self.assertNotIn("gst_tax_on_exempt", codes)
+        self.assertIn("gst_registration_review", codes)
+
+    def test_client_specific_professions_always_take_precedence(self) -> None:
+        from apps.engine.settings import set_default_profession
+
+        set_default_profession("doctor")
+        self.assertEqual(resolve_profile({"profession_key": "lawyer"})["profession_key"], "lawyer")
+        for specific in (
+            {"profession_key": CUSTOM_KEY, "profession_label": "Veterinary clinic"},
+            {"profession_label": "Veterinary clinic"},
+        ):
+            with self.subTest(specific=specific):
+                explicit = resolve_profile(specific)
+                self.assertEqual(explicit["profession_key"], CUSTOM_KEY)
+                self.assertEqual(explicit["rules"]["label"], "Veterinary clinic")
+                self.assertNotIn("(default)", explicit["summary"])
+
+    def test_unrecognised_explicit_profession_does_not_get_default_rules(self) -> None:
+        from apps.engine.settings import set_default_profession
+
+        set_default_profession("doctor")
+        resolved = resolve_profile({"profession_key": "retired_preset"})
+        self.assertFalse(resolved["is_set"])
+        self.assertEqual(resolved["rules"]["key"], CUSTOM_KEY)
 
 
 if __name__ == "__main__":

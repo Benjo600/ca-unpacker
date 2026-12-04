@@ -1407,6 +1407,22 @@ button.link:disabled:hover { background: transparent; }
   border-top: 8px solid var(--tab);
 }
 
+.settings-dialog {
+  box-sizing: border-box;
+  width: min(460px, calc(100% - 48px));
+  max-height: calc(100% - 48px);
+  margin: auto;
+  overflow: auto;
+  color: var(--ink);
+  border-right: 0;
+  border-bottom: 0;
+  border-left: 0;
+}
+
+.settings-dialog::backdrop { background: #141816cc; }
+.settings-dialog .ui-select { display: block; width: 100%; }
+.settings-dialog [role="status"]:empty { margin: 0; }
+
 button.danger {
   background: var(--bad);
   color: #fff8f4;
