@@ -124,3 +124,45 @@ many module-inits, e.g. openpyxl/__init__ 3.8 s, cell/__init__ 1.0 s, styles/__i
   is real, not measurement noise.
 - cProfile percentages nest; the openpyxl style figures overlap `style_body`/`_fill_sheet`
   by construction and are shown to identify the *call pattern*, not to be summed.
+
+## Bank-shard measurement — 2026-12-04
+
+Method: `corpus_run.py --out <copy of shard-008669> --limit 20 --no-isolate`, twice, on the same
+20 generated bank documents (18 text PDFs + 2 scanned images), machine also generating documents.
+
+| stage | cum s (profiled) | share |
+|---|---|---|
+| `ingest_paths` | 154.9 | 93% |
+| `classify_path` (reading the file to decide what it is) | 104.5 | 63% |
+| `extract_pdf` (pdfplumber + PyMuPDF + inspector) | 82.5 | 49% |
+| OCR of the two scanned images (classifier pass) | 55.6 | 33% |
+| `parse_period` (parse + pack writing) | 44.9 | 27% |
+| of which parsing rows (`_dispatch`) | 38.7 | 23% |
+| of which Excel pack writing | ~6 | 4% |
+
+**Reading:** for bank shards the cost is *reading the documents*, not writing the pack: the
+same file is read once to classify it and again to parse it, and two of the twenty are scans
+whose OCR is real work. This corrects the 3 Dec reading (that shard was books-only, where the
+pack writer dominates). The OCR-availability hypothesis there is already fixed in the code:
+`ocr_available()` is a module lookup and never builds the engine (`test_ocr_probe.py`).
+
+**Fix shipped today:** the PDF extraction cache held 4 results, so in a 20-file batch file 1 was
+evicted before the parse pass reached it — 36 extractions for 18 PDFs. It now holds a folder's
+worth (256 results, 64 MB estimate) and still keys on path + size + mtime + password.
+Measured on the same 20 files: 115.1 s → 104.9 s (9%). The gain is limited by the scans, whose
+OCR cost dominates and is already cached per image.
+
+**Still open, in value order:** (1) OCR cost per scanned page (2 images = 56 s; variants and a
+higher-resolution retry are quality decisions, not waste), (2) a batch-of-100 costs the same
+fixed OCR model load per shard, (3) the pack writer, for non-bank shards.
+
+**Per-shard figures from grading CSVs** (`approx_ms`) count only the parse-after-store stage —
+classification happens before a file is stored and is invisible there. Do not use that column to
+estimate a shard's true cost.
+
+## Grading throughput on this machine (2026-12-04)
+
+10 shards (1,000 documents) with 2 workers: 2,272 s → **0.44 documents/s**. Generation with 8
+workers: ~67 documents/s when the machine is otherwise idle, ~19/s while 2 grading workers and a
+test suite share it. Grading is the bottleneck by roughly two orders of magnitude; the 20M target
+cannot be graded in full here, so generated and graded are always reported separately.
