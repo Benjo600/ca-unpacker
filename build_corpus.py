@@ -1858,7 +1858,7 @@ def build_junk(corpus: Corpus) -> None:
         if name.lower().endswith(".png"):
             dest.write_bytes(_tiny_png())
             corpus.add(relative, Entry(path=relative, family="junk", kind="unknown",
-                                       outcome="unclassified", rows=None, notes="tiny image"))
+                                       outcome="needs_review", rows=None, notes="tiny image"))
             continue
         dest.write_bytes(payload)
         if name.startswith("."):
@@ -1900,11 +1900,11 @@ def build_junk(corpus: Corpus) -> None:
               {"scan1.png": _tiny_png(), "scan2.png": _tiny_png(128)})
     corpus.add("junk/05-archives/photos.zip",
                Entry(path="junk/05-archives/photos.zip", family="junk", kind="unknown",
-                     stored_name="scan1.png", outcome="unclassified", rows=None,
+                     stored_name="scan1.png", outcome="needs_review", rows=None,
                      notes="zip of images: member 1 of 2, stored under its own name"))
     corpus.add("junk/05-archives/photos.zip",
                Entry(path="junk/05-archives/photos.zip", family="junk", kind="unknown",
-                     stored_name="scan2.png", outcome="unclassified", rows=None,
+                     stored_name="scan2.png", outcome="needs_review", rows=None,
                      notes="zip of images: member 2 of 2, stored under its own name"))
     xml, _totals = _tally_xml(rng, 6)
     write_zip(corpus.path("junk/05-archives/Tally_nested_folder.zip"), {"backup/DAYBOOK.xml": xml})
@@ -1953,8 +1953,11 @@ def build_junk(corpus: Corpus) -> None:
             Image.new("L", (200, 200), 255).save(dest, "TIFF")
         else:
             Image.new("L", (900, 1200), 255).save(dest, "PNG")
+        # Readable non-financial photos are unclassified; blank, tiny or
+        # damaged images must be visible in the review queue.
+        outcome = "unclassified" if isinstance(payload, list) else "needs_review"
         corpus.add(relative, Entry(path=relative, family="junk", kind="unknown",
-                                   outcome="unclassified", rows=None, notes="image without invoice text"))
+                                   outcome=outcome, rows=None, notes="image without invoice text"))
 
     # 07 - office files ---------------------------------------------------
     workbook = corpus.path("junk/07-office/attendance.xlsx")
@@ -1987,11 +1990,11 @@ def build_junk(corpus: Corpus) -> None:
     corpus.path("junk/07-office/screenshot.png").write_bytes(_tiny_png())
     corpus.add("junk/07-office/screenshot.png",
                Entry(path="junk/07-office/screenshot.png", family="junk", kind="unknown",
-                     outcome="unclassified", rows=None, notes="1x1 pixel"))
+                     outcome="needs_review", rows=None, notes="1x1 pixel"))
     corpus.path("junk/07-office/logo.webp").write_bytes(b"RIFF\x00\x00\x00\x00WEBPVP8 " + rng.randbytes(32))
     corpus.add("junk/07-office/logo.webp",
                Entry(path="junk/07-office/logo.webp", family="junk", kind="unknown",
-                     outcome="unclassified", rows=None, notes="webp image"))
+                     outcome="needs_review", rows=None, notes="webp image"))
 
     # 08 - edge cases the engine must survive -----------------------------
     corpus.path("junk/08-edge/unknown_bank_document.pdf").write_bytes(
