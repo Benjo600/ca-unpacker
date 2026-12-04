@@ -5,6 +5,7 @@ import hashlib
 import json
 import platform
 import secrets
+import sys
 import threading
 import time
 import uuid
@@ -93,8 +94,114 @@ def _fernet() -> Fernet:
     return Fernet(base64.urlsafe_b64encode(digest))
 
 
+_DPAPI_PREFIX = "dpapi:"
+
+
+def _dpapi_blob(payload: bytes):
+    import ctypes
+    from ctypes import wintypes
+
+    class _DataBlob(ctypes.Structure):
+        _fields_ = [("cb", wintypes.DWORD), ("b", ctypes.c_void_p)]
+
+    return _DataBlob(
+        len(payload), ctypes.cast(ctypes.create_string_buffer(payload), ctypes.c_void_p)
+    )
+
+
+def _dpapi_protect(text: str) -> str | None:
+    """A Windows-protected copy of a secret, bound to this user account.
+
+    ``CryptProtectData`` (user scope) keys the blob off the user's own
+    account, so the secret is no longer recoverable from ``settings.json``
+    alone: the old fingerprint+salt key was stored beside its ciphertext,
+    which is obfuscation rather than protection (security review M-3).
+    """
+
+    if sys.platform != "win32":
+        return None
+    import ctypes
+
+    source = _dpapi_blob(text.encode("utf-8"))
+    target = _dpapi_blob(b"")
+    CRYPTPROTECT_UI_FORBIDDEN = 0x1
+    try:
+        if not ctypes.windll.crypt32.CryptProtectData(
+            ctypes.byref(source),
+            "CA Unpacker session",
+            None,
+            None,
+            None,
+            CRYPTPROTECT_UI_FORBIDDEN,
+            ctypes.byref(target),
+        ):
+            return None
+        raw = ctypes.string_at(target.b, target.cb)
+    except OSError:
+        return None
+    finally:
+        if target.b:
+            ctypes.windll.kernel32.LocalFree(ctypes.c_void_p(target.b))
+    return _DPAPI_PREFIX + base64.b64encode(raw).decode("ascii")
+
+
+def _dpapi_unprotect(text_enc: str) -> str | None:
+    if sys.platform != "win32":
+        return None
+    import ctypes
+
+    try:
+        raw = base64.b64decode(text_enc[len(_DPAPI_PREFIX) :])
+    except (ValueError, TypeError):
+        return None
+    source = _dpapi_blob(raw)
+    target = _dpapi_blob(b"")
+    CRYPTPROTECT_UI_FORBIDDEN = 0x1
+    try:
+        if not ctypes.windll.crypt32.CryptUnprotectData(
+            ctypes.byref(source),
+            None,
+            None,
+            None,
+            None,
+            CRYPTPROTECT_UI_FORBIDDEN,
+            ctypes.byref(target),
+        ):
+            return None
+        plain = ctypes.string_at(target.b, target.cb)
+    except OSError:
+        return None
+    finally:
+        if target.b:
+            ctypes.windll.kernel32.LocalFree(ctypes.c_void_p(target.b))
+    try:
+        return plain.decode("utf-8")
+    except UnicodeDecodeError:
+        return None
+
+
+def _protect_text(text: str) -> str:
+    protected = _dpapi_protect(text)
+    if protected is not None:
+        return protected
+    return _fernet().encrypt(text.encode("utf-8")).decode("ascii")
+
+
+def _unprotect_text(text_enc: str) -> str | None:
+    if not text_enc:
+        return None
+    if text_enc.startswith(_DPAPI_PREFIX):
+        return _dpapi_unprotect(text_enc)
+    # Older builds: Fernet with the fingerprint+salt key. Still accepted so a
+    # settings file written before this change keeps working.
+    try:
+        return _fernet().decrypt(text_enc.encode("ascii")).decode("utf-8")
+    except Exception:
+        return None
+
+
 def _encrypt_refresh_token(token: str) -> str:
-    return _fernet().encrypt(token.encode("utf-8")).decode("ascii")
+    return _protect_text(token)
 
 
 def _decrypt_refresh_token(token_enc: str) -> str | None:
@@ -106,24 +213,17 @@ def _encrypt_access_token(token: str) -> str:
 
 
 def _decrypt_token(token_enc: str) -> str | None:
-    if not token_enc:
-        return None
-    from cryptography.fernet import InvalidToken
-
-    try:
-        return _fernet().decrypt(token_enc.encode("ascii")).decode("utf-8")
-    except InvalidToken:
-        return None
+    return _unprotect_text(token_enc)
 
 
 def encrypt_for_storage(text: str) -> str:
-    """Encrypt any secret for storage on this machine (same key as the tokens)."""
+    """Encrypt any secret for storage on this machine (DPAPI, user scope)."""
 
-    return _encrypt_refresh_token(text)
+    return _protect_text(text)
 
 
 def decrypt_from_storage(text_enc: str) -> str | None:
-    return _decrypt_token(text_enc)
+    return _unprotect_text(text_enc)
 
 
 def _read_access_token(data: dict) -> str:
