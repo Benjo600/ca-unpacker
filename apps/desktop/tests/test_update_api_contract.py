@@ -488,6 +488,7 @@ class UpdateApiContractTests(unittest.TestCase):
         self._write_release_cache(mandatory=False)
         sample = Path(self._tmp.name) / "bill.txt"
         sample.write_text("x", encoding="utf-8")
+        self.api._grant_paths([str(sample)])
 
         with patch.object(self.app, "assert_can_ingest"), patch.object(
             self.app, "start_job", return_value={"id": 7}
@@ -501,6 +502,7 @@ class UpdateApiContractTests(unittest.TestCase):
     def test_no_known_update_does_not_block_start_dump(self) -> None:
         sample = Path(self._tmp.name) / "bill.txt"
         sample.write_text("x", encoding="utf-8")
+        self.api._grant_paths([str(sample)])
 
         with patch.object(self.app, "assert_can_ingest"), patch.object(
             self.app, "start_job", return_value={"id": 3}

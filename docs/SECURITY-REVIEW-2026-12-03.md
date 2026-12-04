@@ -83,7 +83,17 @@ bind the key to something not stored beside the ciphertext. Low practical urgenc
 because it already requires the attacker to have the user's file access, but the
 in-code claim "encrypted at rest" overstates it.
 
-**M-4. The JS bridge accepts arbitrary filesystem paths from the web layer.**
+**M-4. The JS bridge accepts arbitrary filesystem paths from the web layer.** —
+**Status (4 Dec 2026): closed for reading paths.** The shell now records every
+path it hands out itself (dialog results in `pick_files`/`pick_folder`,
+`take_drop_paths` for native drops, and the output-folder dialog) and
+`start_dump`/`analyse_folder` accept only those paths or their contents;
+anything else is refused with a plain reason and nothing is imported. The gate
+is pinned by `test_path_provenance.py` (7 tests). `set_output_folder` still
+accepts a typed path by design — the setup screen lets the user type an output
+folder, and the value is a write destination guarded by `set_output_root`
+validation; it is not a file-read primitive. The residual risk is therefore
+write-placement, not arbitrary read.
 Evidence: `apps/desktop/app.py:1516` (`analyse_folder(path)` reads any directory),
 `:1601-1615` (`start_dump(period_id, paths)` ingests any path list),
 `:1474` (`set_output_folder(path)` writes packs under any writable folder).

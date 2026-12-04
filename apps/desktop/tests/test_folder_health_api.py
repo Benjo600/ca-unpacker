@@ -50,8 +50,10 @@ class DesktopFolderHealthApiTests(unittest.TestCase):
         from apps.desktop.app import DesktopApi
 
         folder = self._invoice_folder()
+        api = DesktopApi()
+        api._grant_paths([str(folder)])
 
-        result = DesktopApi().analyse_folder(str(folder))
+        result = api.analyse_folder(str(folder))
 
         self.assertTrue(result["ok"], result.get("error"))
         self.assertIn("summary", result["report"])
@@ -62,8 +64,10 @@ class DesktopFolderHealthApiTests(unittest.TestCase):
         from apps.desktop.app import DesktopApi
 
         missing = Path(self._tmp.name) / "not here"
+        api = DesktopApi()
+        api._grant_paths([str(missing)])
 
-        result = DesktopApi().analyse_folder(str(missing))
+        result = api.analyse_folder(str(missing))
 
         self.assertFalse(result["ok"])
         self.assertIn("folder", result["error"].lower())
