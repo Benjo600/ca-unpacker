@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import math
-import tempfile
+from io import BytesIO
 from pathlib import Path
 
 
@@ -40,6 +40,12 @@ def render_page_png(
     return _save_png(image, dest)
 
 
+def render_page_image(path: Path, page: int, password: str | None = None, scale: float = 2.0):
+    """Return a detached PIL image without writing decoded contents to disk."""
+    image, _size = _render_page(path, page, password, scale)
+    return image
+
+
 def crop_png(
     path: Path,
     page: int,
@@ -67,12 +73,12 @@ def crop_png_bytes(
     scale: float = 2.0,
     pad: float = 8.0,
 ) -> bytes:
-    """Same as crop_png but return PNG bytes (for data URLs). May use a temp file."""
-    with tempfile.TemporaryDirectory() as tmp:
-        dest = Path(tmp) / "crop.png"
-        crop_png(path, page, bbox, dest, password=password, scale=scale, pad=pad)
-        return dest.read_bytes()
-
+    """Render a crop entirely in memory."""
+    image, page_size = _render_page(path, page, password, scale)
+    box = _pixel_box(bbox, page_size, image.size, scale, pad)
+    output = BytesIO()
+    image.crop(box).save(output, "PNG")
+    return output.getvalue()
 
 def crop_image_png(path: Path, bbox: str, dest: Path, pad: float = 8.0) -> Path:
     """Crop a raster using the PDF bbox contract. Image points == pixels (scale 1).
@@ -86,12 +92,13 @@ def crop_image_png(path: Path, bbox: str, dest: Path, pad: float = 8.0) -> Path:
 
 
 def crop_image_png_bytes(path: Path, bbox: str, pad: float = 8.0) -> bytes:
-    """Same as crop_image_png but return PNG bytes."""
-    with tempfile.TemporaryDirectory() as tmp:
-        dest = Path(tmp) / "crop.png"
-        crop_image_png(path, bbox, dest, pad=pad)
-        return dest.read_bytes()
-
+    """Render a raster crop entirely in memory."""
+    image = _open_raster(path)
+    page_size = (float(image.width), float(image.height))
+    box = _pixel_box(bbox, page_size, image.size, 1.0, pad)
+    output = BytesIO()
+    image.crop(box).save(output, "PNG")
+    return output.getvalue()
 
 def _open_raster(path: Path):
     from PIL import Image, ImageOps
@@ -149,6 +156,10 @@ def _render_page(path: Path, page: int, password: str | None, scale: float):
         pdf_page = _get_page(pdf, page)
         try:
             size = tuple(float(v) for v in pdf_page.get_size())
+            if not all(math.isfinite(value) and value > 0 for value in size):
+                raise ValueError("This PDF page has invalid dimensions.")
+            if math.ceil(size[0] * scale) * math.ceil(size[1] * scale) > 12_000_000:
+                raise ValueError("This PDF page is too large to preview safely.")
             bitmap = pdf_page.render(scale=scale)
             try:
                 # Detach from the pdfium buffer before the bitmap/page is closed.

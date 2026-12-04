@@ -1,8 +1,6 @@
 from __future__ import annotations
 
 import base64
-import hashlib
-import inspect
 import json
 import stat
 from threading import RLock
@@ -23,7 +21,7 @@ from apps.engine.db import (
 from apps.engine.firm import get_firm
 from apps.engine.kinds import KIND_LABELS
 from apps.engine.periods import effective_tolerances
-from apps.engine.library import init_library, resolve_storage_key
+from apps.engine.library import resolve_storage_key
 from apps.engine.outcomes import (
     FileOutcome, FileOutcomeResult,
     evaluate_file_outcome,
@@ -1302,171 +1300,19 @@ def get_source_crop(file_id: int, page: int, bbox: str | None) -> dict:
     finally:
         session.close()
 
-    password = get_file_password(int(file_id))
-    region = bbox.strip() if isinstance(bbox, str) else (bbox or "")
-    dest = _crop_cache_path(int(file_id), int(page), region or None)
+    region = bbox.strip() if isinstance(bbox, str) else ""
     try:
         if is_raster_path(path):
-            raw = _call_image_render(pdf_render, path, dest, region)
+            raw = pdf_render.crop_image_png_bytes(path, region)
         else:
-            raw = _call_pdf_render(pdf_render, path, dest, int(page), region, password)
+            password = get_file_password(int(file_id))
+            raw = pdf_render.crop_png_bytes(path, int(page), region, password=password)
     except Exception as exc:
-        message = str(exc).strip()
-        if message == "Crop is not ready.":
-            return {"ok": False, "error": "Crop is not ready."}
-        return {"ok": False, "error": _redact_secret(message, int(file_id))[:300] or "Could not crop this page."}
-    return _normalize_crop_result(raw, dest, int(file_id))
-
-
-def _crop_cache_path(file_id: int, page: int, bbox: str | None) -> Path:
-    digest = hashlib.sha1(f"{file_id}:{page}:{bbox or ''}".encode("utf-8")).hexdigest()[:16]
-    folder = init_library() / "cache" / "crops"
-    folder.mkdir(parents=True, exist_ok=True)
-    return folder / f"{file_id}_p{page}_{digest}.png"
-
-
-def _data_url(png: bytes) -> str:
-    return "data:image/png;base64," + base64.b64encode(png).decode("ascii")
-
-
-def _normalize_crop_result(raw, dest: Path, file_id: int) -> dict:
-    if isinstance(raw, dict) and ("ok" in raw or "path" in raw or "data_url" in raw):
-        if raw.get("ok") is False:
-            error = _redact_secret(str(raw.get("error") or "Could not crop this page."), file_id)
-            return {"ok": False, "error": error[:300]}
-        result = {"ok": True}
-        if raw.get("path"):
-            result["path"] = str(raw["path"])
-        if raw.get("data_url"):
-            result["data_url"] = raw["data_url"]
-        if "path" not in result and dest.is_file():
-            result["path"] = str(dest)
-        if "data_url" not in result:
-            source = Path(result["path"]) if result.get("path") else dest
-            if source.is_file():
-                result["data_url"] = _data_url(source.read_bytes())
-        return result if result.get("path") or result.get("data_url") else {
-            "ok": False,
-            "error": "Could not crop this page.",
-        }
-    if isinstance(raw, (bytes, bytearray)):
-        dest.write_bytes(raw)
-        return {"ok": True, "path": str(dest), "data_url": _data_url(bytes(raw))}
-    if isinstance(raw, Path) or (isinstance(raw, str) and raw):
-        source = Path(raw)
-        if source.is_file():
-            return {"ok": True, "path": str(source), "data_url": _data_url(source.read_bytes())}
-    if dest.is_file():
-        return {"ok": True, "path": str(dest), "data_url": _data_url(dest.read_bytes())}
-    return {"ok": False, "error": "Could not crop this page."}
-
-
-def _call_image_render(pdf_render, path: Path, dest: Path, bbox: str | None):
-    bytes_fn = getattr(pdf_render, "crop_image_png_bytes", None)
-    path_fn = getattr(pdf_render, "crop_image_png", None)
-    if bytes_fn is None and path_fn is None:
-        raise RuntimeError("Crop is not ready.")
-    region = bbox or ""
-    last_type_error: TypeError | None = None
-    if bytes_fn is not None:
-        try:
-            return bytes_fn(path, region)
-        except TypeError as exc:
-            last_type_error = exc
-            try:
-                return _invoke_render(bytes_fn, path=path, bbox=region)
-            except TypeError as inner:
-                last_type_error = inner
-    if path_fn is not None:
-        try:
-            return path_fn(path, region, dest)
-        except TypeError as exc:
-            last_type_error = exc
-            try:
-                return _invoke_render(path_fn, path=path, dest=dest, bbox=region)
-            except TypeError as inner:
-                last_type_error = inner
-    if last_type_error is not None:
-        raise last_type_error
-    raise RuntimeError("Crop is not ready.")
-
-
-def _call_pdf_render(pdf_render, path: Path, dest: Path, page: int, bbox: str | None, password: str | None):
-    bytes_fn = getattr(pdf_render, "crop_png_bytes", None)
-    path_fn = getattr(pdf_render, "crop_png", None)
-    if bytes_fn is None and path_fn is None:
-        raise RuntimeError("Crop is not ready.")
-    region = bbox or ""
-    last_type_error: TypeError | None = None
-    if bytes_fn is not None:
-        try:
-            return bytes_fn(path, page, region, password=password)
-        except TypeError as exc:
-            last_type_error = exc
-            try:
-                return _invoke_render(bytes_fn, path=path, page=page, bbox=region, password=password)
-            except TypeError as inner:
-                last_type_error = inner
-    if path_fn is not None:
-        try:
-            return path_fn(path, page, region, dest, password=password)
-        except TypeError as exc:
-            last_type_error = exc
-            try:
-                return _invoke_render(
-                    path_fn, path=path, dest=dest, page=page, bbox=region, password=password
-                )
-            except TypeError as inner:
-                last_type_error = inner
-    if last_type_error is not None:
-        raise last_type_error
-    raise RuntimeError("Crop is not ready.")
-
-
-def _invoke_render(fn, **values):
-    aliases = {
-        "path": ("path", "pdf", "pdf_path", "source", "file_path"),
-        "dest": ("dest", "out", "output", "dest_path", "output_path"),
-        "page": ("page", "page_number", "pageno"),
-        "bbox": ("bbox", "box", "rect", "region"),
-        "password": ("password", "pwd", "user_password"),
-    }
-    try:
-        sig = inspect.signature(fn)
-    except (TypeError, ValueError):
-        sig = None
-    if sig is not None:
-        names = [name for name in sig.parameters if name not in {"self", "cls"}]
-        accepts_kwargs = any(
-            param.kind == inspect.Parameter.VAR_KEYWORD for param in sig.parameters.values()
-        )
-        kwargs = {}
-        for key, value in values.items():
-            for alias in aliases.get(key, (key,)):
-                if alias in sig.parameters:
-                    kwargs[alias] = value
-                    break
-            else:
-                if accepts_kwargs and key in values:
-                    kwargs[key] = value
-        if kwargs:
-            return fn(**kwargs)
-        args = []
-        leftover = dict(values)
-        for name in names:
-            matched = None
-            for key, options in aliases.items():
-                if name in options and key in leftover:
-                    matched = leftover.pop(key)
-                    break
-            if matched is None and leftover:
-                matched = leftover.pop(next(iter(leftover)))
-            if matched is not None:
-                args.append(matched)
-        return fn(*args)
-    if "dest" in values:
-        return fn(values["path"], values["dest"], values["page"], values.get("bbox"), values.get("password"))
-    return fn(values["path"], values["page"], values.get("bbox"), values.get("password"))
+        message = _redact_secret(str(exc).strip(), int(file_id))
+        return {"ok": False, "error": message[:300] or "Could not crop this page."}
+    if not raw:
+        return {"ok": False, "error": "Could not crop this page."}
+    return {"ok": True, "data_url": "data:image/png;base64," + base64.b64encode(raw).decode("ascii")}
 
 
 def _dispatch(path: Path, kind: str, filename: str, client_id: int | None = None) -> tuple[list[dict], dict]:

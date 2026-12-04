@@ -1114,8 +1114,8 @@ async function deletePeriodRow(period) {
   pendingPeriodDelete = period;
   titleEl.textContent = `Delete ${period.label}?`;
   copyEl.textContent =
-    `Every file, row and Excel pack for ${clientName} in ${period.label} is deleted ` +
-    "from this PC, and the month's output folder is removed. Other months are not touched.";
+    `This removes ${clientName}'s ${period.label} records from the app and attempts to remove its current files. ` +
+    "Backups, logs, earlier output folders, synced copies and files shared elsewhere may remain.";
   showError(errorEl, "");
   confirmBtn.disabled = false;
   modal.classList.remove("hidden");
@@ -4983,8 +4983,8 @@ async function deleteClientRow(client) {
   pendingClientDelete = client;
   titleEl.textContent = `Delete ${client.name}?`;
   copyEl.textContent =
-    "Their periods, every dumped file and the Excels in this client's output folder " +
-    "are deleted from this PC. Files you already copied elsewhere are not touched.";
+    "This removes the client and periods from the app and attempts to remove their current files. " +
+    "Backups, logs, earlier output folders, synced copies and files shared elsewhere may remain.";
   showError(errorEl, "");
   confirmBtn.disabled = false;
   modal.classList.remove("hidden");

@@ -12,7 +12,8 @@ from apps.engine.db import (
     get_session,
 )
 from apps.engine.dump import reparse_period
-from apps.engine.library import init_library, resolve_storage_key
+from apps.engine.library import resolve_storage_key
+from apps.engine.legacy_preview_cache import purge_previews
 from apps.engine.periods import get_period
 from apps.engine.pipeline import get_period_pack
 from apps.engine.settings import isolated_period_output_dir
@@ -118,18 +119,6 @@ def _restore_row(snapshot: dict) -> None:
             pass
     finally:
         session.close()
-
-
-def _purge_crop_cache(file_id: int) -> None:
-    """Crops are cached by file id; drop only this file's crops."""
-    folder = init_library() / "cache" / "crops"
-    if not folder.exists():
-        return
-    for path in folder.glob(f"{file_id}_p*.png"):
-        try:
-            path.unlink(missing_ok=True)
-        except OSError:
-            pass
 
 
 def _drop_pack_when_no_files_left(period_id: int) -> None:
@@ -252,7 +241,7 @@ def remove_period_file(file_id: int) -> dict:
         ) from exc
 
     _discard_backup(backup)
-    _purge_crop_cache(int(snapshot["id"]))
+    purge_previews((int(snapshot["id"]),))
 
     _drop_pack_when_no_files_left(period_id)
 
