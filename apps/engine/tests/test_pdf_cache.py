@@ -51,9 +51,9 @@ class PdfExtractionCacheTests(unittest.TestCase):
             calls = {"n": 0}
             real = pdf_extract._extract_from_document
 
-            def counting(work, secret):
+            def counting(work, secret, **kwargs):
                 calls["n"] += 1
-                return real(work, secret)
+                return real(work, secret, **kwargs)
 
             with mock.patch.object(pdf_extract, "_extract_from_document", side_effect=counting):
                 for path in paths:  # the classify pass

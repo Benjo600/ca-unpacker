@@ -284,9 +284,9 @@ def _words_to_row(
             continue
         description_words.append(word.text)
     description = clean_text(" ".join(description_words)) or text
-    if annotated is not None:
-        # The marker decided the direction; it is not part of the narration.
-        description = strip_drcr_marker(description)
+    # The marker decided (or will decide) the direction; it is not part of the
+    # narration a client reads back.
+    description = strip_drcr_marker(description)
 
     cheque = None
     chq = re.search(r"\b(?:chq|cheque|ref)[^\d]{0,6}(\d{4,})\b", text, re.I)

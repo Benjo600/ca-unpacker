@@ -541,80 +541,71 @@ _DRCR_PREFIX_RE = re.compile(
 )
 
 
-def annotated_directions(text: str) -> list[tuple[Decimal, str, int]]:
-    """All Dr/Cr-annotated amounts in a line: [(value, 'dr'|'cr', start)].
+_ANNOTATED_AMOUNT_RE = re.compile(r"\d[\d,]*(?:\.\d{1,2})?")
+_DRCR_MARKER_RE = re.compile(r"(?<![A-Za-z])([Dd][Rr]|[Cc][Rr])\.?(?![A-Za-z])")
 
-    Handles both spaced (``25,000 Dr``) and glued (``5,000.00Dr``) markers.
-    A marker only counts when the text immediately before it ends in a real
-    *money* token (grouped or decimal — a bare reference number like
-    ``REF 12345 DR`` never counts), so titles like ``Dr. Smith`` or the word
-    ``CREDIT`` never match either.
+
+def annotated_directions(text: str) -> list[tuple[Decimal, str, int]]:
+    """All Dr/Cr-annotated amounts in a line: [(value, 'dr'|'cr', marker_start)].
+
+    The third item is where the *marker* sits, so a caller can tell an
+    annotation on the transaction amount from one on the closing balance.
+    A marker only counts when a real money token (grouped or decimal) sits
+    immediately before it: a bare reference number (``REF 12345 DR``), the
+    title ``Dr. Smith`` and the word ``CREDIT`` never count.
     """
-    out: list[tuple[Decimal, str, int]] = []
     body = str(text or "")
     hint = detect_decimal_separator(body)
-    for match in _DRCR_GLUED_RE.finditer(body):
-        prefix = body[: match.start()].rstrip()
-        # Take the number immediately before the marker, without swallowing a
-        # reference number that happens to precede it: in
-        # "INV/9000 2563.50 Cr", the greedy space pattern used to match
-        # "9000 2563.50", fail the money check, and drop the annotation.
-        number = re.search(r"(\d[\d,.']*)$", prefix) or re.search(
-            r"(\d[\d,.\u00a0\u202f ']*)$", prefix
-        )
-        if not number:
-            continue
-        token = number.group(1).strip()
-        if not re.fullmatch(_NUMBER_BODY, token):
-            # A bare integer before Dr/Cr is most likely a reference number
-            # (``REF 12345 DR``); using it as the transaction amount would
-            # override the real positional evidence.
-            continue
-        value = parse_amount(f"{token} {match.group('marker')}.", decimal_separator=hint)
-        if value is not None:
-            # The annotation is keyed to the *number* it marks, so the caller can
-            # tell a balance annotation ("453,250.50 Cr" at the end of the line)
-            # from a transaction one by position alone.
-            # ``prefix`` starts at index 0 of the body, so the number's index
-            # inside it is its index in the line.
-            out.append(
-                (value.copy_abs(), match.group("marker").lower(), number.start(1))
-            )
-    for match in _DRCR_PREFIX_RE.finditer(body):
-        value = parse_amount(match.group("number"), decimal_separator=hint)
-        if value is not None:
-            out.append(
-                (value.copy_abs(), match.group("marker").lower(), match.start("number"))
-            )
+    amounts = [
+        (match.group(), match.start(), match.end())
+        for match in _ANNOTATED_AMOUNT_RE.finditer(body)
+    ]
+    out: list[tuple[Decimal, str, int]] = []
+    for marker in _DRCR_MARKER_RE.finditer(body):
+        before = [
+            (raw, start, end)
+            for raw, start, end in amounts
+            if end <= marker.start() and not body[end: marker.start()].strip(" ()")
+        ]
+        for raw, _start, _end in reversed(before):
+            if "," not in raw and "." not in raw:
+                # A bare integer before Dr/Cr is a reference number, not money.
+                continue
+            value = parse_amount(raw, decimal_separator=hint)
+            if value is not None:
+                out.append(
+                    (value.copy_abs(), marker.group().lower().rstrip("."), marker.start())
+                )
+            break
     return out
 
 
 def annotated_txn_direction(text: str) -> tuple[str, Decimal] | None:
-    """(direction, value) when a line's printed Dr/Cr marker identifies its
-    transaction amount, else ``None``.
+    """(direction, value) when a printed Dr/Cr marker names the transaction
+    amount, else ``None``.
 
-    A marker that follows the *last* money token most likely annotates the
-    balance column (``975,000 Dr`` for a debit balance), so it is ignored for
-    transaction direction.  Conflicting markers on the same line are treated
-    as no evidence.
+    A marker that follows every amount on a line with more than one amount
+    describes the closing balance (``975,000 Dr``), so it is not transaction
+    evidence. Conflicting markers are treated as no evidence.
     """
-    annotations = annotated_directions(text)
+    body = str(text or "")
+    annotations = annotated_directions(body)
     if not annotations:
         return None
+    amount_ends = [match.end() for match in _ANNOTATED_AMOUNT_RE.finditer(body)]
+    if len(amount_ends) > 1 and len(annotations) < len(amount_ends):
+        # Some amount on the line carries no marker, so a marker after the
+        # final amount is the closing-balance annotation. When every amount is
+        # annotated the markers are competing evidence and both are kept.
+        annotations = [item for item in annotations if item[2] <= amount_ends[-1]]
+        if not annotations:
+            return None
     directions = {direction for _value, direction, _start in annotations}
     if len(directions) != 1:
         # Conflicting printed evidence (``25,000 Dr 25,000 Cr``) is not a
         # guess: refuse and let the positional heuristics decide.
         return None
-    token_starts = [match.start() for match in MONEY_TOKEN_RE.finditer(str(text or ""))]
-    last_token_start = token_starts[-1] if token_starts else None
-    txn = [
-        (value, direction, start)
-        for value, direction, start in annotations
-        if last_token_start is None or start < last_token_start or len(token_starts) == 1
-    ]
-    if not txn:
-        return None
-    direction = next(iter(directions))
-    value = txn[-1][0]
+    value, direction, _start = annotations[-1]
+    return direction, value
+
     return direction, value

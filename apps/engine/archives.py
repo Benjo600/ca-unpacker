@@ -303,7 +303,7 @@ def _expand_gzip(archive: Path, destination: Path) -> Expansion:
     stem = name.name[:-3] if name.name.lower().endswith(".gz") else name.stem
     stem = _safe_name(stem, set())
     if stem is None:
-        result.error = "the archive has no usable file name inside it"
+        result.skipped.append("skipped a file whose name Windows cannot store")
         return result
     if stem.startswith("~nested~"):
         result.skipped.append("archives inside archives are not expanded")
@@ -427,8 +427,13 @@ def expand_paths(
             "error": result.error,
         })
         if result.ok:
+            # An archive whose every member was refused (a device name, a
+            # nested archive) contributes nothing: handing the archive itself
+            # to intake would only file it as an unknown binary.
             for member in result.paths:
                 add(member)
+        elif result.skipped:
+            pass
         else:
             add(path)
     return flattened, reports

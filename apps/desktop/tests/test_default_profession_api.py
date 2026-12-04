@@ -58,6 +58,7 @@ def test_default_controls_new_reviews_without_overwriting_client_or_old_pack(mon
         ):
             client = api.create_client(name, profile={"profession_key": chosen})["client"]
             period = api.create_period(client["id"], "Jul 2026")["period"]
+            api._grant_paths([source])
             result = api.start_dump(period["id"], [source])
             assert result["ok"], result
             desk = api.get_period_desk(period["id"])

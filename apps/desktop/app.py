@@ -14,6 +14,7 @@ import time
 import webbrowser
 from pathlib import Path
 from typing import TYPE_CHECKING
+from urllib.parse import parse_qs, urlparse
 
 import webview
 from sqlalchemy import func
@@ -723,6 +724,8 @@ def _schedule_startup_update_check() -> None:
 _AUTH_CALLBACK_SCHEME = "caunpacker"
 _AUTH_CALLBACK_HOST = "auth"
 _AUTH_CALLBACK_PATH = "/callback"
+# Where a second launch parks a sign-in link for the running instance.
+_PENDING_AUTH_CALLBACK_FILE = "pending_auth_callback.url"
 
 
 def is_auth_callback_url(url: str) -> bool:
@@ -2782,6 +2785,10 @@ def _acquire_single_instance_mutex() -> bool:
         return False
     _mutex_handle = handle
     return True
+
+
+def _pending_deep_link_path() -> Path:
+    return get_library_path() / _PENDING_AUTH_CALLBACK_FILE
 
 # Handoff payloads written by this build carry this prefix: the URL holds
 # session tokens, so it is encrypted with the same machine-bound key as the
