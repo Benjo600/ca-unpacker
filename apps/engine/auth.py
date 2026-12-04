@@ -31,6 +31,10 @@ _AUTH_LOCK = threading.RLock()
 _REFRESH_LOCK = threading.Lock()
 _SIGN_IN_AGAIN = "Your session ended. Sign in again before processing more files."
 
+# "Keep me signed in" left unticked: the session lives in this process only, so
+# restarting asks for the password again and no token ever reaches the disk.
+_memory_session: dict | None = None
+
 # Settings keys that belong to the login, not to client data. The wipe/Reset
 # flow snapshots these so "Delete everything" clears the library without
 # signing the user out.
@@ -73,6 +77,26 @@ _NO_CONNECTION_MESSAGE = "Could not reach the server. Check your internet connec
 _HTTP_TIMEOUT = 12.0
 _EXISTING_USER_HINTS = ("already registered", "already exists", "user_already_exists")
 _WEAK_PASSWORD_HINTS = ("weak_password", "should be at least", "password is too short")
+
+# Two-factor (authenticator app) messages. Every one of these is read by a CA
+# on the sign-in screen, so each says what to do next and nothing else.
+_MFA_DEFAULT_NAME = "Authenticator app"
+_MFA_SIGN_IN_REQUIRED = "Sign in to manage two-factor authentication."
+_MFA_START_AGAIN = (
+    "Start signing in again, then enter the code from your authenticator app."
+)
+_MFA_CODE_REQUIRED = "Enter the 6-digit code from your authenticator app."
+_MFA_WRONG_CODE = "That code was not accepted. Check the code and try again."
+_MFA_EXPIRED_CODE = (
+    "That code has expired. Use the current code from your authenticator app."
+)
+_MFA_SESSION_EXPIRED = "Your sign-in timed out. Sign in again."
+_MFA_FACTOR_MISSING = "That authenticator app is no longer on this account."
+_MFA_NEEDS_VERIFY = "Confirm a code from your authenticator app before changing it."
+_MFA_TOO_MANY = (
+    "You already have an authenticator app. Remove it before adding another."
+)
+_MFA_SETUP_FAILED = "The authenticator app could not be set up. Try again."
 
 
 def device_fingerprint() -> str:
@@ -218,6 +242,8 @@ def _access_expired(access_token: str, leeway_seconds: int = 60) -> bool:
 
 def get_session() -> dict | None:
     with _AUTH_LOCK:
+        if _memory_session is not None:
+            return dict(_memory_session)
         return _get_session_unlocked()
 
 
@@ -243,12 +269,18 @@ def _get_session_unlocked() -> dict | None:
 
 
 def _session_is_current(session: dict) -> bool:
+    if session.get("ephemeral"):
+        # An in-memory login has no saved generation to compare with; it is
+        # current only while it is still the session this process holds.
+        return session == _memory_session
     generation = session.get("generation")
     return bool(generation and generation == load_settings().get("auth_generation"))
 
 
 def _clear_session() -> None:
+    global _memory_session
     with _AUTH_LOCK:
+        _memory_session = None
         save_settings(
             {
                 "auth_access_token": "",
@@ -259,6 +291,38 @@ def _clear_session() -> None:
                 "auth_quota_cache": {},
             }
         )
+
+
+_MFA_LOCK = threading.Lock()
+_pending_mfa_login: dict[str, Any] | None = None
+
+
+def _remember_pending_mfa(
+    access: str, refresh: str, email: str, factor_id: str, remember: bool = True
+) -> None:
+    global _pending_mfa_login
+    with _MFA_LOCK:
+        _pending_mfa_login = {
+            "access_token": access,
+            "refresh_token": refresh,
+            "email": email,
+            "factor_id": factor_id,
+            # The choice made on the sign-in screen has to survive the code
+            # step, otherwise the second half of the login would always save.
+            "remember": bool(remember),
+        }
+
+
+def _pending_mfa() -> dict[str, Any] | None:
+    with _MFA_LOCK:
+        pending = _pending_mfa_login
+    return dict(pending) if pending else None
+
+
+def _clear_pending_mfa() -> None:
+    global _pending_mfa_login
+    with _MFA_LOCK:
+        _pending_mfa_login = None
 
 
 def snapshot_auth_settings() -> dict:
@@ -280,31 +344,68 @@ def restore_auth_settings(snapshot: dict) -> None:
             save_settings(payload)
 
 
-def login_via_tokens(access_token: str, refresh_token: str) -> dict:
+def login_via_tokens(
+    access_token: str, refresh_token: str, remember: bool = True
+) -> dict:
+    global _memory_session
     access = (access_token or "").strip()
     refresh = (refresh_token or "").strip()
     if not access or not refresh:
         raise ValueError("Sign-in did not return a valid session.")
     email = _email_from_jwt(access) or ""
     with _AUTH_LOCK:
-        save_settings(
-            {
-                "auth_access_token": "",
-                "auth_access_token_enc": _encrypt_access_token(access),
-                "auth_refresh_token_enc": _encrypt_refresh_token(refresh),
-                "auth_email": email,
-                "auth_generation": uuid.uuid4().hex,
-                "auth_quota_cache": {},
+        if remember:
+            _memory_session = None
+            save_settings(
+                {
+                    "auth_access_token": "",
+                    "auth_access_token_enc": _encrypt_access_token(access),
+                    "auth_refresh_token_enc": _encrypt_refresh_token(refresh),
+                    "auth_email": email,
+                    "auth_generation": uuid.uuid4().hex,
+                    "auth_quota_cache": {},
+                }
+            )
+        else:
+            # Never written to disk, and any earlier saved login is cleared, so
+            # "keep me signed in" unticked means a restart asks for the password.
+            _memory_session = {
+                "access_token": access,
+                "refresh_token": refresh,
+                "email": email,
+                "generation": uuid.uuid4().hex,
+                "ephemeral": True,
             }
-        )
+            save_settings(
+                {
+                    "auth_access_token": "",
+                    "auth_access_token_enc": "",
+                    "auth_refresh_token_enc": "",
+                    "auth_email": "",
+                    "auth_generation": "",
+                    "auth_quota_cache": {},
+                }
+            )
+    # A completed sign-in replaces any half-finished attempt.
+    _clear_pending_mfa()
     return get_auth_state()
 
 
-def sign_in_with_password(email: str, password: str) -> dict:
+def sign_in_with_password(
+    email: str, password: str, remember: bool = True
+) -> dict:
+    """Password sign-in, stopping at the second factor when one is enrolled.
+
+    A password grant returns an AAL1 session. When the account has a verified
+    authenticator app that is not a finished sign-in, so the session is held in
+    memory and the caller is asked for the code instead. An account with no
+    second factor signs in exactly as it always has.
+    """
     address = (email or "").strip()
     secret = password or ""
     if not address or not secret:
         raise ValueError(_INVALID_CREDENTIALS_MESSAGE)
+    _clear_pending_mfa()
     payload = _post_password_auth(
         "/auth/v1/token?grant_type=password",
         {"email": address, "password": secret},
@@ -312,7 +413,45 @@ def sign_in_with_password(email: str, password: str) -> dict:
     tokens = _session_tokens(payload)
     if tokens is None:
         raise ValueError(_INVALID_CREDENTIALS_MESSAGE)
-    return login_via_tokens(tokens[0], tokens[1])
+    verified = [
+        factor
+        for factor in _sign_in_factors(payload, tokens[0])
+        if factor["verified"]
+    ]
+    if not verified:
+        return login_via_tokens(tokens[0], tokens[1], remember)
+    _remember_pending_mfa(tokens[0], tokens[1], address, verified[0]["id"], remember)
+    return {
+        "signed_in": False,
+        "mfa_required": True,
+        "email": address,
+        "factors": [
+            {"id": factor["id"], "name": factor["name"]} for factor in verified
+        ],
+    }
+
+
+def _sign_in_factors(payload: dict, access_token: str) -> list[dict[str, Any]]:
+    """The account's authenticator factors, read with the new AAL1 token.
+
+    GoTrue returns the user, factors included, in the password-grant response,
+    which saves a round trip. A response that carries the user but leaves the
+    factors out is read back from ``/auth/v1/user``. A failed read must never
+    turn a correct password into an error, so it falls back to "no second
+    factor" and the login behaves as it did before two-factor existed.
+    """
+    user = payload.get("user")
+    if not isinstance(user, dict):
+        # GoTrue always returns the user with the session. A response without
+        # one cannot be read for factors, and guessing would either lock people
+        # out or invent a second factor they never set up.
+        return []
+    if isinstance(user.get("factors"), list):
+        return _factor_list(user["factors"])
+    try:
+        return _read_user_factors({"access_token": access_token})
+    except Exception:
+        return []
 
 
 def sign_up_with_password(email: str, password: str) -> dict:
@@ -423,9 +562,13 @@ def _post_password_auth(path: str, body: dict[str, Any], signup: bool = False) -
         raise ValueError(_NO_CONNECTION_MESSAGE) from None
 
 
-def login_with_password(email: str, password: str) -> dict:
+def login_with_password(email: str, password: str, remember: bool = True) -> dict:
     """Compatibility API used by the current desktop UI."""
-    state = sign_in_with_password(email, password)
+    state = sign_in_with_password(email, password, remember)
+    if state.get("mfa_required"):
+        # There is no session yet, so quota and heartbeat have nothing to run
+        # against; reporting the second factor is the whole answer.
+        return state
     try:
         fetch_quota()
         send_heartbeat()
@@ -434,7 +577,217 @@ def login_with_password(email: str, password: str) -> dict:
     return state | get_auth_state()
 
 
+def verify_mfa_code(code: str) -> dict:
+    """Finish a sign-in that stopped for a second factor.
+
+    The pending AAL1 session is kept until a code is accepted, so a mistyped
+    code can simply be retyped. A wrong or expired code raises a sentence the
+    sign-in screen can show as it is.
+    """
+    pending = _pending_mfa()
+    if pending is None:
+        raise ValueError(_MFA_START_AGAIN)
+    digits = _clean_code(code)
+    if not digits:
+        raise ValueError(_MFA_CODE_REQUIRED)
+    session = {
+        "access_token": pending["access_token"],
+        "refresh_token": pending["refresh_token"],
+    }
+    access, refresh = _challenge_and_verify(pending["factor_id"], digits, session)
+    remember = bool(pending.get("remember", True))
+    _clear_pending_mfa()
+    return login_via_tokens(access, refresh, remember)
+
+
+def mfa_status() -> dict:
+    """Whether a code is needed at sign-in, and which apps are enrolled."""
+    session = get_session()
+    if session is None:
+        raise ValueError(_MFA_SIGN_IN_REQUIRED)
+    factors = _read_user_factors(session)
+    return {
+        "enabled": any(factor["verified"] for factor in factors),
+        "factors": factors,
+    }
+
+
+def mfa_enroll(friendly_name: str = _MFA_DEFAULT_NAME) -> dict:
+    """Start enrolment; the caller shows ``qr_code`` and ``secret`` as given.
+
+    ``qr_code`` is an SVG data URI meant for an <img> tag, passed through
+    untouched so the UI never has to rebuild it.
+    """
+    session = get_session()
+    if session is None:
+        raise ValueError(_MFA_SIGN_IN_REQUIRED)
+    name = (friendly_name or "").strip() or _MFA_DEFAULT_NAME
+    status, payload = _auth_request(
+        "POST",
+        "/auth/v1/factors",
+        {"factor_type": "totp", "friendly_name": name},
+        session,
+    )
+    if status >= 400:
+        raise _mfa_error(status, payload, enrolling=True)
+    totp = payload.get("totp")
+    totp = totp if isinstance(totp, dict) else {}
+    factor_id = str(payload.get("id") or "").strip()
+    secret = str(totp.get("secret") or "")
+    if not factor_id or not secret:
+        raise ValueError(_MFA_SETUP_FAILED)
+    return {
+        "factor_id": factor_id,
+        "qr_code": str(totp.get("qr_code") or ""),
+        "secret": secret,
+        "uri": str(totp.get("uri") or ""),
+    }
+
+
+def mfa_enroll_confirm(factor_id: str, code: str) -> dict:
+    """Prove the new authenticator works, then keep the upgraded session."""
+    session = get_session()
+    if session is None:
+        raise ValueError(_MFA_SIGN_IN_REQUIRED)
+    factor = str(factor_id or "").strip()
+    if not factor:
+        raise ValueError(_MFA_FACTOR_MISSING)
+    digits = _clean_code(code)
+    if not digits:
+        raise ValueError(_MFA_CODE_REQUIRED)
+    access, refresh = _challenge_and_verify(factor, digits, session)
+    return login_via_tokens(access, refresh)
+
+
+def mfa_disable(factor_id: str) -> dict:
+    """Remove an authenticator app, then report what is left."""
+    session = get_session()
+    if session is None:
+        raise ValueError(_MFA_SIGN_IN_REQUIRED)
+    factor = str(factor_id or "").strip()
+    if not factor:
+        raise ValueError(_MFA_FACTOR_MISSING)
+    status, payload = _auth_request(
+        "DELETE", f"/auth/v1/factors/{factor}", None, session
+    )
+    if status >= 400 and status != 404:
+        # 404 means it is already gone, which is the outcome asked for.
+        raise _mfa_error(status, payload)
+    return mfa_status()
+
+
+def recovery_note() -> str:
+    """Plain-English warning about the missing recovery codes. Never raises."""
+    return (
+        "Authenticator apps have no backup codes. If you lose the phone or remove "
+        "the app, the way back in is to remove the authenticator from another "
+        "device that is still signed in, or from the Supabase dashboard. Until it "
+        "is removed you cannot sign in, so keep a second signed-in device."
+    )
+
+
+def _clean_code(code: str) -> str:
+    """Six digits, minus the spaces a copied code is usually carrying."""
+    return "".join(
+        character for character in str(code or "") if not character.isspace()
+    )
+
+
+def _challenge_and_verify(
+    factor_id: str, code: str, session: dict
+) -> tuple[str, str]:
+    """One TOTP challenge and its answer; returns the upgraded session tokens."""
+    status, payload = _auth_request(
+        "POST", f"/auth/v1/factors/{factor_id}/challenge", {}, session
+    )
+    if status >= 400:
+        raise _mfa_error(status, payload)
+    challenge_id = str(payload.get("id") or "").strip()
+    if not challenge_id:
+        raise ValueError(_MFA_SETUP_FAILED)
+    status, payload = _auth_request(
+        "POST",
+        f"/auth/v1/factors/{factor_id}/verify",
+        {"challenge_id": challenge_id, "code": code},
+        session,
+    )
+    if status >= 400:
+        raise _mfa_error(status, payload)
+    tokens = _session_tokens(payload)
+    if tokens is None:
+        raise ValueError(_MFA_SETUP_FAILED)
+    return tokens
+
+
+def _read_user_factors(session: dict) -> list[dict[str, Any]]:
+    status, payload = _auth_request("GET", "/auth/v1/user", None, session)
+    if status >= 400:
+        raise _mfa_error(status, payload)
+    user = payload.get("user")
+    user = user if isinstance(user, dict) else payload
+    return _factor_list(user.get("factors"))
+
+
+def _factor_list(raw: Any) -> list[dict[str, Any]]:
+    """Keep only authenticator factors, in the fields this app reads."""
+    factors: list[dict[str, Any]] = []
+    if not isinstance(raw, list):
+        return factors
+    for factor in raw:
+        if not isinstance(factor, dict):
+            continue
+        factor_id = str(factor.get("id") or "").strip()
+        kind = (
+            str(factor.get("factor_type") or factor.get("type") or "totp")
+            .strip()
+            .lower()
+        )
+        if not factor_id or kind != "totp":
+            continue
+        factors.append(
+            {
+                "id": factor_id,
+                "name": str(factor.get("friendly_name") or _MFA_DEFAULT_NAME),
+                "verified": str(factor.get("status") or "").strip().lower()
+                == "verified",
+            }
+        )
+    return factors
+
+
+def _mfa_error_detail(payload: dict) -> str:
+    fields = ("error_code", "error", "error_description", "code", "msg", "message")
+    return " ".join(str(payload[field]) for field in fields if payload.get(field))
+
+
+def _mfa_error(status: int, payload: dict, enrolling: bool = False) -> ValueError:
+    """Turn a GoTrue MFA rejection into one sentence a person can act on."""
+    detail = _mfa_error_detail(payload).lower()
+    if status == 429 or "rate limit" in detail:
+        return ValueError(_RATE_LIMITED_MESSAGE)
+    if "suspend" in detail:
+        return ValueError(_SUSPENDED_MESSAGE)
+    if status == 404 or "not found" in detail or "factor_not_found" in detail:
+        return ValueError(_MFA_FACTOR_MISSING)
+    if enrolling:
+        if "too_many" in detail or "already" in detail:
+            return ValueError(_MFA_TOO_MANY)
+        if status in (400, 403, 409, 422):
+            return ValueError(_MFA_SETUP_FAILED)
+        return ValueError(_NO_CONNECTION_MESSAGE)
+    if status == 401:
+        return ValueError(_MFA_SESSION_EXPIRED)
+    if "aal" in detail or "assurance" in detail:
+        return ValueError(_MFA_NEEDS_VERIFY)
+    if "expire" in detail:
+        return ValueError(_MFA_EXPIRED_CODE)
+    if status in (400, 403, 409, 422):
+        return ValueError(_MFA_WRONG_CODE)
+    return ValueError(_NO_CONNECTION_MESSAGE)
+
+
 def logout() -> None:
+    _clear_pending_mfa()
     with _AUTH_LOCK:
         session = get_session()
         _clear_session()
@@ -489,8 +842,20 @@ def _refresh_session(expected: dict | None) -> dict | None:
     except httpx.HTTPStatusError as exc:
         if exc.response.status_code in (400, 401):
             # Supabase answers an invalid / revoked / reused refresh token
-            # with 400 invalid_grant. Only then is signing out correct.
+            # with 400 invalid_grant. Only then is signing out correct — and
+            # only if this process did not rotate the token itself.
             with _AUTH_LOCK:
+                current = get_session()
+                # 400 means "that token was already used": when the stored
+                # session has since moved on, this caller lost a rotation race
+                # and adopts the winner. A 401 (expired/revoked) is a real
+                # rejection, and a session saved in the meantime stands.
+                if (
+                    exc.response.status_code == 400
+                    and current is not None
+                    and current["refresh_token"] != session["refresh_token"]
+                ):
+                    return current
                 if _session_is_current(session):
                     _clear_session()
             return None
@@ -511,6 +876,17 @@ def _refresh_session(expected: dict | None) -> dict | None:
             _clear_session()
             return None
         email = _email_from_jwt(access) or session.get("email") or ""
+        global _memory_session
+        if session.get("ephemeral") and _memory_session is not None:
+            # Keep an unticked "keep me signed in" session off the disk.
+            _memory_session = {
+                "access_token": access,
+                "refresh_token": refresh,
+                "email": email,
+                "generation": session.get("generation") or uuid.uuid4().hex,
+                "ephemeral": True,
+            }
+            return get_session()
         save_settings(
             {
                 "auth_access_token": "",
@@ -868,6 +1244,41 @@ def _post_auth(path: str, body: dict[str, Any], session: dict | None = None) -> 
     response.raise_for_status()
     data = response.json()
     return data if isinstance(data, dict) else {}
+
+
+def _auth_request(
+    method: str,
+    path: str,
+    body: dict[str, Any] | None,
+    session: dict | None,
+) -> tuple[int, dict]:
+    """One GoTrue call that reports its status instead of raising on it.
+
+    The two-factor endpoints use 4xx to mean "that code was wrong" and 404 to
+    mean "that factor is gone". ``_post_auth`` turns every 403 into the
+    suspended-account message, which would hide both, so the status comes back
+    to the caller and it picks the sentence. Secrets (the TOTP code) travel in
+    the request body only and are never stored or logged here.
+    """
+    import httpx
+
+    if body is not None:
+        _reject_document_keys(body)
+    try:
+        with httpx.Client(timeout=_HTTP_TIMEOUT) as client:
+            response = client.request(
+                method,
+                f"{SUPABASE_URL}{path}",
+                headers=_auth_headers(session),
+                json=body,
+            )
+    except httpx.RequestError:
+        raise ValueError(_NO_CONNECTION_MESSAGE) from None
+    try:
+        payload = response.json()
+    except ValueError:
+        payload = {}
+    return response.status_code, payload if isinstance(payload, dict) else {}
 
 
 def _post_function(name: str, body: dict[str, Any], session: dict | None) -> dict:

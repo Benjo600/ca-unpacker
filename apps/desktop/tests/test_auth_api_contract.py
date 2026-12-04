@@ -132,13 +132,52 @@ class DesktopAuthApiContractTests(unittest.TestCase):
             "apps.engine.auth.fetch_quota", return_value=None
         ), patch("apps.engine.auth.get_auth_state", return_value=signed_in):
             result = api.login_with_password("ca@firm.in", "hunter2")
-        signin.assert_called_once_with("ca@firm.in", "hunter2")
+            signin.assert_called_once_with("ca@firm.in", "hunter2", True)
         self.assertTrue(result["ok"])
         self.assertTrue(result["signed_in"])
         self.assertGreaterEqual(
             set(result.keys()),
             {"signed_in", "email", "plan", "files_used", "file_limit", "offline"},
         )
+
+    def test_login_passes_the_remember_choice_through(self) -> None:
+        """Unticking "keep me signed in" must reach the engine, not be dropped."""
+        from unittest.mock import patch
+
+        from apps.desktop.app import DesktopApi
+
+        api = DesktopApi()
+        state = {"signed_in": True, "email": "ca@firm.in"}
+        with patch(
+            "apps.engine.auth.sign_in_with_password", create=True, return_value=state
+        ) as signin, patch("apps.engine.auth.fetch_quota", return_value=None), patch(
+            "apps.engine.auth.get_auth_state", return_value=state
+        ):
+            api.login_with_password("ca@firm.in", "hunter2", False)
+        signin.assert_called_once_with("ca@firm.in", "hunter2", False)
+
+    def test_login_reports_a_second_factor_without_claiming_a_session(self) -> None:
+        """A password that stops at the code must not look like a sign-in."""
+        from unittest.mock import patch
+
+        from apps.desktop.app import DesktopApi
+
+        api = DesktopApi()
+        pending = {
+            "signed_in": False,
+            "mfa_required": True,
+            "email": "ca@firm.in",
+            "factors": [{"id": "f1", "name": "Authenticator app"}],
+        }
+        with patch(
+            "apps.engine.auth.sign_in_with_password", create=True, return_value=pending
+        ), patch("apps.engine.auth.fetch_quota", return_value=None) as quota:
+            result = api.login_with_password("ca@firm.in", "hunter2")
+        self.assertTrue(result["ok"])
+        self.assertTrue(result["mfa_required"])
+        self.assertFalse(result["signed_in"])
+        # There is no session yet, so there is nothing to check quota against.
+        quota.assert_not_called()
 
     def test_login_with_password_converts_value_error(self) -> None:
         from unittest.mock import patch
