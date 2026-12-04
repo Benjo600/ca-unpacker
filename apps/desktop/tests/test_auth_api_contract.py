@@ -260,8 +260,10 @@ class DesktopAuthApiContractTests(unittest.TestCase):
         self.assertFalse(blank["ok"])
         self.assertTrue(blank["error"])
 
-    def test_login_with_password_returns_error_without_network(self) -> None:
+    def test_login_with_password_returns_friendly_error_for_rejected_credentials(self) -> None:
         from unittest.mock import patch
+
+        import httpx
 
         from apps.desktop.app import DesktopApi
 
@@ -273,6 +275,7 @@ class DesktopAuthApiContractTests(unittest.TestCase):
             result = api.login_with_password("owner@example.com", "wrong")
         self.assertFalse(result["ok"])
         self.assertEqual(result["error"], "Email or password is incorrect.")
+
 
     def test_open_account_opens_dashboard(self) -> None:
         from unittest.mock import patch

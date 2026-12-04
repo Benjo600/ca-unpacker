@@ -4,6 +4,7 @@ import os
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -13,27 +14,65 @@ if str(ROOT) not in sys.path:
 
 class OutputFolderTests(unittest.TestCase):
     def setUp(self) -> None:
-        self._tmp = tempfile.TemporaryDirectory()
-        os.environ["LOCALAPPDATA"] = self._tmp.name
         from apps.engine.db import reset_engine
 
+        self._tmp = self.enterContext(tempfile.TemporaryDirectory())
+        self.enterContext(patch.dict(os.environ, {"LOCALAPPDATA": self._tmp}))
         reset_engine()
-
-    def tearDown(self) -> None:
-        from apps.engine.db import reset_engine
-
-        reset_engine()
-        self._tmp.cleanup()
+        self.addCleanup(reset_engine)
 
     def test_period_output_under_chosen_folder(self) -> None:
         from apps.engine.settings import period_output_dir, set_output_root
 
-        chosen = Path(self._tmp.name) / "My CA Outputs"
+        chosen = Path(self._tmp) / "My CA Outputs"
         set_output_root(str(chosen))
         dest = period_output_dir("Mehta Trading Co", "Jul 2026")
         self.assertTrue(str(dest).startswith(str(chosen)))
         self.assertTrue(dest.exists())
         self.assertEqual(dest.name, "Jul 2026")
+
+    def test_blank_folder_keeps_the_previous_setting(self) -> None:
+        from apps.engine.settings import get_output_root, set_output_root
+
+        chosen = Path(self._tmp) / "Actual output"
+        set_output_root(str(chosen))
+        for blank in ("", "  "):
+            with self.subTest(blank=blank):
+                with self.assertRaisesRegex(ValueError, "Choose a folder"):
+                    set_output_root(blank)
+                self.assertEqual(get_output_root(), chosen)
+
+    def test_writability_probe_does_not_touch_an_existing_file(self) -> None:
+        from apps.engine.settings import set_output_root
+
+        chosen = Path(self._tmp) / "Output"
+        chosen.mkdir()
+        existing = chosen / ".ca_unpacker_write_test"
+        existing.write_bytes(b"keep this file")
+
+        self.assertEqual(set_output_root(str(chosen)), chosen)
+        self.assertEqual(existing.read_bytes(), b"keep this file")
+        self.assertEqual(list(chosen.iterdir()), [existing])
+
+    def test_invalid_saved_folder_is_ignored(self) -> None:
+        from apps.engine.settings import get_output_root, save_settings
+
+        chosen = Path(self._tmp) / "not a directory"
+        chosen.write_text("keep", encoding="utf-8")
+        for invalid in (str(chosen), {"path": str(chosen)}, "bad\x00path"):
+            with self.subTest(invalid=invalid):
+                save_settings({"output_root": invalid})
+                self.assertIsNone(get_output_root())
+        self.assertEqual(chosen.read_text(encoding="utf-8"), "keep")
+
+    def test_cannot_save_folder_returns_a_friendly_error(self) -> None:
+        from apps.engine.settings import get_output_root, set_output_root
+
+        chosen = Path(self._tmp) / "Chosen output"
+        with patch("apps.engine.settings.save_settings", side_effect=OSError("disk full")):
+            with self.assertRaisesRegex(ValueError, "Could not save the output folder setting"):
+                set_output_root(str(chosen))
+        self.assertIsNone(get_output_root())
 
     def test_output_root_recreated_when_folder_disappears(self) -> None:
         """A recorded folder that vanished must come back, not re-ask setup."""
@@ -41,7 +80,7 @@ class OutputFolderTests(unittest.TestCase):
 
         from apps.engine.settings import get_output_root, set_output_root
 
-        chosen = Path(self._tmp.name) / "Bills Output"
+        chosen = Path(self._tmp) / "Bills Output"
         set_output_root(str(chosen))
         self.assertTrue(chosen.exists())
 

@@ -85,19 +85,19 @@ def set_default_profession(key: str) -> str:
 
 
 def get_output_root() -> Path | None:
-    raw = (load_settings().get("output_root") or "").strip()
-    if not raw:
+    raw = load_settings().get("output_root")
+    if not isinstance(raw, str) or not raw.strip() or "\x00" in raw:
         return None
-    path = Path(raw)
-    if path.exists():
-        return path
-    # The folder was chosen once but is gone (moved, renamed, network drive
-    # back after a reboot). Recreate it instead of returning None — that is
-    # what kept throwing the app back to first-run setup on every relaunch.
+
+    path = Path(raw.strip())
+    # Keep the saved location when a directory temporarily disappears, but
+    # never accept an existing file as a directory.
     try:
+        if path.is_dir():
+            return path
         path.mkdir(parents=True, exist_ok=True)
         return path
-    except OSError:
+    except (OSError, ValueError):
         return None
 
 
@@ -254,22 +254,27 @@ def path_sync_warnings(*raw_paths: str) -> list[str]:
 
 
 def set_output_root(raw: str) -> Path:
-    clean = (raw or "").strip()
-    if not clean:
+    if not isinstance(raw, str) or not raw.strip():
         raise ValueError("Choose a folder for the cleaned Excels.")
-    path = Path(clean)
+    if "\x00" in raw:
+        raise ValueError("Choose a valid output folder.")
+    path = Path(raw.strip())
     try:
         path.mkdir(parents=True, exist_ok=True)
-    except OSError as exc:
-        # Callers only translate ValueError into a friendly message.
+    except (OSError, ValueError) as exc:
         raise ValueError(f"That folder could not be created. {exc}") from exc
     try:
-        with tempfile.TemporaryFile(dir=path, prefix=".ca_unpacker_write_test_") as probe:
+        # A fixed probe name could already belong to the user. Create and
+        # remove only a unique temporary file of our own.
+        with tempfile.TemporaryFile(mode="w+b", prefix=".ca-unpacker-", dir=path) as probe:
             probe.write(b"ok")
             probe.flush()
     except OSError as exc:
         raise ValueError(f"That folder cannot be written to. {exc}") from exc
-    save_settings({"output_root": str(path)})
+    try:
+        save_settings({"output_root": str(path)})
+    except OSError as exc:
+        raise ValueError("Could not save the output folder setting.") from exc
     return path
 
 
