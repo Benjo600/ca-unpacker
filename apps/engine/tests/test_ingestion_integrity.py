@@ -265,6 +265,85 @@ class DuplicateContentTests(unittest.TestCase):
         self.assertFalse(files["one.pdf"]["duplicate_content"])
         self.assertFalse(files["two.pdf"]["duplicate_content"])
 
+    def test_identical_file_in_another_period_is_kept(self) -> None:
+        """The same-month rule stops at the month.
+
+        A folder dropped on July and then on August holds the same bytes twice,
+        and each month must still show what it was given - the CA removes a
+        stray July statement from August, the intake must not hide it.
+        """
+        from apps.engine.clients import create_client
+        from apps.engine.dump import get_job, ingest_paths, list_period_files, start_job
+        from apps.engine.firm import save_firm
+        from apps.engine.periods import create_period
+
+        save_firm("Test firm")
+        client = create_client("Acme")
+        july = create_period(client["id"], "Jul 2026")
+        august = create_period(client["id"], "Aug 2026")
+        statement = Path(self._tmp.name) / "statement.pdf"
+        statement.write_bytes(
+            pdf_with_text(
+                [
+                    "HDFC Bank Statement",
+                    "Account Number 50100123456789",
+                    "IFSC HDFC0001234",
+                    "Opening Balance 1,000.00",
+                    "01/07/2026 UPI 100.00 1,100.00",
+                    "Closing Balance 1,100.00",
+                ]
+            )
+        )
+
+        for period_id in (july["id"], august["id"]):
+            job = start_job(period_id)
+            ingest_paths(job["id"], [str(statement)])
+
+        for period_id in (july["id"], august["id"]):
+            files = list_period_files(period_id)
+            self.assertEqual([row["original_name"] for row in files], ["statement.pdf"])
+            self.assertEqual(files[0]["parse_row_count"], 1)
+            self.assertFalse(files[0]["duplicate_content"])
+
+        # Nothing was skipped, so the copy is an accepted file in its own right.
+        report = get_job(job["id"]) or {}
+        self.assertEqual(report.get("skipped_duplicates") or [], [])
+        self.assertEqual(report.get("intake_accepted_count"), 1)
+
+    def test_identical_file_for_another_client_is_kept(self) -> None:
+        """One client's document never hides another client's.
+
+        Two clients of one firm can receive the very same file (a shared vendor
+        letter, a bank's blank form); the second client's copy is that client's
+        document and is stored and counted like any other.
+        """
+        from apps.engine.clients import create_client
+        from apps.engine.dump import get_job, ingest_paths, list_period_files, start_job
+        from apps.engine.firm import save_firm
+        from apps.engine.periods import create_period
+
+        save_firm("Test firm")
+        periods = []
+        for name in ("Acme", "Globex"):
+            client = create_client(name)
+            periods.append(create_period(client["id"], "Jul 2026"))
+        statement = Path(self._tmp.name) / "letter.pdf"
+        statement.write_bytes(
+            pdf_with_text(["HDFC Bank Statement", "Opening Balance 1,000.00"])
+        )
+
+        for period in periods:
+            job = start_job(period["id"])
+            ingest_paths(job["id"], [str(statement)])
+
+        for period in periods:
+            files = list_period_files(period["id"])
+            self.assertEqual([row["original_name"] for row in files], ["letter.pdf"])
+
+        report = get_job(job["id"]) or {}
+        self.assertEqual(report.get("skipped_duplicates") or [], [])
+        self.assertEqual(report.get("intake_accepted_count"), 1)
+
 
 if __name__ == "__main__":  # pragma: no cover
     unittest.main()

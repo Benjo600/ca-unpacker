@@ -206,7 +206,7 @@ sample of that shape exists.
 | 13 | Vendor / customer identification | Tested | Supplier name + GSTIN; customer on the invoice |
 | 14 | Bank statement processing | Tested | `parsers/bank/` |
 | 15 | Duplicate transaction detection | Partial | The same row twice in one file is flagged in reconciliation (`duplicate`); a duplicate *across* two statements of the same account is not detected |
-| 16 | Duplicate document detection | Tested | SHA-256 at intake (`_find_duplicate_content`) + content-hash notice |
+| 16 | Duplicate document detection | Tested | SHA-256 at intake (`_find_duplicate_content`) + content-hash notice. Scoped to one period: identical bytes in the same month are skipped and named in the import summary; the same file in another month or for another client is kept as that month's or client's own document (`test_ingestion_integrity.py`) |
 | 17 | Bank reconciliation | Tested | `recon_engine.py` (statement vs ledger) |
 | 18 | Purchase / sales reconciliation | Tested | `recon.py` (books vs portal) |
 | 19 | GST reconciliation | Tested | 2B vs purchase register |
