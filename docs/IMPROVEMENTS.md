@@ -1,0 +1,168 @@
+# Improvement register
+
+A permanent record of defects found by testing the engine with generated
+documents, and what each fix changed in measurable terms.  Newest first.
+Every entry names the regression test that pins the fix and, where a number
+existed, what it was before and after.  Entries without a measured pair say
+so plainly — no invented baselines.
+
+Ground rules:
+
+* Verification always uses **freshly generated** documents from the factory;
+  a previous run's grade CSVs are history, never proof that new code works.
+* Speed pairs are wall-clock A/B on the same machine and load, not profiler
+  shares (see the 4 Dec correction below).
+
+---
+
+## 2026-12-05 — possibly-exempt sales were dropped quietly
+
+* **Bug discovered:** a sale row with a taxable value but no stated tax was
+  excluded from GSTR-1/3B with a generic reason ("no tax split and no total
+  tax amount on the row").  Exempt, nil-rated or reverse-charge supplies —
+  exactly the rows a CA must review — left no trace beyond one line in a
+  long list.
+* **Root cause:** the strict no-guessing contract correctly refuses to put
+  such rows in a statutory return, but nothing distinguished "maybe exempt"
+  from "data missing a rate".
+* **Code change:** `build_gstr_report` now counts these rows separately
+  (`maybe_exempt_or_reverse_charge`) and the pack's notes explain why they
+  are not in the return.
+* **Regression test:** `test_gstr_json.py::GstrExclusionTests::
+  test_rows_that_may_be_exempt_or_reverse_charge_are_reported_not_silently_dropped`
+  (also keeps the two exclusion reasons distinct).
+* **Before/after accuracy:** unchanged by design — the return must not grow a
+  guess; the improvement is in what the report *says*.
+* **Before/after speed:** not applicable (a dictionary count).
+* **Verification result:** full `test_gstr_json.py` 27 passed. Commit `7153905`.
+
+## 2026-12-04 — pack styling re-hashed every cell's style objects
+
+* **Bug discovered:** not a correctness bug — a large books pack spent most of
+  its write time re-hashing Font/Border/Alignment objects into openpyxl's
+  per-workbook indexes, once per cell.
+* **Root cause:** `style_body` assigned style *objects* cell by cell; each
+  assignment walks openpyxl's style lists.
+* **Code change:** `style_body` captures five style-array templates from the
+  original styling loop on a scratch row and copies openpyxl's internal style
+  array per cell, carrying over every property the slow loop left alone
+  (number format on right/wrap/body columns, fills, quote prefixes) and
+  keeping bold fonts.
+* **Regression test:** existing `test_pack_style.py` (37 tests) plus a
+  cell-by-cell A/B pack comparison (values, number formats, fonts, borders,
+  alignment, fills, widths, heights) — identical apart from the timestamp.
+* **Before/after accuracy:** identical output (see above).
+* **Before/after speed:** same books shard, same load: 368.9 s → 339.8 s
+  (~8%).  The profiler had claimed pack styling was ~160 s of the shard; the
+  wall-clock pair proved that was tracing distortion (~35 s real).  Lesson
+  recorded in `docs/PERF-NOTES-2026-12-03.md`: rank hotspots by an A/B
+  wall-clock pair, never by a profiler share.
+* **Verification result:** equality check + tests; commit `41fa7f0`.
+
+## 2026-12-04 — PDF extractions read twice for every document
+
+* **Bug discovered:** classification reads a file, then the parser reads the
+  same file again moments later; the extraction cache held only 4 results,
+  so in a 20-file folder file 1 was evicted before the parse pass arrived —
+  36 extractions for 18 PDFs, every engine run twice.
+* **Root cause:** cache sized for a file pair, not a folder.
+* **Code change:** cache holds 32 results with a 32 MB estimated-byte
+  ceiling (right-sized again the same day for a 7 GB shared machine; the
+  first cut of 256 entries / 64 MB undercounted dataclass memory).
+* **Regression test:** `test_pdf_cache.py` (3 tests: folder-sized reuse,
+  changed-file invalidation, ceiling bounds).
+* **Before/after accuracy:** unchanged (same extractions).
+* **Before/after speed:** 115.1 s → 104.9 s on the same 20 bank documents.
+* **Verification result:** commits `8e6e8a4`, `dcef228`.
+
+## 2026-12-04 — bank statements printed newest-first parsed backwards
+
+* **Bug discovered:** statements whose printed running balances only support
+  newest-first reading produced invented rows and swapped debit/credit.
+* **Root cause:** the row reader assumed one physical order.
+* **Code change:** rows are read in whichever direction the balances
+  support, always written oldest-first, and the reorder is named on the
+  balance-check cover.  Dr/Cr markers next to an amount are used as
+  direction evidence and stripped from the narration.
+* **Regression test:** `test_newest_first_statement.py` (13 tests),
+  `test_annotated_direction.py` (14 tests).
+* **Before/after accuracy:** bank shards before the fix could fail
+  balance/totals assertions; after the fix the first 8,000+ bank documents
+  graded 100% — no per-shard number existed before, so no honest pair.
+* **Before/after speed:** not applicable.
+* **Verification result:** full suite green; commit `278b943`.
+
+## 2026-12-04 — the "is OCR available?" probe built the OCR engine
+
+* **Bug discovered:** asking whether OCR was possible constructed the
+  RapidOCR engine (models loaded, ~10 s) even when no document needed OCR.
+* **Root cause:** the probe was not an existence check.
+* **Code change:** the probe is a module lookup and never builds the engine.
+* **Regression test:** `test_ocr_probe.py` — the probe must not call the
+  engine builder, and must answer the same twice.
+* **Before/after speed:** 14 s of a profiled 84 s books-only run removed.
+* **Verification result:** commit `a6a0509`.
+
+## 2026-12-04 — a full disk recorded every queued shard as failed
+
+* **Bug discovered:** near the disk reserve, multi-worker generation
+  recorded each remaining shard as an individual failure and kept grinding.
+* **Root cause:** the worker caught every exception; disk-full is not one
+  shard's fault.
+* **Code change:** a space error is a stop signal: the pool terminates and
+  the reason prints once; no shard is recorded.
+* **Regression test:** `test_docfactory.py::test_a_worker_that_runs_out_of_disk_asks_the_pool_to_stop`.
+* **Verification result:** commit `8e86a9c`.
+
+## 2026-12-04 — the folder inventory kept the wrong copy and merged different documents
+
+* **Bug discovered:** the canonical-copy chooser preferred whatever name
+  sorted last (`Copy of statement.pdf` could win), an unreadable file could
+  win over a readable one, text-similarity could merge two statements whose
+  printed amounts differ, and identical unreadable files were reported as
+  one duplicate of the other.
+* **Root cause:** no tests existed for the inventory at all.
+* **Code change:** keep a readable copy, then better text, then a plain
+  short name; the similarity merge now requires the same set of printed
+  amounts; identical unreadable files stay listed as unreadable.
+* **Regression test:** `test_canonical.py` (12 new tests).
+* **Verification result:** commit `ba6b512`.
+
+## 2026-12-04 — one slow shard killed the whole grading batch
+
+* **Bug discovered:** a shard missing its timeout raised out of the worker
+  thread; every queued shard after it was skipped and the batch exited with
+  a traceback (a 20-shard batch lost its last 15).
+* **Root cause:** the timeout was not handled inside the worker.
+* **Code change:** the subprocess is managed directly; on timeout the whole
+  process tree is killed (`taskkill /T`), the shard reports exit 124 with no
+  result written, and the batch continues.  Any other worker exception is
+  reported the same way.
+* **Regression test:** `test_grade_parallel.py` (4 tests, including orphan
+  cleanup).
+* **Verification result:** commit `2707955`.
+
+## 2026-12-04 — memory thrashing: 8 generation workers + grading + tests
+
+* **Bug discovered:** four hours were lost to swapping: 15–30 s shards took
+  14,312 s and grading slowed from ~4 to ~90 min per shard.
+* **Root cause:** free RAM fell to ~0.2 GB on a 7.3 GB machine.
+* **Code change:** none in code — a standing operational rule (4 generation
+  workers whenever grading or tests share the machine; 8 only when alone)
+  and a smaller extraction cache.
+* **Regression test:** the cache ceiling test (`test_pdf_cache.py`).
+* **Before/after speed:** 14,312 s → seconds per shard after the restart.
+* **Verification result:** recorded in `docs/PERF-NOTES-2026-12-03.md`.
+
+## Open items being tracked
+
+* **M-2 (updater signing)** — needs a signing-key decision from the product
+  owner; nothing else in the 3 Dec security review is open.
+* **pdfplumber table finding and SAP header matching** — the real cost in
+  books shards (per the corrected 4 Dec profile); each change needs an A/B
+  wall-clock pair and an output-equality check.
+* **Family-level field accuracy** — grade CSVs carry per-file rows/kinds/
+  totals/balance evidence; family coverage is banks-heavy so far.  Fresh
+  diverse-family shards are generated into the factory's `03_FAMILIES` root
+  and graded to widen the base before claiming per-family numbers beyond
+  what the baseline shows.
