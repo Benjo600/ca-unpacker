@@ -120,7 +120,14 @@ def test_real_ocr_keeps_clean_bank_photo_and_flags_degraded_copy(period, tmp_pat
     assert files[degraded.name]["parse_row_count"] == 0
 
     pack = get_period_pack(period)
-    assert pack["all_match"] is True
+    # Some OCR engines miss the printed NEFT deposit and infer its amount
+    # from the balance gap. The inferred row can even carry the next row's
+    # date, so never treat an arithmetically balanced draft as proof.
+    from apps.engine.pipeline import get_period_preview
+    bank_file = next(group for group in get_period_preview(period)["files"] if group["kind"] == "bank")
+    inferred = [row for row in bank_file["preview"] if row.get("needs_approval")]
+    assert pack["all_match"] is (not inferred)
+    assert pack["files"][0]["withheld_row_count"] == len(inferred)
     from openpyxl import load_workbook
 
     outputs = {item["key"]: item for item in pack["outputs"]}
@@ -129,7 +136,17 @@ def test_real_ocr_keeps_clean_bank_photo_and_flags_degraded_copy(period, tmp_pat
         rows = list(bank["Transactions"].values)
         header = list(rows[0])
         assert sum((line[header.index("Debit")] or 0) for line in rows[1:]) == 3500
-        assert sum((line[header.index("Credit")] or 0) for line in rows[1:]) == 18000
+        credit_total = sum((line[header.index("Credit")] or 0) for line in rows[1:])
+        if inferred:
+            assert len(inferred) == 1 and inferred[0]["credit"] == 18000
+            assert credit_total == 0
+            assert pack["files"][0]["computed_closing"] == 146500
+            assert any(name.startswith("Approve ") for name in bank.sheetnames)
+        else:
+            assert credit_total == 18000
+            assert pack["files"][0]["computed_closing"] == 164500
+            deposit = next(line for line in rows[1:] if line[header.index("Credit")] == 18000)
+            assert str(deposit[header.index("Date")]).startswith("2026-07-03")
     finally:
         bank.close()
 

@@ -11,13 +11,14 @@ from apps.engine.db import (
     Job,
     Period,
     ReconDecision,
+    RowApproval,
     StoredFile,
     get_session,
 )
 from apps.engine.firm import get_firm, save_firm
 from apps.engine.library import get_library_path
 from apps.engine.profiles import EXTRA_FIELDS, normalize_profile, resolve_profile
-from apps.engine.settings import get_output_root, safe_folder_name
+from apps.engine.settings import isolated_period_output_dir
 
 GSTIN_RE = re.compile(r"^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][A-Z0-9]Z[A-Z0-9]$")
 
@@ -210,7 +211,6 @@ def delete_client(client_id: int) -> None:
         client = session.get(Client, client_id)
         if client is None:
             raise ValueError("Client was not found.")
-        name = client.name
         cid = client.id
         busy = (
             session.query(Job)
@@ -225,14 +225,17 @@ def delete_client(client_id: int) -> None:
             # Mirror delete_period: an import still running would recreate the
             # rows and write into the folder that was just removed.
             raise ValueError("This client is still being processed. Wait for it to finish.")
-        period_ids = [
-            row.id
-            for row in session.query(Period).filter(Period.client_id == cid).all()
-        ]
-        for period_id in period_ids:
+        folders = []
+        for period in session.query(Period).filter(Period.client_id == cid).all():
+            period_id = period.id
+            try:
+                folders.append(isolated_period_output_dir(period))
+            except OSError:
+                pass  # Never fall back to a possibly shared legacy folder.
             session.query(ExtractedRow).filter(ExtractedRow.period_id == period_id).delete()
             session.query(DataPack).filter(DataPack.period_id == period_id).delete()
             session.query(ReconDecision).filter(ReconDecision.period_id == period_id).delete()
+            session.query(RowApproval).filter(RowApproval.period_id == period_id).delete()
             session.query(StoredFile).filter(StoredFile.period_id == period_id).delete()
             session.query(Job).filter(Job.period_id == period_id).delete()
         session.query(Period).filter(Period.client_id == cid).delete()
@@ -244,8 +247,6 @@ def delete_client(client_id: int) -> None:
     disk = get_library_path() / "files" / str(cid)
     if disk.exists():
         shutil.rmtree(disk, ignore_errors=True)
-    root = get_output_root()
-    if root is not None:
-        dest = root / safe_folder_name(name)
-        if dest.exists():
+    for dest in folders:
+        if dest.is_dir():
             shutil.rmtree(dest, ignore_errors=True)

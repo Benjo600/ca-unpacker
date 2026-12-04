@@ -9,8 +9,10 @@ deletes and re-inserts every extracted row.
 
 from __future__ import annotations
 
+import hashlib
 import json
 from datetime import datetime, timezone
+from decimal import Decimal, ROUND_HALF_UP
 
 from apps.engine.db import ExtractedRow, RowApproval, get_session
 
@@ -82,13 +84,14 @@ def set_decision(
         session.close()
 
 
-def apply_decisions(period_id: int, files: list[dict]) -> int:
+def apply_decisions(period_id: int, files: list[dict], *, decisions: dict | None = None) -> int:
     """Stamp each row in ``files`` with the decision already made for it.
 
     Mutates the row dicts in place and returns how many approved rows were
     found, so the pack writer knows what may leave the approval sheet.
     """
-    decisions = decisions_for(period_id)
+    if decisions is None:
+        decisions = decisions_for(period_id)
     if not decisions:
         return 0
     approved = 0
@@ -118,6 +121,8 @@ def decide_row(row_id: int, decision: str = APPROVED, note: str | None = None) -
             payload = {}
         if not isinstance(payload, dict):
             payload = {}
+        if extracted.kind != "bank" or not is_inferred(payload):
+            return {"ok": False, "error": "Only an inferred bank row can be reviewed here."}
         key = row_key(extracted.file_id, extracted.kind, payload)
         period_id = extracted.period_id
     finally:
@@ -133,19 +138,79 @@ def pending_rows(period_id: int, files: list[dict]) -> list[dict]:
     for item in files or []:
         file_id = item.get("file_id")
         for row in item.get("rows") or []:
-            if not _is_inferred(row):
+            if not is_inferred(row):
                 continue
             decision = decisions.get(row_key(file_id, item.get("kind") or "bank", row))
-            if decision == APPROVED:
+            if decision in {APPROVED, REJECTED}:
                 continue
             waiting.append(row)
     return waiting
 
 
-def _is_inferred(row: dict) -> bool:
+def is_inferred(row: dict) -> bool:
     if row.get("needs_approval"):
         return True
     flags = row.get("flags") if row.get("flags") is not None else row.get("validation_flags")
     if isinstance(flags, str):
         return "inferred_from_balance" in flags
     return "inferred_from_balance" in (flags or [])
+
+
+
+def approval_version(decisions: dict) -> str:
+    blob = json.dumps(decisions, sort_keys=True, ensure_ascii=True).encode("ascii")
+    return hashlib.sha256(blob).hexdigest()
+
+
+def exportable_bank_row(row: dict) -> bool:
+    return not is_inferred(row) or row.get("approval") == APPROVED
+
+
+def bank_export_view(files: list[dict]) -> list[dict]:
+    """Use the same accepted rows for the workbook, totals, and reconciliation."""
+    from apps.engine.validators.balance import check_balance
+
+    result = []
+    for item in files:
+        if "approval_review_rows" in item:
+            result.append(item)
+            continue
+        rows = item.get("rows") or []
+        kept = [row for row in rows if exportable_bank_row(row)]
+        withheld = [row for row in rows if not exportable_bank_row(row)]
+        pending = [row for row in withheld if row.get("approval") != REJECTED]
+        check = dict(item.get("check") or {})
+        if withheld:
+            kept = [dict(row) for row in kept]
+            opening = None if check.get("opening_inferred") else check.get("opening_balance")
+            closing = check.get("stated_closing")
+            recalculated = check_balance(kept, opening, closing)
+            if opening is not None:
+                # The normal validator follows printed balances at each line.
+                # The export total must instead accumulate only accepted amounts.
+                computed = Decimal(str(opening))
+                for row in kept:
+                    computed += Decimal(str(row.get("credit") or 0))
+                    computed -= Decimal(str(row.get("debit") or 0))
+                recalculated["computed_closing"] = float(
+                    computed.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+                )
+                if closing is not None and abs(computed - Decimal(str(closing))) > Decimal("1.00"):
+                    recalculated.update(match=False, status="mismatch")
+                elif recalculated["status"] == "match":
+                    recalculated.update(match=False, status="unverified")
+            else:
+                recalculated["computed_closing"] = None
+            recalculated["flags"] = list(dict.fromkeys([
+                *(check.get("flags") or []), *recalculated["flags"], "inferred_rows_excluded",
+            ]))
+            check.update(recalculated)
+        check["row_count"] = len(kept)
+        result.append({
+            **item,
+            "rows": kept,
+            "check": check,
+            "approval_review_rows": pending,
+            "withheld_row_count": len(withheld),
+        })
+    return result

@@ -380,6 +380,8 @@ class WorkbookCurrencyTests(unittest.TestCase):
         from apps.engine.validators.balance import check_balance
 
         rows = self._rows()
+        # The currency format test includes an inferred row only after approval.
+        rows[1]["approval"] = "approved"
         check = check_balance(rows, 0.0, 900.0)
         currency = {
             "currency_code": "USD",

@@ -303,7 +303,7 @@ def run_preflight(
 
     # Blocking: nothing at all to pack. Files that need review still produce a
     # Needs Review sheet, so they count as something worth packing.
-    if usable == 0 and not review_rows:
+    if usable == 0 and not review_rows and not any(item.get("approval_review_rows") for item in bank_files):
         issues.append(
             PreflightIssue(
                 level=BLOCKING,

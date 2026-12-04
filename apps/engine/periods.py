@@ -128,16 +128,15 @@ def delete_period(period_id: int) -> dict:
     """
     import shutil
 
-    from apps.engine.db import DataPack, ExtractedRow, Job, ReconDecision, StoredFile
+    from apps.engine.db import DataPack, ExtractedRow, Job, ReconDecision, RowApproval, StoredFile
     from apps.engine.library import get_library_path
-    from apps.engine.settings import get_output_root, safe_folder_name
+    from apps.engine.settings import isolated_period_output_dir
 
     session = get_session()
     try:
         row = session.get(Period, period_id)
         if row is None:
             raise ValueError("Period was not found.")
-        client = get_client(row.client_id) or {}
         label = row.label
         client_id = row.client_id
         busy = (
@@ -150,9 +149,14 @@ def delete_period(period_id: int) -> dict:
         )
         if busy:
             raise ValueError("This period is still being processed. Wait for it to finish.")
+        try:
+            dest = isolated_period_output_dir(row)
+        except OSError:
+            dest = None
         session.query(ExtractedRow).filter(ExtractedRow.period_id == period_id).delete()
         session.query(DataPack).filter(DataPack.period_id == period_id).delete()
         session.query(ReconDecision).filter(ReconDecision.period_id == period_id).delete()
+        session.query(RowApproval).filter(RowApproval.period_id == period_id).delete()
         session.query(StoredFile).filter(StoredFile.period_id == period_id).delete()
         session.query(Job).filter(Job.period_id == period_id).delete()
         session.delete(row)
@@ -163,11 +167,8 @@ def delete_period(period_id: int) -> dict:
     disk = get_library_path() / "files" / str(client_id) / str(period_id)
     if disk.exists():
         shutil.rmtree(disk, ignore_errors=True)
-    root = get_output_root()
-    if root is not None and client.get("name"):
-        dest = root / safe_folder_name(client["name"]) / safe_folder_name(label)
-        if dest.exists():
-            shutil.rmtree(dest, ignore_errors=True)
+    if dest is not None and dest.is_dir():
+        shutil.rmtree(dest, ignore_errors=True)
     return {"period_id": period_id, "client_id": client_id, "label": label}
 
 
