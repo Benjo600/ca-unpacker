@@ -116,6 +116,16 @@ def _decrypt_token(token_enc: str) -> str | None:
         return None
 
 
+def encrypt_for_storage(text: str) -> str:
+    """Encrypt any secret for storage on this machine (same key as the tokens)."""
+
+    return _encrypt_refresh_token(text)
+
+
+def decrypt_from_storage(text_enc: str) -> str | None:
+    return _decrypt_token(text_enc)
+
+
 def _read_access_token(data: dict) -> str:
     """The access token, encrypted at rest. Older builds stored it in the clear.
 

@@ -7,6 +7,7 @@
   <link rel="icon" href="app-icon.png" />
   <link rel="stylesheet" href="styles.css" />
   <link rel="stylesheet" href="recon-centre.css" />
+<link rel="stylesheet" href="support-bot.css" />
   <style>
     /* First-paint shell. Inline on purpose: the window must be branded before
        styles.css is even parsed, so this never depends on another file. The
@@ -936,6 +937,45 @@
     </div>
   </div>
 
+  <!-- Floating support assistant. The launcher opens a panel that answers
+       from the app's own local help notes; nothing a customer types leaves
+       the PC unless they choose Contact support and tick the consent box. -->
+  <button type="button" id="chat-launcher" class="chat-launcher" aria-expanded="false" aria-controls="chat-panel">
+    <span class="chat-launcher-mark" aria-hidden="true">?</span>
+    <span>Help &amp; answers</span>
+  </button>
+
+  <section id="chat-panel" class="chat-panel hidden" role="dialog" aria-label="CA Unpacker support chat">
+    <header class="chat-head">
+      <div>
+        <p class="chat-kicker">SUPPORT</p>
+        <h2 class="chat-title">CA Unpacker assistant</h2>
+      </div>
+      <div class="chat-head-actions">
+        <button type="button" id="chat-new" class="ghost">New</button>
+        <button type="button" id="chat-close" class="ghost" aria-label="Close chat">Close</button>
+      </div>
+    </header>
+    <div id="chat-messages" class="chat-messages" role="log" aria-live="polite"></div>
+    <div id="chat-suggestions" class="chat-suggestions"></div>
+    <p id="chat-typing" class="chat-typing" hidden>
+      <span class="chat-typing-dot" aria-hidden="true"></span>
+      <span class="chat-typing-dot" aria-hidden="true"></span>
+      <span class="chat-typing-dot" aria-hidden="true"></span>
+      <span>Thinking…</span>
+    </p>
+    <div id="chat-privacy" class="chat-privacy">
+      <label>
+        <input type="checkbox" id="chat-consent" />
+        <span>Ask the online helper when the app's own notes don't cover my question. Only the question text is sent — never documents or files.</span>
+      </label>
+    </div>
+    <footer class="chat-composer">
+      <textarea id="chat-input" rows="2" maxlength="1200" placeholder="Ask about the app, importing, exports, plans…" aria-label="Your question"></textarea>
+      <button type="button" id="chat-send" class="terminal-btn">Send</button>
+    </footer>
+  </section>
+
   <!-- Deferred boot modules. A <template> never fetches or runs its contents,
        so these files cost nothing on the first frame. boot.js reads this list
        and loads each one after the first paint, or on first use. The desktop
@@ -956,6 +996,7 @@
   <script src="remove-file.js" defer></script>
   <script src="clients-view.js" defer></script>
   <script src="reports-view.js" defer></script>
+  <script src="support-bot.js" defer></script>
   <script src="boot.js" defer></script>
   <script src="app.js" defer></script>
 </body>

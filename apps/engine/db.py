@@ -394,6 +394,25 @@ class RowApproval(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
+class SupportMessage(Base):
+    """One line of the support chat, kept locally so history survives a restart.
+
+    The table deliberately holds only what the customer typed and what the
+    assistant replied. It never stores documents, extracted rows or account
+    tokens, and it is deleted with the rest of the library.
+    """
+
+    __tablename__ = "support_messages"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    conversation_id: Mapped[str] = mapped_column(String(64), index=True)
+    role: Mapped[str] = mapped_column(String(16))
+    body: Mapped[str] = mapped_column(String(4000))
+    topic: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    source: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
 _engine = None
 SessionLocal = None
 

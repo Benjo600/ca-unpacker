@@ -2553,12 +2553,57 @@ def _acquire_single_instance_mutex() -> bool:
     return kernel32.GetLastError() != 183
 
 
+# Handoff payloads written by this build carry this prefix: the URL holds
+# session tokens, so it is encrypted with the same machine-bound key as the
+# tokens themselves (security review L-1).  Older builds wrote the bare URL;
+# reading still accepts that so a handoff written by an old build is not lost.
+_PENDING_HANDOFF_PREFIX = "enc1:"
+
+
 def _delegate_deep_link_to_running_instance(url: str) -> None:
     path = _pending_deep_link_path()
     path.parent.mkdir(parents=True, exist_ok=True)
+    from apps.engine import auth
+
     tmp = path.with_suffix(".tmp")
-    tmp.write_text(url, encoding="utf-8")
+    tmp.write_text(_PENDING_HANDOFF_PREFIX + auth.encrypt_for_storage(url), encoding="utf-8")
     tmp.replace(path)
+
+
+def _decode_pending_handoff(content: str) -> str | None:
+    """The URL in a pending handoff, decrypting when the file is encrypted."""
+
+    text = content.strip()
+    if not text:
+        return None
+    if text.startswith(_PENDING_HANDOFF_PREFIX):
+        from apps.engine import auth
+
+        try:
+            return auth.decrypt_from_storage(text[len(_PENDING_HANDOFF_PREFIX) :])
+        except Exception:
+            return None
+    return text if text.startswith("caunpacker://") else None
+
+
+def _discard_stale_pending_deep_link(max_age_seconds: float = 600.0) -> None:
+    """Delete a pending sign-in link that nobody consumed.
+
+    The file holds session tokens, so a leftover from a crashed or killed
+    instance must not sit on disk.  A file written moments ago by a second
+    instance is a live handoff and is left for the poller to consume.
+    """
+
+    path = _pending_deep_link_path()
+    try:
+        age = time.time() - path.stat().st_mtime
+    except OSError:
+        return
+    if age > max_age_seconds:
+        try:
+            path.unlink(missing_ok=True)
+        except OSError:
+            pass
 
 
 def _read_pending_deep_link() -> str | None:
@@ -2570,9 +2615,10 @@ def _read_pending_deep_link() -> str | None:
             if not path.is_file():
                 return None
             url = path.read_text(encoding="utf-8").strip()
-            if url and url.startswith("caunpacker://"):
+            decoded = _decode_pending_handoff(url)
+            if decoded and decoded.startswith("caunpacker://"):
                 path.unlink(missing_ok=True)
-                return url
+                return decoded
             if url:
                 # non matching content, discard
                 path.unlink(missing_ok=True)
@@ -2704,6 +2750,12 @@ def main() -> None:
     try:
         init_library()
         get_engine()
+        # A pending sign-in link holds session tokens: one left over from a
+        # crashed instance must not sit on disk (security review L-1).
+        try:
+            _discard_stale_pending_deep_link()
+        except Exception as exc:
+            _log.warning("Could not clear a stale sign-in handoff: %s", exc)
         # Free any period left mid-parse by the last crash or restart.
         try:
             reconcile_interrupted_work()

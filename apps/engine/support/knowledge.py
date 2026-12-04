@@ -1,0 +1,345 @@
+"""The CA Unpacker support knowledge base and its offline search.
+
+Every answer in ``knowledge.json`` was checked against this repository (the file
+named in the entry's ``source``). The search here is deliberately simple and
+deterministic: token overlap with a few weights, a phrase bonus and a boost for
+the topic already being discussed. There is no model, no network and no cost,
+and the same question always gets the same answer.
+
+The assistant is allowed to say "I do not know". Nothing in this module may
+invent a feature: if the knowledge base has no good match, the score stays low
+and the caller offers a human instead.
+"""
+
+from __future__ import annotations
+
+import json
+import math
+import re
+from functools import lru_cache
+from pathlib import Path
+from typing import Iterable
+
+DATA_FILE = Path(__file__).with_name("knowledge.json")
+
+# Words that carry no subject. "ca" and "unpacker" are dropped too: every
+# question in this app is about them, so they would match every entry.
+STOPWORDS = frozenset(
+    """
+    a about after again all also am an and any are as at be been before being
+    below between both but by can cannot could did do does doing done down each
+    either else ever every few for from further get gets getting got had has
+    have having he her here hers him his how i if in into is it its itself just
+    know like me might more most much my need needs no nor not now of off on
+    once only or other our ours out over own please same she should so some
+    such tell than that the their theirs them then there these they this those
+    through to too under until up us use used using very want was way we were
+    what when where which while who whom why will with would you your yours
+    ca unpacker help able question query tell show give
+    """.split()
+)
+
+# Domain spellings that mean the same thing to a customer.
+SYNONYMS = {
+    "xl": "excel",
+    "xls": "excel",
+    "xlsx": "excel",
+    "spreadsheet": "excel",
+    "sheet": "excel",
+    "gstr2b": "gstr 2b",
+    "gstr1": "gstr 1",
+    "gstr3b": "gstr 3b",
+    "gstr2a": "gstr 2a",
+    "gst": "gst",
+    "ocr": "ocr scan",
+    "scanner": "scan",
+    "scanned": "scan",
+    "scans": "scan",
+    "photograph": "photo",
+    "picture": "photo",
+    "image": "photo",
+    "uploading": "upload",
+    "uploads": "upload",
+    "importing": "import",
+    "imports": "import",
+    "exporting": "export",
+    "exports": "export",
+    "downloads": "download",
+    "logging": "sign in",
+    "signin": "sign in",
+    "login": "sign in",
+    "password": "password",
+    "invoices": "invoice",
+    "bill": "invoice",
+    "bills": "invoice",
+    "client": "client",
+    "customer": "client",
+    "bank": "bank",
+    "statement": "statement",
+    "statements": "statement",
+    "tally": "tally",
+    "zoho": "zoho",
+    "sap": "sap",
+    "pdf": "pdf",
+    "zip": "zip",
+    "csv": "csv",
+    "xml": "xml",
+    "recon": "reconciliation",
+    "reconcile": "reconciliation",
+    "reconciling": "reconciliation",
+    "limit": "limit",
+    "quota": "quota",
+    "price": "billing",
+    "pricing": "billing",
+    "cost": "billing",
+    "charge": "billing",
+    "charged": "billing",
+    "refund": "billing",
+    "payment": "billing",
+    "pay": "billing",
+    "human": "contact",
+    "person": "contact",
+    "agent": "contact",
+    "crash": "crash",
+    "crashed": "crash",
+    "crashing": "crash",
+    "freeze": "crash",
+    "frozen": "crash",
+    "hang": "crash",
+    "hangs": "crash",
+}
+
+_TOKEN_RE = re.compile(r"[a-z0-9]+")
+
+# Weights. A word in the entry's title is worth more than one buried in an
+# answer, and a multi-word phrase in a listed question is worth more than the
+# words separately.
+_W_TITLE = 3.6
+_W_TAG = 2.6
+_W_QUESTION = 2.0
+_W_ANSWER = 0.9
+_W_PREFIX = 1.1
+_W_PHRASE = 3.4
+_W_CONTEXT = 2.8
+_LENGTH_FLOOR = 4  # queries up to this many words are not length-penalised
+
+# A score at or above HIGH is answered plainly. Between MEDIUM and HIGH the
+# answer is given with an invitation to refine. Below MEDIUM the caller must
+# not pretend: it offers a human instead.
+HIGH = 7.5
+MEDIUM = 3.6
+
+
+def normalise(text: str) -> str:
+    """Lower-case, keep alphanumerics, apply the synonym table."""
+    cleaned = re.sub(r"[^a-z0-9]+", " ", str(text or "").lower())
+    words: list[str] = []
+    for word in cleaned.split():
+        words.extend(SYNONYMS.get(word, word).split())
+    return " ".join(words)
+
+
+def tokenise(text: str, *, keep_stopwords: bool = False) -> list[str]:
+    """Content words, singularised enough for a knowledge-base match."""
+    words = []
+    for word in normalise(text).split():
+        if not keep_stopwords and word in STOPWORDS:
+            continue
+        if len(word) > 3 and word.endswith("ies"):
+            word = word[:-3] + "y"
+        elif len(word) > 3 and word.endswith("es") and not word.endswith("ses"):
+            word = word[:-2]
+        elif len(word) > 3 and word.endswith("s") and not word.endswith("ss"):
+            word = word[:-1]
+        if word and word not in words:
+            words.append(word)
+    return words
+
+
+def token_set(text: str, *, keep_stopwords: bool = False) -> set[str]:
+    return set(tokenise(text, keep_stopwords=keep_stopwords))
+
+
+def _phrases(text: str, min_words: int = 4, max_words: int = 6) -> set[str]:
+    """Multi-word phrases, used as a bonus when a listed question matches.
+
+    Phrases shorter than four words are skipped on purpose: ``does it`` or
+    ``can you read`` appear in almost every question and would match nearly
+    every entry, which is exactly how a chatbot ends up confidently wrong.
+    """
+    words = normalise(text).split()
+    found = set()
+    for size in range(min_words, max_words + 1):
+        for index in range(0, max(0, len(words) - size + 1)):
+            found.add(" ".join(words[index : index + size]))
+    return found
+
+
+class Entry:
+    __slots__ = (
+        "id",
+        "title",
+        "tags",
+        "questions",
+        "answer",
+        "steps",
+        "related",
+        "source",
+        "title_tokens",
+        "tag_tokens",
+        "question_tokens",
+        "answer_tokens",
+        "question_phrases",
+    )
+
+    def __init__(self, raw: dict) -> None:
+        self.id = str(raw["id"])
+        self.title = str(raw["title"])
+        self.tags = [str(tag) for tag in raw.get("tags") or []]
+        self.questions = [str(q) for q in raw.get("questions") or []]
+        self.answer = str(raw["answer"])
+        self.steps = [str(step) for step in raw.get("steps") or []]
+        self.related = [str(item) for item in raw.get("related") or []]
+        self.source = str(raw.get("source") or "")
+        self.title_tokens = token_set(self.title)
+        self.tag_tokens = token_set(" ".join(self.tags))
+        self.question_tokens = token_set(" ".join(self.questions))
+        self.answer_tokens = token_set(self.answer)
+        self.question_phrases = set()
+        for question in self.questions:
+            self.question_phrases |= _phrases(question)
+
+    def as_dict(self) -> dict:
+        return {
+            "id": self.id,
+            "title": self.title,
+            "answer": self.answer,
+            "steps": list(self.steps),
+            "related": list(self.related),
+            "source": self.source,
+        }
+
+
+@lru_cache(maxsize=1)
+def load_entries() -> tuple[Entry, ...]:
+    """Read and validate the knowledge base once per process."""
+    raw = json.loads(DATA_FILE.read_text(encoding="utf-8"))
+    entries = tuple(Entry(item) for item in raw.get("entries") or [])
+    if not entries:
+        raise ValueError("the support knowledge base is empty")
+    seen: set[str] = set()
+    for entry in entries:
+        if entry.id in seen:
+            raise ValueError(f"duplicate knowledge base id: {entry.id}")
+        seen.add(entry.id)
+        if not entry.answer.strip() or not entry.title.strip():
+            raise ValueError(f"incomplete knowledge base entry: {entry.id}")
+    return entries
+
+
+@lru_cache(maxsize=1)
+def entries_by_id() -> dict[str, Entry]:
+    return {entry.id: entry for entry in load_entries()}
+
+
+def get(entry_id: str) -> Entry | None:
+    return entries_by_id().get(str(entry_id or ""))
+
+
+class Match:
+    __slots__ = ("entry", "score", "confidence")
+
+    def __init__(self, entry: Entry, score: float) -> None:
+        self.entry = entry
+        self.score = score
+        self.confidence = "high" if score >= HIGH else "medium" if score >= MEDIUM else "low"
+
+    def as_dict(self) -> dict:
+        return {"id": self.entry.id, "score": round(self.score, 2), "confidence": self.confidence}
+
+
+def _score(entry: Entry, tokens: list[str], phrase_text: str, context_id: str | None) -> float:
+    if not tokens:
+        return 0.0
+    score = 0.0
+    for token in tokens:
+        if token in entry.title_tokens:
+            score += _W_TITLE
+        elif token in entry.tag_tokens:
+            score += _W_TAG
+        elif token in entry.question_tokens:
+            score += _W_QUESTION
+        elif token in entry.answer_tokens:
+            score += _W_ANSWER
+        elif len(token) >= 5 and any(
+            word.startswith(token) or token.startswith(word)
+            for word in entry.title_tokens | entry.tag_tokens
+        ):
+            score += _W_PREFIX
+    if phrase_text:
+        query_phrases = _phrases(phrase_text)
+        if query_phrases & entry.question_phrases:
+            score += _W_PHRASE
+    if context_id and entry.id == context_id:
+        score += _W_CONTEXT
+    # A single-word question that names a topic exactly ("tally",
+    # "reconciliation") is a strong signal on its own.
+    if len(tokens) == 1:
+        if tokens[0] in entry.title_tokens:
+            score += 4.0
+        elif tokens[0] in entry.tag_tokens:
+            score += 1.6
+    # A long question does not deserve a bigger score than a short one that
+    # names the same subject.
+    if len(tokens) > _LENGTH_FLOOR:
+        score *= math.sqrt(_LENGTH_FLOOR / len(tokens))
+    return score
+
+
+def search(
+    question: str,
+    *,
+    context_id: str | None = None,
+    limit: int = 3,
+    extra_tokens: Iterable[str] = (),
+) -> list[Match]:
+    """Rank entries for a question. Empty input returns no matches."""
+    tokens = tokenise(question)
+    tokens.extend(token for token in extra_tokens if token not in tokens)
+    if not tokens:
+        return []
+    original = normalise(question)
+    scored = [
+        Match(entry, _score(entry, tokens, original, context_id))
+        for entry in load_entries()
+    ]
+    scored.sort(key=lambda match: (-match.score, len(match.entry.title_tokens), match.entry.id))
+    scored = [match for match in scored if match.score > 0]
+    return scored[: max(1, limit)]
+
+
+def best(question: str, *, context_id: str | None = None) -> Match | None:
+    matches = search(question, context_id=context_id, limit=1)
+    return matches[0] if matches else None
+
+
+# Starter questions shown in the chat window. They are answerable from the
+# knowledge base, which is the point: a suggestion that fails is worse than no
+# suggestion.
+SUGGESTIONS: tuple[dict[str, str], ...] = (
+    {"label": "How do I upload documents?", "question": "How do I upload documents?"},
+    {"label": "Which formats are supported?", "question": "Which file formats are supported?"},
+    {"label": "Can it read a scanned PDF?", "question": "Can it read a scanned PDF?"},
+    {"label": "Why did my upload fail?", "question": "Why did my upload fail?"},
+    {"label": "Where are my Excel results?", "question": "Where are my Excel files?"},
+    {"label": "How does reconciliation work?", "question": "How does reconciliation work?"},
+    {"label": "How many files in Starter?", "question": "How many files can I import in Starter?"},
+)
+
+
+def suggestions() -> list[dict[str, str]]:
+    return [dict(item) for item in SUGGESTIONS]
+
+
+def topic_titles() -> list[str]:
+    return [entry.title for entry in load_entries()]
