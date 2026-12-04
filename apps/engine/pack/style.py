@@ -24,12 +24,14 @@ Contracts the writers rely on and this module must never break:
 
 from __future__ import annotations
 
+import copy
 import re
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Iterable, Mapping, Sequence
 
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
+from openpyxl.styles.cell_style import StyleArray
 from openpyxl.utils import get_column_letter
 from openpyxl.worksheet.hyperlink import Hyperlink
 from openpyxl.worksheet.properties import PageSetupProperties
@@ -177,7 +179,7 @@ def style_header(
         cell.alignment = _RIGHT if col in money_cols else _LEFT
 
 
-def style_body(
+def _style_body_cells(
     sheet,
     first_row: int,
     last_row: int,
@@ -190,16 +192,7 @@ def style_body(
     row_height: int | None = BODY_HEIGHT,
     auto_align_numbers: bool = False,
 ) -> None:
-    """Hairline rules only: no banding, white background, one type size.
-
-    ``money_cols`` get the pack's money format and are right-aligned;
-    ``right_cols`` are right-aligned but keep whatever format the writer set
-    (used where a column carries per-row currency suffixes); ``date_cols`` are
-    centred and shown as DD-MM-YYYY; ``wrap_cols`` hold long text and wrap.
-    ``auto_align_numbers`` right-aligns any remaining numeric cell without
-    touching its number format, which suits sheets whose columns are decided
-    by the data rather than the writer.
-    """
+    """The body styling itself: one loop that states the whole contract."""
     if last_row < first_row:
         return
     format_string = money_format or MONEY_FORMAT
@@ -227,6 +220,127 @@ def style_body(
                 cell.alignment = _RIGHT
             else:
                 cell.alignment = _LEFT
+
+
+def _capture_body_templates(
+    sheet,
+    money_cols: set[int],
+    date_cols: set[int],
+    right_cols: set[int],
+    wrap_cols: set[int],
+    format_string: str,
+) -> dict[str, "StyleArray"]:
+    """One internally-styled cell per column kind, captured as raw style arrays.
+
+    The capture goes through the same ``_style_body_cells`` loop the slow path
+    uses, on a scratch row below the data, so the fast path can never drift
+    from the contract: the templates are literally that contract's output.
+    """
+    kinds = ("money", "date", "right", "wrap", "body")
+    scratch = sheet.max_row + 1
+    cols = {kind: index + 1 for index, kind in enumerate(kinds)}
+    _style_body_cells(
+        sheet,
+        scratch,
+        scratch,
+        len(kinds),
+        money_cols={cols["money"]},
+        date_cols={cols["date"]},
+        right_cols={cols["right"]},
+        wrap_cols={cols["wrap"]},
+        money_format=format_string,
+        row_height=None,
+    )
+    templates = {
+        kind: copy.copy(sheet.cell(scratch, cols[kind])._style) for kind in kinds
+    }
+    try:
+        for col in cols.values():
+            sheet._cells.pop((scratch, col), None)  # noqa: SLF001 - precise cleanup
+    except (AttributeError, KeyError, TypeError):  # pragma: no cover
+        pass
+    return templates
+
+
+def style_body(
+    sheet,
+    first_row: int,
+    last_row: int,
+    ncols: int,
+    money_cols: Sequence[int] = (),
+    date_cols: Sequence[int] = (),
+    right_cols: Sequence[int] = (),
+    wrap_cols: Sequence[int] = (),
+    money_format: str | None = None,
+    row_height: int | None = BODY_HEIGHT,
+    auto_align_numbers: bool = False,
+) -> None:
+    """Hairline rules only: no banding, white background, one type size.
+
+    ``money_cols`` get the pack's money format and are right-aligned;
+    ``right_cols`` are right-aligned but keep whatever format the writer set
+    (used where a column carries per-row currency suffixes); ``date_cols`` are
+    centred and shown as DD-MM-YYYY; ``wrap_cols`` hold long text and wrap.
+    ``auto_align_numbers`` right-aligns any remaining numeric cell without
+    touching its number format, which suits sheets whose columns are decided
+    by the data rather than the writer.
+
+    The look is applied with openpyxl's internal style arrays: five templates
+    (one per column kind) are captured from the slow loop above and copied
+    onto each cell.  Every property the slow loop leaves alone (number format
+    on body/right/wrap columns, any fill a writer set, the quote prefix) is
+    carried over from the cell, and a bold cell keeps its font, so the result
+    is byte-identical styling at a fraction of the cost: assigning style
+    objects re-hashes them for openpyxl's per-cell indexes, which dominated a
+    large pack's write time.
+    """
+    if last_row < first_row:
+        return
+    format_string = money_format or MONEY_FORMAT
+    money_set, date_set = set(money_cols), set(date_cols)
+    right_set, wrap_set = set(right_cols), set(wrap_cols)
+    templates = _capture_body_templates(
+        sheet, money_set, date_set, right_set, wrap_set, format_string
+    )
+    body = templates["body"]
+    default_style = StyleArray()
+    for row in range(first_row, last_row + 1):
+        if row_height is not None:
+            sheet.row_dimensions[row].height = row_height
+        for col in range(1, ncols + 1):
+            cell = sheet.cell(row, col)
+            current = cell._style or default_style
+            if col in money_set:
+                chosen, keep_format = templates["money"], False
+            elif col in date_set:
+                chosen, keep_format = templates["date"], False
+            elif col in right_set:
+                chosen, keep_format = templates["right"], True
+            elif col in wrap_set:
+                chosen, keep_format = templates["wrap"], True
+            elif auto_align_numbers and isinstance(cell.value, (int, float)):
+                chosen, keep_format = templates["right"], True
+            else:
+                chosen, keep_format = body, True
+            new = copy.copy(chosen)
+            if keep_format:
+                # The slow loop never touches these on such columns: a writer
+                # may have set its own format or fill before calling.
+                new.numFmtId = current.numFmtId
+                new.fillId = current.fillId
+                new.protectionId = current.protectionId
+                new.quotePrefix = current.quotePrefix
+                new.pivotButton = current.pivotButton
+            else:
+                new.fillId = current.fillId
+                new.protectionId = current.protectionId
+                new.quotePrefix = current.quotePrefix
+                new.pivotButton = current.pivotButton
+            if getattr(cell.font, "bold", False):
+                # A bold label already in the cell (a total line, a section
+                # note) keeps its weight.
+                new.fontId = current.fontId
+            cell._style = new
 
 
 def mark_exception(sheet, row: int, col: int, tint: bool = True) -> None:
