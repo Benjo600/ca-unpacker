@@ -204,7 +204,7 @@ export default function Features() {
             <div>
               <h2 style={{ margin: 0 }}>Auto-built installers ready to test</h2>
               <p className="muted">
-                GitHub Actions built these on every push. Install one on a
+                Only immutable, non-preview GitHub releases appear here. Verify the Windows signer and try the build on a
                 machine, try it, then turn it into a release draft here.
               </p>
             </div>
@@ -232,7 +232,7 @@ export default function Features() {
                     </a>
                     {build.isPrerelease && (
                       <span className="badge badge-draft" style={{ marginLeft: 8 }}>
-                        CI build
+                        Reviewed build
                       </span>
                     )}
                   </td>

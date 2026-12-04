@@ -584,11 +584,19 @@ class UpdateController:
         helper_source = Path(sys.executable).resolve().parent / _UPDATE_HELPER_NAME
         if not helper_source.is_file():
             raise UpdateRefused(_HELPER_MISSING)
-        helper_target = installer.parent / _UPDATE_HELPER_NAME
+        from tempfile import mkdtemp
+
+        helper_dir = None
         try:
+            updater.verify_publisher(helper_source)
+            helper_dir = Path(mkdtemp(prefix="verified-helper-", dir=installer.parent))
+            helper_target = helper_dir / _UPDATE_HELPER_NAME
             shutil.copyfile(helper_source, helper_target)
-        except OSError:
-            raise UpdateRefused(_HELPER_MISSING)
+            updater.verify_publisher(helper_target)
+        except (OSError, updater.UpdaterError) as exc:
+            if helper_dir is not None:
+                shutil.rmtree(helper_dir, ignore_errors=True)
+            raise UpdateRefused("Could not verify the update helper. Reinstall from a signed release.") from exc
 
         command = [
             str(helper_target),
@@ -608,8 +616,10 @@ class UpdateController:
         try:
             process = subprocess.Popen(command, cwd=str(helper_target.parent))
         except OSError:
+            shutil.rmtree(helper_target.parent, ignore_errors=True)
             raise UpdateRefused(_LAUNCH_FAILED)
         if process is None:
+            shutil.rmtree(helper_target.parent, ignore_errors=True)
             raise UpdateRefused(_LAUNCH_FAILED)
 
         with self._lock:

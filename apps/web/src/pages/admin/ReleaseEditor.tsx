@@ -246,7 +246,7 @@ export default function ReleaseEditor() {
     setPublishError(null);
 
     try {
-      await publishRelease(release.id);
+      await publishRelease(release.id, release.revision);
       navigate("/admin/releases", {
         state: { message: `v${release.version} is now published.` },
       });

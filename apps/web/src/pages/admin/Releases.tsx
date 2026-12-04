@@ -7,7 +7,6 @@ import {
   fetchReleases,
   formatBytes,
   formatDateTime,
-  installerHost,
   publishRelease,
   withdrawRelease,
   type AppRelease,
@@ -87,12 +86,14 @@ export function ReleasePublishDialog({
           <dd>{release.mandatory ? "Mandatory" : "Optional"}</dd>
         </div>
         <div>
-          <dt>Download host</dt>
-          <dd>{installerHost(release.installer_url)}</dd>
+          <dt>Installer URL</dt>
+          <dd className="mono" style={{ overflowWrap: "anywhere" }}>{release.installer_url}</dd>
+          <dt>Installer size</dt><dd>{release.installer_size} bytes</dd>
+          <dt>Minimum version</dt><dd>{release.minimum_supported_version ?? "None"}</dd>
         </div>
         <div>
           <dt>SHA-256</dt>
-          <dd className="mono">{checksumPrefix(release.installer_sha256)}…</dd>
+          <dd className="mono">{release.installer_sha256}</dd>
         </div>
       </dl>
       <p className="confirm-warning">Publish to all users</p>
@@ -228,7 +229,7 @@ export default function Releases() {
     setActionError(null);
 
     try {
-      await publishRelease(publishTarget.id);
+      await publishRelease(publishTarget.id, publishTarget.revision);
       const publishedAt = new Date().toISOString();
       setReleases((prev) =>
         prev.map((r) =>

@@ -24,8 +24,14 @@ Deno.serve(async (req) => {
     const body = await parseJsonBody(req);
 
     let releaseId: string;
+    let revision: string;
     try {
-      releaseId = requireReleaseId(body);
+      const { revision: reviewed, ...rest } = body;
+      if (typeof reviewed !== "string" || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(reviewed)) {
+        return errorResponse("Review the current draft before publishing", 400);
+      }
+      revision = reviewed;
+      releaseId = requireReleaseId(rest);
     } catch (err) {
       return errorResponse(err instanceof Error ? err.message : "Invalid request", 400);
     }
@@ -46,6 +52,7 @@ Deno.serve(async (req) => {
       return errorResponse("Only a draft release can be published", 409);
     }
 
+    if (release.revision !== revision) return errorResponse("Draft changed. Reload and review it again.", 409);
     try {
       parseVersion(release.version);
       normalizeChecksum(release.installer_sha256);
@@ -65,11 +72,15 @@ Deno.serve(async (req) => {
 
     const { error } = await admin.rpc("admin_publish_release", {
       p_id: releaseId,
+      p_revision: revision,
       p_actor: user.email ?? "unknown",
     });
     if (error) {
       const code = String(error.code ?? "");
       if (code === "P0001") return errorResponse("Release is no longer a draft", 409);
+      if (code === "40001") return errorResponse("Draft changed. Reload and review it again.", 409);
+      if (code === "P0003") return errorResponse("Publish a newer version.", 409);
+      if (code === "22023") return errorResponse("Invalid release version.", 400);
       if (code === "P0002") return errorResponse("Release not found", 404);
       console.error(error);
       return errorResponse("Failed to publish the release", 500);

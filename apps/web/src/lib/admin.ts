@@ -215,6 +215,7 @@ export type ReleaseStatus = "draft" | "published" | "withdrawn";
 
 export interface AppRelease {
   id: string;
+  revision: string;
   version: string;
   title: string;
   release_notes: string;
@@ -326,10 +327,11 @@ export async function saveReleaseDraft(
 
 export async function publishRelease(
   id: string,
+  revision: string,
 ): Promise<AdminReleaseMutationResponse> {
   return postAdminFunction<AdminReleaseMutationResponse>(
     "admin-publish-release",
-    { release_id: id },
+    { release_id: id, revision },
     "Failed to publish the release",
   );
 }
