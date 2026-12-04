@@ -1394,6 +1394,14 @@ def _dispatch(path: Path, kind: str, filename: str, client_id: int | None = None
             flags = list(check.get("flags") or [])
             flags.append(f"duplicate_source_rows:{duplicates}")
             check["flags"] = flags
+        statement_order = parsed.get("statement_order") or "oldest_first"
+        if statement_order == "newest_first":
+            # The register is written oldest first.  Name the fact where the
+            # CA reads a file's flags, so the sheet can be matched to a page
+            # that prints the other way round.
+            flags = list(check.get("flags") or [])
+            flags.append("statement_newest_first")
+            check["flags"] = flags
         check["candidate_count"] = parsed.get("candidate_count")
         check["dropped_count"] = dropped
         check["duplicate_count"] = duplicates
@@ -1413,6 +1421,7 @@ def _dispatch(path: Path, kind: str, filename: str, client_id: int | None = None
             "dropped_count": dropped,
             "duplicate_count": duplicates,
             "inferred_count": inferred,
+            "statement_order": statement_order,
         }
         return parsed["rows"], {
             "check": check,

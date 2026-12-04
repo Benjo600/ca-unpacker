@@ -11,6 +11,7 @@ from apps.engine.parsers.bank.money import (
     normalize_date,
     parse_amount,
     parse_amount_with_evidence,
+    strip_drcr_marker,
 )
 from apps.engine.parsers.bank.patterns import OPENING_RE, clean_text, is_boilerplate
 from apps.engine.parsers.bank.profiles import BankProfile
@@ -327,7 +328,7 @@ def _cells_to_row(
             if credit is None:
                 credit = guessed_credit
     description = _mapped_cell(cells, mapping, "narration") or DATE_RE.sub("", joined, count=1)
-    description = re.sub(r"\s{2,}", " ", description).strip(" -|")
+    description = strip_drcr_marker(re.sub(r"\s{2,}", " ", description).strip(" -|"))
     cheque = _mapped_cell(cells, mapping, "cheque") or None
     if cheque and not re.search(r"\d", cheque):
         cheque = None

@@ -14,6 +14,7 @@ from apps.engine.parsers.bank.money import (
     normalize_date,
     parse_amount,
     parse_amount_with_evidence,
+    strip_drcr_marker,
 )
 from apps.engine.parsers.bank.patterns import (
     clean_text,
@@ -218,7 +219,7 @@ def _words_to_row(
         if _is_preamble_word(token, word, narration_x):
             continue
         description_words.append(word.text)
-    description = clean_text(" ".join(description_words)) or text
+    description = strip_drcr_marker(clean_text(" ".join(description_words)) or text)
 
     cheque = None
     chq = re.search(r"\b(?:chq|cheque|ref)[^\d]{0,6}(\d{4,})\b", text, re.I)

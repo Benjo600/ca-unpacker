@@ -25,6 +25,7 @@ from apps.engine.parsers.bank.money import (
     parse_amount_with_evidence,
     remove_first_date,
     strip_amount_tokens,
+    strip_drcr_marker,
 )
 from apps.engine.parsers.bank.patterns import (
     ACCOUNT_RE,
@@ -112,7 +113,9 @@ def parse_bank_statement(
         # The extractor's own tables (already computed — free to re-read) are
         # the "pdfplumber" table strategy here; the dedicated re-pass below is
         # the expensive second opinion.
-        finished_table_rows = _finish_rows(table_rows, opening, account, ifsc, profile)
+        finished_table_rows, table_newest_first = _read_rows_in_supported_order(
+            table_rows, opening, account, ifsc, profile, closing=closing
+        )
 
         markdown_rows = rows_from_markdown(
             "\n".join(page.text or "" for page in extracted.pages),
@@ -132,10 +135,18 @@ def parse_bank_statement(
             # found transaction rows.
             docling_rows = rows_from_docling(path, profile, name)
 
-        finished_lines = _finish_rows(line_rows, opening, account, ifsc, profile)
-        finished_words = _finish_rows(word_rows, opening, account, ifsc, profile)
-        finished_markdown = _finish_rows(markdown_rows, opening, account, ifsc, profile)
-        finished_docling = _finish_rows(docling_rows, opening, account, ifsc, profile)
+        finished_lines, lines_newest_first = _read_rows_in_supported_order(
+            line_rows, opening, account, ifsc, profile, closing=closing
+        )
+        finished_words, words_newest_first = _read_rows_in_supported_order(
+            word_rows, opening, account, ifsc, profile, closing=closing
+        )
+        finished_markdown, markdown_newest_first = _read_rows_in_supported_order(
+            markdown_rows, opening, account, ifsc, profile, closing=closing
+        )
+        finished_docling, docling_newest_first = _read_rows_in_supported_order(
+            docling_rows, opening, account, ifsc, profile, closing=closing
+        )
         rows, candidate_count, strategy = _choose_rows(
             opening,
             closing,
@@ -145,6 +156,13 @@ def parse_bank_statement(
             ("columns", finished_words, word_candidates),
             ("lines", finished_lines, line_candidates),
         )
+        newest_first = {
+            "docling": docling_newest_first,
+            "pdfplumber": table_newest_first,
+            "markdown": markdown_newest_first,
+            "columns": words_newest_first,
+            "lines": lines_newest_first,
+        }[strategy]
         # The dedicated pdfplumber re-pass re-parses the whole document (the
         # most expensive strategy after Docling).  Run it only when the
         # already-computed strategies did not produce a balance-verified
@@ -161,7 +179,9 @@ def parse_bank_statement(
             plumber_rows = rows_from_pdfplumber(
                 path, profile, name, skipped_out=plumber_skipped
             )
-            finished_plumber = _finish_rows(plumber_rows, opening, account, ifsc, profile)
+            finished_plumber, plumber_newest_first = _read_rows_in_supported_order(
+                plumber_rows, opening, account, ifsc, profile, closing=closing
+            )
             rows, candidate_count, strategy = _choose_rows(
                 opening,
                 closing,
@@ -170,6 +190,12 @@ def parse_bank_statement(
                 ("columns", finished_words, word_candidates),
                 ("lines", finished_lines, line_candidates),
             )
+            newest_first = {
+                "pdfplumber": plumber_newest_first,
+                "markdown": markdown_newest_first,
+                "columns": words_newest_first,
+                "lines": lines_newest_first,
+            }[strategy]
 
     if len(rows) > MAX_BANK_TRANSACTIONS:
         raise ValueError(
@@ -258,6 +284,8 @@ def parse_bank_statement(
             f"table_rows_skipped: {plural(len(plumber_skipped), 'incomplete or repeated table row')} "
             "recorded but not treated as transactions"
         )
+    if newest_first:
+        warnings.append(NEWEST_FIRST_WARNING)
 
     return {
         "profile": profile.key,
@@ -276,6 +304,7 @@ def parse_bank_statement(
         "dropped_count": max(candidate_count - len(rows), 0),
         "inferred_count": inferred_count,
         "duplicate_count": duplicate_count,
+        "statement_order": "newest_first" if newest_first else "oldest_first",
         "skipped_rows": plumber_skipped[:50],
         "rows": rows,
         "currency": decision,
@@ -306,6 +335,7 @@ def _empty_bank_result(
         "ifsc": None,
         "inferred_count": 0,
         "duplicate_count": 0,
+        "statement_order": "oldest_first",
         "rows": [],
         "currency": detect_currency(
             "\n".join(page.text or "" for page in extracted.pages[:3]),
@@ -645,7 +675,106 @@ def _merge_line_boxes(lines: list[LineBox]) -> LineBox:
     )
 
 
-def _finish_rows(
+NEWEST_FIRST_WARNING = (
+    "statement_newest_first: the statement prints its transactions newest first; "
+    "the register lists them oldest first"
+)
+
+
+def _read_rows_in_supported_order(
+    raw_rows: list[dict],
+    opening: Decimal | None,
+    account: str | None,
+    ifsc: str | None,
+    profile: BankProfile,
+    *,
+    closing: Decimal | None = None,
+) -> tuple[list[dict], bool]:
+    """Finish the rows in the order the printed balances support.
+
+    Returns ``(rows, newest_first)``.  The register is always written oldest
+    first, but not every statement prints it that way: some bank portals put
+    the newest transaction at the top.  Read down from the opening balance,
+    such a page ties nothing - its top row carries the *closing* balance -
+    so the repair in :func:`_finish_in_order` invents a row in front of
+    nearly every real one and turns credits into debits.  When the dates on
+    the page do not rule it out, the rows are also finished back to front,
+    and whichever reading the printed balances support better is kept.
+    """
+    forward = _finish_in_order(raw_rows, opening, account, ifsc, profile)
+    if len(raw_rows) < 2 or _reads_cleanly(forward, closing):
+        return forward, False
+    if not _may_be_newest_first(raw_rows):
+        return forward, False
+    backward = _finish_in_order(list(reversed(raw_rows)), opening, account, ifsc, profile)
+    if _reading_quality(backward, opening, closing) > _reading_quality(forward, opening, closing):
+        return backward, True
+    return forward, False
+
+
+_REPAIR_FLAGS = frozenset({"inferred_from_balance", "running_balance_break", "balance_mismatch"})
+
+
+def _reads_cleanly(rows: list[dict], closing: Decimal | None) -> bool:
+    """True when nothing needed repairing and the last row lands on the closing balance."""
+    for row in rows:
+        if _REPAIR_FLAGS & set(row.get("flags") or row.get("validation_flags") or []):
+            return False
+    if closing is None or not rows:
+        return True
+    last = rows[-1].get("balance")
+    return last is not None and (Decimal(str(last)) - closing).copy_abs() <= Decimal("1.00")
+
+
+def _may_be_newest_first(raw_rows: list[dict]) -> bool:
+    """Whether the printed dates leave a newest-first reading open.
+
+    The balances decide the order; the dates only veto a reading the page
+    contradicts.  A page whose rows get newer as you read down is already
+    oldest first.  Equal or unreadable dates are silent and leave the
+    decision to the balances.
+    """
+    newer_below = 0
+    older_below = 0
+    for above, below in zip(raw_rows, raw_rows[1:]):
+        top = above.get("date")
+        bottom = below.get("date")
+        if not top or not bottom:
+            continue
+        if bottom > top:
+            newer_below += 1
+        elif bottom < top:
+            older_below += 1
+    return older_below >= newer_below
+
+
+def _reading_quality(rows: list[dict], opening: Decimal | None, closing: Decimal | None) -> tuple:
+    """How well one reading of the page holds together.
+
+    Ordered by the balance verdict, then whether the last row lands on the
+    printed closing balance, then the fewest invented rows and the fewest
+    broken rows.
+    """
+    from apps.engine.validators.balance import check_balance
+
+    probe = copy.deepcopy(rows)
+    check = check_balance(
+        probe,
+        float(opening) if opening is not None else None,
+        float(closing) if closing is not None else None,
+    )
+    rank = {"match": 3, "unverified": 1, "mismatch": 0}.get(check.get("status"), 0)
+    closes = 0 if "closing_mismatch" in (check.get("flags") or []) else 1
+    inferred = sum(1 for row in rows if "inferred_from_balance" in (row.get("flags") or []))
+    breaks = sum(
+        1
+        for row in rows
+        if {"running_balance_break", "balance_mismatch"} & set(row.get("flags") or [])
+    )
+    return (rank, closes, -inferred, -breaks)
+
+
+def _finish_in_order(
     raw_rows: list[dict],
     opening: Decimal | None,
     account: str | None,
@@ -671,6 +800,17 @@ def _finish_rows(
         if row.get("balance") is not None:
             running = Decimal(str(row["balance"]))
     return rows
+
+
+def _finish_rows(
+    raw_rows: list[dict],
+    opening: Decimal | None,
+    account: str | None,
+    ifsc: str | None,
+    profile: BankProfile,
+) -> list[dict]:
+    """Finish rows that are known to be printed oldest first."""
+    return _finish_in_order(raw_rows, opening, account, ifsc, profile)
 
 
 def _choose_rows(
@@ -874,7 +1014,7 @@ def _line_to_row(line: LineBox, profile: BankProfile, filename: str) -> dict | N
 
     description = remove_first_date(text)
     description = strip_amount_tokens(description)
-    description = re.sub(r"\s{2,}", " ", description).strip(" -|")
+    description = strip_drcr_marker(re.sub(r"\s{2,}", " ", description).strip(" -|"))
 
     cheque = None
     chq = re.search(r"\b(?:chq|cheque|ref)[^\d]{0,6}(\d{4,})\b", text, re.I)

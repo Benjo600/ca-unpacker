@@ -17,7 +17,7 @@ Statuses:
 | **Not implemented** | Nothing reads it. The app reports it as unsupported rather than pretending. |
 | **Depends** | Needs a component or a decision we do not have (licence, Windows, model). |
 
-**The number:** of the 107 items checked, **42 are fully supported and tested, 42 are partial, 21 are not implemented**, 2 are refused by design, and 0 depend on a component we do not ship. That is the honest position on 30 Nov 2026.
+**The number:** of the 108 items checked, **43 are fully supported and tested, 42 are partial, 21 are not implemented**, 2 are refused by design, and 0 depend on a component we do not ship. That is the honest position on 4 Dec 2026.
 
 Two hard rules for this table:
 
@@ -71,6 +71,7 @@ sample of that shape exists.
 | Interest certificates / bank confirmations | Not implemented | No template |
 | Bank reconciliation statement (BRS) | Partial | Produced by `recon_engine.py` from the statement + ledger; a CA's own BRS is not read |
 | Different narrations, debit/credit indicators, value dates | Tested | `money.py`, `patterns.py`; value date vs transaction date is kept where a profile names it |
+| Statement printed newest first | Tested | Read in the order the printed running balances support (`parser.py:_read_rows_in_supported_order`); the register is written oldest first and the pack names the reordering. `test_newest_first_statement.py`. Until 4 Dec 2026 such a statement gained an invented row in front of nearly every transaction, had its debits and credits swapped and failed its balance check |
 
 ## 3. Accounting and business documents
 
@@ -197,7 +198,7 @@ sample of that shape exists.
 | 4 | Table extraction | Tested | `banks/tables.py`, `layout.py` |
 | 5 | Financial data extraction | Tested | Invoices, statements, registers, GST |
 | 6 | Transaction extraction | Tested | Bank rows, register rows |
-| 7 | Debit / credit identification | Tested | `money.py` + column roles |
+| 7 | Debit / credit identification | Tested | A printed `Dr`/`Cr` beside an amount beats every other rule and the marker is then removed from the narration (`money.py:annotated_txn_direction`, `strip_drcr_marker`); without one, the column role decides. `test_annotated_direction.py` |
 | 8 | Date recognition and normalisation | Tested | `canonical.py` |
 | 9 | Currency detection | Tested | `currency.py` (explicit > symbol > inferred) |
 | 10 | Indian number format | Tested | `money.py` |

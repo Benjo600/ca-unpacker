@@ -79,6 +79,10 @@ CURRENCY_NOTE = (
 LEGEND = (
     ("Shaded flag", "That row needs your check before you rely on it."),
     ("Result", "MATCH means the running balance adds up; MISMATCH means it does not."),
+    (
+        "statement_newest_first",
+        "That statement prints its transactions newest first; this pack lists them oldest first.",
+    ),
 )
 
 
