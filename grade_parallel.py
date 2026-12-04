@@ -68,14 +68,44 @@ def _pending(root: Path, target: int, shard_size: int, seed: int, limit: int, of
     return chosen
 
 
-def _grade_one(directory: Path, timeout: float) -> tuple[str, int, str]:
-    completed = subprocess.run(
-        [sys.executable, str(ROOT / "corpus_run.py"), "--out", str(directory)],
-        cwd=str(ROOT),
-        capture_output=True,
+def _run_with_timeout(command: list[str], timeout: float, cwd: Path) -> tuple[int, str, str]:
+    """Run a grading subprocess; on timeout, kill its whole tree.
+
+    ``corpus_run`` may spawn worker children of its own, so the direct kill
+    that ``subprocess.run(timeout=...)`` performs is not enough: orphaned
+    grandchildren would keep burning CPU long after the batch moved on.
+    ``taskkill /T`` reaches every descendant.
+    """
+
+    process = subprocess.Popen(
+        command,
+        cwd=str(cwd),
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
         text=True,
-        timeout=timeout,
     )
+    try:
+        stdout, stderr = process.communicate(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        subprocess.run(
+            ["taskkill", "/F", "/T", "/PID", str(process.pid)],
+            capture_output=True,
+        )
+        return 124, "", ""
+    return process.returncode, stdout or "", stderr or ""
+
+
+def _grade_one(directory: Path, timeout: float) -> tuple[str, int, str]:
+    try:
+        code, stdout, stderr = _run_with_timeout(
+            [sys.executable, str(ROOT / "corpus_run.py"), "--out", str(directory)],
+            timeout,
+            ROOT,
+        )
+    except subprocess.TimeoutExpired:
+        return directory.name, 124, f"timed out after {int(timeout)} s; no result written"
+    except Exception as exc:  # noqa: BLE001 - one shard must not stop the batch
+        return directory.name, -1, f"{type(exc).__name__}: {exc}"
     report = directory / REPORT_NAME
     destination = directory.parent.parent / RESULTS_DIR / f"{directory.name}.csv"
     tail = ""
@@ -86,10 +116,10 @@ def _grade_one(directory: Path, timeout: float) -> tuple[str, int, str]:
     # The HTML gallery belongs to the console, not to the shard folder: the
     # shard should hold documents and truth only, exactly like cmd_grade.
     (directory / HTML_NAME).unlink(missing_ok=True)
-    if completed.returncode != 0:
-        lines = (completed.stdout or "").strip().splitlines()
-        tail = lines[-1] if lines else (completed.stderr or "").strip()[-200:]
-    return directory.name, completed.returncode, tail
+    if code != 0:
+        lines = stdout.strip().splitlines()
+        tail = lines[-1] if lines else stderr.strip()[-200:]
+    return directory.name, code, tail
 
 
 def main(argv: list[str] | None = None) -> int:

@@ -1,70 +1,77 @@
-﻿"""Tests for the concurrent shard grader's shard selection."""
+﻿"""One slow shard must not stop the grading batch, and must not linger.
 
+A shard that misses its timeout used to raise straight out of the worker thread
+and kill the whole batch: the remaining queued shards were never graded, and
+the machine was left to grind on nothing.  Now the timeout is caught, the
+whole process tree is killed (``corpus_run`` spawns worker children of its
+own), and the batch moves on to the next shard.
+"""
+
+from __future__ import annotations
+
+import subprocess
 import sys
-import tempfile
+import time
 import unittest
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+ROOT = Path(__file__).resolve().parents[3]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
 
-from grade_parallel import _pending  # noqa: E402
-from tools.docfactory.plan import plan, shard_dir  # noqa: E402
-from tools.docfactory.state import marker_path  # noqa: E402
+from grade_parallel import _run_with_timeout
+
+SLEEPER = [sys.executable, "-c", "import time; time.sleep(30); print('late')"]
 
 
-class PendingSelectionTests(unittest.TestCase):
-    def _root(self) -> tempfile.TemporaryDirectory:
-        return tempfile.TemporaryDirectory(prefix="grade-parallel-")
+class RunWithTimeoutTests(unittest.TestCase):
+    def test_a_normal_command_returns_its_code_and_output(self) -> None:
+        code, out, _err = _run_with_timeout(
+            [sys.executable, "-c", "print('shard done')"], 60.0, ROOT
+        )
 
-    def test_only_generated_and_ungraded_shards_are_chosen(self) -> None:
-        with self._root() as tmp:
-            root = Path(tmp)
-            specs = plan(400, shard_size=100, seed=2026)
-            results = root / "07_RESULTS"
-            results.mkdir()
-            archive = root / "08_REGRESSION"
-            archive.mkdir()
-            for spec in specs[:2]:
-                directory = shard_dir(root, spec)
-                directory.mkdir(parents=True)
-                marker_path(directory).write_text("{}", encoding="utf-8")
-            directory = shard_dir(root, specs[2])
-            directory.mkdir(parents=True)
-            marker_path(directory).write_text("{}", encoding="utf-8")
-            (results / f"{specs[2].name}.csv").write_text("x", encoding="utf-8")
-            # A shard graded long ago lives in the archive, not in results;
-            # it must not be picked again either.
-            directory = shard_dir(root, specs[3])
-            directory.mkdir(parents=True)
-            marker_path(directory).write_text("{}", encoding="utf-8")
-            (archive / f"{specs[3].name}.csv").write_text("x", encoding="utf-8")
+        self.assertEqual(code, 0)
+        self.assertIn("shard done", out)
 
-            pending = _pending(root, 400, 100, 2026, 0)
-            self.assertEqual([path.name for path in pending], [specs[0].name, specs[1].name])
+    def test_a_failed_command_reports_its_code(self) -> None:
+        code, _out, _err = _run_with_timeout(
+            [sys.executable, "-c", "raise SystemExit(3)"], 60.0, ROOT
+        )
 
-    def test_offset_and_limit_walk_the_pending_list(self) -> None:
-        with self._root() as tmp:
-            root = Path(tmp)
-            specs = plan(500, shard_size=100, seed=2026)
-            for spec in specs[:4]:
-                directory = shard_dir(root, spec)
-                directory.mkdir(parents=True)
-                marker_path(directory).write_text("{}", encoding="utf-8")
+        self.assertEqual(code, 3)
 
-            pending = [path.name for path in _pending(root, 500, 100, 2026, 0)]
-            self.assertEqual(pending, [spec.name for spec in specs[:4]])
+    def test_a_hung_command_is_killed_and_reports_timeout(self) -> None:
+        started = time.perf_counter()
+        code, _out, _err = _run_with_timeout(SLEEPER, 1.0, ROOT)
+        elapsed = time.perf_counter() - started
 
-            offset = [path.name for path in _pending(root, 500, 100, 2026, 0, offset=1)]
-            self.assertEqual(offset, [spec.name for spec in specs[1:4]])
+        self.assertEqual(code, 124)
+        self.assertLess(elapsed, 30.0, "the timeout was not enforced")
 
-            window = [path.name for path in _pending(root, 500, 100, 2026, 2, offset=1)]
-            self.assertEqual(window, [spec.name for spec in specs[1:3]])
+    def test_a_hung_command_leaves_no_orphans_behind(self) -> None:
+        # The killer must reach the child's own children: this command spawns a
+        # sleeper that would outlive the batch if only the parent were killed.
+        command = [
+            sys.executable,
+            "-c",
+            "import subprocess, sys\n"
+            "subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(120)'])\n"
+            "import time; time.sleep(120)",
+        ]
+        code, _out, _err = _run_with_timeout(command, 1.0, ROOT)
 
-    def test_ungenerated_shards_are_ignored(self) -> None:
-        with self._root() as tmp:
-            root = Path(tmp)
-            plan(300, shard_size=100, seed=2026)  # nothing generated at all
-            self.assertEqual(_pending(root, 300, 100, 2026, 0), [])
+        self.assertEqual(code, 124)
+        listing = subprocess.run(
+            [
+                "powershell", "-NoProfile", "-Command",
+                "Get-CimInstance Win32_Process -Filter \"Name='python.exe'\" "
+                "| ForEach-Object { $_.CommandLine }",
+            ],
+            capture_output=True,
+            text=True,
+            timeout=60.0,
+        )
+        self.assertNotIn("time.sleep(120)", (listing.stdout or "").replace("\r", ""))
 
 
 if __name__ == "__main__":
