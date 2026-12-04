@@ -161,7 +161,7 @@ CATEGORIES: tuple[Category, ...] = (
         family="vendors",
         target=1_600_000,
         builder="vendor_statements",
-        variants=(("csv", 60), ("xlsx", 40)),
+        variants=(("csv", 45), ("xlsx", 35), ("csv_semicolon", 10), ("csv_unicode", 5), ("xlsx_text", 5)),
     ),
     Category(
         key="credit_debit_notes",
