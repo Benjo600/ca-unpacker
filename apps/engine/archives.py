@@ -29,6 +29,7 @@ import stat
 import tarfile
 import tempfile
 import zipfile
+from contextlib import ExitStack
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 
@@ -259,7 +260,7 @@ def _expand_gzip(archive: Path, destination: Path) -> Expansion:
     return result
 
 
-def expand(archive: Path) -> Expansion:
+def expand(archive: Path, *, staging_stack: ExitStack | None = None) -> Expansion:
     """Expand one archive into a newly created temporary directory."""
 
     archive = Path(archive)
@@ -287,13 +288,19 @@ def expand(archive: Path) -> Expansion:
     if result.ok and result.paths:
         # Consumers need these paths beyond this call. Only this process's
         # directories are cleaned up; never sweep a predictable shared root.
-        atexit.register(staging.cleanup)
+        if staging_stack is None:
+            atexit.register(staging.cleanup)
+        else:
+            staging_stack.callback(staging.cleanup)
     else:
         staging.cleanup()
     return result
 
 
-def expand_paths(paths: list[Path]) -> tuple[list[Path], list[dict]]:
+def expand_paths(
+    paths: list[Path], *, max_files: int | None = None, max_bytes: int | None = None,
+    check_cancel=None, staging: ExitStack | None = None,
+) -> tuple[list[Path], list[dict]]:
     """Replace every archive in an intake list with the files inside it.
 
     Returns the flattened list and one report per archive, so the caller can tell
@@ -302,27 +309,47 @@ def expand_paths(paths: list[Path]) -> tuple[list[Path], list[dict]]:
 
     flattened: list[Path] = []
     reports: list[dict] = []
+    total = 0
+
+    def add(path: Path):
+        nonlocal total
+        if max_files is not None and len(flattened) >= max_files:
+            raise ValueError(
+                f"This selection holds more than {max_files} documents once its archives "
+                "are opened. Add them in smaller batches. No files were imported."
+            )
+        if max_bytes is not None:
+            try:
+                size = path.stat().st_size
+            except OSError:
+                size = 0
+            # Let intake report an oversized individual source as a file warning.
+            if size <= MAX_MEMBER_BYTES:
+                total += size
+            if total > max_bytes:
+                limit = max_bytes // (1024 * 1024)
+                raise ValueError(f"This batch exceeds {limit} MiB. Choose a smaller batch. No files were imported.")
+        flattened.append(path)
+
     for path in paths:
+        if check_cancel is not None:
+            check_cancel()
         if not is_archive(path):
-            flattened.append(path)
+            add(path)
             continue
-        result = expand(path)
-        report = {
+        try:
+            result = expand(path, staging_stack=staging)
+        except OSError:
+            result = Expansion(path, error="the archive became unavailable during import")
+        reports.append({
             "archive": Path(path).name,
             "files": len(result.paths),
             "skipped": result.skipped,
             "error": result.error,
-        }
-        reports.append(report)
-        if result.ok and result.paths:
-            flattened.extend(result.paths)
-            continue
+        })
         if result.ok:
-            # The archive opened but held nothing usable (only nested archives,
-            # hidden files or oversized members). The report carries the reasons;
-            # the archive itself is not a document, so it is not imported.
-            continue
-        # Keep an archive that could not be opened so the classifier reports the
-        # reason to the person instead of the file disappearing from the import.
-        flattened.append(path)
+            for member in result.paths:
+                add(member)
+        else:
+            add(path)
     return flattened, reports

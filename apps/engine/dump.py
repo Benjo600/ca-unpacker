@@ -4,9 +4,13 @@ import hashlib
 import json
 import logging
 import mimetypes
+import os
 import re
 import shutil
+import stat
 import uuid
+from contextlib import ExitStack
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -30,6 +34,12 @@ _log = logging.getLogger(__name__)
 
 MAX_FILE_BYTES = 100 * 1024 * 1024
 MAX_FOLDER_FILES = 400
+MAX_SCAN_ENTRIES = 12_000
+MAX_SCAN_DEPTH = 64
+MAX_BATCH_BYTES = 1024 * 1024 * 1024
+MAX_PERIOD_FILES = 2_000
+MAX_PERIOD_BYTES = 2 * 1024 * 1024 * 1024
+_SCAN_LIMIT = "This folder is too large to scan in one go. Choose smaller subfolders."
 TRUNCATION_WARNING = "This folder had more than 400 files. Only the first 400 were imported."
 INTERRUPTED_MESSAGE = (
     "This period was interrupted before it finished. Add its files again, or "
@@ -207,6 +217,8 @@ def get_job(job_id: int) -> dict | None:
         extra = []
         if (job.error_message or "") == TRUNCATION_WARNING:
             extra.append(TRUNCATION_WARNING)
+        if (job.error_message or "").startswith("Archive review:"):
+            extra.append(job.error_message)
         try:
             skipped_duplicates = json.loads(
                 getattr(job, "intake_duplicate_names_json", "[]") or "[]"
@@ -236,52 +248,122 @@ def get_job(job_id: int) -> dict | None:
         session.close()
 
 
+class IntakeScanLimit(ValueError):
+    pass
+
+
+def _intake_candidates(raw_paths, *, allow_missing=False, check_cancel=None):
+    """Walk directory entries lazily, with bounded work even in mostly empty trees."""
+    visited = 0
+
+    def tick():
+        nonlocal visited
+        visited += 1
+        if visited > MAX_SCAN_ENTRIES:
+            raise IntakeScanLimit(_SCAN_LIMIT)
+        if check_cancel is not None and (visited == 1 or visited % 64 == 0):
+            check_cancel()
+
+    def walk(folder: Path, depth: int, *, root: bool = False):
+        if depth > MAX_SCAN_DEPTH:
+            raise IntakeScanLimit(_SCAN_LIMIT)
+        try:
+            with os.scandir(folder) as entries:
+                for entry in entries:
+                    tick()
+                    if entry.name.startswith(".") or entry.name.lower() in _SKIP_NAMES | {"__macosx"}:
+                        continue
+                    try:
+                        # Never follow directory links or Windows junctions.
+                        if entry.is_symlink() or (os.name == "nt" and
+                            getattr(entry.stat(follow_symlinks=False), "st_file_attributes", 0)
+                            & stat.FILE_ATTRIBUTE_REPARSE_POINT
+                        ):
+                            continue
+                        child = folder / entry.name
+                        if entry.is_dir(follow_symlinks=False):
+                            yield from walk(child, depth + 1)
+                        elif entry.is_file(follow_symlinks=False):
+                            yield child
+                    except FileNotFoundError:
+                        if allow_missing:
+                            yield folder / entry.name
+        except FileNotFoundError:
+            if root:
+                if allow_missing:
+                    yield folder
+                else:
+                    raise ValueError("A selected folder no longer exists.") from None
+        except OSError as exc:
+            raise ValueError(
+                f"Could not read the selected folder {folder.name!r}. Check its location and permissions."
+            ) from exc
+
+    for raw in raw_paths:
+        tick()
+        path = Path(raw)
+        if path.name.startswith(".") or path.name.lower() in _SKIP_NAMES:
+            continue
+        if any(part.lower() == "__macosx" for part in path.parts):
+            continue
+        try:
+            info = path.stat()
+        except FileNotFoundError:
+            if not allow_missing:
+                raise ValueError(f"Selected path no longer exists: {path}") from None
+            yield path
+            continue
+        except OSError:
+            if not allow_missing:
+                raise
+            yield path
+            continue
+        if stat.S_ISDIR(info.st_mode):
+            yield from walk(path, 0, root=True)
+        elif stat.S_ISREG(info.st_mode):
+            yield path
+        else:
+            raise ValueError("The selection contains something that is not a regular file or folder.")
+
+
+def _intake_key(path: Path) -> str:
+    # normcase follows the host convention without confusing two Linux files
+    # that differ only in case. Do not stat or resolve every candidate twice.
+    return os.path.normcase(os.path.abspath(path))
+
+
 def collect_inbox(raw_paths: list[str]) -> tuple[list[Path], bool]:
     collected: list[Path] = []
     seen: set[str] = set()
-    truncated = False
-
-    def take(file_path: Path) -> bool:
-        nonlocal truncated
-        if file_path.name.startswith("."):
-            return False
-        if file_path.name.lower() in _SKIP_NAMES:
-            return False
-        if "__macosx" in {part.lower() for part in file_path.parts}:
-            return False
-        key = str(file_path.resolve()).lower()
-        if key in seen:
-            return False
-        seen.add(key)
-        if len(collected) >= MAX_FOLDER_FILES:
-            truncated = True
-            return True
-        collected.append(file_path)
-        return False
-
-    for raw in raw_paths:
-        path = Path(raw)
-        if not path.exists():
-            continue
-        if path.is_dir():
-            for child in path.rglob("*"):
-                if not child.is_file():
-                    continue
-                if take(child):
-                    return collected, True
-            continue
-        if take(path):
-            return collected, True
-    return collected, truncated
+    try:
+        for path in _intake_candidates(raw_paths, allow_missing=True):
+            key = _intake_key(path)
+            if key in seen or not path.is_file():
+                continue
+            if len(collected) >= MAX_FOLDER_FILES:
+                return collected, True
+            seen.add(key)
+            collected.append(path)
+    except IntakeScanLimit:
+        return collected, True
+    return collected, False
 
 
-def preflight_paths(raw_paths: list[str]) -> IntakePreflight:
+def preflight_paths(
+    raw_paths: list[str], *, allow_missing: bool = False,
+    check_cancel: Callable[[], None] | None = None, staging: ExitStack | None = None,
+) -> IntakePreflight:
     collected: list[Path] = []
     seen: set[str] = set()
     discovered_count = 0
-
-    def reject_legacy_xls(path: Path) -> None:
-        if path.suffix.lower() == ".xls":
+    for path in _intake_candidates(raw_paths, allow_missing=allow_missing, check_cancel=check_cancel):
+        discovered_count += 1
+        key = _intake_key(path)
+        if key in seen:
+            continue
+        if len(collected) >= MAX_FOLDER_FILES:
+            raise ValueError(f"Choose at most {MAX_FOLDER_FILES} files at a time. No files were imported.")
+        if path.suffix.lower() == ".xls" and path.is_file():
             from apps.engine.parsers.office import anydoc_available
 
             if not anydoc_available():
@@ -289,55 +371,16 @@ def preflight_paths(raw_paths: list[str]) -> IntakePreflight:
                     "Legacy .xls files need the office-document reader, which is not "
                     "installed. Export the file as .xlsx or .csv and try again."
                 )
-
-    def add_path(path: Path) -> None:
-        nonlocal discovered_count
-        if path.name.startswith("."):
-            return
-        if path.name.lower() in _SKIP_NAMES:
-            return
-        if "__macosx" in {part.lower() for part in path.parts}:
-            return
-        discovered_count += 1
-        key = str(path.resolve()).lower()
-        if key in seen:
-            return
         seen.add(key)
-        reject_legacy_xls(path)
         collected.append(path)
-        if len(collected) > MAX_FOLDER_FILES:
-            raise ValueError(f"Choose at most {MAX_FOLDER_FILES} files at a time.")
 
-    for raw in raw_paths:
-        path = Path(raw)
-        if not path.exists():
-            raise ValueError(f"Selected path no longer exists: {path}")
-        if path.is_dir():
-            for child in sorted(path.rglob("*"), key=lambda item: str(item).lower()):
-                if not child.is_file():
-                    continue
-                add_path(child)
-            continue
-        if not path.is_file():
-            raise ValueError(f"Selected path is not a regular file or folder: {path}")
-        reject_legacy_xls(path)
-        add_path(path)
-
-    # A client dump often arrives as one archive. Replace each archive with the
-    # documents inside it, so the count the person sees is documents, not one
-    # unreadable .zip. Members that are unsafe or unreadable stay in the report.
-    archive_reports: list[dict] = []
-    if any(archives.is_archive(path) for path in collected):
-        collected, archive_reports = archives.expand_paths(collected)
-        if len(collected) > MAX_FOLDER_FILES:
-            raise ValueError(
-                f"This selection holds more than {MAX_FOLDER_FILES} documents once its "
-                "archives are opened. Add them in smaller batches."
-            )
-        discovered_count = max(discovered_count, len(collected))
+    collected, archive_reports = archives.expand_paths(
+        collected, max_files=MAX_FOLDER_FILES, max_bytes=MAX_BATCH_BYTES,
+        check_cancel=check_cancel, staging=staging,
+    )
     return IntakePreflight(
         paths=collected,
-        discovered_count=discovered_count,
+        discovered_count=max(discovered_count, len(collected)),
         accepted_count=len(collected),
         archives=archive_reports,
     )
@@ -548,45 +591,33 @@ def _sha256_of(path: Path) -> str:
     return digest.hexdigest()
 
 
-def _existing_hashes(session, period_id: int) -> dict[str, str]:
-    """Map content hash -> original name for files already in this period."""
-    rows = (
-        session.query(StoredFile.content_sha256, StoredFile.original_name)
-        .filter(
-            StoredFile.period_id == period_id,
-            StoredFile.content_sha256.isnot(None),
-            StoredFile.content_sha256 != "",
-        )
-        .all()
-    )
-    return {row[0]: row[1] for row in rows if row[0]}
-
-
-def _split_already_present(
-    sources: list[Path], present: dict[str, str]
-) -> tuple[list[Path], list[dict]]:
-    """Drop files whose bytes are already in the period.
-
-    Re-dropping a client folder used to store every document a second time, so
-    the pack counted the same bank lines and purchases twice.  Identical bytes
-    in the same period are the same document, so they are skipped - and named
-    in the import summary, never dropped silently.
-    """
-    unique: list[Path] = []
-    skipped: list[dict] = []
-    seen = dict(present)
+def _split_already_present(session, period_id: int, sources, check_cancel):
+    """Hash at most one batch; fetch only those matching hashes from SQLite."""
+    candidates = []
     for source in sources:
+        check_cancel()
+        digest = None
         try:
-            digest = _sha256_of(source)
+            if source.stat().st_size <= MAX_FILE_BYTES:
+                digest = _sha256_of(source)
         except OSError:
-            # Unreadable sources keep their existing per-file failure path.
+            pass  # Preserve the per-file warning path.
+        candidates.append((source, digest))
+    digests = {digest for _, digest in candidates if digest}
+    present = dict(
+        session.query(StoredFile.content_sha256, StoredFile.original_name)
+        .filter(StoredFile.period_id == period_id, StoredFile.content_sha256.in_(digests))
+        .all()
+    ) if digests else {}
+    unique = []
+    skipped = []
+    for source, digest in candidates:
+        if digest and digest in present:
+            skipped.append({"name": source.name, "of": present[digest]})
+        else:
+            if digest:
+                present[digest] = source.name
             unique.append(source)
-            continue
-        if digest in seen:
-            skipped.append({"name": source.name, "of": seen[digest]})
-            continue
-        seen[digest] = source.name
-        unique.append(source)
     return unique, skipped
 
 
@@ -605,7 +636,9 @@ def copy_verified(source: Path, dest: Path) -> tuple[str | None, str | None]:
             dest.unlink(missing_ok=True)
         except OSError:
             pass
-        return None, f"could not copy file into the library ({exc.__class__.__name__})"
+        if isinstance(exc, FileNotFoundError):
+            return None, "File moved or became unavailable during copying. Add it again if available."
+        return None, "Could not copy the file into the library. Check access and free disk space."
     digest = hashlib.sha256()
     try:
         with open(dest, "rb") as reader:
@@ -650,7 +683,10 @@ def _find_duplicate_content(session, period_id: int, file_id: int, sha256: str |
 
 
 def ingest_paths(job_id: int, paths: list[str]) -> dict:
+    from sqlalchemy import case, func
+
     session = get_session()
+    staging = ExitStack()
     try:
         job = session.get(Job, job_id)
         if job is None:
@@ -659,11 +695,34 @@ def ingest_paths(job_id: int, paths: list[str]) -> dict:
         if period is None:
             raise ValueError("Period was not found.")
 
-        preflight = preflight_paths(paths)
-        to_copy, already_present = _split_already_present(
-            preflight.paths, _existing_hashes(session, period.id)
-        )
+        def check_cancel():
+            if job_cancel_requested(job_id):
+                raise JobCancelled()
+
+        preflight = preflight_paths(paths, allow_missing=True, check_cancel=check_cancel, staging=staging)
+        to_copy, already_present = _split_already_present(session, period.id, preflight.paths, check_cancel)
         accepted_count = max(0, preflight.accepted_count - len(already_present))
+        count, size = (
+            session.query(
+                func.count(StoredFile.id),
+                func.coalesce(func.sum(case((StoredFile.storage_key != "", StoredFile.size), else_=0)), 0),
+            )
+            .filter(StoredFile.period_id == period.id)
+            .one()
+        )
+        incoming_bytes = 0
+        for source in to_copy:
+            try:
+                size_bytes = source.stat().st_size
+                if size_bytes <= MAX_FILE_BYTES:
+                    incoming_bytes += size_bytes
+            except OSError:
+                continue
+        if count + accepted_count > MAX_PERIOD_FILES or size + incoming_bytes > MAX_PERIOD_BYTES:
+            raise ValueError(
+                "This period would exceed 2,000 documents or 2 GiB. "
+                "Split the work into smaller periods. No files were imported."
+            )
         assert_can_ingest(accepted_count)
         # Re-read the row: a cancel request committed after this job started
         # must not be overwritten by the routine queued→routing transition.
@@ -703,7 +762,7 @@ def ingest_paths(job_id: int, paths: list[str]) -> dict:
             try:
                 size = source.stat().st_size
             except OSError:
-                row.classify_reason = "source file could not be read"
+                row.classify_reason = "File moved or could not be read. Add it again if available."
                 persist_file_outcome(
                     row,
                     failed_file_outcome(
@@ -751,7 +810,16 @@ def ingest_paths(job_id: int, paths: list[str]) -> dict:
                     f"duplicate content of {duplicate.original_name} (identical bytes)"
                 )
 
-            result = classify_path(dest)
+            try:
+                result = classify_path(dest)
+            except Exception as exc:
+                _log.warning("File classification failed (%s)", type(exc).__name__)
+                row.classify_reason = "Could not identify this document. Review the file type and retry."
+                persist_file_outcome(
+                    row, failed_file_outcome("classification_failed", row.classify_reason)
+                )
+                session.commit()
+                continue
             row.detected_kind = result.kind
             row.confidence = result.confidence
             if duplicate is not None:
@@ -776,9 +844,17 @@ def ingest_paths(job_id: int, paths: list[str]) -> dict:
         if job is not None:
             job.status = _period_job_status(session, period_id)
             job.error_message = _job_error_message(pack_result, job.status)
+            archives_with_issues = [report for report in preflight.archives if report["error"] or report["skipped"]]
+            if archives_with_issues and not job.error_message:
+                names = ", ".join(report["archive"] for report in archives_with_issues[:3])
+                job.error_message = redact_known_passwords(
+                    f"Archive review: some files in {names} could not be imported."
+                )[:500]
+                if job.status == "done":
+                    job.status = "done_with_warnings"
             job.finished_at = utcnow()
             session.commit()
-        record_ingested(accepted_count)
+        record_ingested(sum(1 for _, row in manifest if row.storage_key))
         return get_job(job_id) or {"id": job_id, "status": "done", "files": []}
     except JobCancelled:
         try:
@@ -797,6 +873,10 @@ def ingest_paths(job_id: int, paths: list[str]) -> dict:
         raise
     finally:
         session.close()
+        try:
+            staging.close()
+        except OSError:
+            _log.warning("Temporary archive cleanup could not complete.")
 
 
 def override_kind(file_id: int, kind: str) -> dict:

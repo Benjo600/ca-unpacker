@@ -1605,12 +1605,13 @@ class DesktopApi:
         if not paths:
             return {"ok": False, "error": "No files or folders were chosen."}
         try:
-            preflight = preflight_paths(list(paths))
-            assert_can_ingest(preflight.accepted_count)
+            # The worker walks folders, expands archives, and charges quota
+            # against the actual count. Never run those disk operations twice.
+            assert_can_ingest(0)
             job = start_job(int(period_id))
         except ValueError as exc:
             return {"ok": False, "error": str(exc)}
-        _run_job_thread(job["id"], lambda: ingest_paths(job["id"], list(paths)))
+        _run_job_thread(job["id"], lambda: ingest_paths(job["id"], paths))
         return {"ok": True, "job_id": job["id"]}
 
     def get_job(self, job_id: int) -> dict:
