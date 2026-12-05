@@ -1140,6 +1140,7 @@ def build_invoices(corpus: Corpus, plan: list[tuple[str, int]] | None = None, sc
         ("rcm_zero_tax", 4),
         ("password_protected", 3),
         ("missing_page", 3),
+        ("very_large_invoice", 2),
     ]
     if scale != 1:
         variants = [(variant, count * scale) for variant, count in variants]
@@ -1154,6 +1155,8 @@ def build_invoices(corpus: Corpus, plan: list[tuple[str, int]] | None = None, sc
                 items_count = rng.choice((45, 55, 60))
             if variant == "missing_page":
                 items_count = 45
+            if variant == "very_large_invoice":
+                items_count = 400
             if variant == "exempt":
                 items_count = rng.choice((1, 2))
             rate_pct = Decimal("18")
@@ -1789,13 +1792,15 @@ def build_books(corpus: Corpus, plan: list[tuple[str, int]] | None = None, scale
     for variant, count in variants:
         for _ in range(count):
             index += 1
-            if variant in {"tally_xml", "tally_zip"}:
+            if variant in {"tally_xml", "tally_zip", "tally_large"}:
                 vouchers = rng.choice((5, 12, 40, 120, 400))
+                if variant == "tally_large":
+                    vouchers = 1500
                 if index == 1 and large:
                     vouchers = 5000
                 xml, totals = _tally_xml(rng, vouchers, purchases=vouchers * 3 // 4)
                 stored_name = None
-                if variant == "tally_xml":
+                if variant in {"tally_xml", "tally_large"}:
                     name = f"Tally_Daybook_{variant}_{index:03d}.xml"
                     corpus.path(f"books/{name}").write_text(xml, encoding="utf-8")
                 else:
@@ -1810,7 +1815,8 @@ def build_books(corpus: Corpus, plan: list[tuple[str, int]] | None = None, scale
                     f"books/{name}",
                     Entry(path=f"books/{name}", family="books", kind="tally", rows=vouchers,
                           totals=totals, stored_name=stored_name,
-                          notes=f"Tally export with {vouchers} vouchers"),
+                          notes=f"Tally export with {vouchers} vouchers"
+                                + (", very large" if variant == "tally_large" else "")),
                 )
                 continue
             if variant in {"zoho_csv", "zoho_xlsx", "zoho_semicolon", "zoho_amount_text", "zoho_hidden_rows"}:

@@ -67,6 +67,18 @@ Ground rules:
   the round-6 rows are folded into the cumulative baseline
   (**15,567 documents, 100.00%**).
 
+## 2026-12-05 — Round 9: very large documents
+
+* **Two size adversaries, both graded correctly on the first attempt
+  (120/120 across two pilot shards):** a 1,500-voucher Tally day-book
+  (previously only the very first full-corpus build ever produced one) and
+  a 400-item, ten-page invoice.  Neither hit any resource or timeout limit;
+  grading times stayed in the same band as ordinary documents
+  (the two shards: 55 s and 98 s for 60 documents each).
+* **Verification:** folded into the cumulative baseline (**20,607
+  documents, 100.00%**).  Both shapes are permanent fixtures.
+* **No engine defect.**
+
 ## 2026-12-05 — Round 8: a two-page invoice whose second page is lost
 
 * **The adversary:** a 45-item invoice scanned into two pages where the
