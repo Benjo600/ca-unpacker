@@ -67,6 +67,34 @@ Ground rules:
   the round-6 rows are folded into the cumulative baseline
   (**15,567 documents, 100.00%**).
 
+## 2026-12-05 — OPEN defect: a skewed scan's balance words band with the wrong rows
+
+* **Found (bank backlog batch, shard 321):** an 18-row Axis scanned
+  statement parsed as **19 rows with fabricated amounts** — one row whose
+  OCR line was mangled (`Deposit 95 1150526.50` with the *previous* row's
+  balance glued on) became two fabricated transactions (credit
+  ₹1,150,526.50, balance ₹2,291,053.50, debit ₹1,140,527.00), pushing the
+  statement's credit/debit totals to ₹1.17M/₹1.15M against a truth of
+  ₹29,474/₹8,409.  The balance check honestly flagged the statement
+  (mismatch), so the pack warns the CA — but the row data itself is
+  polluted.
+* **Root cause (established from the OCR words):** on the scanned page the
+  balance column sits ~60–170 px below its own row's other words (row
+  07/07's balance word is at y=1685.9 while its date is at ~1519).  The
+  y-band line-building merges words within a tolerance, so the balance
+  word joins the neighbouring row's band, and the amounts-guessing path
+  turns the merged fragments into plausible-looking transactions — the
+  sum ₹2,291,053.50 is literally two unrelated balances added together.
+* **Status: OPEN** — the banding algorithm needs a column-aware merge
+  (a word in the balance column must band with its own row's words), plus
+  a guard against fabricating amounts by summing unrelated ones.  This is
+  the same defect family as the earlier GluedDateMerge fix, which dealt
+  with a date-glue case; the balance-column case needs its own pass.
+* **Evidence:** shard 321, `docs/banks/Axis_scanned_image_088_Jul2026.png`;
+  the parsed rows and the OCR word positions recorded above and in the
+  fold history.  The baseline carries the failure honestly (**35,067
+  graded, 35,066 pass, 1 fail**).
+
 ## 2026-12-05 — Round 10: field-level facts caught a stamped scan losing six rows
 
 * **The upgrade:** bank-statement ground truth now carries the per-row money
