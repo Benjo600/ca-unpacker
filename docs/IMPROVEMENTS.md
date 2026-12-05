@@ -67,6 +67,43 @@ Ground rules:
   the round-6 rows are folded into the cumulative baseline
   (**15,567 documents, 100.00%**).
 
+## 2026-12-05 — Round 10: field-level facts caught a stamped scan losing six rows
+
+* **The upgrade:** bank-statement ground truth now carries the per-row money
+  facts exactly as printed (date, narration, withdrawal/deposit, balance —
+  mirrored from the file by `_bank_facts`), and the grader compares the
+  engine's parsed rows **field by field**.  A wrong digit is now a finding
+  even when the row count and totals happen to agree.
+* **The defect it caught immediately:** on a stamped scan (a bank stamp over
+  the balance column), six of ten rows lost their printed balance to the
+  stamp — and the parser dropped those rows entirely ("incomplete
+  transaction row"), so real money vanished from the totals (4 rows,
+  ₹8,835 credit instead of ₹12,206).  Two layers of root cause:
+  1. the row collector required a readable balance before keeping a row
+     (`_row_ok`), and the word-layout path fell back to a blind
+     amounts-guess that mangled the row when the balance was absent;
+  2. the OCR variant picker could prefer a preprocessing variant that lost
+     the hard rows entirely, because its *mean* confidence was higher.
+* **The fix, in three parts:** a row with a date and a column-mapped amount
+  is kept and flagged `balance_unreadable` (tables.py), the word-layout
+  path keeps the mapped amounts instead of guessing when the balance column
+  read nothing (layout.py), the running-balance pass infers the hidden
+  balance from the ledger chain and flags it `inferred_from_balance`
+  (parser.py), and the OCR ladder never accepts a variant that dropped
+  more than a third of the page's words (ocr.py).
+* **Regression test:** `test_scanned_bank_layout.py::StampedBalanceTests`
+  (fails before the fix: the stamped rows were skipped).
+* **Before/after accuracy:** the fresh stamped pilot shard: **59/60 →
+  60/60**, with all 10 rows present and the balances honestly flagged as
+  inferred.  Folded into the cumulative baseline (**23,067 documents,
+  100.00%**).
+* **Honest limits:** the first stamp geometry covered the amount column
+  too; six unreadable amounts are unrecoverable by any reader, so the
+  fixture now models a real stamp over the balance column only.  The
+  field-level check also currently asserts money fields (date/narration
+  comparison is deferred — the engine normalises dates and narrations, and
+  asserting those needs the same evidence discipline).
+
 ## 2026-12-05 — Round 9: very large documents
 
 * **Two size adversaries, both graded correctly on the first attempt

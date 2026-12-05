@@ -954,7 +954,21 @@ def _implied_gap_row(row: dict, running: Decimal | None) -> dict | None:
 
 def _align_to_running(row: dict, running: Decimal | None) -> dict:
     flags = list(row.get("flags") or row.get("validation_flags") or [])
-    if running is None or row.get("balance") is None:
+    if running is None:
+        row["flags"] = flags
+        return row
+    if row.get("balance") is None:
+        # The printed balance is unreadable (a stamp, a fold): the row's own
+        # amount is trusted, so the running balance continues from it and the
+        # inference is flagged for the CA.
+        debit = Decimal(str(row["debit"])) if row.get("debit") else Decimal("0")
+        credit = Decimal(str(row["credit"])) if row.get("credit") else Decimal("0")
+        if debit or credit:
+            inferred = running - debit + credit
+            flags.append("inferred_from_balance")
+            row["balance"] = float(inferred)
+            row["flags"] = flags
+            return row
         row["flags"] = flags
         return row
     stated = Decimal(str(row["balance"]))

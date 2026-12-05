@@ -327,6 +327,34 @@ def grade(entry: dict, actual: dict | None, skipped_names: set[str], ocr_availab
         else:
             problems.append(message)
 
+    # Field-level facts: when the manifest carries the per-row money facts
+    # (bank statements, mirrored from the file exactly as printed), compare
+    # the engine's parsed rows field by field -- a wrong digit is a finding
+    # even when the row count and the totals happen to agree.
+    facts = entry.get("facts") or []
+    if facts and payload_rows and expected["kind"] == "bank" and not missing_requirements:
+        def fact_money(value) -> str:
+            text = str(value or "").replace(",", "").strip()
+            if text.endswith("-"):
+                text = "-" + text[:-1]
+            try:
+                return str(round(float(text), 2))
+            except ValueError:
+                return text
+
+        for index, fact in enumerate(facts):
+            if index >= len(payload_rows):
+                check(False, f"facts: parsed row {index + 1} missing")
+                break
+            parsed = payload_rows[index]
+            want = (fact_money(fact[2]), fact_money(fact[3]), fact_money(fact[4]))
+            got = (
+                fact_money(parsed.get("debit")),
+                fact_money(parsed.get("credit")),
+                fact_money(parsed.get("balance")),
+            )
+            check(got == want, f"facts row {index + 1}: {got} != {want}")
+
     check(row["actual_kind"] == expected["kind"], f"kind {row['actual_kind']!r} != {expected['kind']!r}")
     if expected["outcome"]:
         check(

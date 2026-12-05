@@ -210,6 +210,12 @@ def ocr_image_page(
         return mean
 
     variants = _variant_sequence_for(image_path)
+    best_words: list[tuple[float, float, float, float, str, float | None]] = []
+    best_engine = "none"
+    best_quality = -1.0
+    best_variant = "original"
+    most_words = 0
+    most_words_result: tuple[list, str, float] | None = None
     for variant_name, variant_path in variants:
         words: list[tuple[float, float, float, float, str, float | None]] = []
         engine = "none"
@@ -224,10 +230,26 @@ def ocr_image_page(
             best_engine = engine
             best_quality = quality
             best_variant = variant_name
+        if len(words) > most_words:
+            most_words = len(words)
+            most_words_result = (words, engine, quality)
         if quality >= _GOOD_ENOUGH_MEAN_CONF and not _has_suspicious_amount_token(
             item[4] for item in words
         ):
             break
+
+    # A preprocessing variant can raise the *mean* confidence by losing the
+    # hard region entirely — a stamp-blanked band of rows scores ~1.0 on the
+    # few words that survive.  Never accept a winner that lost a substantial
+    # share of the page: prefer the fullest reading when the confident
+    # winner dropped more than a third of the words some variant could see.
+    if (
+        most_words_result is not None
+        and len(best_words) < most_words * 0.67
+        and (most_words_result[2] or 0.0) >= best_quality * 0.5
+    ):
+        best_words, best_engine, best_quality = most_words_result
+        best_variant = f"{best_variant}+full"
 
     page_no = page + 1 if page <= 0 else page
     lines = _lines_from_words(best_words, page_no)

@@ -180,6 +180,8 @@ def _words_to_row(
     balance: Decimal | None = None
     used_columns = False
     repairs: list[str] = []
+    flags: list[str] = []
+    notes: list[str] = []
     if "balance" in columns and ("debit" in columns or "credit" in columns):
         used_columns = True
         debit, debit_evidence = _first_amount(_words_in_column(words, columns, "debit"))
@@ -194,17 +196,20 @@ def _words_to_row(
             credit = None
 
     amounts = amounts_in(text)
-    if not used_columns or balance is None or (debit is None and credit is None):
+    if not used_columns or (debit is None and credit is None):
         if len(amounts) < 2:
             return None
         balance = amounts[-1]
         debit, credit = _debit_credit(amounts, text, profile)
+    elif balance is None:
+        # The amount column was mapped and read, but the balance column
+        # produced nothing: a stamp or fold sat over it.  The money is real,
+        # so keep the mapped amounts and flag the missing balance -- the
+        # running balance infers it downstream.
+        flags.append("balance_unreadable")
 
     if debit is None and credit is None:
         return None
-
-    flags: list[str] = []
-    notes: list[str] = []
 
     description_words = []
     narration_x = columns.get("narration")

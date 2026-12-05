@@ -254,5 +254,52 @@ class ProfileLetterheadTests(unittest.TestCase):
         self.assertEqual(detect_profile(header, "statement.pdf").key, "kotak")
 
 
+class StampedBalanceTests(unittest.TestCase):
+    """A stamp over the balance column hides the printed balance, not the money.
+
+    Reproduces the round-6 pilot finding on a real generated stamped scan:
+    six rows whose balance column sat under the bank's stamp were silently
+    dropped as "incomplete", so real money vanished from the parse and the
+    totals went wrong.  The amount is readable and the running balance can
+    be derived, so the row must survive, honestly flagged.
+    """
+
+    def stamped_words(self) -> list[WordBox]:
+        words = kotak_words()
+        # Two more rows: the amount is readable, but the balance column sits
+        # under the stamp, so no balance word exists at all.
+        words.extend(
+            [
+                word("3", 16.0, 640.0, width=10.0),
+                word("05", 40.0, 640.0, width=18.0),
+                word("Jul", 62.0, 640.0, width=16.0),
+                word("2026", 82.0, 640.0, width=24.0),
+                word("NEFT/SHREE STEELS", 146.0, 640.0, width=96.0),
+                word("2,500.00", 452.0, 640.0, width=46.0),
+                word("4", 16.0, 620.0, width=10.0),
+                word("06", 40.0, 620.0, width=18.0),
+                word("Jul", 62.0, 620.0, width=16.0),
+                word("2026", 82.0, 620.0, width=24.0),
+                word("UPI/HARBOUR LOG", 146.0, 620.0, width=88.0),
+                word("750.00", 385.0, 620.0, width=46.0),
+            ]
+        )
+        return words
+
+    def test_rows_whose_balance_is_stamped_out_are_kept_and_flagged(self) -> None:
+        profile = detect_profile("Kotak Mahindra Bank", "statement.pdf")
+        rows = layout.rows_from_words(self.stamped_words(), profile, "statement.pdf")
+
+        self.assertEqual(len(rows), 4, rows)
+        # The first two rows read fully; the stamped rows keep their money.
+        self.assertEqual(rows[2].get("credit"), 2500.00)
+        self.assertEqual(rows[3].get("debit"), 750.00)
+        for row in rows[2:]:
+            flags = " ".join(
+                str(value) for value in (row.get("flags") or row.get("validation_flags") or [])
+            )
+            self.assertIn("balance_unreadable", flags, row)
+
+
 if __name__ == "__main__":
     unittest.main()

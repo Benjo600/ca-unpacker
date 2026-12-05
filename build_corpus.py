@@ -258,9 +258,9 @@ def rasterize(dest: Path, pages: list[list[str]], *, dpi: int = 150, rotate: flo
         overlay = ImageDraw.Draw(image)
         width, height = image.size
         overlay.ellipse(
-            (int(width * 0.66), int(height * 0.30), int(width * 1.04), int(height * 0.52)),
-            outline=(120, 120, 120), width=max(2, width // 90),
-            fill=(228, 228, 228),
+            (int(width * 0.80), int(height * 0.30), int(width * 1.05), int(height * 0.52)),
+            outline=120, width=max(2, width // 90),
+            fill=228,
         )
     if blur:
         image = image.filter(ImageFilter.GaussianBlur(radius=blur))
@@ -329,9 +329,9 @@ def rasterize_statement(dest: Path, spec: BankSpec, *, dpi: int = 200, rotate: f
         overlay = ImageDraw.Draw(image)
         width, height = image.size
         overlay.ellipse(
-            (int(width * 0.66), int(height * 0.30), int(width * 1.04), int(height * 0.52)),
-            outline=(120, 120, 120), width=max(2, width // 90),
-            fill=(228, 228, 228),
+            (int(width * 0.80), int(height * 0.30), int(width * 1.05), int(height * 0.52)),
+            outline=120, width=max(2, width // 90),
+            fill=228,
         )
     if blur:
         image = image.filter(ImageFilter.GaussianBlur(radius=blur))
@@ -416,6 +416,10 @@ class Entry:
     requires: list[str] = field(default_factory=list)
     advisory: bool = False
     password: str | None = None
+    # Field-level ground truth: the per-row money facts exactly as the file
+    # prints them, for the grader to compare against the engine's parsed
+    # rows one field at a time.
+    facts: list[list[str]] = field(default_factory=list)
     # For archive uploads the engine stores each member under its own flat
     # base name, not the archive's name.  When an entry describes a member
     # rather than the archive itself, ``stored_name`` carries the name the
@@ -720,6 +724,28 @@ def _bank_body(spec: BankSpec, grouped: bool, suffix_style: bool) -> list[str]:
     return lines
 
 
+def _bank_facts(spec: BankSpec, *, grouped: bool = False, suffix_style: bool = False) -> list[list[str]]:
+    """The per-row money facts exactly as the file prints them.
+
+    Mirrors ``_bank_txn_lines``: one entry per transaction, with the printed
+    date, narration, withdrawal/deposit (or the Dr/Cr marker line's amount)
+    and balance.  The grader compares the engine's parsed rows against these,
+    so a wrong digit anywhere is a finding, not just a wrong count.
+    """
+
+    fmt = indian if grouped else plain
+    facts: list[list[str]] = []
+    for txn in spec.txns:
+        if suffix_style:
+            marker = "Dr" if txn.direction == "debit" else "Cr"
+            facts.append([txn.date, txn.narration, fmt(txn.amount), marker, fmt(txn.balance)])
+        else:
+            withdrawal = fmt(txn.amount) if txn.direction == "debit" else ""
+            deposit = fmt(txn.amount) if txn.direction == "credit" else ""
+            facts.append([txn.date, txn.narration, withdrawal, deposit, fmt(txn.balance)])
+    return facts
+
+
 def _bank_totals(spec: BankSpec) -> dict[str, float]:
     debit = sum((t.amount for t in spec.txns if t.direction == "debit"), Decimal("0"))
     credit = sum((t.amount for t in spec.txns if t.direction == "credit"), Decimal("0"))
@@ -919,7 +945,8 @@ def build_banks(corpus: Corpus, plan: list[tuple[str, int]] | None = None, scale
             corpus.add(
                 f"banks/{label}.pdf",
                 Entry(path=f"banks/{label}.pdf", family="banks", kind="bank", rows=expected_rows,
-                      totals=totals, balance_status=balance, flags=flags, notes=notes),
+                      totals=totals, balance_status=balance, flags=flags, notes=notes,
+                      facts=_bank_facts(spec, grouped=grouped, suffix_style=suffix)),
             )
 
     # One statement with transactions but no printed opening/closing: the engine

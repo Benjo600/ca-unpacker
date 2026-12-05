@@ -156,12 +156,25 @@ class TableSession:
             return
         if _row_ok(pending):
             self.rows.append(pending)
-        else:
-            self._skip(
-                pending.get("source_page") or 1,
-                pending.get("raw_text") or pending.get("description") or "",
-                "incomplete_transaction_row",
-            )
+            return
+        # A stamp over the balance column hides the printed balance but not
+        # the money: a row with a date and a column-mapped amount is a real
+        # transaction.  Keep it, honestly flagged, so the running balance can
+        # be inferred and nothing disappears from the totals.
+        if pending.get("date") and (
+            pending.get("debit") is not None or pending.get("credit") is not None
+        ):
+            flags = pending.get("flags") or pending.get("validation_flags") or []
+            if "balance_unreadable" not in flags:
+                flags.append("balance_unreadable")
+            pending["flags"] = flags
+            self.rows.append(pending)
+            return
+        self._skip(
+            pending.get("source_page") or 1,
+            pending.get("raw_text") or pending.get("description") or "",
+            "incomplete_transaction_row",
+        )
 
     def _skip(self, page: int, text: str, reason: str) -> None:
         if len(self.skipped) >= _SKIPPED_ROW_LIMIT:
