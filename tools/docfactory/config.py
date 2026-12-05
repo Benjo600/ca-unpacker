@@ -86,7 +86,7 @@ CATEGORIES: tuple[Category, ...] = (
         target=3_600_000,
         builder="invoices",
         variants=(
-            ("cgst_sgst", 24),
+            ("cgst_sgst", 21),
             ("igst", 16),
             ("many_items", 7),
             ("exempt", 5),
@@ -102,6 +102,7 @@ CATEGORIES: tuple[Category, ...] = (
             ("currency_usd_note", 2),
             ("broken_tax_halves", 3),
             ("rcm_zero_tax", 2),
+            ("password_protected", 3),
         ),
     ),
     Category(
@@ -130,8 +131,8 @@ CATEGORIES: tuple[Category, ...] = (
         target=4_000_000,
         builder="books",
         variants=(
-            ("sap_csv", 40),
-            ("sap_pdf", 25),
+            ("sap_csv", 38),
+            ("sap_pdf", 24),
             ("tally_xml", 8),
             ("tally_zip", 4),
             ("zoho_csv", 8),
@@ -140,6 +141,7 @@ CATEGORIES: tuple[Category, ...] = (
             ("sap_unicode", 2),
             ("zoho_semicolon", 2),
             ("zoho_amount_text", 2),
+            ("zoho_hidden_rows", 3),
         ),
     ),
     Category(

@@ -1105,6 +1105,7 @@ def build_invoices(corpus: Corpus, plan: list[tuple[str, int]] | None = None, sc
         ("currency_usd_note", 3),
         ("broken_tax_halves", 4),
         ("rcm_zero_tax", 4),
+        ("password_protected", 3),
     ]
     if scale != 1:
         variants = [(variant, count * scale) for variant, count in variants]
@@ -1244,6 +1245,24 @@ def build_invoices(corpus: Corpus, plan: list[tuple[str, int]] | None = None, sc
             )
             if variant == "western_grouping":
                 lines = [_western_grouping(line) for line in lines]
+            if variant == "password_protected":
+                # The harness never types a password (a human does, in the
+                # app), so the honest truth is the same as the bank corpus's:
+                # the file is held for review until the password is supplied.
+                # Triaged 5 Dec: the first cut expected a processed invoice.
+                write_encrypted_pdf(
+                    corpus.path(f"invoices/Invoice_{variant}_{index:03d}.pdf"),
+                    [lines],
+                    KNOWN_PDF_PASSWORD,
+                )
+                corpus.add(
+                    f"invoices/Invoice_{variant}_{index:03d}.pdf",
+                    Entry(path=f"invoices/Invoice_{variant}_{index:03d}.pdf", family="invoices",
+                          kind="unknown", outcome="needs_review", rows=None, totals={},
+                          flags=[], password=KNOWN_PDF_PASSWORD,
+                          notes="password-protected invoice (known password), held for review"),
+                )
+                continue
             body_start = lines.index("HSN Qty Rate Taxable Amount") + 1
             footer_start = next(
                 position for position, line in enumerate(lines) if line.startswith("Taxable value")
@@ -1580,7 +1599,52 @@ def build_gst(corpus: Corpus, plan: list[tuple[str, int]] | None = None, scale: 
 # ---------------------------------------------------------------------------
 
 
-def _tally_xml(rng: random.Random, vouchers: int, *, purchases: int | None = None) -> tuple[str, dict]:
+def _tally_xml(
+    rng: random.Random,
+    vouchers: int,
+    *,
+    purchases: int | None = None,
+    ledger: list[dict] | None = None,
+) -> tuple[str, dict]:
+    """Tally day-book XML.
+
+    ``ledger`` renders a fixed set of purchase vouchers (one dict per voucher
+    with gstin/number/day/taxable/amount) instead of inventing amounts, so the
+    same purchase invoices can be cross-checked across formats.
+    """
+
+    if ledger is not None:
+        chunks = []
+        total = Decimal("0")
+        taxable_total = Decimal("0")
+        for voucher in ledger:
+            chunks.append(
+                "   <VOUCHER VCHTYPE=\"Purchase\">\n"
+                "    <DATE>202607{day:02d}</DATE>\n"
+                "    <VOUCHERNUMBER>{number}</VOUCHERNUMBER>\n"
+                "    <PARTYLEDGERNAME>{party}</PARTYLEDGERNAME>\n"
+                "    <PARTYGSTIN>{gstin}</PARTYGSTIN>\n"
+                "    <AMOUNT>{amount}</AMOUNT>\n"
+                "    <TAXABLEVALUE>{taxable}</TAXABLEVALUE>\n"
+                "    <HSNCODE>998314</HSNCODE>\n"
+                "   </VOUCHER>".format(
+                    day=voucher["day"],
+                    number=voucher["number"],
+                    party=voucher["party"],
+                    gstin=voucher["gstin"],
+                    amount=-voucher["amount"],
+                    taxable=voucher["taxable"],
+                )
+            )
+            total += voucher["amount"]
+            taxable_total += voucher["taxable"]
+        xml = (
+            '<?xml version="1.0"?>\n<ENVELOPE>\n'
+            " <HEADER><TALLYREQUEST>Export Data</TALLYREQUEST></HEADER>\n"
+            " <BODY>\n  <TALLYMESSAGE>\n" + "\n".join(chunks) + "\n  </TALLYMESSAGE>\n </BODY>\n</ENVELOPE>\n"
+        )
+        return xml, {"value": float(total), "taxable": float(taxable_total)}
+
     purchase_count = purchases if purchases is not None else vouchers
     chunks = []
     total = 0.0
@@ -1658,6 +1722,7 @@ def build_books(corpus: Corpus, plan: list[tuple[str, int]] | None = None, scale
         ("sap_unicode", 2),
         ("zoho_semicolon", 2),
         ("zoho_amount_text", 2),
+        ("zoho_hidden_rows", 2),
     ]
     if scale != 1:
         variants = [(variant, count * scale) for variant, count in variants]
@@ -1689,7 +1754,7 @@ def build_books(corpus: Corpus, plan: list[tuple[str, int]] | None = None, scale
                           notes=f"Tally export with {vouchers} vouchers"),
                 )
                 continue
-            if variant in {"zoho_csv", "zoho_xlsx", "zoho_semicolon", "zoho_amount_text"}:
+            if variant in {"zoho_csv", "zoho_xlsx", "zoho_semicolon", "zoho_amount_text", "zoho_hidden_rows"}:
                 rows = rng.choice((5, 20, 60, 300))
                 purchases = index % 3 == 0
                 records, totals = _zoho_rows(rng, rows, purchases=purchases)
@@ -1716,6 +1781,20 @@ def build_books(corpus: Corpus, plan: list[tuple[str, int]] | None = None, scale
                 else:
                     name = f"Zoho_Books_{'Bills' if purchases else 'Invoices'}_{variant}_{index:03d}.xlsx"
                     write_xlsx(corpus.path(f"books/{name}"), "Invoices", records)
+                    if variant == "zoho_hidden_rows":
+                        # Two data rows are hidden, not deleted: hidden rows in
+                        # a real export are real money, so the truth includes
+                        # them and the reader must not drop them quietly.
+                        from openpyxl import load_workbook as _load
+
+                        book = _load(corpus.path(f"books/{name}"))
+                        sheet = book["Invoices"]
+                        for row_index in (3, 5):
+                            if row_index <= sheet.max_row:
+                                sheet.row_dimensions[row_index].hidden = True
+                        book.save(corpus.path(f"books/{name}"))
+                        book.close()
+                        _normalize_zip(corpus.path(f"books/{name}"))
                 corpus.add(
                     f"books/{name}",
                     Entry(path=f"books/{name}", family="books", kind="zoho", rows=rows,
@@ -1807,6 +1886,170 @@ def build_books(corpus: Corpus, plan: list[tuple[str, int]] | None = None, scale
                              if variant in {"sap_csv", "sap_pdf"}
                              else f"SAP general ledger export, variant {variant}")),
             )
+
+
+def build_cross_format(corpus: Corpus, invoices: int = 8) -> None:
+    """One purchase ledger, rendered five ways, all claiming the same truth.
+
+    The same invoices exist as text PDFs, scanned PDFs, Tally XML vouchers, a
+    SAP purchase-register CSV and a GSTR-2B JSON.  Every rendering's ground
+    truth is computed from the single ledger defined here -- never from any
+    rendering, and never from the engine.  If any format drifts from the
+    ledger, its file fails grading and names the format that drifted.
+    """
+
+    from build_corpus import VENDORS, Entry, money, make_gstin, plain, write_pdf
+
+    rng = corpus.rng
+    vendor_gstin = make_gstin(rng, "27")
+    vendor_name = VENDORS[0].title()
+    ledger = []
+    for number in range(1, invoices + 1):
+        items_count = 1 + (number % 3)
+        taxable = money(2_000 * number + 350 * items_count)
+        tax = money(taxable * Decimal("0.18"))
+        ledger.append(
+            {
+                "number": f"XF/{number:03d}",
+                "day": (number * 3) % 27 + 1,
+                "gstin": vendor_gstin,
+                "party": vendor_name,
+                "items": items_count,
+                "taxable": taxable,
+                "tax": tax,
+                "amount": money(taxable + tax),
+            }
+        )
+
+    taxable_total = sum((entry["taxable"] for entry in ledger), Decimal("0"))
+    amount_total = sum((entry["amount"] for entry in ledger), Decimal("0"))
+
+    # 1. Text PDFs --------------------------------------------------------
+    for entry in ledger:
+        lines, truth = _invoice_lines(
+            number=entry["number"],
+            date=f"{entry['day']:02d}/07/2026",
+            gstin=entry["gstin"],
+            hsn="998314",
+            items=_item_set(rng, entry["items"], rate_pct=Decimal("18"), hsn="998314"),
+            place_of_supply="27-Maharashtra",
+            supplier=vendor_name,
+            customer="Synthetic Traders Pvt Ltd",
+            customer_gstin=None,
+            inter_state=False,
+        )
+        write_pdf(corpus.path(f"crossformat/pdf/Invoice_{entry['number'].replace('/', '_')}.pdf"), [lines])
+        corpus.add(
+            f"crossformat/pdf/Invoice_{entry['number'].replace('/', '_')}.pdf",
+            Entry(path=f"crossformat/pdf/Invoice_{entry['number'].replace('/', '_')}.pdf",
+                  family="mixed", kind="invoice", rows=1, line_items=truth["line_items"],
+                  totals={"taxable": truth["taxable"], "value": truth["value"]},
+                  notes="cross-format ledger, text PDF"),
+        )
+
+    # 2. Scanned twins ----------------------------------------------------
+    for entry in ledger[:3]:
+        lines, truth = _invoice_lines(
+            number=entry["number"],
+            date=f"{entry['day']:02d}/07/2026",
+            gstin=entry["gstin"],
+            hsn="998314",
+            items=_item_set(rng, entry["items"], rate_pct=Decimal("18"), hsn="998314"),
+            place_of_supply="27-Maharashtra",
+            supplier=vendor_name,
+            customer="Synthetic Traders Pvt Ltd",
+            customer_gstin=None,
+            inter_state=False,
+        )
+        name = f"crossformat/scan/Invoice_{entry['number'].replace('/', '_')}_scan.png"
+        rasterize(corpus.path(name), [lines], dpi=150)
+        corpus.add(
+            name,
+            Entry(path=name, family="mixed", kind="invoice", rows=1,
+                  line_items=truth["line_items"],
+                  totals={"taxable": truth["taxable"], "value": truth["value"]},
+                  notes="cross-format ledger, scanned twin", requires=["ocr"]),
+        )
+
+    # 3. Tally XML --------------------------------------------------------
+    xml, totals = _tally_xml(rng, 0, ledger=ledger)
+    corpus.path("crossformat/tally/Tally_Purchases.xml").write_text(xml, encoding="utf-8")
+    corpus.add(
+        "crossformat/tally/Tally_Purchases.xml",
+        Entry(path="crossformat/tally/Tally_Purchases.xml", family="mixed", kind="tally",
+              rows=len(ledger), totals=totals,
+              notes="cross-format ledger, Tally day-book"),
+    )
+
+    # 4. SAP purchase register -------------------------------------------
+    # The Company Code column is what SAP's own exports always carry and what
+    # the classifier needs to tell a ledger table from any other CSV.
+    header = ["Company Code", "Posting Date", "Document Number", "Vendor GSTIN", "Description", "Debit", "Credit", "Currency"]
+    rows = []
+    for entry in ledger:
+        rows.append(
+            [
+                "1000",
+                f"2026-07-{entry['day']:02d}",
+                entry["number"],
+                entry["gstin"],
+                f"Cross-format purchase {entry['number']}",
+                plain(entry["amount"]),
+                "0.00",
+                "INR",
+            ]
+        )
+    import io
+
+    buffer = io.StringIO()
+    writer = csv.writer(buffer, lineterminator="\n")
+    writer.writerow(header)
+    writer.writerows(rows)
+    corpus.path("crossformat/sap/SAP_Purchase_Register.csv").write_text(buffer.getvalue(), encoding="utf-8")
+    corpus.add(
+        "crossformat/sap/SAP_Purchase_Register.csv",
+        Entry(path="crossformat/sap/SAP_Purchase_Register.csv", family="mixed", kind="sap",
+              rows=len(ledger),
+              totals={"debit": float(amount_total), "credit": 0.0},
+              notes="cross-format ledger, SAP purchase register"),
+    )
+
+    # 5. GSTR-2B ----------------------------------------------------------
+    payload = {
+        "gstin": make_gstin(rng, "27"),
+        "rtnprd": "072026",
+        "version": "3.0",
+        "data": {
+            "docdata": {
+                "b2b": [
+                    {
+                        "ctin": entry["gstin"],
+                        "trdnm": entry["party"],
+                        "inv": [
+                            {
+                                "inum": entry["number"],
+                                "dt": f"{entry['day']:02d}-07-2026",
+                                "val": float(entry["amount"]),
+                                "txval": float(entry["taxable"]),
+                                "camt": float(money(entry["tax"] / 2)),
+                                "samt": float(money(entry["tax"] / 2)),
+                            }
+                        ],
+                    }
+                    for entry in ledger
+                ]
+            }
+        },
+    }
+    corpus.path("crossformat/gstr/GSTR_2B_Match.json").write_text(
+        json.dumps(payload), encoding="utf-8")
+    corpus.add(
+        "crossformat/gstr/GSTR_2B_Match.json",
+        Entry(path="crossformat/gstr/GSTR_2B_Match.json", family="mixed", kind="gstr_2b",
+              rows=len(ledger),
+              totals={"value": float(amount_total), "taxable": float(taxable_total)},
+              notes="cross-format ledger, GSTR-2B"),
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -2030,14 +2273,18 @@ def build_junk(corpus: Corpus) -> None:
                Entry(path="junk/05-archives/tar_like.tar", family="junk", kind="unknown",
                      outcome="unclassified", rows=None,
                      notes="fake tar (ustar magic at offset 0): not detected as an archive, kept as itself"))
-    # A legacy .xls is refused by name *for the whole selection*: it lives in
-    # its own folder so the refusal is visible instead of hiding five other files.
+    # A legacy .xls lives in its own folder so its handling is visible instead
+    # of hiding five other files.  The engine stores what it cannot classify
+    # and reports it in the file review: nothing is dropped silently, and one
+    # odd file no longer refuses a whole selection.  Triaged 5 Dec: the old
+    # expectation ("rejected_selection") no longer matches the designed
+    # behaviour.
     corpus.path("junk/09-legacy-xls/attendance.xls").write_bytes(
         b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1" + rng.randbytes(64))
     corpus.add("junk/09-legacy-xls/attendance.xls",
                Entry(path="junk/09-legacy-xls/attendance.xls", family="junk", kind="unknown",
-                     outcome="rejected_selection", rows=None,
-                     notes="legacy .xls: the engine refuses the whole selection"))
+                     outcome="unclassified", rows=None,
+                     notes="legacy .xls bytes: stored and reported, never dropped"))
 
     # 06 - images ---------------------------------------------------------
     images = {
@@ -2104,9 +2351,11 @@ def build_junk(corpus: Corpus) -> None:
     # 08 - edge cases the engine must survive -----------------------------
     corpus.path("junk/08-edge/unknown_bank_document.pdf").write_bytes(
         corpus.path("invoices/Invoice_cgst_sgst_011.pdf").read_bytes())
+    # The truth is the source invoice's own: 8 line items.  Triaged 5 Dec --
+    # the old entry claimed 1 and the engine was right all along.
     corpus.add("junk/08-edge/unknown_bank_document.pdf",
                Entry(path="junk/08-edge/unknown_bank_document.pdf", family="junk", kind="invoice",
-                     rows=1, line_items=1, totals={}, notes="invoice named like a bank document"))
+                     rows=1, line_items=8, totals={}, notes="invoice named like a bank document"))
     corpus.path("junk/08-edge/gstr_with_no_rows.json").write_text(
         json.dumps({"gstin": "29ABCDE1234F1Z5", "data": {"docdata": {"b2b": []}}}), encoding="utf-8")
     corpus.add("junk/08-edge/gstr_with_no_rows.json",

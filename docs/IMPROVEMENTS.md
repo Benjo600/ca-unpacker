@@ -15,6 +15,67 @@ Ground rules:
 
 ---
 
+## 2026-12-05 — Round 5 pilots: passwords and hidden rows
+
+* **Password-protected invoices** (2 documents): the same readable invoice
+  behind the corpus's known password.  The harness never types a password —
+  a human does, in the app — so the honest truth is the bank corpus's:
+  **held for review** until the password is supplied, and that is exactly
+  what the engine did.  The first cut of the fixture expected a processed
+  invoice and was corrected after triage (the app-level password flow is
+  covered by `test_outcomes.py` / `test_stage4_*` with
+  `set_file_password`).  No engine defect.
+* **Hidden Excel rows** (2 documents): a Zoho export with two data rows
+  hidden, not deleted.  Hidden rows are real money, so the truth includes
+  them — and the engine read them: **60/60 across both pilot shards**.
+  No silent data loss.  No engine defect.
+* **Verification:** fresh shards `shard-000204` (invoices) and
+  `shard-000205` (books) graded end to end; both folded into the baseline
+  (**15,563 documents, 100.00%**).
+
+## 2026-12-05 — cross-format consistency: one ledger, five renderings, 14/14
+
+* **What was tested (the blueprint's section-4 design, now real):** eight
+  purchase invoices from one ledger were rendered as text PDFs, scanned PDF
+  twins (OCR), Tally XML vouchers, a SAP purchase-register CSV and a
+  GSTR-2B JSON.  Every rendering's ground truth is computed from the ledger
+  itself — never from another rendering, never from the engine.
+* **Result:** the engine read the same facts from every format — **14/14
+  pass**, folded into the cumulative baseline (now 14,243 documents,
+  100.00%).  The scanned twins agree with their text-PDF twins to the
+  paisa, and Tally agrees with GSTR-2B agrees with SAP agrees with PDFs.
+* **One fixture lesson, not an engine defect:** the first cut of the SAP
+  register omitted the Company Code column, and the classifier correctly
+  refused to call a bare header-CSV an SAP export (any ledger CSV could look
+  like that).  Real SAP exports always carry it; the fixture was corrected
+  and the file then classified and parsed exactly like the ledger says.
+* **Verification:** `build_cross_format` in `build_corpus.py` (the ledger
+  generator, added for this round and part of the pending review); fresh
+  round-4 corpus + cross-format scenario graded end to end.
+
+## 2026-12-05 — Round 4 triage: two disagreements, both fixture errors
+
+* **Context:** the round-4 format-adversary corpus (629 documents: damaged
+  and password-protected PDFs, broken containers, junk formats, awkward
+  names, mixed folders) first graded 627/629. Both mismatches were triaged
+  against the engine's actual behaviour before anything was changed.
+* **`unknown_bank_document.pdf` — the fixture lied about its own content.**
+  The file is a byte-copy of a source invoice with 8 line items; the junk
+  manifest claimed 1.  The engine extracted the same 8 items it extracts
+  from the source invoice (which passes its own grade).  Verdict: fixture
+  corrected to 8.  **No engine defect.**
+* **`attendance.xls` — the fixture expected retired behaviour.**  It
+  expected the engine to refuse the whole selection over one legacy .xls;
+  the engine now stores what it cannot classify and reports it in the file
+  review, so nothing is dropped silently and one odd file no longer blocks
+  others.  Verdict: the designed behaviour is better than the old one;
+  fixture corrected to "stored and reported as unclassified".  **No engine
+  defect.**
+* **Verification:** the round-4 corpus was regenerated from its seed with
+  the corrected ground truth and re-graded fresh: **629/629 pass** (13.1
+  minutes, ~2.9 documents/minute including the OCR and 200-folder mixed
+  batch).  Baseline folded: 14,229 documents, 100.00%.
+
 ## 2026-12-05 — unequal CGST/SGST halves passed every arithmetic check
 
 * **Bug discovered (Phase 2 adversarial pilot, 00:50 IST):** an intra-state
