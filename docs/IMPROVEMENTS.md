@@ -67,6 +67,20 @@ Ground rules:
   the round-6 rows are folded into the cumulative baseline
   (**15,567 documents, 100.00%**).
 
+## 2026-12-05 — Round 7: skewed and stamped bank scans
+
+* **Two new scan adversaries, both handled on the first grade (60/60 across
+  the pilot shard):** a statement scanned at a 5-degree skew (the deskew
+  path measured and levelled it), and a printout whose balance column is
+  half-covered by a processing stamp (the OCR read through the stamp; the
+  rows and closing balance came out exact).
+* **Verification:** fresh 60-document bank pilot shard through the real
+  engine; folded into the cumulative baseline (**18,027 documents,
+  100.00%**).  Both shapes are permanent fixtures of every bank shard.
+* **No engine defect** — the existing deskew and quality ladder covered
+  both, which is itself worth recording: the low-res fix from the same day
+  complements them.
+
 ## 2026-12-05 — Round 5 pilots: passwords and hidden rows
 
 * **Password-protected invoices** (2 documents): the same readable invoice

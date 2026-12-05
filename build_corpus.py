@@ -249,6 +249,19 @@ def rasterize(dest: Path, pages: list[list[str]], *, dpi: int = 150, rotate: flo
     image = images[0]
     if rotate:
         image = image.rotate(rotate, expand=True, fillcolor=255, resample=Image.Resampling.BICUBIC)
+    if stamp:
+        # A bank's processing stamp half-covers the balance column, the way a
+        # rubber stamp lands on a real printout: the OCR must read through it
+        # or honestly flag the row.
+        from PIL import ImageDraw
+
+        overlay = ImageDraw.Draw(image)
+        width, height = image.size
+        overlay.ellipse(
+            (int(width * 0.66), int(height * 0.30), int(width * 1.04), int(height * 0.52)),
+            outline=(120, 120, 120), width=max(2, width // 90),
+            fill=(228, 228, 228),
+        )
     if blur:
         image = image.filter(ImageFilter.GaussianBlur(radius=blur))
     dest.parent.mkdir(parents=True, exist_ok=True)
@@ -256,7 +269,8 @@ def rasterize(dest: Path, pages: list[list[str]], *, dpi: int = 150, rotate: flo
 
 
 def rasterize_statement(dest: Path, spec: BankSpec, *, dpi: int = 200, rotate: float = 0.0,
-                        blur: float = 0.0, fontsize: float = 11.0, grouped: bool = False) -> None:
+                        blur: float = 0.0, fontsize: float = 11.0, grouped: bool = False,
+                        stamp: bool = False) -> None:
     """Render a statement as a scanned image with real column positions.
 
     A flat run of text with single spaces lets OCR glue the amount and balance
