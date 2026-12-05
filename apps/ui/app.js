@@ -1368,11 +1368,17 @@ function setSkippedNotice(items) {
     el.textContent = "";
     return;
   }
-  const names = list.map((item) => {
+  const seen = new Set();
+  const names = [];
+  for (const item of list) {
     const name = (item && item.name) || String(item || "");
     const of = item && item.of;
-    return of && of !== name ? `${name} (same as ${of})` : name;
-  });
+    const label = of && of !== name ? `${name} (same as ${of})` : name;
+    // The same name can arrive from more than one subfolder; say it once.
+    if (seen.has(label)) continue;
+    seen.add(label);
+    names.push(label);
+  }
   const count = names.length;
   el.textContent =
     `${count} ${count === 1 ? "file was" : "files were"} already in this period and ` +
@@ -1624,6 +1630,7 @@ async function refreshCabinetCounts() {
   if (state.auth) {
     authState = state.auth;
     renderQuotaBanner(state.auth);
+    if (authGateEl && !authGateEl.classList.contains("hidden")) renderSavedLoginNotice();
   }
   if (Array.isArray(state.clients)) {
     clientsCache = state.clients;
@@ -1636,9 +1643,21 @@ function setAuthLocked(locked) {
   if (authGateEl) authGateEl.classList.toggle("hidden", !locked);
   if (dropZone) dropZone.classList.toggle("disabled", Boolean(locked));
   setDumpBusy();
+  if (locked) renderSavedLoginNotice();
   // The gate is a real screen: it replaces the first-paint shell, and a
   // signed-in user never sees either because their desk opens instead.
   if (locked && window.CABoot) window.CABoot.settleBootShell("login");
+}
+
+function renderSavedLoginNotice() {
+  if (!authNoticeEl || !authState || !authState.saved_login_unreadable) return;
+  if (authNoticeEl.textContent) return;
+  // The saved login is still on disk but cannot be unlocked on this PC. Saying
+  // so beats a bare card that looks like the account was lost.
+  showError(
+    authNoticeEl,
+    "Your saved sign-in could not be read on this PC, so it has been cleared. Sign in once and tick \u201cKeep me signed in\u201d to save it again.",
+  );
 }
 
 function updateNeedsPolling(update) {
@@ -4861,9 +4880,17 @@ function pollJob(jobId, periodId) {
       await openPeriod(periodId, { onlyIfViewing: true });
       if (viewingPeriod(periodId) && !periodBusy(periodId)) {
         setSkippedNotice(job.skipped_duplicates || []);
+        const accepted = Number(job.intake_accepted_count);
+        const skipped = (job.skipped_duplicates || []).length;
+        // A re-dropped folder adds nothing. Saying "completed: 17 processed"
+        // there reads like 17 new files landed, so name the real outcome.
+        const nothingNew = !failed && !job.blocked && accepted === 0 && skipped > 0;
         setDumpStatus(job.blocked ? {
           tone: "failure",
           text: job.error_message || "Pre-flight stopped this pack. Nothing was written.",
+        } : nothingNew ? {
+          tone: "neutral",
+          text: `Nothing new: all ${skipped} ${skipped === 1 ? "file was" : "files were"} already in this period.`,
         } : window.CAStatusSummary.summarizeJobStatus(job));
         if (failed) {
           showError(dumpErrorEl, job.error_message || "Could not sort those files.");

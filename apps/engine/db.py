@@ -62,6 +62,9 @@ class Period(Base):
     label: Mapped[str] = mapped_column(String(80))
     tolerance_days_override: Mapped[int | None] = mapped_column(Integer, nullable=True)
     tolerance_amount_override: Mapped[float | None] = mapped_column(Float, nullable=True)
+    #: Pack folder relative to the export root, chosen once when the first pack
+    #: is written. Remembering it keeps a rename from moving existing packs.
+    output_dir: Mapped[str | None] = mapped_column(String(400), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 

@@ -941,7 +941,13 @@ def _ingest_paths_claimed(job_id: int, paths: list[str]) -> dict:
                     job.status = "done_with_warnings"
             job.finished_at = utcnow()
             session.commit()
-        record_ingested(copied_count)
+        # The files are already imported and the pack is written; a quota
+        # hiccup must not turn a finished import into a failed one. record_usage
+        # holds anything the server refuses and sends it on the next sync.
+        try:
+            record_ingested(copied_count)
+        except Exception:  # noqa: BLE001 - usage is retried, the import stands
+            _log.warning("Usage for this import could not be recorded yet.")
         return get_job(job_id) or {"id": job_id, "status": "done", "files": []}
     except JobCancelled:
         try:

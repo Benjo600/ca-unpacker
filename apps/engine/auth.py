@@ -966,6 +966,137 @@ def _save_suspended_quota(session: dict) -> dict:
     )
 
 
+# Usage the server has not accepted yet.
+#
+# A charge is only worth keeping if it survives a failed delivery: the allowance
+# a CA sees has to move the moment the import finishes, even when the quota
+# service is unreachable, an old function rejects the request, or the app is
+# closed before the next sync. It is held here, shown as part of the used count,
+# and sent again on the next successful quota call.
+_PENDING_USAGE_KEY = "auth_pending_usage"
+
+
+def _usage_month() -> str:
+    return datetime.now(timezone.utc).strftime("%Y-%m")
+
+
+def pending_files_used() -> int:
+    """Files imported that the server has not recorded yet (this month only)."""
+    pending = load_settings().get(_PENDING_USAGE_KEY)
+    if not isinstance(pending, dict):
+        return 0
+    if str(pending.get("month") or "") != _usage_month():
+        return 0
+    try:
+        return max(0, int(pending.get("files") or 0))
+    except (TypeError, ValueError):
+        return 0
+
+
+def _set_pending_files_used(count: int) -> int:
+    files = max(0, int(count or 0))
+    payload: dict[str, Any] = (
+        {_PENDING_USAGE_KEY: {"month": _usage_month(), "files": files}}
+        if files
+        else {_PENDING_USAGE_KEY: {}}
+    )
+    with _AUTH_LOCK:
+        save_settings(payload)
+    return files
+
+
+def effective_files_used(cache: dict | None = None) -> int:
+    """Server usage plus anything still waiting to be sent."""
+    data = load_quota_cache() if cache is None else cache
+    try:
+        recorded = int(data.get("files_used") or 0)
+    except (TypeError, ValueError):
+        recorded = 0
+    return recorded + pending_files_used()
+
+
+def saved_login_unreadable() -> bool:
+    """A saved login exists on disk but cannot be opened on this PC.
+
+    The tokens are sealed to this machine. When that identity changes the stored
+    login can no longer be decrypted, and the app used to show a bare sign-in
+    card as if the account had been forgotten. Saying it out loud is the
+    difference between "this thing lost my account" and "sign in once more".
+    """
+    data = load_settings()
+    refresh_enc = str(data.get("auth_refresh_token_enc") or "").strip()
+    access_enc = str(data.get("auth_access_token_enc") or "").strip()
+    if not refresh_enc and not access_enc:
+        return False
+    return _decrypt_token(refresh_enc) is None and _decrypt_token(access_enc) is None
+
+
+def _usage_body(count: int, operation_id: str | None = None) -> dict[str, Any]:
+    body: dict[str, Any] = {"files_processed": int(count)}
+    if operation_id:
+        body["operation_id"] = operation_id
+    return body
+
+
+def _rejects_operation_id(exc: Any) -> bool:
+    """True when the server's complaint is about the idempotency key itself.
+
+    A function deployed before the key existed answers 400
+    ``Unexpected field: operation_id``. That is a shape mismatch, not a reason to
+    refuse the import, so the caller retries the same batch without the key.
+    """
+    try:
+        detail = str(exc.response.text or "")
+    except Exception:  # noqa: BLE001 - a broken body must not hide the status
+        return False
+    return "operation_id" in detail
+
+
+def _post_usage(count: int, session: dict) -> dict:
+    """Send one batch, falling back to the pre-idempotency request shape."""
+    import httpx
+    import uuid
+
+    try:
+        return _call_function(
+            "record-usage", _usage_body(count, str(uuid.uuid4())), session
+        )
+    except httpx.HTTPStatusError as exc:
+        if exc.response.status_code not in (400, 422) or not _rejects_operation_id(exc):
+            raise
+        return _call_function("record-usage", _usage_body(count), session)
+
+
+def flush_pending_usage(session: dict | None = None) -> bool:
+    """Try to send usage held back earlier. Best effort, never raises."""
+    import httpx
+
+    count = pending_files_used()
+    if count <= 0:
+        return True
+    active = session or get_session()
+    if active is None or not _network_available():
+        return False
+    try:
+        result = _post_usage(count, active)
+    except (httpx.HTTPError, ValueError):
+        return False
+    _set_pending_files_used(0)
+    try:
+        _save_current_quota(
+            active,
+            {
+                "files_used": result.get("files_used", 0),
+                "file_limit": result.get("file_limit"),
+                "plan": result.get("plan", "starter"),
+                "synced_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+            },
+        )
+    except ValueError:
+        return False
+    return True
+
+
 def fetch_quota() -> dict:
     import httpx
 
@@ -974,6 +1105,9 @@ def fetch_quota() -> dict:
         return load_quota_cache()
     if not _network_available():
         return load_quota_cache()
+    # Anything held back from an earlier import goes out before the read, so the
+    # number that comes back is the whole truth rather than a stale one.
+    flush_pending_usage(session)
     try:
         result = _call_function("check-quota", {"file_count": 0}, session)
     except httpx.HTTPError:
@@ -1031,7 +1165,7 @@ def check_can_ingest_offline(file_count: int, today: date | None = None) -> None
     if not timedelta(0) <= when - synced_at.date() <= timedelta(days=OFFLINE_GRACE_DAYS):
         raise ValueError(_OFFLINE_EXPIRED)
     limit = cache.get("file_limit")
-    used = int(cache.get("files_used") or 0)
+    used = effective_files_used(cache)
     if limit is None:
         return
     if used + count > int(limit):
@@ -1053,9 +1187,10 @@ def check_can_ingest(file_count: int, today: date | None = None) -> None:
         except _SuspendedSession:
             _save_suspended_quota(session)
             raise
-        except httpx.HTTPStatusError as exc:
-            if exc.response.status_code < 500 and exc.response.status_code != 429:
-                raise _InvalidSession(_SIGN_IN_AGAIN) from None
+        except httpx.HTTPStatusError:
+            # A refusal about the shape of the request is not proof that the
+            # login is dead. Fall back to the recorded allowance instead of
+            # telling the CA to sign in again.
             _check_current_offline(session, count, today)
             return
         except httpx.RequestError:
@@ -1084,7 +1219,6 @@ def _check_current_offline(session: dict, count: int, today: date | None) -> Non
 
 def record_usage(file_count: int) -> dict:
     import httpx
-    import uuid
 
     count = int(file_count or 0)
     if count <= 0:
@@ -1094,11 +1228,8 @@ def record_usage(file_count: int) -> dict:
         raise _InvalidSession(_SIGN_IN_AGAIN)
     if _network_available():
         try:
-            result = _call_function(
-                "record-usage",
-                {"files_processed": count, "operation_id": str(uuid.uuid4())},
-                session,
-            )
+            result = _post_usage(count, session)
+            _set_pending_files_used(0)
             return _save_current_quota(
                 session, {
                     "files_used": result.get("files_used", 0),
@@ -1113,18 +1244,28 @@ def record_usage(file_count: int) -> dict:
         except httpx.HTTPStatusError as exc:
             if exc.response.status_code == 409:
                 raise ValueError(_QUOTA_MESSAGE) from None
-            if exc.response.status_code < 500 and exc.response.status_code != 429:
-                raise _InvalidSession(_SIGN_IN_AGAIN) from None
-        except httpx.RequestError:
+            # Any other refusal is about the request, not about who is signed in:
+            # a rejected batch must never be reported as "your session ended".
+            # It is held and sent again instead of being lost.
+        except (httpx.RequestError, ValueError):
             pass
+    return _hold_usage(session, count)
+
+
+def _hold_usage(session: dict, count: int) -> dict:
+    """Keep a charge the server has not accepted, and show it as used.
+
+    The cached server figure is left alone: it stays the truth as of the last
+    sync, and the held amount is added on top wherever usage is read or checked.
+    """
     with _AUTH_LOCK:
         if not _session_is_current(session):
             raise _InvalidSession(_SIGN_IN_AGAIN)
         cache = load_quota_cache()
         if not cache.get("synced_at"):
             raise ValueError(_OFFLINE_EXPIRED)
-        cache["files_used"] = int(cache.get("files_used") or 0) + count
-        return _save_current_quota(session, cache)
+        _set_pending_files_used(pending_files_used() + count)
+        return {**cache, "files_used": effective_files_used(cache)}
 
 
 def get_auth_state() -> dict:
@@ -1136,7 +1277,7 @@ def get_auth_state() -> dict:
     # a quota call or a heartbeat records the truth moments later.
     offline = session is not None and _network_available_cached() is False
     plan = str(cache.get("plan") or "starter")
-    files_used = int(cache.get("files_used") or 0)
+    files_used = effective_files_used(cache)
     file_limit = cache.get("file_limit")
     if file_limit is not None:
         file_limit = int(file_limit)
@@ -1151,6 +1292,7 @@ def get_auth_state() -> dict:
         "file_limit": file_limit,
         "files_remaining": remaining,
         "offline": offline,
+        "saved_login_unreadable": session is None and saved_login_unreadable(),
         "last_sync_at": cache.get("synced_at"),
         "auth_url": CA_UNPACKER_AUTH_URL,
         "dashboard_url": f"{CA_UNPACKER_AUTH_URL}/app",

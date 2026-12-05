@@ -305,8 +305,74 @@ def period_output_dir(client_name: str, period_label: str) -> Path:
     return dest
 
 
+def _legacy_period_relative(period, library_id: str, identity: str) -> Path:
+    return (
+        Path(f"library-{library_id}")
+        / f"client-{period.client_id}"
+        / f"period-{period.id}-{identity}"
+    )
+
+
+def _friendly_period_relative(period, client_name: str, period_label: str) -> Path:
+    """A folder a CA can recognise in Explorer, unique per period."""
+    client_part = safe_folder_name(client_name) if client_name else f"Client {period.client_id}"
+    period_part = safe_folder_name(period_label) if period_label else "Period"
+    return Path(client_part) / f"{period_part} ({period.id})"
+
+
+def _stored_relative(period) -> Path | None:
+    raw = str(getattr(period, "output_dir", "") or "").strip()
+    if not raw:
+        return None
+    relative = Path(raw)
+    if relative.is_absolute() or any(part in ("..", "") for part in relative.parts):
+        raise OSError("A pack folder is linked or is not a folder.")
+    return relative
+
+
+def _remember_period_dir(period, relative: Path) -> None:
+    """Store the chosen folder on the period when the row is still attached."""
+    try:
+        from sqlalchemy import inspect as sa_inspect
+
+        session = sa_inspect(period).session
+    except Exception:  # noqa: BLE001 - a detached period simply is not persisted
+        session = None
+    if session is None:
+        return
+    try:
+        period.output_dir = relative.as_posix()
+        session.commit()
+    except Exception:  # noqa: BLE001 - the folder still works without the note
+        session.rollback()
+
+
+def _period_client_name(period) -> str:
+    """The client's name, when the row is attached to a session."""
+    try:
+        from sqlalchemy import inspect as sa_inspect
+
+        session = sa_inspect(period).session
+    except Exception:  # noqa: BLE001 - a detached period has no client to read
+        session = None
+    if session is None:
+        return ""
+    try:
+        from apps.engine.db import Client
+
+        client = session.get(Client, period.client_id)
+        return str(getattr(client, "name", "") or "") if client is not None else ""
+    except Exception:  # noqa: BLE001 - the name is a nicety, not a requirement
+        return ""
+
+
 def isolated_period_output_dir(period, *, create: bool = False) -> Path:
-    """Address a pack by library, client and immutable period identity."""
+    """Address a pack by library, client and immutable period identity.
+
+    A period keeps the folder it was first given. New periods get a readable
+    ``<client>/<period> (<id>)`` path; anything written before that change keeps
+    resolving through the old opaque path, so no existing pack moves.
+    """
     if period is None or not period.client_id or not period.id or period.created_at is None:
         raise OSError("That client period could not be found.")
     with _SAVE_LOCK:
@@ -317,7 +383,20 @@ def isolated_period_output_dir(period, *, create: bool = False) -> Path:
     root = (get_output_root() or (get_library_path() / "packs")).resolve()
     created = period.created_at.replace(tzinfo=None).isoformat(timespec="microseconds")
     identity = hashlib.sha256(created.encode("ascii")).hexdigest()[:16]
-    relative = Path(f"library-{library_id}") / f"client-{period.client_id}" / f"period-{period.id}-{identity}"
+    legacy = _legacy_period_relative(period, library_id, identity)
+    relative = _stored_relative(period)
+    if relative is None:
+        if (root / legacy).exists():
+            # Packs already written under the old scheme stay where they are.
+            relative = legacy
+        else:
+            client_name = _period_client_name(period)
+            if client_name:
+                relative = _friendly_period_relative(period, client_name, period.label)
+                if create:
+                    _remember_period_dir(period, relative)
+            else:
+                relative = legacy
     folder = root
     for part in relative.parts:
         folder = folder / part

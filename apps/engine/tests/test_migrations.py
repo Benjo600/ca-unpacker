@@ -346,6 +346,7 @@ class MigrationTests(unittest.TestCase):
                     5: lambda connection: None,
                     6: lambda connection: None,
                     7: lambda connection: None,
+                    8: lambda connection: None,
                 },
             )
 

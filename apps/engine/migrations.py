@@ -12,7 +12,7 @@ from sqlalchemy.engine import Connection, Engine
 from sqlalchemy.sql.schema import MetaData
 
 BASELINE_SCHEMA_VERSION = 1
-LATEST_SCHEMA_VERSION = 7
+LATEST_SCHEMA_VERSION = 8
 
 _log = logging.getLogger(__name__)
 
@@ -174,6 +174,31 @@ def _migrate_v6_to_v7(connection: Connection) -> None:
     )
 
 
+def _migrate_v7_to_v8(connection: Connection) -> None:
+    """Give each period a readable, stable pack folder.
+
+    Packs used to live under ``library-<hash>/client-7/period-7-<hash>``, which
+    is safe but unreadable: a CA browsing their own export folder could not find
+    a client's pack. The folder is now chosen once, when the first pack is
+    written, and remembered here, so renaming a client never moves an existing
+    pack and two clients can never share a folder.
+    """
+    existing = {
+        row[0]
+        for row in connection.exec_driver_sql(
+            "SELECT name FROM sqlite_master WHERE type = 'table'"
+        )
+    }
+    if "periods" not in existing:
+        return
+    present = {
+        row[1] for row in connection.exec_driver_sql("PRAGMA table_info(periods)")
+    }
+    if "output_dir" in present:
+        return
+    connection.exec_driver_sql("ALTER TABLE periods ADD COLUMN output_dir VARCHAR(400)")
+
+
 MIGRATION_STEPS: Mapping[int, Migration] = {
     2: _migrate_v1_to_v2,
     3: _migrate_v2_to_v3,
@@ -181,6 +206,7 @@ MIGRATION_STEPS: Mapping[int, Migration] = {
     5: _migrate_v4_to_v5,
     6: _migrate_v5_to_v6,
     7: _migrate_v6_to_v7,
+    8: _migrate_v7_to_v8,
 }
 
 

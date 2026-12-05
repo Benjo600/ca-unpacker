@@ -157,5 +157,80 @@ class OutputFolderTests(unittest.TestCase):
         self.assertEqual(set(load_settings()), expected)
 
 
+class PackFolderNamingTests(unittest.TestCase):
+    """A CA must be able to find a client's pack in Explorer."""
+
+    def setUp(self) -> None:
+        from apps.engine.db import reset_engine
+
+        self._tmp = self.enterContext(tempfile.TemporaryDirectory())
+        self.enterContext(patch.dict(os.environ, {"LOCALAPPDATA": self._tmp}))
+        reset_engine()
+        self.addCleanup(reset_engine)
+
+    def _period(self, name: str = "Mehta Trading Co"):
+        from apps.engine.clients import create_client
+        from apps.engine.db import Period, get_session
+        from apps.engine.periods import create_period
+
+        client = create_client(name)
+        created = create_period(client["id"], "Jul 2026")
+        session = get_session()
+        self.addCleanup(session.close)
+        return session.get(Period, created["id"])
+
+    def test_a_new_period_gets_a_readable_folder(self) -> None:
+        from apps.engine.settings import isolated_period_output_dir, set_output_root
+
+        chosen = Path(self._tmp) / "out"
+        set_output_root(str(chosen))
+        period = self._period()
+
+        dest = isolated_period_output_dir(period, create=True)
+
+        self.assertEqual(dest.parent.name, "Mehta Trading Co")
+        self.assertTrue(dest.name.startswith("Jul 2026 ("))
+        self.assertTrue(str(dest).startswith(str(chosen)))
+        self.assertTrue(dest.is_dir())
+
+    def test_the_chosen_folder_is_remembered_and_survives_a_rename(self) -> None:
+        from apps.engine.clients import update_client_identity
+        from apps.engine.settings import isolated_period_output_dir, set_output_root
+
+        set_output_root(str(Path(self._tmp) / "out"))
+        period = self._period()
+        first = isolated_period_output_dir(period, create=True)
+
+        update_client_identity(period.client_id, "Mehta Trading LLP")
+        again = isolated_period_output_dir(period)
+
+        self.assertEqual(first, again)
+
+    def test_an_existing_opaque_folder_is_still_used(self) -> None:
+        from apps.engine.settings import (
+            _legacy_period_relative,
+            isolated_period_output_dir,
+            load_settings,
+            set_output_root,
+        )
+
+        root = Path(self._tmp) / "out"
+        set_output_root(str(root))
+        from apps.engine.settings import save_settings
+
+        save_settings({"pack_library_id": "a" * 32})
+        period = self._period()
+        import hashlib
+
+        created = period.created_at.replace(tzinfo=None).isoformat(timespec="microseconds")
+        identity = hashlib.sha256(created.encode("ascii")).hexdigest()[:16]
+        legacy = _legacy_period_relative(period, "a" * 32, identity)
+        (root / legacy).mkdir(parents=True)
+
+        dest = isolated_period_output_dir(period)
+
+        self.assertEqual(dest.name, legacy.name)
+
+
 if __name__ == "__main__":
     unittest.main()
