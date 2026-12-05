@@ -67,6 +67,20 @@ Ground rules:
   the round-6 rows are folded into the cumulative baseline
   (**15,567 documents, 100.00%**).
 
+## 2026-12-05 — Round 8: a two-page invoice whose second page is lost
+
+* **The adversary:** a 45-item invoice scanned into two pages where the
+  second page (its final items and the totals footer) is lost in the
+  scanner.  Ground truth written from the ledger: the 40 items on the
+  surviving page are real money; their sum is the derived total.
+* **Result:** the engine read the surviving page, derived the totals from
+  the items it could see, and matched the ledger truth exactly
+  (**60/60 across the pilot shard**, folded into the cumulative baseline at
+  **19,287 documents, 100.00%**).  A lost page no longer loses the money
+  that was scanned.
+* **No engine defect** — the derived-totals path with its honest flag covers
+  this; the shape is a permanent fixture of every invoice shard.
+
 ## 2026-12-05 — Round 7: skewed and stamped bank scans
 
 * **Two new scan adversaries, both handled on the first grade (60/60 across

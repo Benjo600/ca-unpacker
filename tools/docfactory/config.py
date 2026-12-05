@@ -88,7 +88,7 @@ CATEGORIES: tuple[Category, ...] = (
         target=3_600_000,
         builder="invoices",
         variants=(
-            ("cgst_sgst", 21),
+            ("cgst_sgst", 18),
             ("igst", 16),
             ("many_items", 7),
             ("exempt", 5),
@@ -105,6 +105,7 @@ CATEGORIES: tuple[Category, ...] = (
             ("broken_tax_halves", 3),
             ("rcm_zero_tax", 2),
             ("password_protected", 3),
+            ("missing_page", 3),
         ),
     ),
     Category(

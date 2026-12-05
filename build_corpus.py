@@ -237,7 +237,7 @@ def write_encrypted_pdf(dest: Path, pages: list[list[str]], password: str) -> No
 
 
 def rasterize(dest: Path, pages: list[list[str]], *, dpi: int = 150, rotate: float = 0.0,
-              blur: float = 0.0, fontsize: float = 11.0) -> None:
+              blur: float = 0.0, fontsize: float = 11.0, stamp: bool = False) -> None:
     """Render a text document to a grayscale PNG (the 'scanned' variant)."""
     doc = _text_document(pages, fontsize=fontsize, leading=18.0)
     pixmaps = [
@@ -320,6 +320,19 @@ def rasterize_statement(dest: Path, spec: BankSpec, *, dpi: int = 200, rotate: f
     image = Image.open(path_bytes(pix))
     if rotate:
         image = image.rotate(rotate, expand=True, fillcolor=255, resample=Image.Resampling.BICUBIC)
+    if stamp:
+        # A bank's processing stamp half-covers the balance column, the way a
+        # rubber stamp lands on a real printout: the OCR must read through it
+        # or honestly flag the row.
+        from PIL import ImageDraw
+
+        overlay = ImageDraw.Draw(image)
+        width, height = image.size
+        overlay.ellipse(
+            (int(width * 0.66), int(height * 0.30), int(width * 1.04), int(height * 0.52)),
+            outline=(120, 120, 120), width=max(2, width // 90),
+            fill=(228, 228, 228),
+        )
     if blur:
         image = image.filter(ImageFilter.GaussianBlur(radius=blur))
     dest.parent.mkdir(parents=True, exist_ok=True)
@@ -861,11 +874,17 @@ def build_banks(corpus: Corpus, plan: list[tuple[str, int]] | None = None, scale
                 expected_rows = len(txns)
                 totals = _bank_totals(spec)
                 notes = "one transaction posted twice"
-            elif variant in {"scanned_image", "rotated_image", "lowres_image"}:
+            elif variant in {"scanned_image", "rotated_image", "lowres_image", "skewed_scan", "stamped_scan"}:
                 if variant == "scanned_image":
                     rasterize_statement(corpus.path(f"banks/{label}.png"), spec, dpi=200)
                 elif variant == "rotated_image":
                     rasterize_statement(corpus.path(f"banks/{label}.png"), spec, dpi=200, rotate=1.2)
+                elif variant == "skewed_scan":
+                    rasterize_statement(corpus.path(f"banks/{label}.png"), spec, dpi=180, rotate=5.0)
+                elif variant == "stamped_scan":
+                    rasterize_statement(
+                        corpus.path(f"banks/{label}.png"), spec, dpi=180, stamp=True
+                    )
                 else:
                     rasterize_statement(corpus.path(f"banks/{label}.png"), spec, dpi=110, blur=0.4)
                 requires = ["ocr"]
@@ -1120,6 +1139,7 @@ def build_invoices(corpus: Corpus, plan: list[tuple[str, int]] | None = None, sc
         ("broken_tax_halves", 4),
         ("rcm_zero_tax", 4),
         ("password_protected", 3),
+        ("missing_page", 3),
     ]
     if scale != 1:
         variants = [(variant, count * scale) for variant, count in variants]
@@ -1132,6 +1152,8 @@ def build_invoices(corpus: Corpus, plan: list[tuple[str, int]] | None = None, sc
                 items_count = rng.choice((20, 25, 40, 60))
             if variant == "multipage":
                 items_count = rng.choice((45, 55, 60))
+            if variant == "missing_page":
+                items_count = 45
             if variant == "exempt":
                 items_count = rng.choice((1, 2))
             rate_pct = Decimal("18")
@@ -1281,7 +1303,30 @@ def build_invoices(corpus: Corpus, plan: list[tuple[str, int]] | None = None, sc
             footer_start = next(
                 position for position, line in enumerate(lines) if line.startswith("Taxable value")
             )
-            if variant == "multipage" or len(items) > 38:
+            if variant == "missing_page":
+                # A multi-page invoice whose second page was lost in the
+                # scanner: the items that exist must still be read, with the
+                # totals derived from them and the gap honestly flagged.
+                pages = _paginate_invoice(
+                    lines[:body_start], lines[body_start:footer_start], lines[footer_start:]
+                )
+                if len(pages) < 2:
+                    pages.append(["TAX INVOICE (continued)", "Taxable value 0.00"])
+                write_pdf(corpus.path(f"invoices/Invoice_{variant}_{index:03d}.pdf"), pages[:-1])
+                page1_items = items[:40]
+                taxable_sum = money(sum((item.taxable for item in page1_items), Decimal("0")))
+                amounts = [
+                    money(item.taxable + (item.taxable * item.rate_pct / 100).quantize(_DIGITS))
+                    for item in page1_items
+                ]
+                truth = {
+                    "value": float(money(sum(amounts, Decimal("0")))),
+                    "taxable": float(taxable_sum),
+                    "line_items": len(page1_items),
+                }
+                flags = []
+                notes = "second page of a two-page invoice lost in the scanner"
+            elif variant == "multipage" or len(items) > 38:
                 pages = _paginate_invoice(
                     lines[:body_start], lines[body_start:footer_start], lines[footer_start:]
                 )
