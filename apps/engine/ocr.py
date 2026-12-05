@@ -454,13 +454,31 @@ def _extract_image_uncached(path: Path) -> ExtractedPdf:
         return ExtractedPdf(pdf_type="image_based", page_count=1, engine="none")
 
     with tempfile.TemporaryDirectory(prefix="caunpacker_image_ocr_") as tmp:
-        prepared = _prepare_image(path, Path(tmp))
+        extracted = _ocr_image_once(path, tmp, min_side=_MIN_OCR_IMAGE_SIDE)
+        # A statement row whose *number* came back with notably lower
+        # confidence than the rest of the page is a digit misread in the
+        # making (measured on a real low-resolution scan: one balance read
+        # "3998660" at 0.64 while the rest of the page scored ~1.0).  One
+        # re-read at a larger working size fixed it, so when a weak numeric
+        # word exists and a larger pass is allowed, try once and keep the
+        # pass with the better measured quality.
+        if (
+            0.0 < _weak_numeric_confidence(extracted) < 0.9
+            and _MIN_OCR_IMAGE_SIDE * 2 <= _MAX_OCR_IMAGE_SIDE
+        ):
+            retry = _ocr_image_once(path, tmp, min_side=_MIN_OCR_IMAGE_SIDE * 2)
+            if _ocr_quality(retry) > _ocr_quality(extracted):
+                extracted = retry
+    return extracted
+
+
+def _ocr_image_once(path: Path, tmp: str, *, min_side: int) -> ExtractedPdf:
+    with tempfile.TemporaryDirectory(prefix="caunpacker_image_ocr_pass_") as inner:
+        prepared = _prepare_image(path, Path(inner), min_side=min_side)
         if prepared is None:
             return ExtractedPdf(pdf_type="image_based", page_count=1, engine="none")
         ocr_path, width_pts, height_pts, scale = prepared
-        lines, words, engine = ocr_image_page(
-            ocr_path, 1, width_pts, height_pts, scale
-        )
+        lines, words, engine = ocr_image_page(ocr_path, 1, width_pts, height_pts, scale)
 
     text = "\n".join(line.text for line in lines)
     return ExtractedPdf(
@@ -472,6 +490,34 @@ def _extract_image_uncached(path: Path) -> ExtractedPdf:
         engine=engine if lines else "none",
         page_methods={1: engine} if lines else {},
     )
+
+
+_NUMERIC_WORD_RE = re.compile(r"\d")
+
+
+def _weak_numeric_confidence(extracted: ExtractedPdf) -> float:
+    """The lowest confidence among digit-bearing words (1.0 when none)."""
+
+    confidences = [
+        word.confidence
+        for word in extracted.words
+        if word.confidence is not None and _NUMERIC_WORD_RE.search(word.text or "")
+    ]
+    return min(confidences) if confidences else 1.0
+
+
+def _ocr_quality(extracted: ExtractedPdf) -> float:
+    """Measured recognition quality, the same measure the variant ladder uses."""
+
+    scores = [w.confidence for w in extracted.words if w.confidence is not None]
+    if not scores:
+        return 0.0
+    mean = sum(scores) / len(scores)
+    if len(extracted.words) < 5:
+        mean *= len(extracted.words) / 5.0
+    if _has_suspicious_amount_token(w.text for w in extracted.words):
+        mean *= 0.5
+    return mean
 
 
 def _extraction_cache_key(path: Path) -> tuple[str, int, int] | None:
@@ -558,7 +604,9 @@ def extraction_cache_info() -> dict:
         }
 
 
-def _prepare_image(path: Path, tmp_dir: Path) -> tuple[Path, float, float, float] | None:
+def _prepare_image(
+    path: Path, tmp_dir: Path, *, min_side: int = _MIN_OCR_IMAGE_SIDE
+) -> tuple[Path, float, float, float] | None:
     """Return (ocr copy, display width, display height, ocr scale).
 
     Display dimensions are the original oriented pixel dimensions.  ``scale``
@@ -584,8 +632,8 @@ def _prepare_image(path: Path, tmp_dir: Path) -> tuple[Path, float, float, float
             scale = 1.0
             if longest > _MAX_OCR_IMAGE_SIDE:
                 scale = _MAX_OCR_IMAGE_SIDE / float(longest)
-            elif longest < _MIN_OCR_IMAGE_SIDE:
-                scale = min(2.0, _MIN_OCR_IMAGE_SIDE / float(longest))
+            elif longest < min_side:
+                scale = min(2.0, min_side / float(longest))
             if abs(scale - 1.0) > 0.01:
                 target = (
                     max(1, int(round(width * scale))),

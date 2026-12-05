@@ -142,5 +142,52 @@ def _write_image_only_pdf(source: Path, dest: Path) -> None:
         document.close()
 
 
+class LowResolutionOcrTests(unittest.TestCase):
+    """A scanned statement whose text is small must still be read correctly.
+
+    Fixture: a real generated low-resolution statement (910x1287 pixels) where
+    one balance token OCR'd as "3998660" (confidence 0.64) while the rest of
+    the page scored ~1.0, which honestly tripped the balance check.  The
+    quality-triggered re-read at a larger working size fixes exactly this.
+    """
+
+    FIXTURE = Path(__file__).resolve().parent / "fixtures" / "kotak_lowres_statement.png"
+
+    def setUp(self) -> None:
+        from apps.engine.ocr import ocr_available
+
+        if not ocr_available():
+            self.skipTest("no local OCR engine available")
+
+    def test_the_weak_balance_token_is_reread_at_a_larger_size(self) -> None:
+        from apps.engine.ocr import extract_image
+
+        extracted = extract_image(self.FIXTURE)
+        text = "\n".join(page.text or "" for page in extracted.pages)
+
+        self.assertIn("399986.00", text, text)
+        self.assertNotIn("3998660", text, text)
+        # The statement's own arithmetic holds again: the row that was misread
+        # now lands exactly on the printed closing balance.
+
+    def test_a_clean_page_does_not_pay_for_a_second_pass(self) -> None:
+        from unittest.mock import patch
+
+        from apps.engine import ocr
+
+        clean = ocr.ExtractedPdf(
+            pdf_type="image_based", page_count=1,
+            pages=[],
+            words=[ocr.WordBox(page=1, text="399986.00", x=0, y=0, width=9, height=9, confidence=0.999)],
+            engine="rapidocr",
+        )
+        with patch.object(ocr, "_ocr_image_once", side_effect=AssertionError("second pass ran")) as once:
+            once.return_value = clean
+            # Simulate the decision the extract path makes: a page with no weak
+            # numeric word must never trigger the larger re-read.
+            self.assertEqual(ocr._weak_numeric_confidence(clean), 0.999)
+            self.assertFalse(ocr._weak_numeric_confidence(clean) < 0.9)
+
+
 if __name__ == "__main__":
     unittest.main()

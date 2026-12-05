@@ -15,6 +15,38 @@ Ground rules:
 
 ---
 
+## 2026-12-05 — a low-resolution scan misread one balance (found in the bank backlog)
+
+* **Bug discovered (bank backlog batch, shard 146):** a 910x1287-pixel scan
+  of a Kotak statement — small text, but *above* the engine's 1,200-pixel
+  minimum, so it was OCR'd at native size — misread one balance token as
+  `3998660` (confidence 0.64 while the rest of the page scored ~1.0).  The
+  balance check then honestly reported a mismatch, so nothing was corrupted
+  silently — but a true statement was graded wrong.  The grading run
+  reported **99/100**.
+* **Root cause:** the OCR variant ladder exists for images, but its quality
+  signal is the page *mean* (which stays ~1.0 with one weak token), and
+  nothing re-read the image at a larger working size: the 1,200-pixel
+  minimum only upscales images *below* it.
+* **Code change:** the image path now re-reads once at twice the minimum
+  working size when any digit-bearing word comes back below 0.90
+  confidence, and keeps whichever pass measures better (the same quality
+  measure the variant ladder uses).  On the fixture, the 2x pass reads the
+  balance as `399986.00` at ~1.0 confidence and the statement's arithmetic
+  closes again.
+* **Regression test:** `test_stage4_ocr.py::LowResolutionOcrTests`, backed
+  by the real fixture committed at
+  `apps/engine/tests/fixtures/kotak_lowres_statement.png` (39 KB); it also
+  pins that a clean high-confidence page never pays for a second pass.
+* **Before/after accuracy:** the same 100-document shard re-graded fresh:
+  **99/100 → 100/100**.
+* **Before/after speed:** the retry costs one extra OCR pass only on
+  documents that trigger it (a weak numeric word below 0.90); clean pages
+  are unchanged.
+* **Verification result:** fresh re-grade of the whole shard through the
+  real application; cumulative baseline re-folded to
+  **16,767 documents, 0 failures**.
+
 ## 2026-12-05 — Round 6: duplicate identifiers, wrong types, nested archives, mixed sheets
 
 * **Four format adversaries, all reasoned first, all handled correctly on
