@@ -330,7 +330,10 @@ def grade(entry: dict, actual: dict | None, skipped_names: set[str], ocr_availab
     # Field-level facts: when the manifest carries the per-row money facts
     # (bank statements, mirrored from the file exactly as printed), compare
     # the engine's parsed rows field by field -- a wrong digit is a finding
-    # even when the row count and the totals happen to agree.
+    # even when the row count and the totals happen to agree.  Rows the
+    # engine itself inserted to bridge a balance gap (flagged
+    # inferred_from_balance) are excluded from the alignment: the manifest
+    # describes only what was printed.
     facts = entry.get("facts") or []
     if facts and payload_rows and expected["kind"] == "bank" and not missing_requirements:
         def fact_money(value) -> str:
@@ -342,11 +345,20 @@ def grade(entry: dict, actual: dict | None, skipped_names: set[str], ocr_availab
             except ValueError:
                 return text
 
+        parsed_rows = [
+            candidate
+            for candidate in payload_rows
+            if "inferred_from_balance"
+            not in (candidate.get("flags") or candidate.get("validation_flags") or [])
+        ]
+        from apps.engine.parsers.bank.money import normalize_date, strip_drcr_marker
+        from apps.engine.parsers.bank.patterns import clean_text
+
         for index, fact in enumerate(facts):
-            if index >= len(payload_rows):
+            if index >= len(parsed_rows):
                 check(False, f"facts: parsed row {index + 1} missing")
                 break
-            parsed = payload_rows[index]
+            parsed = parsed_rows[index]
             want = (fact_money(fact[2]), fact_money(fact[3]), fact_money(fact[4]))
             got = (
                 fact_money(parsed.get("debit")),
@@ -354,6 +366,23 @@ def grade(entry: dict, actual: dict | None, skipped_names: set[str], ocr_availab
                 fact_money(parsed.get("balance")),
             )
             check(got == want, f"facts row {index + 1}: {got} != {want}")
+            # The date the file printed, normalised on both sides (the engine
+            # always emits ISO from the same helper).
+            want_date = normalize_date(fact[0]) or fact[0]
+            check(
+                parsed.get("date") == want_date,
+                f"facts row {index + 1} date {parsed.get('date')!r} != {want_date!r}",
+            )
+            # The narration, compared the way the engine reads it: whitespace
+            # collapsed and Dr/Cr markers stripped on both sides.
+            want_narration = strip_drcr_marker(clean_text(fact[1] or "")).casefold()
+            got_narration = strip_drcr_marker(
+                clean_text(str(parsed.get("description") or ""))
+            ).casefold()
+            check(
+                got_narration == want_narration,
+                f"facts row {index + 1} narration {got_narration!r} != {want_narration!r}",
+            )
 
     check(row["actual_kind"] == expected["kind"], f"kind {row['actual_kind']!r} != {expected['kind']!r}")
     if expected["outcome"]:

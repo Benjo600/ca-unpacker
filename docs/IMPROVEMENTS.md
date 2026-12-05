@@ -93,7 +93,31 @@ Ground rules:
   one approval row rather than two.  The baseline carries the failure
   honestly (**37,467 graded, 37,466 pass, 1 fail**).
 
-## 2026-12-05 — Round 10: field-level facts caught a stamped scan losing six rows
+## 2026-12-05 — Field-level facts now cover dates and narrations
+
+* **The upgrade:** the per-row facts comparison in the grader now asserts
+  every field of every printed bank row — date (normalised on both sides
+  through the engine's own `normalize_date`, so `01/07/2026`, `01 Jul 2026`
+  and `2026-07-01` all compare as ISO), narration (whitespace-collapsed and
+  Dr/Cr-marker-stripped on both sides, case-folded), plus the money fields
+  from the previous round.  Rows the engine inserts to bridge a balance gap
+  are excluded from the alignment, since the manifest describes only what
+  was printed.
+* **Design input:** a survey of the engine's normalisation rules (bank and
+  invoice date paths both funnel through `normalize_date` in
+  `apps/engine/parsers/bank/money.py`; narrations are built by
+  `strip_drcr_marker` + whitespace collapse) — the comparison uses the
+  engine's own helpers so it can never drift from what the engine emits.
+* **Verification:** a fresh 60-document bank pilot shard with the full
+  facts graded end to end: **60/60 pass** with date and narration checks
+  active (the shard also exercised `month_name_dates` dates, which
+  normalised and matched).  Folded into the cumulative baseline
+  (**42,327 documents**).
+* **Honest limits:** image variants carry no facts (OCR narrations
+  truncate at 24 characters, so narrations there remain unasserted);
+  the `unsupported_layout` variant's facts may assert differently under
+  the generic parse path — the first mismatch there gets triaged, not
+  hidden.
 
 ## 2026-12-05 — Round 10: field-level facts caught a stamped scan losing six rows
 
