@@ -2052,6 +2052,124 @@ def build_cross_format(corpus: Corpus, invoices: int = 8) -> None:
     )
 
 
+def build_format_adversaries(corpus: Corpus) -> None:
+    """Round-6 adversaries: the four remaining format shapes.
+
+    Each case carries ground truth reasoned from the document, not from the
+    engine; a mismatch is a finding to triage, exactly like every other
+    pilot round.
+    """
+
+    import io
+    import zipfile
+
+    from build_corpus import Entry, _tally_xml, write_xlsx
+
+    # 1. Duplicate voucher numbers ----------------------------------------
+    # Two real vouchers sharing a number is a user mistake; dropping either
+    # one would lose money, so both must survive.
+    xml, totals = _tally_xml(
+        corpus.rng,
+        0,
+        ledger=[
+            {"number": "PUR-9001", "day": 3, "gstin": make_gstin(corpus.rng, "27"),
+             "party": "Cross Format Vendor", "taxable": money(1000), "amount": money(1180)},
+            {"number": "PUR-9001", "day": 9, "gstin": make_gstin(corpus.rng, "27"),
+             "party": "Cross Format Vendor", "taxable": money(2000), "amount": money(2360)},
+        ],
+    )
+    corpus.path("junk/10-format/duplicate_voucher_numbers.xml").write_text(xml, encoding="utf-8")
+    corpus.add(
+        "junk/10-format/duplicate_voucher_numbers.xml",
+        Entry(path="junk/10-format/duplicate_voucher_numbers.xml", family="junk", kind="tally",
+              rows=2, totals=totals,
+              notes="two vouchers share one number; both rows are real money"),
+    )
+
+    # 2. Numbers stored as strings in a GSTR-2B JSON -----------------------
+    payload = {
+        "gstin": make_gstin(corpus.rng, "27"),
+        "rtnprd": "072026",
+        "version": "3.0",
+        "data": {
+            "docdata": {
+                "b2b": [
+                    {
+                        "ctin": make_gstin(corpus.rng, "27"),
+                        "trdnm": "String Number Vendor",
+                        "inv": [
+                            {
+                                "inum": "STR/001",
+                                "dt": "05-07-2026",
+                                "val": "1180.00",
+                                "txval": "1000.00",
+                                "camt": "90.00",
+                                "samt": "90.00",
+                            }
+                        ],
+                    }
+                ]
+            }
+        },
+    }
+    corpus.path("junk/10-format/string_numbers_gstr.json").write_text(
+        json.dumps(payload), encoding="utf-8")
+    corpus.add(
+        "junk/10-format/string_numbers_gstr.json",
+        Entry(path="junk/10-format/string_numbers_gstr.json", family="junk", kind="gstr_2b",
+              rows=1, totals={"value": 1180.0, "taxable": 1000.0},
+              notes="portal numbers quoted as strings; readers must coerce"),
+    )
+
+    # 3. A nested archive ---------------------------------------------------
+    inner_buffer = io.BytesIO()
+    with zipfile.ZipFile(inner_buffer, "w", zipfile.ZIP_DEFLATED) as inner:
+        inner.writestr("DAYBOOK.xml", _tally_xml(corpus.rng, 0, ledger=[
+            {"number": "PUR-9002", "day": 6, "gstin": make_gstin(corpus.rng, "27"),
+             "party": "Cross Format Vendor", "taxable": money(500), "amount": money(590)},
+        ])[0])
+    write_zip(
+        corpus.path("junk/10-format/nested_backup.zip"),
+        {"backup/Tally_2026.zip": inner_buffer.getvalue()},
+    )
+    corpus.add(
+        "junk/10-format/nested_backup.zip",
+        Entry(path="junk/10-format/nested_backup.zip", family="junk", kind="unknown",
+              outcome="dropped_archive", rows=None,
+              notes="archive inside an archive: the intake refuses nested archives by design"),
+    )
+
+    # 4. One workbook, two sheets that disagree -----------------------------
+    sales_header = ["Invoice Number", "Invoice Date", "GST Treatment",
+                    "GST Identification Number (GSTIN)", "Item Tax %", "Total", "Customer Name"]
+    sales_rows = [sales_header]
+    sales_total = 0.0
+    for index in range(1, 6):
+        amount = 590 + index * 17
+        sales_total += amount
+        sales_rows.append(
+            [f"INV-{300 + index}", f"2026-07-{index:02d}", "taxable",
+             make_gstin(corpus.rng, "27"), 18, amount, f"Buyer {index}, Andheri"]
+        )
+    name = "junk/10-format/multi_sheet_mixed.xlsx"
+    write_xlsx(corpus.path(name), "Invoices", sales_rows)
+    from openpyxl import load_workbook as _load
+
+    book = _load(corpus.path(name))
+    sheet = book.create_sheet("Attendance")
+    sheet.append(["Employee", "Days present", "Note"])
+    sheet.append(["Synthetic", 21, "unrelated sheet"])
+    sheet.append(["Synthetic 2", 19, "different layout on purpose"])
+    book.save(corpus.path(name))
+    book.close()
+    _normalize_zip(corpus.path(name))
+    corpus.add(
+        name,
+        Entry(path=name, family="junk", kind="zoho", rows=5, totals={"value": sales_total},
+              notes="first sheet is the export; the second is an unrelated layout"),
+    )
+
+
 # ---------------------------------------------------------------------------
 # Junk and hostile files
 # ---------------------------------------------------------------------------
@@ -2506,6 +2624,7 @@ def build_standard(corpus: Corpus, scale: int = 1) -> None:
     build_gst(corpus, scale=scale)
     build_books(corpus, scale=scale)
     build_junk(corpus)
+    build_format_adversaries(corpus)
     build_mixed(corpus, folders=20 * scale, per_folder=10)
 
 

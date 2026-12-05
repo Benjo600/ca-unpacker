@@ -15,6 +15,26 @@ Ground rules:
 
 ---
 
+## 2026-12-05 — Round 6: duplicate identifiers, wrong types, nested archives, mixed sheets
+
+* **Four format adversaries, all reasoned first, all handled correctly on
+  the first grade (4/4):**
+  1. *Duplicate voucher numbers in a Tally day-book* — two vouchers share
+     `PUR-9001` with different amounts; dropping either would lose money.
+     The engine read **both rows** (truth 2 rows, totals ₹3,540 / ₹3,000).
+  2. *Portal numbers quoted as strings* — a GSTR-2B whose `val`/`txval` are
+     `"1180.00"` strings instead of numbers; the reader coerced them and
+     reported the exact truth.
+  3. *Archive inside an archive* — refused by the intake's designed rule,
+     with nothing stored under the name (`dropped_archive` convention).
+  4. *One workbook, two disagreeing sheets* — the first sheet is the
+     invoices export, the second an unrelated attendance layout; the engine
+     read the first sheet only and left the second out of the totals.
+* **Verification:** the four fixtures are now a permanent part of every
+  corpus build (`build_format_adversaries`, wired into `build_standard`);
+  the round-6 rows are folded into the cumulative baseline
+  (**15,567 documents, 100.00%**).
+
 ## 2026-12-05 — Round 5 pilots: passwords and hidden rows
 
 * **Password-protected invoices** (2 documents): the same readable invoice
