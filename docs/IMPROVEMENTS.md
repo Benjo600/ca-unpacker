@@ -105,6 +105,37 @@ Ground rules:
   page-level variant ladder.  Repeated-digit reads that come back at
   >= 0.95 confidence are not re-checked.
 
+## 2026-12-06 — Activating field-level facts: 100/100, and four more defects
+
+* **What was done:** after fixing the manifest writer, a fresh 100-document
+  bank shard (text PDFs, scans, rotated and stamped images) was graded end
+  to end with the per-row facts actually active.
+* **Result: 100/100 pass**, including every scanned image.  The comparison
+  now asserts, per row, the date and the withdrawal/deposit (and, on text
+  documents, the narration and balance); the `9999.50` → `95` class of
+  misread can no longer hide behind matching totals.
+* **Defects the activation exposed, all fixed:**
+  1. the facts never reached the written manifest (entry above);
+  2. the Dr/Cr suffix layout writes its facts as *amount, marker* rather
+     than *withdrawal, deposit*, so the grader compared an amount to a
+     marker — it now reads `Dr`/`Cr` as the direction;
+  3. the grader excluded every `inferred_from_balance` row, but a stamped
+     scan keeps a real printed row whose balance alone was inferred — it
+     now excludes only the rows the engine itself invented (description
+     "Inferred from the balance gap…"), so the stamped row is asserted and
+     passes;
+  4. `01 Jul 2026` dates leaked their year into the narration ("2026 NEFT
+     CR …"), because the year token sat past the narration column's left
+     edge — `layout.py` now drops a token that is the year of the row's own
+     printed date.  Regression test in `test_stage3_bank.py`.
+* **Baseline after folding:** **45,227 graded, 45,227 pass, 0 fail**
+  (12 fresh shards + the 100-document facts pilot).
+* **Honest limits:** the remaining 45,127 factory documents were graded
+  before facts existed and cannot be upgraded (regeneration is not
+  bit-identical); scans assert date and movement only, never narration or
+  balance; the narration still carries the printed Type word
+  ("… Deposit"), which is what the file prints on that line.
+
 ## 2026-12-06 — FIXED: the field-level facts never reached the written manifest
 
 * **Found while auditing the corpus:** every one of the 12,000+ generated

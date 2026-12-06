@@ -109,6 +109,20 @@ class BankBuilderFactsTests(unittest.TestCase):
                 self.assertEqual(len(written["facts"]), written["rows"])
 
 
+    def test_manifest_carries_facts_mode_for_amounts_only_entries(self) -> None:
+        from build_corpus import Corpus, Entry
+
+        with tempfile.TemporaryDirectory() as tmp:
+            corpus = Corpus(Path(tmp), seed=7, profile="test", write_gallery=False)
+            corpus.path("banks/scan.png").write_bytes(b"\x89PNG\r\n\x1a\nfictional")
+            corpus.add("banks/scan.png", Entry(path="banks/scan.png", family="banks", kind="bank",
+                                               rows=1, facts=[FACTS[0]], facts_mode="amounts"))
+            corpus.write_manifest()
+
+            written = json.loads((Path(tmp) / "manifest.json").read_text(encoding="utf-8"))["files"][0]
+            self.assertEqual(written["facts_mode"], "amounts")
+
+
 class FactsComparisonTests(unittest.TestCase):
     def grade(self, entry: dict, rows=None, count=None):
         import corpus_run
@@ -142,10 +156,19 @@ class FactsComparisonTests(unittest.TestCase):
 
     def test_rows_the_engine_bridged_are_excluded(self) -> None:
         rows = [dict(ACTUAL_ROWS[0]), dict(ACTUAL_ROWS[1])]
-        bridge = {"date": "2026-07-02", "description": "Balance carried forward",
+        bridge = {"date": "2026-07-02",
+                  "description": "Inferred from the balance gap - not in the statement",
                   "debit": 0, "credit": 0, "balance": 40749.5,
                   "flags": ["inferred_from_balance"]}
         row = self.grade(bank_entry(), [rows[0], bridge, rows[1]], count=2)
+        self.assertEqual(row["result"], "pass", row["detail"])
+
+    def test_a_printed_row_whose_balance_was_inferred_is_kept(self) -> None:
+        # A stamp can hide the balance column only; the date and movement were
+        # printed, so the row is real even though its balance was inferred.
+        rows = [dict(ACTUAL_ROWS[0]), dict(ACTUAL_ROWS[1])]
+        rows[1]["flags"] = ["inferred_from_balance"]
+        row = self.grade(bank_entry(), rows)
         self.assertEqual(row["result"], "pass", row["detail"])
 
     def test_a_missing_row_fails(self) -> None:
@@ -170,6 +193,21 @@ class FactsComparisonTests(unittest.TestCase):
         row = self.grade(entry, rows)
         self.assertEqual(row["result"], "fail")
         self.assertIn("facts row 2 amount", row["detail"])
+
+    def test_dr_cr_suffix_facts_read_the_marker_as_the_direction(self) -> None:
+        suffix_facts = [
+            ["01/07/2026", "NEFT Transfer", "1,000.00", "Cr", "41,000.00"],
+            ["02/07/2026", "UPI Payment", "250.50", "Dr", "40,749.50"],
+        ]
+        row = self.grade(bank_entry(suffix_facts))
+        self.assertEqual(row["result"], "pass", row["detail"])
+
+        rows = [dict(ACTUAL_ROWS[0]), dict(ACTUAL_ROWS[1])]
+        rows[0]["credit"] = 0.0
+        rows[0]["debit"] = 1000.0            # direction flipped
+        row = self.grade(bank_entry(suffix_facts), rows)
+        self.assertEqual(row["result"], "fail")
+        self.assertIn("facts row 1 amount", row["detail"])
 
 
 if __name__ == "__main__":

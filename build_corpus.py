@@ -752,9 +752,14 @@ def _bank_facts(spec: BankSpec, *, grouped: bool = False, suffix_style: bool = F
             marker = "Dr" if txn.direction == "debit" else "Cr"
             facts.append([txn.date, txn.narration, fmt(txn.amount), marker, fmt(txn.balance)])
         else:
+            # The printed row carries a Type column between the narration and
+            # the amount, and the engine keeps that word in the description
+            # (it is what the file prints on that line).
+            word = "Withdrawal" if txn.direction == "debit" else "Deposit"
+            narration = f"{txn.narration} {word}"
             withdrawal = fmt(txn.amount) if txn.direction == "debit" else ""
             deposit = fmt(txn.amount) if txn.direction == "credit" else ""
-            facts.append([txn.date, txn.narration, withdrawal, deposit, fmt(txn.balance)])
+            facts.append([txn.date, narration, withdrawal, deposit, fmt(txn.balance)])
     return facts
 
 

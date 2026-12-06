@@ -348,8 +348,11 @@ def grade(entry: dict, actual: dict | None, skipped_names: set[str], ocr_availab
         parsed_rows = [
             candidate
             for candidate in payload_rows
-            if "inferred_from_balance"
-            not in (candidate.get("flags") or candidate.get("validation_flags") or [])
+            if not (
+                "inferred_from_balance"
+                in (candidate.get("flags") or candidate.get("validation_flags") or [])
+                and str(candidate.get("description") or "").startswith("Inferred from the balance gap")
+            )
         ]
         from apps.engine.parsers.bank.money import normalize_date, strip_drcr_marker
         from apps.engine.parsers.bank.patterns import clean_text
@@ -363,7 +366,17 @@ def grade(entry: dict, actual: dict | None, skipped_names: set[str], ocr_availab
             # the balance may sit under a stamp and the narration truncates in
             # OCR, so neither is claimed.
             mode = entry.get("facts_mode") or "full"
-            want_money = (fact_money(fact[2]), fact_money(fact[3]))
+            # The Dr/Cr suffix layout prints the amount and then a marker in
+            # place of the withdrawal/deposit columns.
+            marker = str(fact[3] or "").strip()
+            if marker.casefold() in {"dr", "cr"}:
+                amount = fact_money(fact[2])
+                if marker.casefold() == "dr":
+                    want_money = (amount, "")
+                else:
+                    want_money = ("", amount)
+            else:
+                want_money = (fact_money(fact[2]), fact_money(fact[3]))
             got_money = (fact_money(parsed.get("debit")), fact_money(parsed.get("credit")))
             check(got_money == want_money, f"facts row {index + 1} amount {got_money} != {want_money}")
             if mode == "full":
