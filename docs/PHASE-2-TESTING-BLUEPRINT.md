@@ -144,7 +144,7 @@ trends are visible:
 
 | Metric | How it is measured independently |
 |---|---|
-| Field-level extraction accuracy | Ground truth carries every expected field per document (account no, IFSC, dates, narration tokens, GSTIN, HSN); the grader compares field-by-field, not just row counts — **needs a grader upgrade, PLANNED** |
+| Field-level extraction accuracy | Ground truth carries every expected field per document (account no, IFSC, dates, narration tokens, GSTIN, HSN); the grader compares field-by-field, not just row counts - **live for bank rows (date, narration, withdrawal/deposit, balance on text documents; date and movement on scans; invented bridge rows excluded); invoice-side fields still PLANNED** |
 | Transaction-level accuracy | Row-by-row match on (date, narration, amount, direction) with an exact-match key, duplicates flagged |
 | Debit/credit accuracy | Per-row direction from ground truth; mismatches listed with row numbers |
 | Opening/closing balance | Printed values vs computed ledger; mismatch must be flagged exactly when the ground truth says it should |
@@ -215,7 +215,7 @@ and TDS documents are recorded as not implemented in the coverage matrix.
 
 | Phase | Work | Depends on | Risks | Done when |
 |---|---|---|---|---|
-| **A. Validate infrastructure** | Re-verify the grader's per-file ground truth actually checks fields (not just counts); dry-run one adversarial case end-to-end | Nothing | Ground truth weaker than believed | A grader upgrade plan exists with one probe batch graded |
+| **A. Validate infrastructure** | Re-verify the grader's per-file ground truth actually checks fields (not just counts); dry-run one adversarial case end-to-end | Nothing | Ground truth weaker than believed | **Done 2026-12-06: the audit found that no manifest had ever carried facts, so field checks had never run. Writer fixed, comparator activated, a fresh 100-document bank shard graded 100/100 (scans included), and four defects fixed on the way.** |
 | **B. Sample inventory** | Fetch and licence-audit the public samples; record `docs/SAMPLE-SOURCES.md` | Owner's approval to fetch | Licences unclear; personal data in fixtures | Every sample has a recorded source, licence and PII-audit verdict |
 | **C. Adversarial cases** | Implement the section-3 case list as factory generator options (each case = generator flag + expected outcome) | A | Generator complexity grows | All 28 cases generate with computable ground truth |
 | **D. Independent ground truth** | Field-level manifests; hand-transcribed facts for real samples; cross-format single-ledger truth | A, B | Transcription effort | One firm's month exists in 6 formats with one ledger truth |
