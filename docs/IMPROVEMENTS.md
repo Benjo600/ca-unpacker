@@ -105,6 +105,34 @@ Ground rules:
   page-level variant ladder.  Repeated-digit reads that come back at
   >= 0.95 confidence are not re-checked.
 
+## 2026-12-06 — FIXED: the field-level facts never reached the written manifest
+
+* **Found while auditing the corpus:** every one of the 12,000+ generated
+  shard manifests carried **zero** per-row facts, so the field-by-field
+  comparison added on 2026-12-05 (`corpus_run.py`) had never run on a single
+  factory document.  `Entry` carried the facts, `build_banks` filled them in
+  — but `Entry.manifest()` did not serialise them, and the grader reads the
+  written manifest.  Rows were therefore still judged on counts, totals,
+  balances and flags only.
+* **Impact, stated plainly:** the cumulative baseline's per-row money, date
+  and narration assertions applied to the pilot fixtures only.  The 43,927
+  graded factory documents were graded on row counts and totals.  A single
+  wrong digit that kept the totals intact could have passed unnoticed.
+* **The fix:** `Entry.manifest()` now writes `facts` when an entry has them
+  (and leaves the key out otherwise).  A regression test
+  (`apps/engine/tests/test_corpus_facts.py`, 8 tests) pins both halves:
+  the written manifest carries the rows verbatim, and the grader fails a
+  wrong balance, date, narration or missing row while ignoring the bridge
+  rows the engine inserts.
+* **Verification, end to end:** a fresh bank shard generated through the
+  real factory path (100 documents, 84 carrying facts) is graded through
+  `corpus_run.py` with the field-level comparison active.
+* **What this does not fix:** the 1.2 M already-generated documents cannot
+  be given facts after the fact — regenerating a shard is not bit-identical
+  (variant weights and generator code changed after generation), so a
+  back-fill would describe different documents.  Old shards keep their
+  honest, weaker grading; new shards carry the full facts.
+
 ## 2026-12-05 — Field-level facts now cover dates and narrations
 
 * **The upgrade:** the per-row facts comparison in the grader now asserts
@@ -130,6 +158,11 @@ Ground rules:
   the `unsupported_layout` variant's facts may assert differently under
   the generic parse path — the first mismatch there gets triaged, not
   hidden.
+* **Correction (2026-12-06):** the written-manifest defect above means the
+  facts described here were never actually serialised at the time, so the
+  60/60 pilot result above was a count/total result, not a field-level
+  one.  The comparison itself was correct; it had no data.  Fixed in the
+  entry above.
 
 ## 2026-12-05 — Round 10: field-level facts caught a stamped scan losing six rows
 

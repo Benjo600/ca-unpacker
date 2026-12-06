@@ -449,6 +449,11 @@ class Entry:
             payload["advisory"] = True
         if self.password:
             payload["password"] = self.password
+        # Per-row facts must reach the written manifest: the grader reads them
+        # from there, so dropping them here silently disables the field-level
+        # comparison for the whole corpus.
+        if self.facts:
+            payload["facts"] = [list(item) for item in self.facts]
         return payload
 
 
