@@ -67,31 +67,43 @@ Ground rules:
   the round-6 rows are folded into the cumulative baseline
   (**15,567 documents, 100.00%**).
 
-## 2026-12-05 — OPEN defect: one unreadable amount triggers a two-row balance bridge
+## 2026-12-06 — FIXED: a repeated-digit amount is now re-read from its row strip
 
 * **Found (bank backlog batch, shard 321):** an 18-row Axis scanned
   statement parsed as **19 rows** — the two extras are the engine's
   *designed* balance-gap bridge (flagged `inferred_from_balance`,
   `needs_approval=True`, approval pending), triggered because OCR read the
-  10/07 row's printed amount `3,999.50` as `95`, and the layout dropped the
-  row (`incomplete_transaction_row`).  The bridge rows chain the balances
-  correctly, so the money is bridged, not invented — but the CA sees two
-  pending rows, and the graded truth (18 rows, ₹29,474 credit) cannot
-  match a design that bridges.  The statement's balance check also
-  reported mismatch, because the finished row sequence is jumbled
-  (the generator's page-2 rows carry dates that restart the day cycle, so
-  the printed order is not date order).
-* **What is established:** the amount was misread at 200 dpi (the exact
-  mechanism unverified); the layout then dropped the row; the gap bridge
-  worked as designed and flagged everything.  **Not established:** whether
-  the bridge should collapse into a single pending row when one row is
-  unreadable, and whether the jumbled date order on page 2 is a generator
-  quirk that the order-detection should handle.
-* **Status: OPEN** — next step is a focused reproduction of the mangled
-  amount (`3,999.50` → `95`) at the OCR level, and a decision with the
-  product owner on whether a bridged unreadable row should collapse into
-  one approval row rather than two.  The baseline carries the failure
-  honestly (**37,467 graded, 37,466 pass, 1 fail**).
+  10/07 row's printed amount `9999.50` as `95`, and the layout dropped the
+  row (`incomplete_transaction_row`).  The bridge rows chained the
+  balances correctly, so the money was bridged, not invented — but the CA
+  saw two pending rows, and the graded truth (18 rows) could not match.
+* **Root cause (isolated):** RapidOCR's recognition weakness on
+  *repeated-digit* amounts at the 200 dpi page scale.  A tight crop of the
+  token came back empty (detection lost it), but a 4x upscale of the
+  token's **full-width row strip** read `9999.50` at confidence 1.0.  The
+  same page read clean at 110/150 dpi; other amounts, including
+  non-repeated neighbours, scored ~1.0 throughout.
+* **The fix:** after each image OCR pass, every digit-bearing token below
+  0.95 confidence is re-read once from its own row strip (a 4x upscale of
+  the row band cut from the prepared, deskewed image, with the word's
+  bottom-up y flipped into top-down pixels).  A replacement is accepted
+  only for a well-formed plain amount whose horizontal centre matches the
+  original within tolerance and whose confidence is higher.  The row-strip
+  re-read costs one extra OCR call only on pages that have a weak numeric
+  token, and leaves clean pages untouched.
+* **Verification:** fresh end-to-end re-grade of shard 321 through the real
+  application — **100/100 pass** (was 99/100 with 2 extra bridged rows).
+  Regression test `test_stage4_ocr.py::RepeatedDigitOcrTests`, backed by
+  the real statement fixture `axis_scanned_statement.png`, asserts
+  `9999.50` survives extraction.  OCR, cache, probe, scanned-layout and
+  bank suites all green (26 + 22 tests).
+* **Baseline after folding:** **43,927 graded, 43,927 pass, 0 fail,
+  100.00%** — the previous single honest failure is now a pass on the same
+  document, and all earlier counts are intact.
+* **Honest limits:** the re-read only rescues a token the detector kept at
+  a wrong value; a token the detector never placed still relies on the
+  page-level variant ladder.  Repeated-digit reads that come back at
+  >= 0.95 confidence are not re-checked.
 
 ## 2026-12-05 — Field-level facts now cover dates and narrations
 

@@ -4,6 +4,7 @@ import copy
 import os
 import re
 import shutil
+import sys
 import tempfile
 import threading
 from collections import OrderedDict
@@ -500,7 +501,33 @@ def _ocr_image_once(path: Path, tmp: str, *, min_side: int) -> ExtractedPdf:
         if prepared is None:
             return ExtractedPdf(pdf_type="image_based", page_count=1, engine="none")
         ocr_path, width_pts, height_pts, scale = prepared
-        lines, words, engine = ocr_image_page(ocr_path, 1, width_pts, height_pts, scale)
+        lines, boxes, engine = ocr_image_page(ocr_path, 1, width_pts, height_pts, scale)
+        # The re-read crops the *prepared* image: the word boxes live in the
+        # prepared image's coordinate space (it may have been deskewed), and
+        # their y runs bottom-up (PDF-style), so the strip needs the flip.
+        # The re-read works in tuple space (the shape _rapidocr_words
+        # produces) and converts back to boxes for the returned result.
+        word_tuples = [
+            (b.x, b.y, b.width, b.height, b.text or "", b.confidence) for b in boxes
+        ]
+        rewords = _reread_weak_numeric_words(
+            ocr_path, word_tuples, page_height_pts=height_pts, scale=scale
+        )
+        if rewords != word_tuples:
+            lines = _lines_from_words(rewords, 1)
+            boxes = [
+                WordBox(
+                    page=1,
+                    text=item[4],
+                    x=item[0],
+                    y=item[1],
+                    width=item[2],
+                    height=item[3],
+                    confidence=item[5],
+                )
+                for item in rewords
+            ]
+            engine = f"{engine}+cell_reread"
 
     text = "\n".join(line.text for line in lines)
     return ExtractedPdf(
@@ -508,13 +535,105 @@ def _ocr_image_once(path: Path, tmp: str, *, min_side: int) -> ExtractedPdf:
         page_count=1,
         pages=[PageText(page=1, text=text, needs_ocr=False)],
         lines=lines,
-        words=words,
+        words=boxes,
         engine=engine if lines else "none",
         page_methods={1: engine} if lines else {},
     )
 
 
 _NUMERIC_WORD_RE = re.compile(r"\d")
+_PLAIN_AMOUNT_RE = re.compile(r"^\d+(\.\d{1,2})?$")
+
+
+def _reread_weak_numeric_words(
+    ocr_path: Path,
+    words: list[tuple[float, float, float, float, str, float | None]],
+    *,
+    page_height_pts: float,
+    scale: float,
+) -> list[tuple[float, float, float, float, str, float | None]]:
+    """Re-read digit-bearing tokens whose confidence is not near-perfect.
+
+    Measured on a real statement: RapidOCR read the printed ``9999.50`` as
+    ``95`` at 0.73 while every other amount on the page scored ~1.0.  A
+    narrow crop around the token came back empty (the detection lost it),
+    but a 4x upscale of the token's **full-width row strip** read
+    ``9999.50`` at 0.9999.  The strip is cut from the same prepared image
+    the words came from, with the y band flipped (the word y runs
+    bottom-up, PDF-style, over the prepared image's pixels); the re-read
+    replaces the token only when a valid amount appears at the same
+    horizontal position and the model is *more* confident about it.
+    """
+
+    from PIL import Image
+
+    # ``words`` arrives in tuple space (the shape _rapidocr_words produces).
+    suspicious = [
+        w
+        for w in words
+        if (w[5] is not None and w[5] < 0.95) and w[4] and _NUMERIC_WORD_RE.search(w[4])
+    ]
+    if not suspicious:
+        return words
+    page = Image.open(ocr_path).convert("L")
+    image_height = page.height
+    out: list[tuple[float, float, float, float, str, float | None]] = []
+    replaced = 0
+    for word in words:
+        if word not in suspicious:
+            out.append(word)
+            continue
+        # The word's y runs bottom-up over the display grid; convert to the
+        # prepared image's top-down pixel band.
+        top_px = (page_height_pts - word[1] - word[3]) * scale
+        bottom_px = (page_height_pts - word[1]) * scale
+        crop = page.crop(
+            (
+                0,
+                max(0, int(top_px - word[3] * scale)),
+                page.width,
+                min(image_height, int(bottom_px + word[3] * scale)),
+            )
+        )
+        big = crop.resize(
+            (crop.width * 4, crop.height * 4), Image.Resampling.LANCZOS
+        )
+        with tempfile.TemporaryDirectory(prefix="caunpacker_reread_") as tmp:
+            crop_path = Path(tmp) / "crop.png"
+            big.save(crop_path)
+            rewords, _engine = _rapidocr_words(crop_path, big.width, big.height, 1.0)
+        centre = word[0] + word[2] / 2.0
+        tolerance = max(word[2], word[3] * 2.0)
+        best = None
+        for reword in rewords:
+            # _rapidocr_words returns (x, y, width, height, text, confidence).
+            re_x, re_width = reword[0], reword[2]
+            text = (reword[4] or "").strip()
+            token = text.replace(",", "").replace("₹", "").replace(" ", "")
+            if not token or not _PLAIN_AMOUNT_RE.match(token):
+                continue
+            # Map the re-read token's centre back to page coordinates (the
+            # strip is a 4x upscale of the full-width row) and keep only the
+            # token that sits where the original was.
+            re_centre = (re_x + re_width / 2.0) / 4.0
+            if abs(re_centre - centre) > tolerance:
+                continue
+            confidence = reword[5] if reword[5] is not None else 0.0
+            if best is None or confidence > best[1]:
+                best = (text, confidence)
+        if best and best[1] > (word[5] if word[5] is not None else 0.0):
+            replaced += 1
+            out.append(
+                (word[0], word[1], word[2], word[3], best[0], best[1])
+            )
+        else:
+            out.append(word)
+    if replaced:
+        print(
+            f"Re-read {replaced} weak numeric token(s) from their row strips",
+            file=sys.stderr,
+        )
+    return out
 
 
 def _weak_numeric_confidence(extracted: ExtractedPdf) -> float:

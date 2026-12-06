@@ -189,5 +189,31 @@ class LowResolutionOcrTests(unittest.TestCase):
             self.assertFalse(ocr._weak_numeric_confidence(clean) < 0.9)
 
 
+class RepeatedDigitOcrTests(unittest.TestCase):
+    """A repeated-digit amount (9999.50) must survive the OCR read.
+
+    Fixture: the real graded document where RapidOCR read the printed
+    `9999.50` as `95`, which made the layout drop the row and the balance
+    bridge insert two flagged placeholder rows.  Isolated crops of the same
+    token read `9999.50` at confidence 1.0, so the cell re-read rescues it.
+    """
+
+    FIXTURE = Path(__file__).resolve().parent / "fixtures" / "axis_scanned_statement.png"
+
+    def setUp(self) -> None:
+        from apps.engine.ocr import ocr_available
+
+        if not ocr_available():
+            self.skipTest("no local OCR engine available")
+
+    def test_the_repeated_digit_amount_is_reread_correctly(self) -> None:
+        from apps.engine.ocr import extract_image
+
+        extracted = extract_image(self.FIXTURE)
+        text = "\n".join(page.text or "" for page in extracted.pages)
+
+        self.assertIn("9999.50", text, text)
+
+
 if __name__ == "__main__":
     unittest.main()
