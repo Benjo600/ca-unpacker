@@ -44,7 +44,7 @@ Two hard rules for this table:
 | Landscape / portrait | Tested | Page size is read, not assumed |
 | Multi-column | Partial | Reading order comes from y-bands in `parsers/bank/layout.py`; a two-column letter with a sidebar can interleave |
 | Table-heavy | Tested | `banks/tables.py`, plus coordinate tables from PyMuPDF |
-| Low / high resolution | Partial | OCR renders at scale 2.0 (`ocr.py`); no adaptive scale per page, so a 72-dpi scan is thin |
+| Low / high resolution | Tested | OCR renders at scale 2.0 and, when a digit-bearing word scores below 0.9, retries once at 4.0 and keeps the better pass; a weak token is also re-read from a 4× upscale of its own row strip. Fixtures: `kotak_lowres_statement.png`, `axis_scanned_statement.png`; `test_stage4_ocr.py` |
 | Compressed / large (100 MB cap) | Tested | `dump.py:MAX_FILE_BYTES`; larger files are refused with a plain reason |
 | Archives inside a dump (ZIP/TAR/GZ) | Tested | `archives.py`: flat names, member/count/size caps, no nested archives. A cached expansion is trusted only against a per-file SHA-256 manifest and is rebuilt when it disagrees; device names (`CON`, `NUL`, `COM1`…) and trailing dots/spaces are refused. `test_archives.py` |
 | Damaged / malformed | Tested | `test_visible_parse_failures.py`; a corrupt file is reported, never silently empty |
