@@ -420,6 +420,11 @@ class Entry:
     # prints them, for the grader to compare against the engine's parsed
     # rows one field at a time.
     facts: list[list[str]] = field(default_factory=list)
+    # How much of each fact row is trustworthy: "full" compares date,
+    # narration, withdrawal/deposit and balance; "amounts" compares date and
+    # withdrawal/deposit only (used for scans, where OCR truncates the
+    # narration and a stamp can hide the balance column).
+    facts_mode: str = "full"
     # For archive uploads the engine stores each member under its own flat
     # base name, not the archive's name.  When an entry describes a member
     # rather than the archive itself, ``stored_name`` carries the name the
@@ -454,6 +459,8 @@ class Entry:
         # comparison for the whole corpus.
         if self.facts:
             payload["facts"] = [list(item) for item in self.facts]
+            if self.facts_mode != "full":
+                payload["facts_mode"] = self.facts_mode
         return payload
 
 
@@ -924,7 +931,13 @@ def build_banks(corpus: Corpus, plan: list[tuple[str, int]] | None = None, scale
                     f"banks/{label}.png",
                     Entry(path=f"banks/{label}.png", family="banks", kind="bank", rows=expected_rows,
                           totals=totals, balance_status=balance, flags=flags, notes=notes,
-                          requires=requires),
+                          requires=requires,
+                          # A scan still prints each movement: the date and the
+                          # amount are asserted, the narration and balance are
+                          # not (OCR truncates narrations and a stamp can cover
+                          # the balance column).
+                          facts=_bank_facts(spec, grouped=grouped, suffix_style=suffix),
+                          facts_mode="amounts"),
                 )
                 continue
             elif variant == "encrypted":

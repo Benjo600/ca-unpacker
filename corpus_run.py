@@ -359,13 +359,20 @@ def grade(entry: dict, actual: dict | None, skipped_names: set[str], ocr_availab
                 check(False, f"facts: parsed row {index + 1} missing")
                 break
             parsed = parsed_rows[index]
-            want = (fact_money(fact[2]), fact_money(fact[3]), fact_money(fact[4]))
-            got = (
-                fact_money(parsed.get("debit")),
-                fact_money(parsed.get("credit")),
-                fact_money(parsed.get("balance")),
-            )
-            check(got == want, f"facts row {index + 1}: {got} != {want}")
+            # "amounts" mode (scans): the date and the movement are asserted;
+            # the balance may sit under a stamp and the narration truncates in
+            # OCR, so neither is claimed.
+            mode = entry.get("facts_mode") or "full"
+            want_money = (fact_money(fact[2]), fact_money(fact[3]))
+            got_money = (fact_money(parsed.get("debit")), fact_money(parsed.get("credit")))
+            check(got_money == want_money, f"facts row {index + 1} amount {got_money} != {want_money}")
+            if mode == "full":
+                want_balance = fact_money(fact[4])
+                got_balance = fact_money(parsed.get("balance"))
+                check(
+                    got_balance == want_balance,
+                    f"facts row {index + 1} balance {got_balance} != {want_balance}",
+                )
             # The date the file printed, normalised on both sides (the engine
             # always emits ISO from the same helper).
             want_date = normalize_date(fact[0]) or fact[0]
@@ -373,16 +380,17 @@ def grade(entry: dict, actual: dict | None, skipped_names: set[str], ocr_availab
                 parsed.get("date") == want_date,
                 f"facts row {index + 1} date {parsed.get('date')!r} != {want_date!r}",
             )
-            # The narration, compared the way the engine reads it: whitespace
-            # collapsed and Dr/Cr markers stripped on both sides.
-            want_narration = strip_drcr_marker(clean_text(fact[1] or "")).casefold()
-            got_narration = strip_drcr_marker(
-                clean_text(str(parsed.get("description") or ""))
-            ).casefold()
-            check(
-                got_narration == want_narration,
-                f"facts row {index + 1} narration {got_narration!r} != {want_narration!r}",
-            )
+            if mode == "full":
+                # The narration, compared the way the engine reads it:
+                # whitespace collapsed and Dr/Cr markers stripped on both sides.
+                want_narration = strip_drcr_marker(clean_text(fact[1] or "")).casefold()
+                got_narration = strip_drcr_marker(
+                    clean_text(str(parsed.get("description") or ""))
+                ).casefold()
+                check(
+                    got_narration == want_narration,
+                    f"facts row {index + 1} narration {got_narration!r} != {want_narration!r}",
+                )
 
     check(row["actual_kind"] == expected["kind"], f"kind {row['actual_kind']!r} != {expected['kind']!r}")
     if expected["outcome"]:

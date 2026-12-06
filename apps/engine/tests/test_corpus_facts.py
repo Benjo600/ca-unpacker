@@ -77,6 +77,7 @@ class ManifestFactsTests(unittest.TestCase):
             written = manifest["files"][0]
             self.assertEqual(written["facts"], FACTS)
             self.assertEqual(written["rows"], 2)
+            self.assertNotIn("facts_mode", written)  # "full" is the default
 
     def test_an_entry_without_facts_keeps_the_manifest_clean(self) -> None:
         from build_corpus import Corpus, Entry
@@ -90,6 +91,22 @@ class ManifestFactsTests(unittest.TestCase):
 
             manifest = json.loads((Path(tmp) / "manifest.json").read_text(encoding="utf-8"))
             self.assertNotIn("facts", manifest["files"][0])
+
+
+class BankBuilderFactsTests(unittest.TestCase):
+    def test_build_banks_records_facts_for_every_text_statement(self) -> None:
+        from build_corpus import Corpus, build_banks
+
+        with tempfile.TemporaryDirectory() as tmp:
+            corpus = Corpus(Path(tmp), seed=11, profile="test", write_gallery=False)
+            build_banks(corpus, plan=[("clean_text", 3)], extras=False)
+            corpus.write_manifest()
+
+            manifest = json.loads((Path(tmp) / "manifest.json").read_text(encoding="utf-8"))
+            self.assertEqual(len(manifest["files"]), 3)
+            for written in manifest["files"]:
+                self.assertTrue(written["facts"], written["path"])
+                self.assertEqual(len(written["facts"]), written["rows"])
 
 
 class FactsComparisonTests(unittest.TestCase):
@@ -135,6 +152,24 @@ class FactsComparisonTests(unittest.TestCase):
         row = self.grade(bank_entry(), [dict(ACTUAL_ROWS[0])])
         self.assertEqual(row["result"], "fail")
         self.assertIn("parsed row 2 missing", row["detail"])
+
+    def test_scan_mode_asserts_the_movement_but_not_balance_or_narration(self) -> None:
+        entry = bank_entry()
+        entry["facts_mode"] = "amounts"
+        rows = [dict(ACTUAL_ROWS[0]), dict(ACTUAL_ROWS[1])]
+        rows[1]["balance"] = 99999.0          # unreadable behind a stamp
+        rows[1]["description"] = "UPI Pay"    # OCR truncation
+        row = self.grade(entry, rows)
+        self.assertEqual(row["result"], "pass", row["detail"])
+
+    def test_scan_mode_still_fails_a_wrong_amount(self) -> None:
+        entry = bank_entry()
+        entry["facts_mode"] = "amounts"
+        rows = [dict(ACTUAL_ROWS[0]), dict(ACTUAL_ROWS[1])]
+        rows[1]["debit"] = 250.05            # 250.50 misread
+        row = self.grade(entry, rows)
+        self.assertEqual(row["result"], "fail")
+        self.assertIn("facts row 2 amount", row["detail"])
 
 
 if __name__ == "__main__":
