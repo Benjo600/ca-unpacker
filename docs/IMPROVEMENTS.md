@@ -15,6 +15,32 @@ Ground rules:
 
 ---
 
+## 2026-12-07 — VERIFIED CLOSED: the skewed-scan row/balance finding (batch 321)
+
+* **The claim being checked:** the 18-row Axis scanned statement in batch 000321
+  was first written up as "balance words band with the wrong rows", then
+  reclassified as "one unreadable amount triggers a two-row balance bridge".
+  The second diagnosis was the accurate one, and the misread itself was fixed
+  on 2026-12-06 by the row-strip re-read.
+* **Fresh verification (2026-12-07 11:37 IST, revision `45c4012`):** the
+  document was re-read alone through the real engine, in an isolated sandbox,
+  with current code — not taken from an old result file.
+  * **before** (2026-12-05): 19 rows, credit ₹1,170,001.00, debit
+    ₹1,148,936.00, flag `inferred_from_balance`, **failed**;
+  * **after**: 18 rows, credit ₹29,474.00, debit ₹8,409.00, balance `match`,
+    no flags, **passed**;
+  * the engine logged "Re-read 1 weak numeric token(s) from their row strips",
+    i.e. the designed repair path ran, found the printed amount, and the two
+    bridge rows were never needed.
+* **Evidence:** `11_REPORTS/evidence-shard321-before.csv` and
+  `11_REPORTS/evidence-shard321-after.csv` in the factory root.
+* **Status: CLOSED.** The band-association symptom does not reproduce: rows
+  pair with their own balances and both totals equal the truth exactly.
+* **Still open, and explicitly not a code defect:** when a printed row is
+  genuinely unreadable, the gap bridge produces two pending approval rows
+  rather than one. Whether that should collapse into a single approval row is
+  a product-owner decision; nothing was changed unilaterally here.
+
 ## 2026-12-05 — a low-resolution scan misread one balance (found in the bank backlog)
 
 * **Bug discovered (bank backlog batch, shard 146):** a 910x1287-pixel scan

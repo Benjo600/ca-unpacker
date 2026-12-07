@@ -1,0 +1,120 @@
+{
+  "programme": "ANTARDOC synthetic-document quality assurance",
+  "note": "Machine-verified state, rebuilt from the factory root on disk. Where the handover prose and the disk disagree, this file follows the disk.",
+  "written_at": "2026-12-07T11:42:00+05:30",
+  "written_at_utc": "2026-12-07T06:12:00+00:00",
+  "branch": "darshan-branch",
+  "commit": "45c40126d9f14224aefda21234d7332a10651eab",
+  "origin_branch_commit": "45c40126d9f14224aefda21234d7332a10651eab",
+  "pushed": true,
+  "never_push_to_main": true,
+  "factory_root": "C:\\Users\\darsh\\AppData\\Local\\CAUnpackerTestFactory",
+  "corpus": {
+    "seed": 2026,
+    "shard_size": 100,
+    "shards_complete_on_disk": 12134,
+    "shards_in_generation_checkpoint": 12126,
+    "documents_generated_verified": 1213400,
+    "documents_generated_checkpoint": 1212200,
+    "bytes_checkpoint": 18173873505,
+    "bytes_estimated_on_disk_gb": 17.35,
+    "failed_generation_shards": 0,
+    "staging_leftovers": 12,
+    "generation_policy": "paused by owner instruction; no new documents are generated"
+  },
+  "grading": {
+    "documents_graded": 48827,
+    "passed": 48827,
+    "failed": 0,
+    "unable_to_grade": 0,
+    "infrastructure_errors": 0,
+    "accuracy": 1.0,
+    "shards_graded": 467,
+    "shard_range_graded": "shard-000000..shard-000466",
+    "pilot_graded_csvs": 29,
+    "pilot_graded_documents": 2127,
+    "last_batch": {
+      "shards": "shard-000455..shard-000466",
+      "documents": 1200,
+      "started_at": "2026-12-07T11:15:36+05:30",
+      "finished_at": "2026-12-07T11:37:20+05:30",
+      "exit_codes": "0 for all 12 shards",
+      "docs_per_hour": 3220,
+      "folded_at": "2026-12-07T11:40:00+05:30"
+    },
+    "baseline_written_at_utc": "2026-12-07T06:10:00+00:00",
+    "results_fresh_folder_files": 0,
+    "results_archive_csvs": 496
+  },
+  "queue": {
+    "next_shard": "shard-000467",
+    "pending_shards": 11667,
+    "pending_documents": 1166700,
+    "grading_coverage_fraction": 0.04024,
+    "running_batch": "12 shards, 2 workers, log grade-batch-1140.log"
+  },
+  "workers": {
+    "runner": "grade_parallel.py",
+    "concurrency": 2,
+    "batch_size_shards": 12,
+    "measured_speed_docs_per_hour": 3220,
+    "machine": {
+      "cpu": "AMD Ryzen 5 5600H, 6 cores / 12 threads",
+      "ram_total_gb": 7.3,
+      "ram_free_gb_during_grading": 1.0
+    },
+    "policy": "two workers proved stable; raise concurrency only while free physical memory stays above ~1 GB and no paging is observed"
+  },
+  "storage": {
+    "disk_free_gb": 199.3,
+    "corpus_and_results_gb": 18.2,
+    "ceiling_gb": 25,
+    "status": "healthy"
+  },
+  "schedule_asia_kolkata": {
+    "window": "10:45 to 01:30",
+    "existing_automations": [
+      { "name": "10:45 morning report", "cron": "45 10 * * *", "file": "progress-1045.md" },
+      { "name": "12:15 midday report", "cron": "15 12 * * *", "file": "progress-1215.md" },
+      { "name": "14:15 progress report", "cron": "15 14 * * *", "file": "progress-1415.md" },
+      { "name": "15:45 progress report", "cron": "45 15 * * *", "file": "progress-1545.md" },
+      { "name": "21:00 evening report", "cron": "0 21 * * *", "file": "progress-2100.md" },
+      { "name": "01:00 final report", "cron": "0 1 * * *", "file": "progress-0100.md" }
+    ],
+    "duplicate_schedules_created": false
+  },
+  "resume": {
+    "command": ".venv\\Scripts\\python.exe grade_parallel.py --limit 12 --workers 2",
+    "then": ".venv\\Scripts\\python.exe factory_report.py    # folds 07_RESULTS into the baseline and SUPERVISOR.json",
+    "safety": "grade_parallel skips any shard whose CSV already exists in 07_RESULTS or 08_REGRESSION, so a restart never duplicates completed work"
+  },
+  "known_bugs": {
+    "open": [],
+    "closed_with_evidence": [
+      {
+        "id": "skewed-scan-band-association",
+        "verified_at": "2026-12-07T11:37:51+05:30",
+        "commit": "45c4012",
+        "evidence": "11_REPORTS/evidence-shard321-before.csv, 11_REPORTS/evidence-shard321-after.csv",
+        "before": "19 rows, credit 1170001.00, debit 1148936.00, flag inferred_from_balance, fail",
+        "after": "18 rows, credit 29474.00, debit 8409.00, balance match, no flags, pass"
+      }
+    ],
+    "open_design_questions": [
+      {
+        "id": "bridge-row-count",
+        "summary": "an unreadable printed row is bridged with two pending approval rows; collapsing to one is a product-owner decision, not a defect"
+      }
+    ],
+    "fixed_recently": [
+      "second opinion could replace a clean reading (45c4012)",
+      "facts never written into manifests (10aed3e)",
+      "Dr/Cr suffix truth format (3fdcc63)",
+      "stamped row discarded as a bridge row (72ec3da)",
+      "month-name date year leaked into narration (3fdcc63)",
+      "repeated-digit amount read as 95 (9581636)",
+      "unequal CGST/SGST halves passed sum checks",
+      "low-resolution scan misread one balance token (quality-triggered re-read)"
+    ]
+  }
+}
