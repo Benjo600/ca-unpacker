@@ -56,7 +56,7 @@ export async function loadUserOrg(userId: string) {
 
   const { data: org, error: orgError } = await admin
     .from("organizations")
-    .select("plan")
+    .select("plan, plan_paid_through")
     .eq("id", profile.org_id)
     .single();
 
@@ -64,5 +64,9 @@ export async function loadUserOrg(userId: string) {
     throw errorResponse("Organization not found", 404);
   }
 
-  return { orgId: profile.org_id as string, plan: org.plan as string };
+  return {
+    orgId: profile.org_id as string,
+    plan: org.plan as string,
+    paidThrough: org.plan_paid_through as string | null,
+  };
 }

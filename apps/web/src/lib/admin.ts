@@ -34,7 +34,7 @@ export interface PlanHistoryEntry {
 }
 
 export interface AdminFirmDetail {
-  org: AdminOrg;
+  org: AdminOrg & { plan_paid_through: string | null };
   devices: AdminDevice[];
   plan_history: PlanHistoryEntry[];
   history_truncated: boolean;
@@ -130,6 +130,20 @@ export async function updateOrgPlan(
   }
 
   return (await res.json()) as AdminUpdatePlanResponse;
+}
+
+export class PlanDateConflictError extends Error {}
+
+export async function updateOrgPlanDate(orgId: string, paidThrough: string | null, expected: string | null) {
+  const res = await fetch(`${functionsBaseUrl()}/admin-update-plan`, {
+    method: "POST", headers: await authHeaders(),
+    body: JSON.stringify({ org_id: orgId, paid_through: paidThrough, expected_paid_through: expected }),
+  });
+  if (res.status === 403) throw new AdminForbiddenError();
+  if (res.status === 409) throw new PlanDateConflictError("The date changed. Reload the firm before saving.");
+  if (!res.ok) throw new Error(await readErrorMessage(res) || "Could not save the paid-through date.");
+  const data = (await res.json()) as { plan_paid_through: string | null };
+  return data.plan_paid_through;
 }
 
 export class AdminMfaRequiredError extends Error {}

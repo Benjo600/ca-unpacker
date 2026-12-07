@@ -15,7 +15,7 @@ Deno.serve(async (req) => {
     const orgId = requireUuid(new URL(req.url).searchParams.get("org_id"), "org_id");
     const admin = serviceClient();
     const { data: org, error: orgError } = await admin.from("organizations")
-      .select("id, name, plan, created_at").eq("id", orgId).maybeSingle();
+      .select("id, name, plan, created_at, plan_paid_through").eq("id", orgId).maybeSingle();
     if (orgError) throw orgError;
     if (!org) return errorResponse("Firm not found", 404);
 

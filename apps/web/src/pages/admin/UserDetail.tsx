@@ -2,12 +2,14 @@ import { FormEvent, useEffect, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { ArrowLeft } from "lucide-react";
 import PlanBadge from "../../components/PlanBadge";
-import { Alert, FieldLabel, PrimaryButton, SelectInput } from "../../components/ui";
+import { Alert, FieldLabel, PrimaryButton, SelectInput, TextInput } from "../../components/ui";
 import {
   currentMonthLabel,
   fetchAdminFirm,
   fileLimitForPlan,
   PlanConflictError,
+  PlanDateConflictError,
+  updateOrgPlanDate,
   formatDate,
   formatFileLimit,
   updateOrgPlan,
@@ -30,6 +32,7 @@ export default function UserDetail() {
 function FirmDetail({ id }: { id: string }) {
   const [detail, setDetail] = useState<AdminFirmDetail | null>(null);
   const [plan, setPlan] = useState<PlanType>("starter");
+  const [paidThrough, setPaidThrough] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
@@ -40,6 +43,7 @@ function FirmDetail({ id }: { id: string }) {
   function applyDetail(data: AdminFirmDetail) {
     setDetail(data);
     setPlan(data.org.plan);
+    setPaidThrough(data.org.plan_paid_through ?? "");
   }
 
   useEffect(() => {
@@ -90,6 +94,29 @@ function FirmDetail({ id }: { id: string }) {
     } finally {
       setSaving(false);
     }
+  }
+
+  async function handleDateSubmit(e: FormEvent) {
+    e.preventDefault();
+    if (!org || saving || (paidThrough || null) === org.plan_paid_through) return;
+    setSaving(true);
+    setError(null);
+    setMessage(null);
+    try {
+      const saved = await updateOrgPlanDate(org.id, paidThrough || null, org.plan_paid_through);
+      setDetail((prev) => prev && { ...prev, org: { ...prev.org, plan_paid_through: saved } });
+      setPaidThrough(saved ?? "");
+      setMessage(saved ? "Paid-through date saved." : "Paid-through date cleared.");
+    } catch (err) {
+      if (err instanceof PlanDateConflictError) {
+        try {
+          applyDetail(await fetchAdminFirm(id));
+          setError("Another admin changed the date. Review the updated value before saving again.");
+        } catch { setError(err.message); }
+      } else {
+        setError(err instanceof Error ? err.message : "Could not save the paid-through date.");
+      }
+    } finally { setSaving(false); }
   }
 
   if (loading) {
@@ -224,6 +251,20 @@ function FirmDetail({ id }: { id: string }) {
               </PrimaryButton>
 
             </div>
+          </form>
+          <form className="mt-7 max-w-md space-y-4 border-t border-rule pt-5" onSubmit={handleDateSubmit}>
+            <div>
+              <FieldLabel htmlFor="plan-paid-through">Paid through (UTC)</FieldLabel>
+              <TextInput id="plan-paid-through" type="date" min="2000-01-01" max="9999-12-31"
+                value={paidThrough} onChange={(e) => setPaidThrough(e.target.value)} disabled={saving}
+                aria-describedby="plan-date-help" />
+              <p id="plan-date-help" className="mt-2 text-sm text-mute">
+                Customers see a notice in the last seven days. Clear the date to turn off notices.
+                This does not change access or monthly usage.
+              </p>
+            </div>
+            <PrimaryButton type="submit" disabled={saving || (paidThrough || null) === org.plan_paid_through}
+              className="!w-auto px-6">Save date</PrimaryButton>
           </form>
         </section>
         <section className="rounded-xl border border-rule/80 bg-white p-6 shadow-card lg:col-span-3">
