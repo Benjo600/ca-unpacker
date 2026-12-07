@@ -1,12 +1,14 @@
 {
   "programme": "ANTARDOC synthetic-document quality assurance",
-  "note": "Machine-verified state, rebuilt from the factory root on disk. Where the handover prose and the disk disagree, this file follows the disk.",
-  "written_at": "2026-12-07T11:42:00+05:30",
-  "written_at_utc": "2026-12-07T06:12:00+00:00",
+  "note": "Machine-verified state, rebuilt from the factory root on disk. Where the handover prose and the disk disagree, this file follows the disk. Coverage is quoted on shards, which is unambiguous: graded shards / complete shards.",
+  "written_at": "2026-12-07T12:30:00+05:30",
+  "written_at_utc": "2026-12-07T07:00:00+00:00",
   "branch": "darshan-branch",
-  "commit": "45c40126d9f14224aefda21234d7332a10651eab",
-  "origin_branch_commit": "45c40126d9f14224aefda21234d7332a10651eab",
+  "commit": "4be42c1635937691d98f3632b0870b4bd00842d6",
+  "origin_branch_commit": "4be42c1635937691d98f3632b0870b4bd00842d6",
   "pushed": true,
+  "push_verified_at": "2026-12-07T12:24:00+05:30",
+  "push_verification": "git ls-remote origin refs/heads/darshan-branch matches the local HEAD",
   "never_push_to_main": true,
   "factory_root": "C:\\Users\\darsh\\AppData\\Local\\CAUnpackerTestFactory",
   "corpus": {
@@ -15,7 +17,6 @@
     "shards_complete_on_disk": 12134,
     "shards_in_generation_checkpoint": 12126,
     "documents_generated_verified": 1213400,
-    "documents_generated_checkpoint": 1212200,
     "bytes_checkpoint": 18173873505,
     "bytes_estimated_on_disk_gb": 17.35,
     "failed_generation_shards": 0,
@@ -23,41 +24,58 @@
     "generation_policy": "paused by owner instruction; no new documents are generated"
   },
   "grading": {
-    "documents_graded": 48827,
-    "passed": 48827,
+    "documents_graded": 51227,
+    "passed": 51227,
     "failed": 0,
     "unable_to_grade": 0,
     "infrastructure_errors": 0,
     "accuracy": 1.0,
-    "shards_graded": 467,
-    "shard_range_graded": "shard-000000..shard-000466",
+    "shards_graded": 491,
+    "shard_range_graded": "shard-000000..shard-000490",
     "pilot_graded_csvs": 29,
     "pilot_graded_documents": 2127,
-    "last_batch": {
-      "shards": "shard-000455..shard-000466",
-      "documents": 1200,
-      "started_at": "2026-12-07T11:15:36+05:30",
-      "finished_at": "2026-12-07T11:37:20+05:30",
-      "exit_codes": "0 for all 12 shards",
-      "docs_per_hour": 3220,
-      "folded_at": "2026-12-07T11:40:00+05:30"
-    },
-    "baseline_written_at_utc": "2026-12-07T06:10:00+00:00",
+    "batches_this_session": [
+      {
+        "shards": "shard-000455..shard-000466",
+        "documents": 1200,
+        "started_at": "2026-12-07T11:15:36+05:30",
+        "finished_at": "2026-12-07T11:37:20+05:30",
+        "failures": 0,
+        "docs_per_hour": 3220
+      },
+      {
+        "shards": "shard-000467..shard-000478",
+        "documents": 1200,
+        "started_at": "2026-12-07T11:41:00+05:30",
+        "finished_at": "2026-12-07T12:01:31+05:30",
+        "failures": 0,
+        "docs_per_hour": 3512
+      },
+      {
+        "shards": "shard-000479..shard-000490",
+        "documents": 1200,
+        "started_at": "2026-12-07T12:04:00+05:30",
+        "finished_at": "2026-12-07T12:26:14+05:30",
+        "failures": 0,
+        "docs_per_hour": 3848
+      }
+    ],
+    "baseline_written_at_utc": "2026-12-07T06:57:00+00:00",
     "results_fresh_folder_files": 0,
-    "results_archive_csvs": 496
+    "results_archive_csvs": 520
   },
   "queue": {
-    "next_shard": "shard-000467",
-    "pending_shards": 11667,
-    "pending_documents": 1166700,
-    "grading_coverage_fraction": 0.04024,
-    "running_batch": "12 shards, 2 workers, log grade-batch-1140.log"
+    "next_shard": "shard-000491",
+    "pending_shards": 11643,
+    "pending_documents": 1164300,
+    "coverage_graded_shards_over_complete_shards": 0.04047,
+    "running_batch": "12 shards, 2 workers, log grade-batch-1230.log"
   },
   "workers": {
     "runner": "grade_parallel.py",
     "concurrency": 2,
     "batch_size_shards": 12,
-    "measured_speed_docs_per_hour": 3220,
+    "measured_speed_docs_per_hour": 3848,
     "machine": {
       "cpu": "AMD Ryzen 5 5600H, 6 cores / 12 threads",
       "ram_total_gb": 7.3,

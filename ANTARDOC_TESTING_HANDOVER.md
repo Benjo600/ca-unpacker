@@ -1,7 +1,9 @@
 # ANTARDOC testing programme — handover
 
 **Written:** 2026-12-07 11:20 IST, at the start of the continuation session.
-**Branch:** `darshan-branch` @ `45c4012` (equals `origin/darshan-branch`; never main).
+**Branch:** `darshan-branch` @ `00d2283` (equals `origin/darshan-branch`, pushed
+and confirmed with `git ls-remote` at 11:49 IST; never main). The code fix
+before it was `45c4012`.
 **Machine record:** `ANTARDOC_TESTING_CHECKPOINT.json` next to this file is the
 authoritative number set. Read it first; this page explains it.
 
@@ -24,14 +26,14 @@ those machine files, not from the old prose.
 | Documents generated | 1,213,400 | 12,134 shards × 100 |
 | Generation checkpoint | 12,126 shards / 1,212,200 docs / 18.17 GB | `state.json` (written 2026-12-04T18:49Z, before the last 8 shards) |
 | Failed generation shards | 0 | `state.json` |
-| Documents graded through the app | 48,827 | `baseline.json` @ 2026-12-07T06:10Z |
-| Passed / failed | 48,827 / 0 | same |
-| Shards graded | 467 (`shard-000000`..`shard-000466`) | 467 shard CSVs in `08_REGRESSION` |
+| Documents graded through the app | 51,227 | `baseline.json` @ 2026-12-07T06:57Z |
+| Passed / failed | 51,227 / 0 | same |
+| Shards graded | 491 (`shard-000000`..`shard-000490`) | 491 shard CSVs in `08_REGRESSION` |
 | Pilot / adversarial CSVs graded | 29 files, 2,127 documents | `08_REGRESSION` non-shard CSVs |
-| Pending shards | 11,667 | 12,134 − 467 |
-| Pending documents | 1,166,700 | 11,667 × 100 |
-| Grading coverage | 4.02% of the corpus | 46,700 graded shard documents ÷ 1,213,400 |
-| Last batch folded | `shard-000455`..`shard-000466`, 1,200 documents, all exit 0 (11:15–11:37 IST) | batch log, folded 11:40 |
+| Pending shards | 11,643 | 12,134 − 491 |
+| Pending documents | 1,164,300 | 11,643 × 100 |
+| Grading coverage | 4.05% of shards graded | 491 ÷ 12,134 |
+| Last batch folded | `shard-000479`..`shard-000490`, 1,200 documents, all exit 0 (12:04–12:26 IST) | batch log, folded 12:28 |
 | Last re-grade | `shard-000448` (2026-12-07 11:09 IST), now 100/100 | `regrade-shard448.log`, baseline |
 | Disk free | 199.4 GB | volume query |
 | Corpus on disk | ≈17.4 GB measured by sampling, 18.17 GB in the checkpoint | shard size sampling |
@@ -60,14 +62,42 @@ missing shard CSVs, matching the enumerated gap list.
    Windows scheduled task exists for this programme. The reporting crons live
    in the assistant's automation list, not in Task Scheduler.
 
+## Reporting (session-free)
+
+Six daily reports at 10:45, 12:30, 14:15, 15:45, 21:00 and 01:00 IST. They are
+plain shell automations: each runs
+`.venv\Scripts\python.exe scheduled_report.py --slot <slot>`, which needs no
+chat session, no model and no network. Each writes
+`11_REPORTS/scheduled-<slot>-<YYYYMMDD-HHMM>.md` and refreshes
+`11_REPORTS/.scheduled-report-state.json` so the next report can say what moved
+since the last one.
+
+What each report states, with its data source: documents generated (shard
+directories carrying a completion marker on disk), shards generated and graded,
+documents graded through the real application (folded baseline plus result rows
+still awaiting a fold), passed, failed, backlog (pending shards × 100), coverage
+(graded shards ÷ complete shards), current and last completed batch, measured
+speed from the batch log, live worker detail, accuracy by family, latest
+register entries, the recorded regression-test result, git branch, HEAD, push
+status verified with `git ls-remote`, disk and memory, and blockers.
+
+The report is read-only with respect to grading: it never pauses a batch,
+starts one, or edits engine code. It is not independent of the machine: if
+OpenCode is not running (or the laptop is off) at the scheduled minute, the
+report does not run; the run is recorded as missed/late and the next one picks
+up from the same checkpoint, so no number is invented in the gap.
+
+Regression test for the reporting arithmetic:
+`apps/engine/tests/test_scheduled_report.py` (4 tests, passing 2026-12-07).
+
 ## Honest limits (do not overstate)
 
 - Only the newest ≈1,400 graded documents carry per-row date / narration /
   money facts. The earlier ≈47,000 were graded on counts, totals, balances and
   flags only. Old shards cannot be upgraded, because regeneration is not
-  bit-identical. Field-level coverage is therefore a small slice, not 48,827.
+  bit-identical. field-level coverage is therefore a small slice, not 51,227.
 - "100% accuracy" means: every graded document matched its manifest. It is
-  not a claim about the 1,166,700 documents that have not been graded.
+  not a claim about the 1,164,300 documents that have not been graded.
 - Scanned-document grading depends on the local OCR engine (rapidocr, in
   process). Tesseract is not installed on this machine; that is expected and
   already reflected in the corpus.
@@ -119,4 +149,4 @@ restart never re-grades finished work. `factory_report.py` deduplicates by
 
 Run the two commands above, in that order, every batch; update
 `ANTARDOC_TESTING_CHECKPOINT.json` and this page after each fold. The queue
-resumes at `shard-000467`.
+resumes at `shard-000491`.
