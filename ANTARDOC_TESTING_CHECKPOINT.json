@@ -24,14 +24,14 @@
     "generation_policy": "paused by owner instruction; no new documents are generated"
   },
   "grading": {
-    "documents_graded": 88427,
-    "passed": 88422,
+    "documents_graded": 89227,
+    "passed": 89222,
     "failed": 5,
     "unable_to_grade": 0,
     "infrastructure_errors": 0,
-    "accuracy": 1.0,
-    "shards_graded": 863,
-    "shard_range_graded": "shard-000000..shard-000862",
+    "accuracy": 0.999944,
+    "shards_graded": 871,
+    "shard_range_graded": "shard-000000..shard-000870",
     "pilot_graded_csvs": 29,
     "pilot_graded_documents": 2127,
     "batches_this_session": [
@@ -68,16 +68,16 @@
         "docs_per_hour": 4000
       }
     ],
-    "baseline_written_at_utc": "2026-12-07T07:23:00+00:00",
+    "baseline_written_at_utc": "2026-12-07T19:51:49+00:00",
     "results_fresh_folder_files": 0,
-    "results_archive_csvs": 892
+    "results_archive_csvs": 900
   },
   "queue": {
-    "next_shard": "shard-000863",
-    "pending_shards": 11271,
-    "pending_documents": 1127100,
-    "coverage_graded_shards_over_complete_shards": 0.07112,
-    "running_batch": "12 shards, 2 workers, log grade-batch-0106.log"
+    "next_shard": "shard-000871",
+    "pending_shards": 11263,
+    "pending_documents": 1126300,
+    "coverage_graded_shards_over_complete_shards": 0.07178,
+    "running_batch": "none - workers stopped by owner instruction at 01:21 on 2026-12-08"
   },
   "workers": {
     "runner": "grade_parallel.py",
@@ -139,7 +139,33 @@
     "safety": "grade_parallel skips any shard whose CSV already exists in 07_RESULTS or 08_REGRESSION, so a restart never duplicates completed work"
   },
   "known_bugs": {
-    "open": [],
+    "open": [
+      {
+        "id": "lowres-amount-misread-bridge",
+        "priority": "P1",
+        "summary": "a low-resolution scan reads one printed amount high by X; the engine bridges X, so the row count is 19 against 18 and both totals are X high",
+        "instances": 5,
+        "fixtures": [
+          {
+            "document": "Kotak_lowres_image_094_Jul2026.png",
+            "shards": [
+              "shard-000721",
+              "shard-000740",
+              "shard-000798"
+            ]
+          },
+          {
+            "document": "Hdfc_lowres_image_095_Jul2026.png",
+            "shards": [
+              "shard-000756",
+              "shard-000813"
+            ]
+          }
+        ],
+        "evidence": "08_REGRESSION/shard-000721.csv, -000740.csv, -000756.csv, -000798.csv, -000813.csv in the factory root",
+        "next_step": "chain-checked 4x row-strip re-read; accept a new value only when the printed balance arithmetic ties; never invent amounts; keep genuine missing-transaction bridges; leave ambiguity pending approval"
+      }
+    ],
     "closed_with_evidence": [
       {
         "id": "skewed-scan-band-association",
@@ -165,6 +191,24 @@
       "repeated-digit amount read as 95 (9581636)",
       "unequal CGST/SGST halves passed sum checks",
       "low-resolution scan misread one balance token (quality-triggered re-read)"
+    ]
+  },
+  "session_state": {
+    "state": "stopped by owner instruction",
+    "stopped_at": "2026-12-08T01:21:00+05:30",
+    "workers_alive": 0,
+    "schedules_active": 0,
+    "schedules_paused": 6,
+    "next_batch_to_resume": "shard-000871",
+    "partial_batch_note": "shards 000871 and 000872 were in flight when the runner was stopped; they wrote no result file, so they will be re-graded from scratch with no duplication.",
+    "first_task_next_session": "fix the recurring low-resolution OCR defect (chain-checked 4x row-strip re-read) with the five preserved fixtures",
+    "schedules_to_recreate_next_session": [
+      "10:45",
+      "12:30",
+      "14:15",
+      "15:45",
+      "21:00",
+      "01:00"
     ]
   }
 }
