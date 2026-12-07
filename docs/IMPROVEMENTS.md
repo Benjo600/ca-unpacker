@@ -32,8 +32,29 @@ Ground rules:
   Either a printed balance on that page was read ₹2,106.25 out, or a printed row
   was lost and the bridge took its place. The bridge is flagged for the CA in
   either case.
-* **Status: OPEN.** Next step is the OCR word dump for that page to name the
-  wrong token. The document, shard and result row are preserved.
+* **Second instance (batch 000740):** the same shape on a different generated
+  file of the same name. Here the arithmetic names the culprit: the running
+  balance before the suspect row is ₹7,68,218.25 and the next printed balance is
+  ₹7,67,061.00, which needs a debit of **₹1,157.25**, but the row was read as
+  **₹2,292.50** — exactly ₹1,135.25 too much. The engine then invented a
+  ₹1,135.25 bridge, so both totals came out ₹1,135.25 high while every printed
+  row was present. The debit, the credit total and the bridge all differ from
+  the truth by the same ₹1,135.25, which is what makes the diagnosis certain.
+* **Why the existing repair missed it:** the row-strip re-read only re-reads
+  numeric tokens below 0.95 confidence (the register's honest limit, recorded on
+  2026-12-06). This token came back confident and wrong, so nothing re-checked
+  it; the balance chain is the only witness, and today the engine answers a
+  broken chain with a bridge instead of re-reading the row that broke it.
+* **Proposed fix (not started):** when a printed row does not tie but its own
+  printed balance does, re-read that row's amount from its row strip at the
+  existing 4x upscale; accept the new value only when it makes the chain tie
+  exactly. That repairs the figure from the page instead of inventing a
+  transaction, and it never overrides a reading the balances already support.
+* **Frequency so far:** 1,422 low-res documents graded, 2 failures, both this
+  class — 0.14% of that family, and both honestly flagged to the CA rather than
+  silently wrong.
+* **Status: OPEN.** Next step is the proposed re-read, with these two documents
+  as the fixtures. The document, shard and result rows are preserved.
 
 ## 2026-12-07 — FIXED: one approval item per unreadable transaction row
 
