@@ -2099,6 +2099,7 @@ async function openPeriod(periodId, { onlyIfViewing = false } = {}) {
   renderPreview(result.pack && result.pack.historical ? null : result.preview);
   setDumpStatus(window.CAStatusSummary.summarizeFiles(result.files || []));
   showPane("dump");
+  window.CAClientReminders?.open(result.period.id, result.pack?.evidence_review?.expected_missing || []);
   setDumpBusy();
   refreshTesseractNote();
   recordNav({

@@ -11,6 +11,7 @@ import sys
 import tempfile
 import threading
 import time
+import secrets
 import webbrowser
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -950,6 +951,7 @@ class DesktopApi:
         self._current_period_id: int | None = None
         self._workspace_lock = threading.RLock()
         self._workspace_prepared = False
+        self._email_reminder_preview = None
         # Paths the shell itself has handed to the web layer (security review
         # M-4): dialog results and native drops only.  Everything else is
         # refused by the bridge - see _check_provenance.
@@ -1296,6 +1298,7 @@ class DesktopApi:
         return {"ok": True}
 
     def logout(self) -> dict:
+        self._email_reminder_preview = None
         auth.logout()
         return {"ok": True, **auth.get_auth_state()}
 
@@ -1827,6 +1830,55 @@ class DesktopApi:
             "pack_versions": versions,
             "preview": get_period_preview(period["id"], 10),
         }
+
+    def client_reminder_view(self, period_id: int) -> dict:
+        from apps.engine import client_reminders
+        try:
+            return {"ok": True, **client_reminders.view(int(period_id))}
+        except (TypeError, ValueError) as exc:
+            return {"ok": False, "error": str(exc)}
+
+    def client_reminder_preview(self, period_id: int, recipient, items) -> dict:
+        from apps.engine import client_reminders
+        try:
+            period = int(period_id)
+            if period != self._current_period_id:
+                raise ValueError("Open the client period before preparing an email.")
+            draft = client_reminders.preview(period, recipient, items)
+        except (TypeError, ValueError) as exc:
+            return {"ok": False, "error": str(exc)}
+        token = secrets.token_urlsafe(24)
+        self._email_reminder_preview = (token, time.monotonic() + 300, period, draft)
+        return {"ok": True, "token": token, **draft}
+
+    def client_reminder_send(self, token: str, confirmed: bool = False) -> dict:
+        from apps.engine import client_reminders
+        previous, self._email_reminder_preview = self._email_reminder_preview, None
+        if (confirmed is not True or not previous or not isinstance(token, str) or not token.isascii()
+                or not secrets.compare_digest(previous[0], token) or time.monotonic() > previous[1]
+                or previous[2] != self._current_period_id):
+            return {"ok": False, "error": "Preview and approve the email again before sending."}
+        _, _, period, draft = previous
+        try:
+            result = client_reminders.start(period, draft["to"], draft["items"], True,
+                                            expected_sender=draft["from"])
+            return {"ok": True, **result}
+        except (TypeError, ValueError) as exc:
+            return {"ok": False, "error": str(exc)}
+
+    def client_reminder_resolve(self, period_id: int, items=None, close: bool = False) -> dict:
+        from apps.engine import client_reminders
+        try:
+            return {"ok": True, **client_reminders.resolve(int(period_id), items, close=close is True)}
+        except (TypeError, ValueError) as exc:
+            return {"ok": False, "error": str(exc)}
+
+    def client_reminder_tick(self) -> dict:
+        from apps.engine import client_reminders
+        state = auth.get_auth_state()
+        if not state.get("signed_in") or state.get("offline") or state.get("plan") == "suspended":
+            return {"ok": True, "sent_check": False}
+        return {"ok": True, "sent_check": client_reminders.tick()}
 
     # -- path provenance (security review M-4) -----------------------------
     #

@@ -68,6 +68,19 @@ class Period(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
+class ClientEmailReminder(Base):
+    """One current, explicitly approved reminder per local client period."""
+
+    __tablename__ = "client_email_reminders"
+
+    period_id: Mapped[int] = mapped_column(ForeignKey("periods.id"), primary_key=True)
+    recipient: Mapped[str] = mapped_column(String(254))
+    sender: Mapped[str] = mapped_column(String(254))
+    pending_json: Mapped[str] = mapped_column(String)
+    status: Mapped[str] = mapped_column(String(24))
+    next_at: Mapped[int | None] = mapped_column(Integer, nullable=True, index=True)
+
+
 class Job(Base):
     __tablename__ = "jobs"
 

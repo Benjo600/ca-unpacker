@@ -5,6 +5,7 @@ import shutil
 
 from apps.engine.db import (
     Client,
+    ClientEmailReminder,
     DataPack,
     ExtractedRow,
     Job,
@@ -297,6 +298,7 @@ def delete_client(client_id: int) -> None:
             except OSError:
                 pass  # Never fall back to a possibly shared legacy folder.
             session.query(ExtractedRow).filter(ExtractedRow.period_id == period_id).delete()
+            session.query(ClientEmailReminder).filter_by(period_id=period_id).delete()
             session.query(DataPack).filter(DataPack.period_id == period_id).delete()
             session.query(ReconDecision).filter(ReconDecision.period_id == period_id).delete()
             session.query(RowApproval).filter(RowApproval.period_id == period_id).delete()
