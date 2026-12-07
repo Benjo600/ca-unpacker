@@ -128,7 +128,7 @@ def delete_period(period_id: int) -> dict:
     """
     import shutil
 
-    from apps.engine.db import DataPack, ExtractedRow, Job, ReconDecision, RowApproval, StoredFile
+    from apps.engine.db import ClientEmailReminder, DataPack, ExtractedRow, Job, ReconDecision, RowApproval, StoredFile
     from apps.engine.library import get_library_path
     from apps.engine.legacy_preview_cache import purge_previews
     from apps.engine.recon_service import delete_workspace_reconciliation
@@ -158,6 +158,7 @@ def delete_period(period_id: int) -> dict:
             dest = None
         delete_workspace_reconciliation(session, period_id=period_id)
         session.query(ExtractedRow).filter(ExtractedRow.period_id == period_id).delete()
+        session.query(ClientEmailReminder).filter_by(period_id=period_id).delete()
         session.query(DataPack).filter(DataPack.period_id == period_id).delete()
         session.query(ReconDecision).filter(ReconDecision.period_id == period_id).delete()
         session.query(RowApproval).filter(RowApproval.period_id == period_id).delete()
