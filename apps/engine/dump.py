@@ -239,6 +239,14 @@ def get_job(job_id: int) -> dict | None:
             "error_message": job.error_message,
             "intake_discovered_count": job.intake_discovered_count,
             "intake_accepted_count": job.intake_accepted_count,
+            # The parser rebuilds the period, including previous imports.
+            # Count only outcomes recorded since this job began, not all
+            # historical outcomes shown by outcome_counts or billed usage.
+            "progress_files_total": len(files),
+            "progress_files_checked": sum(
+                1 for file in files if file.processed_at is not None and
+                file.processed_at.replace(tzinfo=None) >= job.created_at.replace(tzinfo=None)
+            ),
             "skipped_duplicates": skipped_duplicates,
             "outcome_counts": _outcome_counts(files),
             "files": file_dicts,

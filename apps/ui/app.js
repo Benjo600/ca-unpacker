@@ -1313,6 +1313,13 @@ function setDumpBusy() {
   const authLocked = !devMode && authState && !authState.signed_in;
   addFilesBtn.disabled = busy || authLocked;
   addFolderBtn.disabled = busy || authLocked;
+  window.CAStatusSummary?.renderImportProgress?.(
+    document,
+    busy ? (importJobs.get(currentPeriod?.id)?.snapshot || {
+      status: "queued", intake: pendingImports.has(currentPeriod?.id) ||
+        Boolean(importJobs.get(currentPeriod?.id)?.intake),
+    }) : null
+  );
   const cancelBtn = document.getElementById("dump-cancel");
   if (cancelBtn) cancelBtn.classList.toggle("hidden", !importJobs.has(currentPeriod?.id));
   updateDuplicateCleanup();
@@ -4828,13 +4835,13 @@ async function startDump(paths, periodId = currentPeriod?.id) {
     }
     return;
   }
-  pollJob(result.job_id, periodId);
+  pollJob(result.job_id, periodId, { intake: true });
 }
 
-function pollJob(jobId, periodId) {
+function pollJob(jobId, periodId, { intake = false } = {}) {
   const previous = importJobs.get(periodId);
   if (previous) clearInterval(previous.timer);
-  const entry = { id: jobId, fetching: false, timer: null };
+  const entry = { id: jobId, fetching: false, timer: null, intake, snapshot: null };
   importJobs.set(periodId, entry);
   setDumpBusy();
   entry.timer = setInterval(async () => {
@@ -4863,14 +4870,16 @@ function pollJob(jobId, periodId) {
       return;
     }
     if (["routing", "queued", "parsing", "cancel_requested"].includes(job.status)) {
+      entry.snapshot = {
+        status: job.status, intake: entry.intake,
+        intake_discovered_count: job.intake_discovered_count,
+        progress_files_checked: job.progress_files_checked,
+        progress_files_total: job.progress_files_total,
+      };
       if (viewingPeriod(periodId)) {
         renderFiles(job.files || []);
-        setDumpStatus({
-          tone: "progress",
-          text: job.status === "cancel_requested" ? "Cancelling after the current file…"
-            : job.status === "parsing" ? "Reading documents…"
-            : `Sorting ${(job.files || []).length}…`,
-        });
+        setDumpStatus({ tone: "progress", text: window.CAStatusSummary?.describeImportProgress?.(entry.snapshot)?.label || "Processing files…" });
+        setDumpBusy();
       }
       return;
     }
