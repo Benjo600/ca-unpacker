@@ -15,13 +15,35 @@ import {
   type ReleaseRecord,
 } from "../_shared/releases.ts";
 
+const NO_CACHE = { "Cache-Control": "private, no-store" };
+
+async function readPublishedRelease(): Promise<ReleaseRecord | null> {
+  const { data, error } = await serviceClient().from("app_releases")
+    .select("*").eq("status", "published").maybeSingle();
+  if (error) throw error;
+  return (data as ReleaseRecord | null) ?? null;
+}
+
 Deno.serve(async (req) => {
   const cors = handleCors(req);
   if (cors) return cors;
 
   try {
-    if (req.method !== "POST") return errorResponse("Method not allowed", 405);
+    if (req.method !== "POST" && req.method !== "GET") {
+      return errorResponse("Method not allowed", 405);
+    }
     await requireUser(req);
+    if (req.method === "GET") {
+      // The web download is a new publication surface. Keep it disabled
+      // until the operator verifies the signed production installer pipeline.
+      if (Deno.env.get("CUSTOMER_RELEASE_DOWNLOADS_ENABLED") !== "true") {
+        return jsonResponse({ release: null }, 200, NO_CACHE);
+      }
+      const release = await readPublishedRelease();
+      return jsonResponse({
+        release: release?.status === "published" ? publicRelease(release) : null,
+      }, 200, NO_CACHE);
+    }
     const body = await parseJsonBody(req);
 
     const allowed = ["current_version", "platform", "arch"];
@@ -50,28 +72,13 @@ Deno.serve(async (req) => {
       return errorResponse("arch must be x64 or arm64", 400);
     }
 
-    const admin = serviceClient();
-    const { data, error } = await admin
-      .from("app_releases")
-      .select("*")
-      .eq("status", "published")
-      .maybeSingle();
-
-    if (error) {
-      console.error(error);
-      return errorResponse("Failed to check for updates", 500);
-    }
-
-    const selected = selectLatestRelease(
-      currentVersion,
-      (data as ReleaseRecord | null) ?? null,
-    );
-    if (!selected) return jsonResponse({ update_available: false });
+    const selected = selectLatestRelease(currentVersion, await readPublishedRelease());
+    if (!selected) return jsonResponse({ update_available: false }, 200, NO_CACHE);
 
     return jsonResponse({
       update_available: true,
       release: publicRelease(selected),
-    });
+    }, 200, NO_CACHE);
   } catch (err) {
     if (err instanceof Response) return withCors(err);
     console.error(err);
