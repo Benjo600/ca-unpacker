@@ -32,6 +32,7 @@ import hashlib
 import html
 import json
 import random
+import re
 import shutil
 import sys
 import time
@@ -236,7 +237,7 @@ def write_encrypted_pdf(dest: Path, pages: list[list[str]], password: str) -> No
 
 
 def rasterize(dest: Path, pages: list[list[str]], *, dpi: int = 150, rotate: float = 0.0,
-              blur: float = 0.0, fontsize: float = 11.0) -> None:
+              blur: float = 0.0, fontsize: float = 11.0, stamp: bool = False) -> None:
     """Render a text document to a grayscale PNG (the 'scanned' variant)."""
     doc = _text_document(pages, fontsize=fontsize, leading=18.0)
     pixmaps = [
@@ -248,6 +249,19 @@ def rasterize(dest: Path, pages: list[list[str]], *, dpi: int = 150, rotate: flo
     image = images[0]
     if rotate:
         image = image.rotate(rotate, expand=True, fillcolor=255, resample=Image.Resampling.BICUBIC)
+    if stamp:
+        # A bank's processing stamp half-covers the balance column, the way a
+        # rubber stamp lands on a real printout: the OCR must read through it
+        # or honestly flag the row.
+        from PIL import ImageDraw
+
+        overlay = ImageDraw.Draw(image)
+        width, height = image.size
+        overlay.ellipse(
+            (int(width * 0.80), int(height * 0.30), int(width * 1.05), int(height * 0.52)),
+            outline=120, width=max(2, width // 90),
+            fill=228,
+        )
     if blur:
         image = image.filter(ImageFilter.GaussianBlur(radius=blur))
     dest.parent.mkdir(parents=True, exist_ok=True)
@@ -255,7 +269,8 @@ def rasterize(dest: Path, pages: list[list[str]], *, dpi: int = 150, rotate: flo
 
 
 def rasterize_statement(dest: Path, spec: BankSpec, *, dpi: int = 200, rotate: float = 0.0,
-                        blur: float = 0.0, fontsize: float = 11.0, grouped: bool = False) -> None:
+                        blur: float = 0.0, fontsize: float = 11.0, grouped: bool = False,
+                        stamp: bool = False) -> None:
     """Render a statement as a scanned image with real column positions.
 
     A flat run of text with single spaces lets OCR glue the amount and balance
@@ -305,6 +320,19 @@ def rasterize_statement(dest: Path, spec: BankSpec, *, dpi: int = 200, rotate: f
     image = Image.open(path_bytes(pix))
     if rotate:
         image = image.rotate(rotate, expand=True, fillcolor=255, resample=Image.Resampling.BICUBIC)
+    if stamp:
+        # A bank's processing stamp half-covers the balance column, the way a
+        # rubber stamp lands on a real printout: the OCR must read through it
+        # or honestly flag the row.
+        from PIL import ImageDraw
+
+        overlay = ImageDraw.Draw(image)
+        width, height = image.size
+        overlay.ellipse(
+            (int(width * 0.80), int(height * 0.30), int(width * 1.05), int(height * 0.52)),
+            outline=120, width=max(2, width // 90),
+            fill=228,
+        )
     if blur:
         image = image.filter(ImageFilter.GaussianBlur(radius=blur))
     dest.parent.mkdir(parents=True, exist_ok=True)
@@ -388,6 +416,15 @@ class Entry:
     requires: list[str] = field(default_factory=list)
     advisory: bool = False
     password: str | None = None
+    # Field-level ground truth: the per-row money facts exactly as the file
+    # prints them, for the grader to compare against the engine's parsed
+    # rows one field at a time.
+    facts: list[list[str]] = field(default_factory=list)
+    # How much of each fact row is trustworthy: "full" compares date,
+    # narration, withdrawal/deposit and balance; "amounts" compares date and
+    # withdrawal/deposit only (used for scans, where OCR truncates the
+    # narration and a stamp can hide the balance column).
+    facts_mode: str = "full"
     # For archive uploads the engine stores each member under its own flat
     # base name, not the archive's name.  When an entry describes a member
     # rather than the archive itself, ``stored_name`` carries the name the
@@ -417,6 +454,13 @@ class Entry:
             payload["advisory"] = True
         if self.password:
             payload["password"] = self.password
+        # Per-row facts must reach the written manifest: the grader reads them
+        # from there, so dropping them here silently disables the field-level
+        # comparison for the whole corpus.
+        if self.facts:
+            payload["facts"] = [list(item) for item in self.facts]
+            if self.facts_mode != "full":
+                payload["facts_mode"] = self.facts_mode
         return payload
 
 
@@ -692,6 +736,33 @@ def _bank_body(spec: BankSpec, grouped: bool, suffix_style: bool) -> list[str]:
     return lines
 
 
+def _bank_facts(spec: BankSpec, *, grouped: bool = False, suffix_style: bool = False) -> list[list[str]]:
+    """The per-row money facts exactly as the file prints them.
+
+    Mirrors ``_bank_txn_lines``: one entry per transaction, with the printed
+    date, narration, withdrawal/deposit (or the Dr/Cr marker line's amount)
+    and balance.  The grader compares the engine's parsed rows against these,
+    so a wrong digit anywhere is a finding, not just a wrong count.
+    """
+
+    fmt = indian if grouped else plain
+    facts: list[list[str]] = []
+    for txn in spec.txns:
+        if suffix_style:
+            marker = "Dr" if txn.direction == "debit" else "Cr"
+            facts.append([txn.date, txn.narration, fmt(txn.amount), marker, fmt(txn.balance)])
+        else:
+            # The printed row carries a Type column between the narration and
+            # the amount, and the engine keeps that word in the description
+            # (it is what the file prints on that line).
+            word = "Withdrawal" if txn.direction == "debit" else "Deposit"
+            narration = f"{txn.narration} {word}"
+            withdrawal = fmt(txn.amount) if txn.direction == "debit" else ""
+            deposit = fmt(txn.amount) if txn.direction == "credit" else ""
+            facts.append([txn.date, narration, withdrawal, deposit, fmt(txn.balance)])
+    return facts
+
+
 def _bank_totals(spec: BankSpec) -> dict[str, float]:
     debit = sum((t.amount for t in spec.txns if t.direction == "debit"), Decimal("0"))
     credit = sum((t.amount for t in spec.txns if t.direction == "credit"), Decimal("0"))
@@ -846,11 +917,17 @@ def build_banks(corpus: Corpus, plan: list[tuple[str, int]] | None = None, scale
                 expected_rows = len(txns)
                 totals = _bank_totals(spec)
                 notes = "one transaction posted twice"
-            elif variant in {"scanned_image", "rotated_image", "lowres_image"}:
+            elif variant in {"scanned_image", "rotated_image", "lowres_image", "skewed_scan", "stamped_scan"}:
                 if variant == "scanned_image":
                     rasterize_statement(corpus.path(f"banks/{label}.png"), spec, dpi=200)
                 elif variant == "rotated_image":
                     rasterize_statement(corpus.path(f"banks/{label}.png"), spec, dpi=200, rotate=1.2)
+                elif variant == "skewed_scan":
+                    rasterize_statement(corpus.path(f"banks/{label}.png"), spec, dpi=180, rotate=5.0)
+                elif variant == "stamped_scan":
+                    rasterize_statement(
+                        corpus.path(f"banks/{label}.png"), spec, dpi=180, stamp=True
+                    )
                 else:
                     rasterize_statement(corpus.path(f"banks/{label}.png"), spec, dpi=110, blur=0.4)
                 requires = ["ocr"]
@@ -859,7 +936,13 @@ def build_banks(corpus: Corpus, plan: list[tuple[str, int]] | None = None, scale
                     f"banks/{label}.png",
                     Entry(path=f"banks/{label}.png", family="banks", kind="bank", rows=expected_rows,
                           totals=totals, balance_status=balance, flags=flags, notes=notes,
-                          requires=requires),
+                          requires=requires,
+                          # A scan still prints each movement: the date and the
+                          # amount are asserted, the narration and balance are
+                          # not (OCR truncates narrations and a stamp can cover
+                          # the balance column).
+                          facts=_bank_facts(spec, grouped=grouped, suffix_style=suffix),
+                          facts_mode="amounts"),
                 )
                 continue
             elif variant == "encrypted":
@@ -885,7 +968,8 @@ def build_banks(corpus: Corpus, plan: list[tuple[str, int]] | None = None, scale
             corpus.add(
                 f"banks/{label}.pdf",
                 Entry(path=f"banks/{label}.pdf", family="banks", kind="bank", rows=expected_rows,
-                      totals=totals, balance_status=balance, flags=flags, notes=notes),
+                      totals=totals, balance_status=balance, flags=flags, notes=notes,
+                      facts=_bank_facts(spec, grouped=grouped, suffix_style=suffix)),
             )
 
     # One statement with transactions but no printed opening/closing: the engine
@@ -943,6 +1027,29 @@ class LineItem:
     rate_pct: Decimal
 
 
+def _western_grouping(text: str) -> str:
+    """Rewrite every Indian-grouped amount in a line as western grouping.
+
+    ``1,23,456.00`` becomes ``123,456.00``.  Dates and GSTINs carry no commas,
+    so a whole-line rewrite touches only money.
+    """
+
+    def convert(token: str) -> str:
+        if not re.fullmatch(r"\d[\d,]*\.\d{2}", token):
+            return token
+        digits = token.replace(",", "")
+        whole, decimals = digits.split(".")
+        groups = []
+        while len(whole) > 3:
+            groups.append(whole[-3:])
+            whole = whole[:-3]
+        if whole:
+            groups.append(whole)
+        return f"{','.join(reversed(groups))}.{decimals}"
+
+    return " ".join(convert(token) for token in text.split(" "))
+
+
 def _invoice_lines(
     *,
     number: str,
@@ -959,6 +1066,8 @@ def _invoice_lines(
     round_off: Decimal | None = None,
     break_total: Decimal | None = None,
     break_taxable: Decimal | None = None,
+    break_halves: tuple[Decimal, Decimal] | None = None,
+    footer_note: str | None = None,
 ) -> tuple[list[str], dict]:
     taxable_sum = sum((item.taxable for item in items), Decimal("0"))
     cgst = sum(
@@ -999,13 +1108,20 @@ def _invoice_lines(
     printed_taxable = money(break_taxable) if break_taxable is not None else money(taxable_sum)
     printed_total = money(break_total) if break_total is not None else total
     foot = [f"Taxable value {plain(printed_taxable)}"]
-    if inter_state:
+    if break_halves is not None:
+        # Two halves that disagree with each other but still add up to the
+        # printed total tax: a CA must be told, because neither half matches
+        # the rate on the page.
+        foot.append(f"CGST {plain(break_halves[0])}  SGST {plain(break_halves[1])}")
+    elif inter_state:
         foot.append(f"IGST {plain(igst)}")
     else:
         foot.append(f"CGST {plain(cgst)}  SGST {plain(sgst)}")
     if round_off is not None:
         foot.append(f"Round Off {plain(round_off)}")
     foot.append(f"Invoice value {plain(printed_total)}")
+    if footer_note is not None:
+        foot.append(footer_note)
     truth = {
         "value": float(printed_total),
         "taxable": float(printed_taxable),
@@ -1067,6 +1183,14 @@ def build_invoices(corpus: Corpus, plan: list[tuple[str, int]] | None = None, sc
         ("invalid_hsn", 5),
         ("broken_math", 6),
         ("image_only", 6),
+        ("western_grouping", 4),
+        ("date_text_month", 4),
+        ("currency_usd_note", 3),
+        ("broken_tax_halves", 4),
+        ("rcm_zero_tax", 4),
+        ("password_protected", 3),
+        ("missing_page", 3),
+        ("very_large_invoice", 2),
     ]
     if scale != 1:
         variants = [(variant, count * scale) for variant, count in variants]
@@ -1079,6 +1203,10 @@ def build_invoices(corpus: Corpus, plan: list[tuple[str, int]] | None = None, sc
                 items_count = rng.choice((20, 25, 40, 60))
             if variant == "multipage":
                 items_count = rng.choice((45, 55, 60))
+            if variant == "missing_page":
+                items_count = 45
+            if variant == "very_large_invoice":
+                items_count = 400
             if variant == "exempt":
                 items_count = rng.choice((1, 2))
             rate_pct = Decimal("18")
@@ -1130,6 +1258,8 @@ def build_invoices(corpus: Corpus, plan: list[tuple[str, int]] | None = None, sc
             round_off = Decimal("0.40") if variant == "round_off" else None
             break_total = None
             break_taxable = None
+            break_halves = None
+            footer_note = None
             flags: list[str] = []
             notes = variant
             if variant == "broken_math":
@@ -1142,6 +1272,41 @@ def build_invoices(corpus: Corpus, plan: list[tuple[str, int]] | None = None, sc
             if variant == "invalid_hsn":
                 flags = ["hsn_length"]
                 notes = "HSN is 5 digits"
+            if variant == "western_grouping":
+                notes = "amounts printed with western 3-digit grouping"
+            if variant == "date_text_month":
+                # A date a human reads instantly; the engine must read it too.
+                date = f"{1 + (index % 28):02d} Jul 2026"
+                notes = "invoice date written as 01 Jul 2026"
+            if variant == "currency_usd_note":
+                footer_note = (
+                    f"Equivalent USD value {plain(money(rng.randrange(500, 90_000)))} "
+                    f"@ 83.50 INR per USD (reference only)"
+                )
+                notes = "footer carries a foreign-currency reference line"
+            if variant == "broken_tax_halves":
+                # Both halves wrong, but wrong in opposite directions so their
+                # sum still equals the printed total tax.
+                inter = False
+                true_tax = sum(
+                    ((item.taxable * item.rate_pct / 100).quantize(_DIGITS) for item in items),
+                    Decimal("0"),
+                )
+                shift = money(rng.randrange(40, 200) + Decimal("0.25"))
+                break_halves = (money(true_tax / 2 + shift), money(true_tax / 2 - shift))
+                flags = ["invoice_math"]
+                notes = "CGST and SGST halves deliberately unequal; total tax unchanged"
+            if variant == "rcm_zero_tax":
+                # Reverse charge: the supplier rightly charges nothing.  The
+                # invoice must still parse; the GSTR report must set the row
+                # aside rather than filing a guessed value.
+                for item in items:
+                    item.rate_pct = Decimal("0")
+                footer_note = (
+                    "Tax payable under reverse charge by recipient "
+                    "(Section 9(4) / Notification 3/2018); no tax charged by the supplier"
+                )
+                notes = "reverse-charge invoice: supplier charges no tax"
             if discount is not None:
                 # A real trade discount: the printed taxable values are already net
                 # of it, so the arithmetic on the page stays consistent.
@@ -1164,12 +1329,57 @@ def build_invoices(corpus: Corpus, plan: list[tuple[str, int]] | None = None, sc
                 round_off=round_off,
                 break_total=break_total,
                 break_taxable=break_taxable,
+                break_halves=break_halves,
+                footer_note=footer_note,
             )
+            if variant == "western_grouping":
+                lines = [_western_grouping(line) for line in lines]
+            if variant == "password_protected":
+                # The harness never types a password (a human does, in the
+                # app), so the honest truth is the same as the bank corpus's:
+                # the file is held for review until the password is supplied.
+                # Triaged 5 Dec: the first cut expected a processed invoice.
+                write_encrypted_pdf(
+                    corpus.path(f"invoices/Invoice_{variant}_{index:03d}.pdf"),
+                    [lines],
+                    KNOWN_PDF_PASSWORD,
+                )
+                corpus.add(
+                    f"invoices/Invoice_{variant}_{index:03d}.pdf",
+                    Entry(path=f"invoices/Invoice_{variant}_{index:03d}.pdf", family="invoices",
+                          kind="unknown", outcome="needs_review", rows=None, totals={},
+                          flags=[], password=KNOWN_PDF_PASSWORD,
+                          notes="password-protected invoice (known password), held for review"),
+                )
+                continue
             body_start = lines.index("HSN Qty Rate Taxable Amount") + 1
             footer_start = next(
                 position for position, line in enumerate(lines) if line.startswith("Taxable value")
             )
-            if variant == "multipage" or len(items) > 38:
+            if variant == "missing_page":
+                # A multi-page invoice whose second page was lost in the
+                # scanner: the items that exist must still be read, with the
+                # totals derived from them and the gap honestly flagged.
+                pages = _paginate_invoice(
+                    lines[:body_start], lines[body_start:footer_start], lines[footer_start:]
+                )
+                if len(pages) < 2:
+                    pages.append(["TAX INVOICE (continued)", "Taxable value 0.00"])
+                write_pdf(corpus.path(f"invoices/Invoice_{variant}_{index:03d}.pdf"), pages[:-1])
+                page1_items = items[:40]
+                taxable_sum = money(sum((item.taxable for item in page1_items), Decimal("0")))
+                amounts = [
+                    money(item.taxable + (item.taxable * item.rate_pct / 100).quantize(_DIGITS))
+                    for item in page1_items
+                ]
+                truth = {
+                    "value": float(money(sum(amounts, Decimal("0")))),
+                    "taxable": float(taxable_sum),
+                    "line_items": len(page1_items),
+                }
+                flags = []
+                notes = "second page of a two-page invoice lost in the scanner"
+            elif variant == "multipage" or len(items) > 38:
                 pages = _paginate_invoice(
                     lines[:body_start], lines[body_start:footer_start], lines[footer_start:]
                 )
@@ -1501,7 +1711,52 @@ def build_gst(corpus: Corpus, plan: list[tuple[str, int]] | None = None, scale: 
 # ---------------------------------------------------------------------------
 
 
-def _tally_xml(rng: random.Random, vouchers: int, *, purchases: int | None = None) -> tuple[str, dict]:
+def _tally_xml(
+    rng: random.Random,
+    vouchers: int,
+    *,
+    purchases: int | None = None,
+    ledger: list[dict] | None = None,
+) -> tuple[str, dict]:
+    """Tally day-book XML.
+
+    ``ledger`` renders a fixed set of purchase vouchers (one dict per voucher
+    with gstin/number/day/taxable/amount) instead of inventing amounts, so the
+    same purchase invoices can be cross-checked across formats.
+    """
+
+    if ledger is not None:
+        chunks = []
+        total = Decimal("0")
+        taxable_total = Decimal("0")
+        for voucher in ledger:
+            chunks.append(
+                "   <VOUCHER VCHTYPE=\"Purchase\">\n"
+                "    <DATE>202607{day:02d}</DATE>\n"
+                "    <VOUCHERNUMBER>{number}</VOUCHERNUMBER>\n"
+                "    <PARTYLEDGERNAME>{party}</PARTYLEDGERNAME>\n"
+                "    <PARTYGSTIN>{gstin}</PARTYGSTIN>\n"
+                "    <AMOUNT>{amount}</AMOUNT>\n"
+                "    <TAXABLEVALUE>{taxable}</TAXABLEVALUE>\n"
+                "    <HSNCODE>998314</HSNCODE>\n"
+                "   </VOUCHER>".format(
+                    day=voucher["day"],
+                    number=voucher["number"],
+                    party=voucher["party"],
+                    gstin=voucher["gstin"],
+                    amount=-voucher["amount"],
+                    taxable=voucher["taxable"],
+                )
+            )
+            total += voucher["amount"]
+            taxable_total += voucher["taxable"]
+        xml = (
+            '<?xml version="1.0"?>\n<ENVELOPE>\n'
+            " <HEADER><TALLYREQUEST>Export Data</TALLYREQUEST></HEADER>\n"
+            " <BODY>\n  <TALLYMESSAGE>\n" + "\n".join(chunks) + "\n  </TALLYMESSAGE>\n </BODY>\n</ENVELOPE>\n"
+        )
+        return xml, {"value": float(total), "taxable": float(taxable_total)}
+
     purchase_count = purchases if purchases is not None else vouchers
     chunks = []
     total = 0.0
@@ -1575,6 +1830,11 @@ def build_books(corpus: Corpus, plan: list[tuple[str, int]] | None = None, scale
         ("zoho_xlsx", 6),
         ("sap_csv", 4),
         ("sap_pdf", 2),
+        ("sap_renamed_headers", 3),
+        ("sap_unicode", 2),
+        ("zoho_semicolon", 2),
+        ("zoho_amount_text", 2),
+        ("zoho_hidden_rows", 2),
     ]
     if scale != 1:
         variants = [(variant, count * scale) for variant, count in variants]
@@ -1582,13 +1842,15 @@ def build_books(corpus: Corpus, plan: list[tuple[str, int]] | None = None, scale
     for variant, count in variants:
         for _ in range(count):
             index += 1
-            if variant in {"tally_xml", "tally_zip"}:
+            if variant in {"tally_xml", "tally_zip", "tally_large"}:
                 vouchers = rng.choice((5, 12, 40, 120, 400))
+                if variant == "tally_large":
+                    vouchers = 1500
                 if index == 1 and large:
                     vouchers = 5000
                 xml, totals = _tally_xml(rng, vouchers, purchases=vouchers * 3 // 4)
                 stored_name = None
-                if variant == "tally_xml":
+                if variant in {"tally_xml", "tally_large"}:
                     name = f"Tally_Daybook_{variant}_{index:03d}.xml"
                     corpus.path(f"books/{name}").write_text(xml, encoding="utf-8")
                 else:
@@ -1603,41 +1865,81 @@ def build_books(corpus: Corpus, plan: list[tuple[str, int]] | None = None, scale
                     f"books/{name}",
                     Entry(path=f"books/{name}", family="books", kind="tally", rows=vouchers,
                           totals=totals, stored_name=stored_name,
-                          notes=f"Tally export with {vouchers} vouchers"),
+                          notes=f"Tally export with {vouchers} vouchers"
+                                + (", very large" if variant == "tally_large" else "")),
                 )
                 continue
-            if variant in {"zoho_csv", "zoho_xlsx"}:
+            if variant in {"zoho_csv", "zoho_xlsx", "zoho_semicolon", "zoho_amount_text", "zoho_hidden_rows"}:
                 rows = rng.choice((5, 20, 60, 300))
                 purchases = index % 3 == 0
                 records, totals = _zoho_rows(rng, rows, purchases=purchases)
-                extension = "csv" if variant == "zoho_csv" else "xlsx"
+                if variant == "zoho_amount_text":
+                    # A spreadsheet where every number arrived as text, the way
+                    # Excel stores a paste that was never converted.
+                    records = [
+                        [str(cell) if isinstance(cell, (int, float, Decimal)) else cell for cell in record]
+                        for record in records
+                    ]
+                extension = "csv" if variant in {"zoho_csv", "zoho_semicolon"} else "xlsx"
                 if extension == "csv":
-                    name = f"Zoho_Books_{'Bills' if purchases else 'Invoices'}_{index:03d}.csv"
+                    name = f"Zoho_Books_{'Bills' if purchases else 'Invoices'}_{variant}_{index:03d}.csv"
                     import io
 
                     buffer = io.StringIO()
-                    writer = csv.writer(buffer, lineterminator="\n")
+                    writer = csv.writer(
+                        buffer,
+                        lineterminator="\n",
+                        delimiter=";" if variant == "zoho_semicolon" else ",",
+                    )
                     writer.writerows(records)
                     corpus.path(f"books/{name}").write_text(buffer.getvalue(), encoding="utf-8")
                 else:
-                    name = f"Zoho_Books_{'Bills' if purchases else 'Invoices'}_{index:03d}.xlsx"
+                    name = f"Zoho_Books_{'Bills' if purchases else 'Invoices'}_{variant}_{index:03d}.xlsx"
                     write_xlsx(corpus.path(f"books/{name}"), "Invoices", records)
+                    if variant == "zoho_hidden_rows":
+                        # Two data rows are hidden, not deleted: hidden rows in
+                        # a real export are real money, so the truth includes
+                        # them and the reader must not drop them quietly.
+                        from openpyxl import load_workbook as _load
+
+                        book = _load(corpus.path(f"books/{name}"))
+                        sheet = book["Invoices"]
+                        for row_index in (3, 5):
+                            if row_index <= sheet.max_row:
+                                sheet.row_dimensions[row_index].hidden = True
+                        book.save(corpus.path(f"books/{name}"))
+                        book.close()
+                        _normalize_zip(corpus.path(f"books/{name}"))
                 corpus.add(
                     f"books/{name}",
                     Entry(path=f"books/{name}", family="books", kind="zoho", rows=rows,
                           totals=totals,
-                          notes=f"Zoho {'bills (purchase)' if purchases else 'invoices (sales)'} export"),
+                          notes=f"Zoho {'bills (purchase)' if purchases else 'invoices (sales)'} export, variant {variant}"),
                 )
                 continue
             rows = rng.choice((3, 8, 30, 120))
             debit_total = 0.0
             credit_total = 0.0
             body = []
+            header = ["Company Code", "GL Account", "Account Name", "Posting Date", "Document Number",
+                      "Document Type", "Reference", "Description", "Debit", "Credit", "Currency"]
+            if variant == "sap_renamed_headers":
+                # Column titles the way a real export titles them after a
+                # company renames its layout: the aliases must still find them.
+                header = ["Company Code", "G/L Acct", "Account Name", "Post. Date", "Doc. No",
+                          "Doc. Type", "Reference", "Description", "Debit Amt", "Credit Amt", "Curr."]
             for row_index in range(1, rows + 1):
                 debit = 1250.0 * row_index if row_index % 2 else 0.0
                 credit = 0.0 if row_index % 2 else 750.5 * row_index
                 debit_total += debit
                 credit_total += credit
+                narration = f"Synthetic line {row_index} of file {index}"
+                if variant == "sap_unicode" and row_index == max(1, rows // 2):
+                    # One narration in a regional script with a rupee sign: the
+                    # row must survive, not vanish into an encoding error.
+                    narration = (
+                        f"Synthetic line {row_index} — हिन्दी विवरण ₹{1250 * row_index:,.2f}"
+                    )
                 body.append(
                     [
                         "1000",
@@ -1647,26 +1949,14 @@ def build_books(corpus: Corpus, plan: list[tuple[str, int]] | None = None, scale
                         f"{1000000000 + row_index}",
                         "KR" if debit else "KZ",
                         f"REF-{1000 + row_index}-{index:03d}",
-                        f"Synthetic line {row_index} of file {index}",
+                        narration,
                         f"{debit:,.2f}",
                         f"{credit:,.2f}",
                         "INR",
                     ]
                 )
             title = "SAP General Ledger Line Item Report - SYNTHETIC TEST DATA"
-            header = ["Company Code", "GL Account", "Account Name", "Posting Date", "Document Number",
-                      "Document Type", "Reference", "Description", "Debit", "Credit", "Currency"]
-            if variant == "sap_csv":
-                name = f"SAP_GL_{index:03d}.csv"
-                import io
-
-                buffer = io.StringIO()
-                buffer.write(title + "\n")
-                writer = csv.writer(buffer, lineterminator="\n")
-                writer.writerow(header)
-                writer.writerows(body)
-                corpus.path(f"books/{name}").write_text(buffer.getvalue(), encoding="utf-8")
-            else:
+            if variant == "sap_pdf":
                 name = f"SAP_GL_{index:03d}.pdf"
                 # Positioned columns, the way SAP's own PDF export lays them out.
                 doc = pymupdf.open()
@@ -1693,12 +1983,306 @@ def build_books(corpus: Corpus, plan: list[tuple[str, int]] | None = None, scale
                 doc.set_metadata({})
                 doc.save(corpus.path(f"books/{name}"), garbage=3, deflate=True, no_new_id=1)
                 doc.close()
+            else:
+                name = f"SAP_GL_{variant}_{index:03d}.csv"
+                import io
+
+                buffer = io.StringIO()
+                buffer.write(title + "\n")
+                writer = csv.writer(buffer, lineterminator="\n")
+                writer.writerow(header)
+                writer.writerows(body)
+                corpus.path(f"books/{name}").write_text(buffer.getvalue(), encoding="utf-8")
             corpus.add(
                 f"books/{name}",
                 Entry(path=f"books/{name}", family="books", kind="sap", rows=rows,
                       totals={"debit": debit_total, "credit": credit_total},
-                      notes="SAP general ledger export"),
+                      notes=("SAP general ledger export"
+                             if variant in {"sap_csv", "sap_pdf"}
+                             else f"SAP general ledger export, variant {variant}")),
             )
+
+
+def build_cross_format(corpus: Corpus, invoices: int = 8) -> None:
+    """One purchase ledger, rendered five ways, all claiming the same truth.
+
+    The same invoices exist as text PDFs, scanned PDFs, Tally XML vouchers, a
+    SAP purchase-register CSV and a GSTR-2B JSON.  Every rendering's ground
+    truth is computed from the single ledger defined here -- never from any
+    rendering, and never from the engine.  If any format drifts from the
+    ledger, its file fails grading and names the format that drifted.
+    """
+
+    from build_corpus import VENDORS, Entry, money, make_gstin, plain, write_pdf
+
+    rng = corpus.rng
+    vendor_gstin = make_gstin(rng, "27")
+    vendor_name = VENDORS[0].title()
+    ledger = []
+    for number in range(1, invoices + 1):
+        items_count = 1 + (number % 3)
+        taxable = money(2_000 * number + 350 * items_count)
+        tax = money(taxable * Decimal("0.18"))
+        ledger.append(
+            {
+                "number": f"XF/{number:03d}",
+                "day": (number * 3) % 27 + 1,
+                "gstin": vendor_gstin,
+                "party": vendor_name,
+                "items": items_count,
+                "taxable": taxable,
+                "tax": tax,
+                "amount": money(taxable + tax),
+            }
+        )
+
+    taxable_total = sum((entry["taxable"] for entry in ledger), Decimal("0"))
+    amount_total = sum((entry["amount"] for entry in ledger), Decimal("0"))
+
+    # 1. Text PDFs --------------------------------------------------------
+    for entry in ledger:
+        lines, truth = _invoice_lines(
+            number=entry["number"],
+            date=f"{entry['day']:02d}/07/2026",
+            gstin=entry["gstin"],
+            hsn="998314",
+            items=_item_set(rng, entry["items"], rate_pct=Decimal("18"), hsn="998314"),
+            place_of_supply="27-Maharashtra",
+            supplier=vendor_name,
+            customer="Synthetic Traders Pvt Ltd",
+            customer_gstin=None,
+            inter_state=False,
+        )
+        write_pdf(corpus.path(f"crossformat/pdf/Invoice_{entry['number'].replace('/', '_')}.pdf"), [lines])
+        corpus.add(
+            f"crossformat/pdf/Invoice_{entry['number'].replace('/', '_')}.pdf",
+            Entry(path=f"crossformat/pdf/Invoice_{entry['number'].replace('/', '_')}.pdf",
+                  family="mixed", kind="invoice", rows=1, line_items=truth["line_items"],
+                  totals={"taxable": truth["taxable"], "value": truth["value"]},
+                  notes="cross-format ledger, text PDF"),
+        )
+
+    # 2. Scanned twins ----------------------------------------------------
+    for entry in ledger[:3]:
+        lines, truth = _invoice_lines(
+            number=entry["number"],
+            date=f"{entry['day']:02d}/07/2026",
+            gstin=entry["gstin"],
+            hsn="998314",
+            items=_item_set(rng, entry["items"], rate_pct=Decimal("18"), hsn="998314"),
+            place_of_supply="27-Maharashtra",
+            supplier=vendor_name,
+            customer="Synthetic Traders Pvt Ltd",
+            customer_gstin=None,
+            inter_state=False,
+        )
+        name = f"crossformat/scan/Invoice_{entry['number'].replace('/', '_')}_scan.png"
+        rasterize(corpus.path(name), [lines], dpi=150)
+        corpus.add(
+            name,
+            Entry(path=name, family="mixed", kind="invoice", rows=1,
+                  line_items=truth["line_items"],
+                  totals={"taxable": truth["taxable"], "value": truth["value"]},
+                  notes="cross-format ledger, scanned twin", requires=["ocr"]),
+        )
+
+    # 3. Tally XML --------------------------------------------------------
+    xml, totals = _tally_xml(rng, 0, ledger=ledger)
+    corpus.path("crossformat/tally/Tally_Purchases.xml").write_text(xml, encoding="utf-8")
+    corpus.add(
+        "crossformat/tally/Tally_Purchases.xml",
+        Entry(path="crossformat/tally/Tally_Purchases.xml", family="mixed", kind="tally",
+              rows=len(ledger), totals=totals,
+              notes="cross-format ledger, Tally day-book"),
+    )
+
+    # 4. SAP purchase register -------------------------------------------
+    # The Company Code column is what SAP's own exports always carry and what
+    # the classifier needs to tell a ledger table from any other CSV.
+    header = ["Company Code", "Posting Date", "Document Number", "Vendor GSTIN", "Description", "Debit", "Credit", "Currency"]
+    rows = []
+    for entry in ledger:
+        rows.append(
+            [
+                "1000",
+                f"2026-07-{entry['day']:02d}",
+                entry["number"],
+                entry["gstin"],
+                f"Cross-format purchase {entry['number']}",
+                plain(entry["amount"]),
+                "0.00",
+                "INR",
+            ]
+        )
+    import io
+
+    buffer = io.StringIO()
+    writer = csv.writer(buffer, lineterminator="\n")
+    writer.writerow(header)
+    writer.writerows(rows)
+    corpus.path("crossformat/sap/SAP_Purchase_Register.csv").write_text(buffer.getvalue(), encoding="utf-8")
+    corpus.add(
+        "crossformat/sap/SAP_Purchase_Register.csv",
+        Entry(path="crossformat/sap/SAP_Purchase_Register.csv", family="mixed", kind="sap",
+              rows=len(ledger),
+              totals={"debit": float(amount_total), "credit": 0.0},
+              notes="cross-format ledger, SAP purchase register"),
+    )
+
+    # 5. GSTR-2B ----------------------------------------------------------
+    payload = {
+        "gstin": make_gstin(rng, "27"),
+        "rtnprd": "072026",
+        "version": "3.0",
+        "data": {
+            "docdata": {
+                "b2b": [
+                    {
+                        "ctin": entry["gstin"],
+                        "trdnm": entry["party"],
+                        "inv": [
+                            {
+                                "inum": entry["number"],
+                                "dt": f"{entry['day']:02d}-07-2026",
+                                "val": float(entry["amount"]),
+                                "txval": float(entry["taxable"]),
+                                "camt": float(money(entry["tax"] / 2)),
+                                "samt": float(money(entry["tax"] / 2)),
+                            }
+                        ],
+                    }
+                    for entry in ledger
+                ]
+            }
+        },
+    }
+    corpus.path("crossformat/gstr/GSTR_2B_Match.json").write_text(
+        json.dumps(payload), encoding="utf-8")
+    corpus.add(
+        "crossformat/gstr/GSTR_2B_Match.json",
+        Entry(path="crossformat/gstr/GSTR_2B_Match.json", family="mixed", kind="gstr_2b",
+              rows=len(ledger),
+              totals={"value": float(amount_total), "taxable": float(taxable_total)},
+              notes="cross-format ledger, GSTR-2B"),
+    )
+
+
+def build_format_adversaries(corpus: Corpus) -> None:
+    """Round-6 adversaries: the four remaining format shapes.
+
+    Each case carries ground truth reasoned from the document, not from the
+    engine; a mismatch is a finding to triage, exactly like every other
+    pilot round.
+    """
+
+    import io
+    import zipfile
+
+    from build_corpus import Entry, _tally_xml, write_xlsx
+
+    # 1. Duplicate voucher numbers ----------------------------------------
+    # Two real vouchers sharing a number is a user mistake; dropping either
+    # one would lose money, so both must survive.
+    xml, totals = _tally_xml(
+        corpus.rng,
+        0,
+        ledger=[
+            {"number": "PUR-9001", "day": 3, "gstin": make_gstin(corpus.rng, "27"),
+             "party": "Cross Format Vendor", "taxable": money(1000), "amount": money(1180)},
+            {"number": "PUR-9001", "day": 9, "gstin": make_gstin(corpus.rng, "27"),
+             "party": "Cross Format Vendor", "taxable": money(2000), "amount": money(2360)},
+        ],
+    )
+    corpus.path("junk/10-format/duplicate_voucher_numbers.xml").write_text(xml, encoding="utf-8")
+    corpus.add(
+        "junk/10-format/duplicate_voucher_numbers.xml",
+        Entry(path="junk/10-format/duplicate_voucher_numbers.xml", family="junk", kind="tally",
+              rows=2, totals=totals,
+              notes="two vouchers share one number; both rows are real money"),
+    )
+
+    # 2. Numbers stored as strings in a GSTR-2B JSON -----------------------
+    payload = {
+        "gstin": make_gstin(corpus.rng, "27"),
+        "rtnprd": "072026",
+        "version": "3.0",
+        "data": {
+            "docdata": {
+                "b2b": [
+                    {
+                        "ctin": make_gstin(corpus.rng, "27"),
+                        "trdnm": "String Number Vendor",
+                        "inv": [
+                            {
+                                "inum": "STR/001",
+                                "dt": "05-07-2026",
+                                "val": "1180.00",
+                                "txval": "1000.00",
+                                "camt": "90.00",
+                                "samt": "90.00",
+                            }
+                        ],
+                    }
+                ]
+            }
+        },
+    }
+    corpus.path("junk/10-format/string_numbers_gstr.json").write_text(
+        json.dumps(payload), encoding="utf-8")
+    corpus.add(
+        "junk/10-format/string_numbers_gstr.json",
+        Entry(path="junk/10-format/string_numbers_gstr.json", family="junk", kind="gstr_2b",
+              rows=1, totals={"value": 1180.0, "taxable": 1000.0},
+              notes="portal numbers quoted as strings; readers must coerce"),
+    )
+
+    # 3. A nested archive ---------------------------------------------------
+    inner_buffer = io.BytesIO()
+    with zipfile.ZipFile(inner_buffer, "w", zipfile.ZIP_DEFLATED) as inner:
+        inner.writestr("DAYBOOK.xml", _tally_xml(corpus.rng, 0, ledger=[
+            {"number": "PUR-9002", "day": 6, "gstin": make_gstin(corpus.rng, "27"),
+             "party": "Cross Format Vendor", "taxable": money(500), "amount": money(590)},
+        ])[0])
+    write_zip(
+        corpus.path("junk/10-format/nested_backup.zip"),
+        {"backup/Tally_2026.zip": inner_buffer.getvalue()},
+    )
+    corpus.add(
+        "junk/10-format/nested_backup.zip",
+        Entry(path="junk/10-format/nested_backup.zip", family="junk", kind="unknown",
+              outcome="dropped_archive", rows=None,
+              notes="archive inside an archive: the intake refuses nested archives by design"),
+    )
+
+    # 4. One workbook, two sheets that disagree -----------------------------
+    sales_header = ["Invoice Number", "Invoice Date", "GST Treatment",
+                    "GST Identification Number (GSTIN)", "Item Tax %", "Total", "Customer Name"]
+    sales_rows = [sales_header]
+    sales_total = 0.0
+    for index in range(1, 6):
+        amount = 590 + index * 17
+        sales_total += amount
+        sales_rows.append(
+            [f"INV-{300 + index}", f"2026-07-{index:02d}", "taxable",
+             make_gstin(corpus.rng, "27"), 18, amount, f"Buyer {index}, Andheri"]
+        )
+    name = "junk/10-format/multi_sheet_mixed.xlsx"
+    write_xlsx(corpus.path(name), "Invoices", sales_rows)
+    from openpyxl import load_workbook as _load
+
+    book = _load(corpus.path(name))
+    sheet = book.create_sheet("Attendance")
+    sheet.append(["Employee", "Days present", "Note"])
+    sheet.append(["Synthetic", 21, "unrelated sheet"])
+    sheet.append(["Synthetic 2", 19, "different layout on purpose"])
+    book.save(corpus.path(name))
+    book.close()
+    _normalize_zip(corpus.path(name))
+    corpus.add(
+        name,
+        Entry(path=name, family="junk", kind="zoho", rows=5, totals={"value": sales_total},
+              notes="first sheet is the export; the second is an unrelated layout"),
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -1922,14 +2506,18 @@ def build_junk(corpus: Corpus) -> None:
                Entry(path="junk/05-archives/tar_like.tar", family="junk", kind="unknown",
                      outcome="unclassified", rows=None,
                      notes="fake tar (ustar magic at offset 0): not detected as an archive, kept as itself"))
-    # A legacy .xls is refused by name *for the whole selection*: it lives in
-    # its own folder so the refusal is visible instead of hiding five other files.
+    # A legacy .xls lives in its own folder so its handling is visible instead
+    # of hiding five other files.  The engine stores what it cannot classify
+    # and reports it in the file review: nothing is dropped silently, and one
+    # odd file no longer refuses a whole selection.  Triaged 5 Dec: the old
+    # expectation ("rejected_selection") no longer matches the designed
+    # behaviour.
     corpus.path("junk/09-legacy-xls/attendance.xls").write_bytes(
         b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1" + rng.randbytes(64))
     corpus.add("junk/09-legacy-xls/attendance.xls",
                Entry(path="junk/09-legacy-xls/attendance.xls", family="junk", kind="unknown",
-                     outcome="rejected_selection", rows=None,
-                     notes="legacy .xls: the engine refuses the whole selection"))
+                     outcome="unclassified", rows=None,
+                     notes="legacy .xls bytes: stored and reported, never dropped"))
 
     # 06 - images ---------------------------------------------------------
     images = {
@@ -1999,9 +2587,11 @@ def build_junk(corpus: Corpus) -> None:
     # 08 - edge cases the engine must survive -----------------------------
     corpus.path("junk/08-edge/unknown_bank_document.pdf").write_bytes(
         corpus.path("invoices/Invoice_cgst_sgst_011.pdf").read_bytes())
+    # The truth is the source invoice's own: 8 line items.  Triaged 5 Dec --
+    # the old entry claimed 1 and the engine was right all along.
     corpus.add("junk/08-edge/unknown_bank_document.pdf",
                Entry(path="junk/08-edge/unknown_bank_document.pdf", family="junk", kind="invoice",
-                     rows=1, line_items=1, totals={}, notes="invoice named like a bank document"))
+                     rows=1, line_items=8, totals={}, notes="invoice named like a bank document"))
     corpus.path("junk/08-edge/gstr_with_no_rows.json").write_text(
         json.dumps({"gstin": "29AABCR9603R1ZM", "data": {"docdata": {"b2b": []}}}), encoding="utf-8")
     corpus.add("junk/08-edge/gstr_with_no_rows.json",
@@ -2152,6 +2742,7 @@ def build_standard(corpus: Corpus, scale: int = 1) -> None:
     build_gst(corpus, scale=scale)
     build_books(corpus, scale=scale)
     build_junk(corpus)
+    build_format_adversaries(corpus)
     build_mixed(corpus, folders=20 * scale, per_folder=10)
 
 

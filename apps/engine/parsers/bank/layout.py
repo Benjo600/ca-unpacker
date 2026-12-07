@@ -220,6 +220,8 @@ def _words_to_row(
     balance: Decimal | None = None
     used_columns = False
     repairs: list[str] = []
+    flags: list[str] = []
+    notes: list[str] = []
     # A printed Dr/Cr beside the amount is the strongest evidence there is; it
     # outranks any column guess made from word positions.
     annotated = annotated_txn_direction(text)
@@ -263,18 +265,32 @@ def _words_to_row(
             return None
         balance = amounts[-1]
         debit, credit = _debit_credit(amounts, text, profile)
+    elif balance is None:
+        # The amount column was mapped and read, but the balance column
+        # produced nothing: a stamp or fold sat over it.  The money is real,
+        # so keep the mapped amounts and flag the missing balance -- the
+        # running balance infers it downstream.
+        flags.append("balance_unreadable")
 
     if debit is None and credit is None:
         return None
 
-    flags: list[str] = []
-    notes: list[str] = []
-
     description_words = []
     narration_x = columns.get("narration")
+    # A long-form date ("01 Jul 2026") can spill its year past the narration
+    # column's left edge.  The year belongs to the date, not the particulars,
+    # so drop a token that is exactly a year printed as part of this date.
+    date_parts = {
+        part.strip(",.")
+        for part in re.split(r"\s+", date_match_found.group(1) or "")
+        if part.strip(",.")
+    }
+    year_parts = {part for part in date_parts if re.fullmatch(r"(?:19|20)\d{2}", part)}
     for word in ordered:
         token = word.text.strip()
         if DATE_TOKEN_RE.fullmatch(token):
+            continue
+        if token.strip(",.") in year_parts:
             continue
         if AMOUNT_RE.fullmatch(token) or MONEY_TOKEN_RE.fullmatch(token):
             continue

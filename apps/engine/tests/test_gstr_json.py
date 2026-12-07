@@ -318,6 +318,37 @@ class GstrExclusionTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             gstr_json.build_gstr3b_json(rows, META)
 
+    def test_rows_that_may_be_exempt_or_reverse_charge_are_reported_not_silently_dropped(self) -> None:
+        # A sale with a taxable value and no tax on the row may be exempt or
+        # nil-rated, or a reverse-charge supply the supplier correctly charged
+        # nothing for.  The return cannot include a guess, but the report must
+        # name these rows so the CA can confirm them; the count is separate
+        # from other exclusions because the fix differs (a rate read from the
+        # client, not a parser repair).
+        from apps.engine.pack import gstr_json
+
+        rows = [
+            _b2b_row(invoice_number="TAXED/1"),
+            _row(invoice_number="MAYBE-EXEMPT/1", taxable_value=1000),
+            _b2b_row(
+                invoice_number="MAYBE-RATE-MISSING/1",
+                tax=180,
+                igst=None,
+                cgst=None,
+                sgst=None,
+                cess=None,
+            ),
+        ]
+        report = gstr_json.build_gstr_report(rows, META)
+
+        joined = " ".join(report["notes"]).lower()
+        self.assertIn("exempt", joined)
+        self.assertIn("reverse-charge", joined)
+        self.assertEqual(report["counts"]["maybe_exempt_or_reverse_charge"], 1)
+        reasons = {item["invoice_number"]: item["reason"] for item in report["excluded"]}
+        self.assertEqual(reasons["MAYBE-EXEMPT/1"], gstr_json.REASON_NO_SPLIT)
+        self.assertEqual(reasons["MAYBE-RATE-MISSING/1"], gstr_json.REASON_NO_RATE)
+
     def test_duplicate_rows_are_dropped_once(self) -> None:
         from apps.engine.pack.gstr_json import build_gstr1_json, build_gstr_report
 

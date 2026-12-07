@@ -8,6 +8,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import threading
 from collections import OrderedDict
 from pathlib import Path
@@ -229,6 +230,8 @@ def _ocr_variants(
             mean *= 0.5
         return mean
 
+    most_words = 0
+    most_words_result: tuple[list, str, float, Path | bytes] | None = None
     for variant_name, variant_path in variants:
         words: list[tuple[float, float, float, float, str, float | None]] = []
         engine = "none"
@@ -244,10 +247,26 @@ def _ocr_variants(
             best_quality = quality
             best_variant = variant_name
             best_path = variant_path
+        if len(words) > most_words:
+            most_words = len(words)
+            most_words_result = (words, engine, quality, variant_path)
         if quality >= _GOOD_ENOUGH_MEAN_CONF and not _has_suspicious_amount_token(
             item[4] for item in words
         ):
             break
+
+    # A preprocessing variant can raise the *mean* confidence by losing the
+    # hard region entirely — a stamp-blanked band of rows scores ~1.0 on the
+    # few words that survive.  Never accept a winner that lost a substantial
+    # share of the page: prefer the fullest reading when the confident
+    # winner dropped more than a third of the words some variant could see.
+    if (
+        most_words_result is not None
+        and len(best_words) < most_words * 0.67
+        and (most_words_result[2] or 0.0) >= best_quality * 0.5
+    ):
+        best_words, best_engine, best_quality, best_path = most_words_result
+        best_variant = f"{best_variant}+full"
 
     # A weak non-empty RapidOCR pass used to prevent Tesseract from getting a
     # chance. Retry once on the best preprocessing variant for standalone
@@ -511,14 +530,59 @@ def _extract_image_uncached(path: Path) -> ExtractedPdf:
     if not ocr_available():
         return ExtractedPdf(pdf_type="image_based", page_count=1, image_review_code="image_ocr_unavailable")
 
-    with private_staging.TemporaryDirectory("raster") as tmp:
-        prepared = _prepare_image(path, Path(tmp))
+    extracted = _ocr_image_once(path, min_side=_MIN_OCR_IMAGE_SIDE)
+    # A statement row whose *number* came back with notably lower
+    # confidence than the rest of the page is a digit misread in the
+    # making (measured on a real low-resolution scan: one balance read
+    # "3998660" at 0.64 while the rest of the page scored ~1.0).  One
+    # re-read at a larger working size fixed it, so when a weak numeric
+    # word exists and a larger pass is allowed, try once and keep the
+    # pass with the better measured quality.
+    if (
+        0.0 < _weak_numeric_confidence(extracted) < 0.9
+        and _MIN_OCR_IMAGE_SIDE * 2 <= _MAX_OCR_IMAGE_SIDE
+    ):
+        retry = _ocr_image_once(path, min_side=_MIN_OCR_IMAGE_SIDE * 2)
+        if _ocr_quality(retry) > _ocr_quality(extracted):
+            extracted = retry
+    return extracted
+
+
+def _ocr_image_once(path: Path, *, min_side: int) -> ExtractedPdf:
+    with private_staging.TemporaryDirectory("raster") as inner:
+        prepared = _prepare_image(path, Path(inner), min_side=min_side)
         if prepared is None:
             return ExtractedPdf(pdf_type="image_based", page_count=1, image_review_code="image_unreadable")
         ocr_path, width_pts, height_pts, scale = prepared
-        lines, words, engine = ocr_image_page(
+        lines, boxes, engine = ocr_image_page(
             ocr_path, 1, width_pts, height_pts, scale, try_alternate_engine=True
         )
+        # The re-read crops the *prepared* image: the word boxes live in the
+        # prepared image's coordinate space (it may have been deskewed), and
+        # their y runs bottom-up (PDF-style), so the strip needs the flip.
+        # The re-read works in tuple space (the shape _rapidocr_words
+        # produces) and converts back to boxes for the returned result.
+        word_tuples = [
+            (b.x, b.y, b.width, b.height, b.text or "", b.confidence) for b in boxes
+        ]
+        rewords = _reread_weak_numeric_words(
+            ocr_path, word_tuples, page_height_pts=height_pts, scale=scale
+        )
+        if rewords != word_tuples:
+            lines = _lines_from_words(rewords, 1)
+            boxes = [
+                WordBox(
+                    page=1,
+                    text=item[4],
+                    x=item[0],
+                    y=item[1],
+                    width=item[2],
+                    height=item[3],
+                    confidence=item[5],
+                )
+                for item in rewords
+            ]
+            engine = f"{engine}+cell_reread"
 
     text = "\n".join(line.text for line in lines)
     return ExtractedPdf(
@@ -526,11 +590,131 @@ def _extract_image_uncached(path: Path) -> ExtractedPdf:
         page_count=1,
         pages=[PageText(page=1, text=text, needs_ocr=False)],
         lines=lines,
-        words=words,
+        words=boxes,
         engine=engine if lines else "none",
         page_methods={1: engine} if lines else {},
-        image_review_code=_image_quality_issue(width_pts, height_pts, words),
+        image_review_code=_image_quality_issue(width_pts, height_pts, boxes),
     )
+
+
+_NUMERIC_WORD_RE = re.compile(r"\d")
+_PLAIN_AMOUNT_RE = re.compile(r"^\d+(\.\d{1,2})?$")
+
+
+def _reread_weak_numeric_words(
+    ocr_path: Path,
+    words: list[tuple[float, float, float, float, str, float | None]],
+    *,
+    page_height_pts: float,
+    scale: float,
+) -> list[tuple[float, float, float, float, str, float | None]]:
+    """Re-read digit-bearing tokens whose confidence is not near-perfect.
+
+    Measured on a real statement: RapidOCR read the printed ``9999.50`` as
+    ``95`` at 0.73 while every other amount on the page scored ~1.0.  A
+    narrow crop around the token came back empty (the detection lost it),
+    but a 4x upscale of the token's **full-width row strip** read
+    ``9999.50`` at 0.9999.  The strip is cut from the same prepared image
+    the words came from, with the y band flipped (the word y runs
+    bottom-up, PDF-style, over the prepared image's pixels); the re-read
+    replaces the token only when a valid amount appears at the same
+    horizontal position and the model is *more* confident about it.
+    """
+
+    from PIL import Image
+
+    # ``words`` arrives in tuple space (the shape _rapidocr_words produces).
+    suspicious = [
+        w
+        for w in words
+        if (w[5] is not None and w[5] < 0.95) and w[4] and _NUMERIC_WORD_RE.search(w[4])
+    ]
+    if not suspicious:
+        return words
+    page = Image.open(ocr_path).convert("L")
+    image_height = page.height
+    out: list[tuple[float, float, float, float, str, float | None]] = []
+    replaced = 0
+    for word in words:
+        if word not in suspicious:
+            out.append(word)
+            continue
+        # The word's y runs bottom-up over the display grid; convert to the
+        # prepared image's top-down pixel band.
+        top_px = (page_height_pts - word[1] - word[3]) * scale
+        bottom_px = (page_height_pts - word[1]) * scale
+        crop = page.crop(
+            (
+                0,
+                max(0, int(top_px - word[3] * scale)),
+                page.width,
+                min(image_height, int(bottom_px + word[3] * scale)),
+            )
+        )
+        big = crop.resize(
+            (crop.width * 4, crop.height * 4), Image.Resampling.LANCZOS
+        )
+        with private_staging.TemporaryDirectory("raster") as tmp:
+            crop_path = Path(tmp) / "crop.png"
+            big.save(crop_path)
+            rewords, _engine = _rapidocr_words(crop_path, big.width, big.height, 1.0)
+        centre = word[0] + word[2] / 2.0
+        tolerance = max(word[2], word[3] * 2.0)
+        best = None
+        for reword in rewords:
+            # _rapidocr_words returns (x, y, width, height, text, confidence).
+            re_x, re_width = reword[0], reword[2]
+            text = (reword[4] or "").strip()
+            token = text.replace(",", "").replace("₹", "").replace(" ", "")
+            if not token or not _PLAIN_AMOUNT_RE.match(token):
+                continue
+            # Map the re-read token's centre back to page coordinates (the
+            # strip is a 4x upscale of the full-width row) and keep only the
+            # token that sits where the original was.
+            re_centre = (re_x + re_width / 2.0) / 4.0
+            if abs(re_centre - centre) > tolerance:
+                continue
+            confidence = reword[5] if reword[5] is not None else 0.0
+            if best is None or confidence > best[1]:
+                best = (text, confidence)
+        if best and best[1] > (word[5] if word[5] is not None else 0.0):
+            replaced += 1
+            out.append(
+                (word[0], word[1], word[2], word[3], best[0], best[1])
+            )
+        else:
+            out.append(word)
+    if replaced:
+        print(
+            f"Re-read {replaced} weak numeric token(s) from their row strips",
+            file=sys.stderr,
+        )
+    return out
+
+
+def _weak_numeric_confidence(extracted: ExtractedPdf) -> float:
+    """The lowest confidence among digit-bearing words (1.0 when none)."""
+
+    confidences = [
+        word.confidence
+        for word in extracted.words
+        if word.confidence is not None and _NUMERIC_WORD_RE.search(word.text or "")
+    ]
+    return min(confidences) if confidences else 1.0
+
+
+def _ocr_quality(extracted: ExtractedPdf) -> float:
+    """Measured recognition quality, the same measure the variant ladder uses."""
+
+    scores = [w.confidence for w in extracted.words if w.confidence is not None]
+    if not scores:
+        return 0.0
+    mean = sum(scores) / len(scores)
+    if len(extracted.words) < 5:
+        mean *= len(extracted.words) / 5.0
+    if _has_suspicious_amount_token(w.text for w in extracted.words):
+        mean *= 0.5
+    return mean
 
 
 def _extraction_cache_key(path: Path) -> tuple[str, int, int] | None:
@@ -617,7 +801,9 @@ def extraction_cache_info() -> dict:
         }
 
 
-def _prepare_image(path: Path, tmp_dir: Path) -> tuple[Path, float, float, float] | None:
+def _prepare_image(
+    path: Path, tmp_dir: Path, *, min_side: int = _MIN_OCR_IMAGE_SIDE
+) -> tuple[Path, float, float, float] | None:
     """Return (ocr copy, display width, display height, ocr scale).
 
     Display dimensions are the original oriented pixel dimensions.  ``scale``
@@ -643,8 +829,8 @@ def _prepare_image(path: Path, tmp_dir: Path) -> tuple[Path, float, float, float
             scale = 1.0
             if longest > _MAX_OCR_IMAGE_SIDE:
                 scale = _MAX_OCR_IMAGE_SIDE / float(longest)
-            elif longest < _MIN_OCR_IMAGE_SIDE:
-                scale = min(2.0, _MIN_OCR_IMAGE_SIDE / float(longest))
+            elif longest < min_side:
+                scale = min(2.0, min_side / float(longest))
             if abs(scale - 1.0) > 0.01:
                 target = (
                     max(1, int(round(width * scale))),

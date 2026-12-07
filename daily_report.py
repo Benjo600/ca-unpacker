@@ -105,6 +105,65 @@ def _git(args: list[str]) -> str | None:
     return proc.stdout.strip() or None
 
 
+# The full programme the factory plans for.  The state checkpoint's target is
+# written when a run starts; an early short run left a small one behind, and
+# reports quoting it described a 24-shard plan for a machine with 11,000+
+# shards on disk.  A target smaller than the documents already generated
+# cannot be the running plan.
+FULL_PROGRAMME_TARGET = 20_000_000
+
+
+def _effective_target(state: dict) -> tuple[int | None, str]:
+    """The checkpoint's target, or the full-programme target when it is stale."""
+
+    target = state.get("target")
+    documents = state.get("documents")
+    if isinstance(target, bool) or not isinstance(target, int) or target <= 0:
+        return None, (
+            "- Target unknown in the state checkpoint, so no allocation was computed."
+        )
+    if (
+        isinstance(documents, int)
+        and not isinstance(documents, bool)
+        and documents > target
+    ):
+        return FULL_PROGRAMME_TARGET, (
+            f"- The checkpoint's target ({target:,}) predates the current run "
+            f"(it is smaller than the {documents:,} documents already on disk), so the "
+            f"allocation below uses the full-programme target ({FULL_PROGRAMME_TARGET:,})."
+        )
+    return target, ""
+
+
+def _storage_per_document(state: dict) -> str:
+    """Actual storage per generated document, so growth is predictable."""
+
+    documents = state.get("documents")
+    size = state.get("bytes")
+    if (
+        not isinstance(documents, int)
+        or isinstance(documents, bool)
+        or documents <= 0
+        or not isinstance(size, int)
+        or size <= 0
+    ):
+        return "unknown"
+    per_doc = size / documents
+    if per_doc >= 1024:
+        return f"{per_doc / 1024:.1f} KB"
+    return f"{per_doc:.0f} bytes"
+
+
+def _run_target_line(state: dict) -> str:
+    target, note = _effective_target(state)
+    if target is None:
+        return "- Run target: unknown"
+    checkpoint = state.get("target")
+    if isinstance(checkpoint, int) and checkpoint != target:
+        return f"- Run target: {target:,} (the checkpoint's {checkpoint:,} predates this run)"
+    return f"- Run target: {target:,}"
+
+
 def _plan_block(state: dict) -> list[str]:
     """Planned-vs-supported allocation, or a clear note when unavailable."""
     lines = ["", "### Planned vs supported allocation", ""]
@@ -114,9 +173,11 @@ def _plan_block(state: dict) -> list[str]:
         return lines + [
             f"- Allocation details not available here ({exc.__class__.__name__}: {exc})."
         ]
-    target = state.get("target")
-    if isinstance(target, bool) or not isinstance(target, int):
-        return lines + ["- Target unknown in the state checkpoint, so no allocation was computed."]
+    target, note = _effective_target(state)
+    if target is None:
+        return lines + [note]
+    if note:
+        lines.append(note)
     kwargs: dict = {}
     shard_size = state.get("shard_size")
     if isinstance(shard_size, int) and not isinstance(shard_size, bool) and shard_size > 0:
@@ -133,7 +194,7 @@ def _plan_block(state: dict) -> list[str]:
         f"- Supported in this run: {data['supported_total']:,} of {target:,} requested documents"
     )
     lines.append(
-        f"- Shards planned: {data['shard_count']} (shard size {data['shard_size']}, seed {data['seed']})"
+        f"- Shards planned: {data['shard_count']:,} (shard size {data['shard_size']}, seed {data['seed']})"
     )
     lines += [
         "",
@@ -258,7 +319,8 @@ def build_report(
         f"- Shards done: {_fmt(state.get('shards_done'))}",
         f"- Shard failures: {_fmt(state.get('shards_failed'))}",
         f"- Bytes on disk: {_bytes(state.get('bytes'))}",
-        f"- Run target: {_fmt(state.get('target'))}",
+        f"- Storage per document: {_storage_per_document(state)}",
+        _run_target_line(state),
     ]
     lines += _plan_block(state)
     lines += _testing_block(baseline)

@@ -110,14 +110,17 @@ def _pending_approval_rows(rows: list[dict]) -> list[dict]:
 
 
 def _write_pending_sheet(sheet, rows: list[dict], currency: dict, identity: dict) -> None:
-    put(sheet, 1, 1, "Rows inferred from a gap in the balance", COVER_TITLE_FONT)
+    put(sheet, 1, 1, "Rows to check before you approve", COVER_TITLE_FONT)
     put(
         sheet,
         2,
         1,
-        f"{plural(len(rows), 'row')} below are NOT printed in the statement. They exist "
-        "only because the running balance jumped. Check each one on its source page, "
-        "then approve or leave it out in the app and rebuild the pack.",
+        f"{plural(len(rows), 'row')} below need a person to check them before this pack is used. "
+        "A row flagged amount_unreadable is printed in the statement but its amount could not be "
+        "read: nothing has been filled in, so read the amount from the source page. A row flagged "
+        "inferred_from_balance is not printed in the statement: it exists only because the running "
+        "balance jumped. Check each one on its source page, then approve or leave it out in the "
+        "app and rebuild the pack.",
         MUTED_FONT,
     )
     _write_rows(sheet, rows, currency, header_row=4)

@@ -11,6 +11,7 @@ from apps.engine.parsers.bank.money import (
     normalize_date,
     parse_amount,
     parse_amount_with_evidence,
+    strip_amount_tokens,
     strip_drcr_marker,
 )
 from apps.engine.parsers.bank.patterns import OPENING_RE, clean_text, is_boilerplate
@@ -156,12 +157,25 @@ class TableSession:
             return
         if _row_ok(pending):
             self.rows.append(pending)
-        else:
-            self._skip(
-                pending.get("source_page") or 1,
-                pending.get("raw_text") or pending.get("description") or "",
-                "incomplete_transaction_row",
-            )
+            return
+        # A stamp over the balance column hides the printed balance but not
+        # the money: a row with a date and a column-mapped amount is a real
+        # transaction.  Keep it, honestly flagged, so the running balance can
+        # be inferred and nothing disappears from the totals.
+        if pending.get("date") and (
+            pending.get("debit") is not None or pending.get("credit") is not None
+        ):
+            flags = pending.get("flags") or pending.get("validation_flags") or []
+            if "balance_unreadable" not in flags:
+                flags.append("balance_unreadable")
+            pending["flags"] = flags
+            self.rows.append(pending)
+            return
+        self._skip(
+            pending.get("source_page") or 1,
+            pending.get("raw_text") or pending.get("description") or "",
+            "incomplete_transaction_row",
+        )
 
     def _skip(self, page: int, text: str, reason: str) -> None:
         if len(self.skipped) >= _SKIPPED_ROW_LIMIT:
@@ -327,7 +341,15 @@ def _cells_to_row(
                 debit = guessed_debit
             if credit is None:
                 credit = guessed_credit
-    description = _mapped_cell(cells, mapping, "narration") or DATE_RE.sub("", joined, count=1)
+    narration = _mapped_cell(cells, mapping, "narration")
+    if narration:
+        description = narration
+    else:
+        # No narration column was mapped: the row text is a join of every
+        # cell, money included.  Strip the money, or the description carries
+        # the amounts ("... Withdrawal 266.25 777.13") and stops matching the
+        # narration the engine would otherwise extract from the same row.
+        description = strip_amount_tokens(DATE_RE.sub("", joined, count=1))
     description = strip_drcr_marker(re.sub(r"\s{2,}", " ", description).strip(" -|"))
     cheque = _mapped_cell(cells, mapping, "cheque") or None
     if cheque and not re.search(r"\d", cheque):
@@ -337,7 +359,7 @@ def _cells_to_row(
         cheque = chq.group(1)
     return {
         "date": date,
-        "description": description or joined,
+        "description": description,
         "cheque_ref": cheque or None,
         "debit": float(debit) if debit is not None else None,
         "credit": float(credit) if credit is not None else None,

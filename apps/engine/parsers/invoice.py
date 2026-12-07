@@ -2374,6 +2374,12 @@ def _checks(
     if tax_parts and tax is not None:
         compare("tax_components", sum(tax_parts, Decimal("0")), tax)
 
+    # An intra-state supply at a single rate must split its tax into two equal
+    # halves.  Halves that are wrong in opposite directions pass every sum
+    # check above, so only this comparison can catch them.
+    if cgst is not None and sgst is not None:
+        compare("tax_halves", cgst, sgst)
+
     return checks
 
 

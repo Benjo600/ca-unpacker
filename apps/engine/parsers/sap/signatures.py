@@ -407,6 +407,16 @@ for _field, _aliases in FIELD_ALIASES.items():
         if _normalised not in {item[0] for item in _ALIAS_ORDER}:
             _ALIAS_ORDER.append((_normalised, _field))
 _ALIAS_ORDER.sort(key=lambda item: (-len(item[0].split()), -len(item[0])))
+# A header can only match an alias that is one of its whole-word prefixes or
+# suffixes, so the fallback scan is indexed by the alias's first and last
+# word instead of walking every alias per header.
+_ALIAS_WORD_INDEX: dict[str, list[int]] = {}
+for _i, (_alias, _candidate) in enumerate(_ALIAS_ORDER):
+    _parts = _alias.split()
+    if _parts:
+        _ALIAS_WORD_INDEX.setdefault(_parts[0], []).append(_i)
+        if len(_parts) > 1:
+            _ALIAS_WORD_INDEX.setdefault(_parts[-1], []).append(_i)
 
 _SAP_BRAND_RE = re.compile(r"\b(?:sap|s/4hana|sap business one|sap fiori)\b", re.I)
 
@@ -446,7 +456,15 @@ def field_for_header(value) -> str | None:
     if field:
         return field
     # Headers such as "Posting Date (BUDAT)" or "Debit Amount LC" are common.
-    for alias, candidate in _ALIAS_ORDER:
+    # A match can only be an alias that is a whole-word prefix or suffix of
+    # the header, so only aliases sharing the header's first or last word can
+    # win; they are visited in _ALIAS_ORDER's own sequence.
+    parts = header.split()
+    candidates = set(_ALIAS_WORD_INDEX.get(parts[0], ()))
+    if len(parts) > 1:
+        candidates.update(_ALIAS_WORD_INDEX.get(parts[-1], ()))
+    for index in sorted(candidates):
+        alias, candidate = _ALIAS_ORDER[index]
         if alias in _GENERIC_ALIASES:
             continue
         if header == alias:

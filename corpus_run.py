@@ -327,6 +327,84 @@ def grade(entry: dict, actual: dict | None, skipped_names: set[str], ocr_availab
         else:
             problems.append(message)
 
+    # Field-level facts: when the manifest carries the per-row money facts
+    # (bank statements, mirrored from the file exactly as printed), compare
+    # the engine's parsed rows field by field -- a wrong digit is a finding
+    # even when the row count and the totals happen to agree.  Rows the
+    # engine itself inserted to bridge a balance gap (flagged
+    # inferred_from_balance) are excluded from the alignment: the manifest
+    # describes only what was printed.
+    facts = entry.get("facts") or []
+    if facts and payload_rows and expected["kind"] == "bank" and not missing_requirements:
+        def fact_money(value) -> str:
+            text = str(value or "").replace(",", "").strip()
+            if text.endswith("-"):
+                text = "-" + text[:-1]
+            try:
+                return str(round(float(text), 2))
+            except ValueError:
+                return text
+
+        parsed_rows = [
+            candidate
+            for candidate in payload_rows
+            if not (
+                "inferred_from_balance"
+                in (candidate.get("flags") or candidate.get("validation_flags") or [])
+                and str(candidate.get("description") or "").startswith("Inferred from the balance gap")
+            )
+        ]
+        from apps.engine.parsers.bank.money import normalize_date, strip_drcr_marker
+        from apps.engine.parsers.bank.patterns import clean_text
+
+        for index, fact in enumerate(facts):
+            if index >= len(parsed_rows):
+                check(False, f"facts: parsed row {index + 1} missing")
+                break
+            parsed = parsed_rows[index]
+            # "amounts" mode (scans): the date and the movement are asserted;
+            # the balance may sit under a stamp and the narration truncates in
+            # OCR, so neither is claimed.
+            mode = entry.get("facts_mode") or "full"
+            # The Dr/Cr suffix layout prints the amount and then a marker in
+            # place of the withdrawal/deposit columns.
+            marker = str(fact[3] or "").strip()
+            if marker.casefold() in {"dr", "cr"}:
+                amount = fact_money(fact[2])
+                if marker.casefold() == "dr":
+                    want_money = (amount, "")
+                else:
+                    want_money = ("", amount)
+            else:
+                want_money = (fact_money(fact[2]), fact_money(fact[3]))
+            got_money = (fact_money(parsed.get("debit")), fact_money(parsed.get("credit")))
+            check(got_money == want_money, f"facts row {index + 1} amount {got_money} != {want_money}")
+            if mode == "full":
+                want_balance = fact_money(fact[4])
+                got_balance = fact_money(parsed.get("balance"))
+                check(
+                    got_balance == want_balance,
+                    f"facts row {index + 1} balance {got_balance} != {want_balance}",
+                )
+            # The date the file printed, normalised on both sides (the engine
+            # always emits ISO from the same helper).
+            want_date = normalize_date(fact[0]) or fact[0]
+            check(
+                parsed.get("date") == want_date,
+                f"facts row {index + 1} date {parsed.get('date')!r} != {want_date!r}",
+            )
+            if mode == "full":
+                # The narration, compared the way the engine reads it:
+                # whitespace collapsed and Dr/Cr markers stripped on both sides.
+                want_narration = strip_drcr_marker(clean_text(fact[1] or "")).casefold()
+                got_narration = strip_drcr_marker(
+                    clean_text(str(parsed.get("description") or ""))
+                ).casefold()
+                check(
+                    got_narration == want_narration,
+                    f"facts row {index + 1} narration {got_narration!r} != {want_narration!r}",
+                )
+
     check(row["actual_kind"] == expected["kind"], f"kind {row['actual_kind']!r} != {expected['kind']!r}")
     if expected["outcome"]:
         check(

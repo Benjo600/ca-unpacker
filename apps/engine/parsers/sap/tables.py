@@ -134,6 +134,12 @@ for _field, _aliases in FIELD_ALIASES.items():
         if (_tokens, _field) not in _ALIAS_TOKENS:
             _ALIAS_TOKENS.append((_tokens, _field))
 _ALIAS_TOKENS.sort(key=lambda item: (-len(item[0]), -len(" ".join(item[0]))))
+# A candidate can only match at a position whose token equals the alias's
+# first token, so the scan is indexed by that: without it every header token
+# walked the whole alias list, which dominated a books shard's parse time.
+_ALIASES_BY_FIRST: dict[str, list[tuple[tuple[str, ...], str]]] = {}
+for _alias_tokens, _field in _ALIAS_TOKENS:
+    _ALIASES_BY_FIRST.setdefault(_alias_tokens[0], []).append((_alias_tokens, _field))
 
 
 def read_tables(path: Path, filename: str | None = None) -> dict:
@@ -521,7 +527,7 @@ def _segment_header_tokens(tokens: list[_Token]) -> list[_HeaderColumn]:
     index = 0
     while index < len(tokens):
         matched = None
-        for alias_tokens, field in _ALIAS_TOKENS:
+        for alias_tokens, field in _ALIASES_BY_FIRST.get(tokens[index].text, ()):
             length = len(alias_tokens)
             if index + length > len(tokens):
                 continue

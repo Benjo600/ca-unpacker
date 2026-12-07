@@ -103,6 +103,38 @@ class MonthNameDateTests(unittest.TestCase):
         self.assertEqual(rows[4]["date"], "2026-07-08")
 
 
+class NarrationColumnTests(unittest.TestCase):
+    def test_a_month_name_date_does_not_leak_its_year_into_the_narration(self) -> None:
+        from apps.engine.parsers.bank.layout import _words_to_row
+        from apps.engine.parsers.bank.profiles import detect_profile
+        from apps.engine.pdf_extract import WordBox
+
+        def word(text: str, x: float, width: float) -> WordBox:
+            return WordBox(page=1, text=text, x=x, y=300, width=width, height=12)
+
+        words = [
+            word("01", 6, 10),
+            word("Jul", 20, 14),
+            word("2026", 40, 20),
+            word("NEFT", 80, 26),
+            word("CR", 110, 14),
+            word("ACME", 128, 30),
+            word("Deposit", 240, 40),
+            word("5,000.00", 300, 50),
+            word("41,000.00", 470, 55),
+        ]
+        columns = {"narration": 40.0, "debit": 300.0, "credit": 380.0, "balance": 470.0}
+        profile = detect_profile("HDFC Bank Account Statement", "statement.pdf")
+
+        row = _words_to_row(words, columns, profile, "statement.pdf")
+        self.assertIsNotNone(row)
+        assert row is not None
+        self.assertEqual(row["date"], "2026-07-01")
+        self.assertEqual(row["debit"], 5000.0)
+        self.assertNotIn("2026", row["description"])
+        self.assertIn("NEFT", row["description"])
+
+
 class MarkdownTableTests(unittest.TestCase):
     def test_kotak_markdown_table_maps_debit_credit(self) -> None:
         from apps.engine.parsers.bank.profiles import detect_profile

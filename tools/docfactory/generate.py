@@ -66,6 +66,10 @@ def build_vendor_statements(corpus, plan: list[tuple[str, int]]) -> None:
 
     No generator covered this parser before, so the rows and the running balance
     are written from the same source values that go into the ground truth.
+
+    Adversarial shapes (``csv_semicolon``, ``csv_unicode``, ``xlsx_text``) carry
+    exactly the same totals as the plain variants, so any drift the engine
+    shows is a finding, not a fixture difference.
     """
     from build_corpus import VENDORS, Entry, money, plain, write_xlsx
 
@@ -83,6 +87,7 @@ def build_vendor_statements(corpus, plan: list[tuple[str, int]]) -> None:
             records: list[list] = [
                 ["Invoice No", "Invoice Date", "Party Name", "Debit", "Credit", "Balance", "Particulars"]
             ]
+            unicode_row = rng.randrange(rows) if kind == "csv_unicode" else None
             for position in range(rows):
                 day = 1 + (position * 4 + index) % 28
                 date = f"{day:02d}/07/2026"
@@ -97,17 +102,34 @@ def build_vendor_statements(corpus, plan: list[tuple[str, int]]) -> None:
                     credit = money(0)
                     balance = money(balance + debit)
                     debit_total += debit
+                particulars = "Purchase invoice"
+                if kind == "csv_unicode" and position == unicode_row:
+                    particulars = (
+                        f"Purchase invoice — हिन्दी विवरण ₹{debit + credit:,.2f}"
+                    )
                 records.append(
-                    [invoice, date, party, plain(debit), plain(credit), plain(balance), "Purchase invoice"]
+                    [invoice, date, party, plain(debit), plain(credit), plain(balance), particulars]
                 )
-            name = f"Vendor_Statement_{index:04d}.{kind}"
+            if kind == "xlsx_text":
+                records = [
+                    [str(cell) if isinstance(cell, (int, float, Decimal)) else cell for cell in record]
+                    for record in records
+                ]
+            name = f"Vendor_Statement_{kind}_{index:04d}.{ 'csv' if kind.startswith('csv') else 'xlsx'}"
             target = corpus.path(f"vendors/{name}")
-            if kind == "csv":
+            if kind.startswith("csv"):
                 with target.open("w", newline="", encoding="utf-8") as handle:
-                    writer = csv.writer(handle, lineterminator="\n")
+                    writer = csv.writer(
+                        handle,
+                        lineterminator="\n",
+                        delimiter=";" if kind == "csv_semicolon" else ",",
+                    )
                     writer.writerows(records)
             else:
                 write_xlsx(target, "Statement", records)
+            note = "vendor statement, opening balance " + plain(opening)
+            if kind != "csv":
+                note = f"vendor statement ({kind}), opening balance {plain(opening)}"
             corpus.add(
                 f"vendors/{name}",
                 Entry(
@@ -116,7 +138,7 @@ def build_vendor_statements(corpus, plan: list[tuple[str, int]]) -> None:
                     kind="vendor_statement",
                     rows=rows,
                     totals={"debit": float(debit_total), "credit": float(credit_total)},
-                    notes=f"vendor statement, opening balance {plain(opening)}",
+                    notes=note,
                 ),
             )
 

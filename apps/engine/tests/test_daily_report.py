@@ -96,6 +96,7 @@ class DailyReportTests(unittest.TestCase):
             self.assertIn("Shards done: 2", text)
             self.assertIn("Shard failures: 1", text)
             self.assertIn("1.2 MB", text)
+            self.assertIn("Storage per document: 2.4 KB", text)
             self.assertIn("Documents successfully processed (graded): 400", text)
             self.assertIn("Pass: 380", text)
             self.assertIn("Fail: 12", text)
@@ -131,6 +132,47 @@ class DailyReportTests(unittest.TestCase):
             self.assertIn("Documents successfully processed (graded): unknown", text)
             self.assertNotIn("Overall accuracy:", text)
             self.assertIn("None recorded in the baseline.", text)
+
+    def test_a_checkpoint_target_smaller_than_the_documents_is_stale(self) -> None:        # The first short run left target 2,000 behind; reports quoting it
+        # described a 24-shard plan for a machine with 11,000+ shards on disk.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = make_factory(Path(tmp) / "factory")
+            state_path = root / "12_CHECKPOINTS" / "state.json"
+            stale = dict(STATE, documents=2_500, target=2_000)
+            state_path.write_text(json.dumps(stale), encoding="utf-8")
+
+            code, out = run_main(Path(tmp))
+            self.assertEqual(code, 0)
+            text = out.read_text(encoding="utf-8")
+            self.assertIn("Run target: 20,000,000", text)
+            self.assertIn("predates this run", text)
+            self.assertIn("predates the current run", text)
+            self.assertIn("Planned grand total: 20,000,000 documents", text)
+
+    def test_a_target_that_still_fits_the_documents_is_used_as_written(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = make_factory(Path(tmp) / "factory")
+            state_path = root / "12_CHECKPOINTS" / "state.json"
+            state_path.write_text(json.dumps(STATE), encoding="utf-8")  # 500/500
+
+            code, out = run_main(Path(tmp))
+            self.assertEqual(code, 0)
+            text = out.read_text(encoding="utf-8")
+            self.assertIn("Run target: 500", text)
+            self.assertNotIn("predates this run", text)
+
+    def test_storage_per_document_is_reported_or_admitted_unknown(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = make_factory(Path(tmp) / "factory")
+            state_path = root / "12_CHECKPOINTS" / "state.json"
+            state_path.write_text(
+                json.dumps(dict(STATE, documents=0, bytes=0)), encoding="utf-8"
+            )
+
+            code, out = run_main(Path(tmp))
+            self.assertEqual(code, 0)
+            text = out.read_text(encoding="utf-8")
+            self.assertIn("Storage per document: unknown", text)
 
     def test_generated_vs_processed_wording_is_present(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

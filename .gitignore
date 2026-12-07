@@ -45,3 +45,6 @@ tmp[0-9a-z]*/
 # Design-tool review artifacts (local only)
 .impeccable/
 
+
+# Derived page renders are regenerated from the tracked .docx-build/*.py sources
+.docx-build/render*/

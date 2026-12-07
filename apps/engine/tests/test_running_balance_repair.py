@@ -70,11 +70,15 @@ class RunningBalanceRepairTests(unittest.TestCase):
         self.assertEqual(aligned["debit"], 100.0)
         self.assertEqual(aligned["flags"], [])
 
-    def test_no_printed_balance_means_no_guessing(self) -> None:
+    def test_a_missing_printed_balance_is_inferred_and_flagged(self) -> None:
+        # A stamp or fold can hide only the balance column.  The row's own
+        # amount is printed evidence, so the running balance continues from
+        # it and the inference is flagged for the CA (the stamped-scan fix).
         original = row(debit=100.0)
         aligned = _align_to_running(dict(original), Decimal("1000"))
         self.assertEqual(aligned["debit"], 100.0)
-        self.assertEqual(aligned["flags"], [])
+        self.assertEqual(aligned["balance"], 900.0)
+        self.assertIn("inferred_from_balance", aligned["flags"])
 
     def test_a_rupee_of_tolerance_is_allowed(self) -> None:
         aligned = _align_to_running(row(debit=100.0, balance=901.0), Decimal("1000"))
