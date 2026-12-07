@@ -15,6 +15,26 @@ Ground rules:
 
 ---
 
+## 2026-12-07 — OPEN: a low-resolution Kotak scan reads one balance 2,106.25 out and bridges it
+
+* **Found by batch 000721** (first grading of that shard):
+  `Kotak_lowres_image_094_Jul2026.png` graded **19 rows against a truth of 18**.
+  Credit and debit totals match the truth exactly (₹36,882.00 / ₹9,552.00) and
+  the closing balance matches, so no money moved — but the engine inserted one
+  bridging row dated 10/07 (credit ₹2,106.25), which is the row it could not
+  explain.
+* **Not a regression.** The same file parsed with the code from before the
+  one-approval-item change (`a3ac1e5`) produces the identical 19 rows and the
+  same bridge, and two runs on current code are identical: deterministic and
+  pre-existing.
+* **What is established:** the running balance jumps by ₹2,106.25 between the
+  07/07 and 10/07 rows while both printed rows are present and the totals tie.
+  Either a printed balance on that page was read ₹2,106.25 out, or a printed row
+  was lost and the bridge took its place. The bridge is flagged for the CA in
+  either case.
+* **Status: OPEN.** Next step is the OCR word dump for that page to name the
+  wrong token. The document, shard and result row are preserved.
+
 ## 2026-12-07 — FIXED: one approval item per unreadable transaction row
 
 * **Found (owner review of the batch-321 evidence):** a row whose transaction

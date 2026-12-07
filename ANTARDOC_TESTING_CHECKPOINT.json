@@ -24,14 +24,14 @@
     "generation_policy": "paused by owner instruction; no new documents are generated"
   },
   "grading": {
-    "documents_graded": 71627,
-    "passed": 71627,
-    "failed": 0,
+    "documents_graded": 75227,
+    "passed": 75226,
+    "failed": 1,
     "unable_to_grade": 0,
     "infrastructure_errors": 0,
     "accuracy": 1.0,
-    "shards_graded": 695,
-    "shard_range_graded": "shard-000000..shard-000694",
+    "shards_graded": 731,
+    "shard_range_graded": "shard-000000..shard-000730",
     "pilot_graded_csvs": 29,
     "pilot_graded_documents": 2127,
     "batches_this_session": [
@@ -70,14 +70,14 @@
     ],
     "baseline_written_at_utc": "2026-12-07T07:23:00+00:00",
     "results_fresh_folder_files": 0,
-    "results_archive_csvs": 724
+    "results_archive_csvs": 760
   },
   "queue": {
-    "next_shard": "shard-000695",
-    "pending_shards": 11439,
-    "pending_documents": 1143900,
-    "coverage_graded_shards_over_complete_shards": 0.05728,
-    "running_batch": "12 shards, 2 workers, log grade-batch-1930.log"
+    "next_shard": "shard-000731",
+    "pending_shards": 11403,
+    "pending_documents": 1140300,
+    "coverage_graded_shards_over_complete_shards": 0.06024,
+    "running_batch": "12 shards, 2 workers, log grade-batch-2048.log"
   },
   "workers": {
     "runner": "grade_parallel.py",
