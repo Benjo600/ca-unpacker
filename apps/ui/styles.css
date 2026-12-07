@@ -4980,3 +4980,28 @@ select.kind-pick {
     padding: 6px 5px;
   }
 }
+
+/* Individual import progress; never the firm's monthly usage meter. */
+.folder-processing[hidden] { display: none; }
+.folder-processing {
+  margin-block: 12px;
+  padding: 12px 15px;
+  border: 1px solid currentColor;
+  border-radius: 9px;
+}
+.folder-processing-header { display: flex; align-items: center; gap: 12px; }
+.folder-processing-header p { margin: 3px 0 0; font-size: .88em; }
+.folder-processing-header p:empty { display: none; }
+.folder-processing-icon { display: inline-block; font-size: 1.55rem; }
+.folder-processing-meter { display: block; width: 100%; height: 8px; margin-top: 10px; }
+.folder-processing-unmeasured .folder-processing-icon {
+  animation: folder-processing-bob 950ms ease-in-out infinite alternate;
+}
+@keyframes folder-processing-bob {
+  from { transform: translateY(-2px); }
+  to { transform: translateY(3px); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .folder-processing-icon { animation: none !important; }
+  .folder-processing-unmeasured .folder-processing-meter { display: none; }
+}

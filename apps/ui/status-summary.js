@@ -78,5 +78,55 @@
     return summarizeJobStatus({ status, outcome_counts: counts });
   }
 
-  return { isReviewOutcome, outcomeCounts, outcomeLabel, summarizeFiles, summarizeJobStatus };
+  function describeImportProgress(job) {
+    if (!job) return null;
+    switch (job.status) {
+      case "queued":
+        return { label: job.intake ? "Scanning selected files and folders…" : "Waiting to process files…",
+          detail: job.intake ? "The total will appear after the scan." : "", checked: null, total: null };
+      case "routing": {
+        const found = Number(job.intake_discovered_count);
+        return { label: "Preparing files for reading…",
+          detail: Number.isInteger(found) && found > 0 ? `${found} found during the scan. Duplicates may be skipped.` : "",
+          checked: null, total: null };
+      }
+      case "parsing": {
+        const { progress_files_checked: checked, progress_files_total: total } = job;
+        if (Number.isInteger(checked) && Number.isInteger(total) && total > 0 && checked >= 0 && checked <= total) {
+          return { label: checked === total ? "Preparing the review and exports…" : "Reading documents…",
+            detail: `${checked} of ${total} files checked in this run`,
+            checked: checked === total ? null : checked, total };
+        }
+        return { label: "Reading documents…", detail: "", checked: null, total: null };
+      }
+      case "cancel_requested":
+        return { label: "Cancelling after the current file…", detail: "", checked: null, total: null };
+      default:
+        return null;
+    }
+  }
+
+  function renderImportProgress(document, job) {
+    const box = document.getElementById("folder-processing");
+    if (!box) return;
+    const data = describeImportProgress(job);
+    box.hidden = !data;
+    if (!data) return;
+    const label = document.getElementById("folder-processing-label");
+    const detail = document.getElementById("folder-processing-detail");
+    const meter = document.getElementById("folder-processing-meter");
+    if (label.textContent !== data.label) label.textContent = data.label;
+    if (detail.textContent !== data.detail) detail.textContent = data.detail;
+    if (data.checked === null) {
+      meter.removeAttribute("value");
+      meter.removeAttribute("max");
+    } else {
+      meter.max = data.total;
+      meter.value = data.checked;
+    }
+    box.classList.toggle("folder-processing-unmeasured", data.checked === null);
+  }
+
+  return { isReviewOutcome, outcomeCounts, outcomeLabel, summarizeFiles, summarizeJobStatus,
+    describeImportProgress, renderImportProgress };
 });

@@ -531,6 +531,16 @@
           <button type="button" class="ghost" id="add-folder">Add folder</button>
         </div>
       </div>
+      <section id="folder-processing" class="folder-processing" hidden aria-labelledby="folder-processing-label">
+        <div class="folder-processing-header">
+          <span class="folder-processing-icon" aria-hidden="true">⇣</span>
+          <div>
+            <strong id="folder-processing-label" role="status"></strong>
+            <p id="folder-processing-detail"></p>
+          </div>
+        </div>
+        <progress id="folder-processing-meter" class="folder-processing-meter" aria-label="Files checked in this run"></progress>
+      </section>
       <p id="dump-error" class="error" hidden></p>
       <p id="dump-skipped" class="notice" hidden></p>
 
