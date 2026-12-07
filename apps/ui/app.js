@@ -1623,6 +1623,11 @@ function renderQuotaBanner(state) {
       profileMeterFillEl.classList.toggle("at-limit", ratio >= 1);
     }
   }
+  const pending = Number(auth.usage_pending || 0);
+  if (pending > 0) {
+    quotaTextEl.textContent += ` · ${pending} waiting to sync`;
+  }
+
 }
 
 // The rail quota and the client list counts are computed by the bridge. A new
@@ -1650,6 +1655,27 @@ async function refreshCabinetCounts() {
     if (paneClients && !paneClients.classList.contains("hidden")) renderClientRows();
   }
 }
+
+let usageSyncRunning = false;
+async function syncDisplayedUsage() {
+  const api = desktopApi();
+  const email = authState?.email;
+  if (usageSyncRunning || !authState?.signed_in || !api?.sync_usage) return;
+  usageSyncRunning = true;
+  try {
+    const state = await api.sync_usage();
+    if (state?.signed_in && authState?.signed_in && state.email === email && state.email === authState.email) {
+      authState = state;
+      renderQuotaBanner(state);
+    }
+  } catch {
+    // Keep the pending indicator until a later sync succeeds.
+  } finally {
+    usageSyncRunning = false;
+  }
+}
+window.addEventListener("online", syncDisplayedUsage);
+window.setInterval(syncDisplayedUsage, 60_000);
 
 function setAuthLocked(locked) {
   document.body.classList.toggle("auth-locked", Boolean(locked));

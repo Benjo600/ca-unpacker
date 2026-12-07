@@ -744,9 +744,12 @@ def ingest_paths(job_id: int, paths: list[str]) -> dict:
 
 def _ingest_paths_claimed(job_id: int, paths: list[str]) -> dict:
     from sqlalchemy import case, func
+    from apps.engine import auth
 
+    usage_session = auth.get_session()
     session = get_session()
     staging = ExitStack()
+    copied_count = 0
     try:
         job = session.get(Job, job_id)
         if job is None:
@@ -823,7 +826,6 @@ def _ingest_paths_claimed(job_id: int, paths: list[str]) -> dict:
             session.delete(row)
             session.commit()
 
-        copied_count = 0
         for source, digest, row in manifest:
             check_cancel()
             if digest and digest in verified_present:
@@ -886,12 +888,12 @@ def _ingest_paths_claimed(job_id: int, paths: list[str]) -> dict:
                 record_duplicate(row, verified_present[sha256])
                 continue
             row.content_sha256 = sha256
-            copied_count += 1
             verified_present[sha256] = row.original_name
             # The bytes are already published in the library, so record the row
             # now. If the user cancels during classification, the files copied
             # so far stay in the period instead of vanishing with the rollback.
             session.commit()
+            copied_count += 1
 
             if source.suffix.lower() == ".xls":
                 from apps.engine.parsers.office import anydoc_available
@@ -949,13 +951,6 @@ def _ingest_paths_claimed(job_id: int, paths: list[str]) -> dict:
                     job.status = "done_with_warnings"
             job.finished_at = utcnow()
             session.commit()
-        # The files are already imported and the pack is written; a quota
-        # hiccup must not turn a finished import into a failed one. record_usage
-        # holds anything the server refuses and sends it on the next sync.
-        try:
-            record_ingested(copied_count)
-        except Exception:  # noqa: BLE001 - usage is retried, the import stands
-            _log.warning("Usage for this import could not be recorded yet.")
         return get_job(job_id) or {"id": job_id, "status": "done", "files": []}
     except JobCancelled:
         try:
@@ -974,6 +969,15 @@ def _ingest_paths_claimed(job_id: int, paths: list[str]) -> dict:
         raise
     finally:
         session.close()
+        if copied_count:
+            # Retained unique files count even if parsing was cancelled or failed.
+            try:
+                if usage_session is None:
+                    record_ingested(copied_count)
+                else:
+                    auth.record_usage(copied_count, import_session=usage_session)
+            except Exception:  # noqa: BLE001 - the import stands
+                _log.warning("Usage for this import could not be recorded yet.")
         try:
             staging.close()
         except OSError:

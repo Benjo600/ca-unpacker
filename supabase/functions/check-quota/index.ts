@@ -38,12 +38,14 @@ Deno.serve(async (req) => {
       return errorResponse("Account suspended", 403);
     }
 
-    const filesUsed = await loadMonthlyUsage(orgId, currentMonth());
+    const month = currentMonth();
+    const filesUsed = await loadMonthlyUsage(orgId, month);
     const fileLimit = fileLimitForPlan(plan);
     const allowed = fileLimit === null || filesUsed + fileCount <= fileLimit;
 
     return jsonResponse({
       allowed,
+      month,
       files_used: filesUsed,
       file_limit: fileLimit,
       plan,

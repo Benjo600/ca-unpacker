@@ -21,11 +21,13 @@ export async function recordOrgUsage(
   userId: string,
   filesProcessed: number,
   operationId: string | null,
+  usageMonth: string | null,
 ) {
   const { data, error } = await serviceClient().rpc("record_org_usage", {
     actor: userId,
     delta: filesProcessed,
     operation_id: operationId,
+    expected_month: usageMonth,
   }).single();
   if (error || !data) throw errorResponse("Failed to record usage", 500);
   return data as { outcome: string; files_used: number; file_limit: number | null; plan: string };
