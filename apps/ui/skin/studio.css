@@ -574,3 +574,14 @@ html[data-skin="studio"] .empty {
     box-shadow: none;
   }
 }
+
+/* ---------- small caps labels: used by the app and by the review page ------ */
+
+html[data-skin="studio"] .caps {
+  font-size: 10px;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  font-weight: 500;
+  color: var(--color-text-muted);
+  font-family: var(--font-sans);
+}
