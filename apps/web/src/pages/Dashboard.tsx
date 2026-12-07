@@ -18,11 +18,30 @@ export default function Dashboard() {
 
   useEffect(() => {
     let disposed = false;
-    fetchAccountSnapshot()
-      .then((snapshot) => { if (!disposed) setAccount(snapshot); })
-      .catch((err) => { if (!disposed) setError(err instanceof Error ? err.message : "Failed to load"); })
-      .finally(() => { if (!disposed) setLoading(false); });
-    return () => { disposed = true; };
+    let pending = false;
+    const refresh = async () => {
+      if (pending || document.visibilityState === "hidden") return;
+      pending = true;
+      try {
+        const snapshot = await fetchAccountSnapshot();
+        if (!disposed) { setAccount(snapshot); setError(null); }
+      } catch (err) {
+        if (!disposed) setError(err instanceof Error ? err.message : "Failed to load");
+      } finally {
+        pending = false;
+        if (!disposed) setLoading(false);
+      }
+    };
+    void refresh();
+    window.addEventListener("focus", refresh);
+    document.addEventListener("visibilitychange", refresh);
+    const timer = window.setInterval(refresh, 30_000);
+    return () => {
+      disposed = true;
+      window.removeEventListener("focus", refresh);
+      document.removeEventListener("visibilitychange", refresh);
+      window.clearInterval(timer);
+    };
   }, []);
 
   const barWidth = useMemo(() => {

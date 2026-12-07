@@ -63,7 +63,7 @@ def test_a_rejected_batch_is_held_not_reported_as_a_dead_session(tmp_path, monke
     assert auth.get_auth_state()["files_used"] == 34
 
 
-def test_the_older_request_shape_is_retried_without_the_idempotency_key(tmp_path, monkeypatch):
+def test_older_backend_leaves_batch_pending_instead_of_retrying_without_a_key(tmp_path, monkeypatch):
     auth = _signed_in(tmp_path, monkeypatch)
     calls: list[dict] = []
 
@@ -81,17 +81,15 @@ def test_the_older_request_shape_is_retried_without_the_idempotency_key(tmp_path
 
     result = auth.record_usage(27)
 
-    assert [sorted(call) for call in calls] == [
-        ["files_processed", "operation_id"],
-        ["files_processed"],
-    ]
+    assert len(calls) == 1
+    assert calls[0]["operation_id"]
     assert result["files_used"] == 34
-    assert auth.pending_files_used() == 0
+    assert auth.pending_files_used() == 27
 
 
 def test_held_usage_is_sent_on_the_next_sync(tmp_path, monkeypatch):
     auth = _signed_in(tmp_path, monkeypatch)
-    auth._set_pending_files_used(9)
+    auth._queue_usage(9, auth.get_session())
 
     sent: list[int] = []
 
@@ -109,7 +107,7 @@ def test_held_usage_is_sent_on_the_next_sync(tmp_path, monkeypatch):
 
 def test_a_failed_flush_keeps_the_held_usage(tmp_path, monkeypatch):
     auth = _signed_in(tmp_path, monkeypatch)
-    auth._set_pending_files_used(9)
+    auth._queue_usage(9, auth.get_session())
 
     def boom(name, body, session):
         raise httpx.RequestError("offline")
@@ -120,7 +118,7 @@ def test_a_failed_flush_keeps_the_held_usage(tmp_path, monkeypatch):
     assert auth.pending_files_used() == 9
 
 
-def test_a_quota_rejection_still_raises_the_allowance_message(tmp_path, monkeypatch):
+def test_quota_rejection_keeps_the_already_imported_batch_pending(tmp_path, monkeypatch):
     auth = _signed_in(tmp_path, monkeypatch)
 
     def reject(name, body, session):
@@ -132,8 +130,8 @@ def test_a_quota_rejection_still_raises_the_allowance_message(tmp_path, monkeypa
 
     monkeypatch.setattr(auth, "_call_function", reject)
 
-    with pytest.raises(ValueError, match="over that limit"):
-        auth.record_usage(5)
+    assert auth.record_usage(5)["files_used"] == 12
+    assert auth.pending_files_used() == 5
 
 
 def test_saved_login_is_reported_when_it_cannot_be_unlocked(tmp_path, monkeypatch):
@@ -148,3 +146,40 @@ def test_saved_login_is_reported_when_it_cannot_be_unlocked(tmp_path, monkeypatc
 
     assert auth.saved_login_unreadable() is True
     assert auth.get_auth_state()["saved_login_unreadable"] is True
+
+
+def test_committed_but_unacknowledged_batch_reuses_id_without_losing_next_import(tmp_path, monkeypatch):
+    auth = _signed_in(tmp_path, monkeypatch)
+    committed = {}
+    attempts = []
+
+    def post(name, body, session):
+        assert name == "record-usage"
+        key = body["operation_id"]
+        attempts.append(key)
+        committed.setdefault(key, body["files_processed"])
+        if len(attempts) == 1:
+            raise httpx.RequestError("response lost")
+        return {"files_used": 7 + sum(committed.values()), "file_limit": 100, "plan": "starter"}
+
+    monkeypatch.setattr(auth, "_call_function", post)
+    assert auth.record_usage(5)["files_used"] == 12
+    assert auth.pending_files_used() == 5
+    assert auth.record_usage(9)["files_used"] == 21
+    assert list(committed.values()) == [5, 9]
+    assert attempts[0] == attempts[1] != attempts[2]
+    assert auth.pending_files_used() == 0
+
+
+def test_month_rollover_does_not_move_unsynced_charges(tmp_path, monkeypatch):
+    auth = _signed_in(tmp_path, monkeypatch)
+    monkeypatch.setattr(auth, "_usage_month", lambda: "2026-12")
+    auth.save_quota_cache({"files_used": 7, "file_limit": 100})
+    monkeypatch.setattr(auth, "_network_available", lambda: False)
+    assert auth.record_usage(5)["files_used"] == 12
+    monkeypatch.setattr(auth, "_usage_month", lambda: "2027-01")
+    assert auth.get_auth_state()["files_used"] == 0
+    assert auth.get_auth_state()["usage_pending"] == 5
+    monkeypatch.setattr(auth, "_call_function", lambda *args: pytest.fail("Do not backdate or mischarge"))
+    assert auth.flush_pending_usage()
+    assert len(auth._outbox()) == 1

@@ -955,6 +955,13 @@ class DesktopApi:
         # refused by the bridge - see _check_provenance.
         self._granted_paths: list[str] = []
 
+    def sync_usage(self) -> dict:
+        try:
+            auth.fetch_quota()
+        except ValueError:
+            pass
+        return self.get_auth_state()
+
     def get_auth_state(self) -> dict:
         return auth.get_auth_state() | status_fields(local_workspace_access())
 
