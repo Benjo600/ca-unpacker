@@ -53,6 +53,11 @@ Ground rules:
 * **Frequency so far:** 1,422 low-res documents graded, 2 failures, both this
   class — 0.14% of that family, and both honestly flagged to the CA rather than
   silently wrong.
+* **More instances (23:00 IST):** a fourth, `Hdfc_lowres_image_095` again in
+  batch 000756, and a fifth Kotak in batch 000798, each with credit and debit
+  inflated by the same figure (₹6,833.25 and ₹1,693.25). The class is now
+  four documents in roughly 1,600 low-res documents graded — recurring, not
+  rare, and always a single amount read high with the bridge covering it.
 * **Status: OPEN.** Next step is the proposed re-read, with these two documents
   as the fixtures. The document, shard and result rows are preserved.
 
