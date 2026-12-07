@@ -32,7 +32,7 @@ Deno.serve(async (req) => {
 
     const fileCount = requireNonNegativeInt(body.file_count, "file_count");
     if (fileCount > 400) return errorResponse("Batch exceeds 400 documents", 400);
-    const { orgId, plan } = await loadUserOrg(user.id);
+    const { orgId, plan, paidThrough } = await loadUserOrg(user.id);
 
     if (plan === "suspended") {
       return errorResponse("Account suspended", 403);
@@ -47,6 +47,7 @@ Deno.serve(async (req) => {
       files_used: filesUsed,
       file_limit: fileLimit,
       plan,
+      plan_paid_through: paidThrough,
     });
   } catch (err) {
     if (err instanceof Response) return withCors(err);

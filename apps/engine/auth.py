@@ -922,10 +922,42 @@ class _SuspendedSession(ValueError):
     pass
 
 
+def _validated_paid_through(value: Any) -> str | None:
+    if not isinstance(value, str):
+        return None
+    try:
+        parsed = date.fromisoformat(value)
+    except ValueError:
+        return None
+    return value if parsed.year >= 2000 and parsed.isoformat() == value else None
+
+
+def _paid_through_notice(value: Any, *, today: date | None = None, stale: bool = False) -> str | None:
+    paid_through = _validated_paid_through(value)
+    if not paid_through:
+        return None
+    days = (date.fromisoformat(paid_through) - (today or datetime.now(timezone.utc).date())).days
+    if days > 7:
+        return None
+    if stale:
+        return f"Last saved paid-through date: {paid_through} (UTC). Connect to check for renewal."
+    if days < 0:
+        return f"Your recorded plan term ended on {paid_through} (UTC). Contact support about renewal."
+    if days == 0:
+        return f"Your recorded plan term ends today ({paid_through}, UTC)."
+    unit = "day" if days == 1 else "days"
+    return f"Your recorded plan term ends in {days} {unit} ({paid_through}, UTC)."
+
+
 def _save_current_quota(session: dict, cache: dict) -> dict:
     with _AUTH_LOCK:
         if not _session_is_current(session):
             raise _InvalidSession(_SIGN_IN_AGAIN)
+        if "plan_paid_through" not in cache:
+            # Usage-record responses and older servers need not send the date.
+            previous = load_quota_cache().get("plan_paid_through")
+            if previous:
+                cache = {**cache, "plan_paid_through": previous}
         return save_quota_cache(cache)
 
 
@@ -946,6 +978,10 @@ def save_quota_cache(cache: dict) -> dict:
         "plan": str(cache.get("plan") or "starter"),
         "synced_at": str(cache.get("synced_at") or datetime.now(timezone.utc).isoformat(timespec="seconds")),
     }
+    if "plan_paid_through" in cache:
+        value = _validated_paid_through(cache["plan_paid_through"])
+        if value is not None:
+            payload["plan_paid_through"] = value
     if payload["file_limit"] is not None:
         payload["file_limit"] = int(payload["file_limit"])
     with _AUTH_LOCK:
@@ -1121,6 +1157,7 @@ def fetch_quota() -> dict:
             "files_used": result.get("files_used", 0),
             "file_limit": result.get("file_limit"),
             "plan": result.get("plan", "starter"),
+            **({"plan_paid_through": result["plan_paid_through"]} if "plan_paid_through" in result else {}),
             "synced_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         }
     )
@@ -1201,6 +1238,7 @@ def check_can_ingest(file_count: int, today: date | None = None) -> None:
                 "files_used": result.get("files_used", 0),
                 "file_limit": result.get("file_limit"),
                 "plan": result.get("plan", "starter"),
+                **({"plan_paid_through": result["plan_paid_through"]} if "plan_paid_through" in result else {}),
                 "synced_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
             }
         )
@@ -1294,6 +1332,9 @@ def get_auth_state() -> dict:
         "offline": offline,
         "saved_login_unreadable": session is None and saved_login_unreadable(),
         "last_sync_at": cache.get("synced_at"),
+        "plan_expiry_notice": _paid_through_notice(
+            cache.get("plan_paid_through"), stale=offline,
+        ) if session and plan != "suspended" else None,
         "auth_url": CA_UNPACKER_AUTH_URL,
         "dashboard_url": f"{CA_UNPACKER_AUTH_URL}/app",
     }

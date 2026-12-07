@@ -5,6 +5,17 @@ import { Alert } from "../components/ui";
 import { fetchAccountSnapshot, type AccountSnapshot } from "../lib/account";
 import { formatDate, formatFileLimit } from "../lib/admin";
 
+export function planExpiryNotice(paidThrough: string | null, now = new Date()): string | null {
+  if (!paidThrough || !/^\d{4}-\d{2}-\d{2}$/.test(paidThrough)) return null;
+  const end = new Date(`${paidThrough}T00:00:00Z`);
+  if (!Number.isFinite(end.getTime()) || end.toISOString().slice(0, 10) !== paidThrough) return null;
+  const days = (end.getTime() - Date.parse(`${now.toISOString().slice(0, 10)}T00:00:00Z`)) / 86_400_000;
+  if (days > 7) return null;
+  if (days < 0) return `Your recorded plan term ended on ${paidThrough} (UTC). Contact support about renewal.`;
+  if (days === 0) return `Your recorded plan term ends today (${paidThrough}, UTC).`;
+  return `Your recorded plan term ends in ${days} ${days === 1 ? "day" : "days"} (${paidThrough}, UTC).`;
+}
+
 function usagePercent(used: number, limit: number | null): number {
   if (limit === null) return 8;
   if (limit <= 0) return 100;
@@ -40,6 +51,7 @@ export default function Dashboard() {
     );
   }
 
+  const expiryNotice = account.plan === "suspended" ? null : planExpiryNotice(account.paidThrough);
   const remainingLabel =
     account.plan === "suspended"
       ? "Ingest is blocked"
@@ -70,6 +82,11 @@ export default function Dashboard() {
         </div>
       ) : null}
 
+      {expiryNotice && (
+        <p role="status" className="mb-6 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-950">
+          {expiryNotice}
+        </p>
+      )}
       <div className="grid gap-5 lg:grid-cols-3">
         <section className="rounded-xl border border-rule/80 bg-white p-6 shadow-card lg:col-span-2">
           <div className="flex items-start justify-between gap-4">

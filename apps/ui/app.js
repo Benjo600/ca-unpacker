@@ -1561,6 +1561,12 @@ function closeProfilePanel() {
 function renderQuotaBanner(state) {
   if (!quotaBannerEl || !quotaTextEl) return;
   const auth = state || authState;
+  const expiry = document.getElementById("plan-expiry-notice");
+  if (expiry) {
+    const notice = auth?.signed_in && auth.plan !== "suspended" ? auth.plan_expiry_notice || "" : "";
+    if (expiry.textContent !== notice) expiry.textContent = notice;
+    expiry.hidden = !notice;
+  }
   if (!auth || !auth.signed_in) {
     quotaBannerEl.classList.add("hidden");
     closeProfilePanel();

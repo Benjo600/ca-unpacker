@@ -20,6 +20,7 @@ export interface AccountSnapshot {
   email: string;
   firmName: string;
   plan: PlanType;
+  paidThrough: string | null;
   role: string;
   filesUsed: number;
   fileLimit: number | null;
@@ -61,7 +62,7 @@ export async function fetchAccountSnapshot(): Promise<AccountSnapshot> {
 
   const { data: org, error: orgError } = await supabase
     .from("organizations")
-    .select("id, name, plan, created_at")
+    .select("id, name, plan, created_at, plan_paid_through")
     .eq("id", profile.org_id)
     .maybeSingle();
 
@@ -105,6 +106,7 @@ export async function fetchAccountSnapshot(): Promise<AccountSnapshot> {
     email: profile.email || user.email || "",
     firmName: org.name,
     plan,
+    paidThrough: org.plan_paid_through ?? null,
     role: profile.role,
     filesUsed,
     fileLimit,
