@@ -26,14 +26,14 @@ those machine files, not from the old prose.
 | Documents generated | 1,213,400 | 12,134 shards × 100 |
 | Generation checkpoint | 12,126 shards / 1,212,200 docs / 18.17 GB | `state.json` (written 2026-12-04T18:49Z, before the last 8 shards) |
 | Failed generation shards | 0 | `state.json` |
-| Documents graded through the app | 87,227 | `baseline.json` @ 2026-12-07 19:12Z |
-| Passed / failed | 87,222 / 5 | same |
-| Shards graded | 851 (`shard-000000`..`shard-000850`) | 851 shard CSVs in `08_REGRESSION` |
+| Documents graded through the app | 88,427 | `baseline.json` @ 2026-12-07 19:34Z |
+| Passed / failed | 88,422 / 5 | same |
+| Shards graded | 863 (`shard-000000`..`shard-000862`) | 863 shard CSVs in `08_REGRESSION` |
 | Pilot / adversarial CSVs graded | 29 files, 2,127 documents | `08_REGRESSION` non-shard CSVs |
-| Pending shards | 11,283 | 12,134 − 851 |
-| Pending documents | 1,128,300 | 11,283 × 100 |
-| Grading coverage | 7.01% of shards graded | 851 ÷ 12,134 |
-| Last batch folded | `shard-000623`..`shard-000634`, 1,200 documents, all exit 0 (17:15–17:36 IST) | batch log, folded 17:38 | batch log, folded 17:38 | batch log, folded 17:38 | batch log, folded 17:38 | batch log, folded 17:38 | batch log, folded 17:38 | batch log, folded 17:38 | batch log, folded 17:38 | batch log, folded 16:03 | batch log, folded 12:49 |
+| Pending shards | 11,271 | 12,134 − 863 |
+| Pending documents | 1,127,100 | 11,271 × 100 |
+| Grading coverage | 7.11% of shards graded | 863 ÷ 12,134 |
+| Last batch folded | `shard-000623`..`shard-000634`, 1,200 documents, all exit 0 (17:15–17:36 IST) | batch log, folded 17:38 | batch log, folded 17:38 | batch log, folded 17:38 | batch log, folded 17:38 | batch log, folded 17:38 | batch log, folded 17:38 | batch log, folded 17:38 | batch log, folded 17:38 | batch log, folded 17:38 | batch log, folded 16:03 | batch log, folded 12:49 |
 | Last re-grade | `shard-000448` (2026-12-07 11:09 IST), now 100/100 | `regrade-shard448.log`, baseline |
 | Disk free | 199.4 GB | volume query |
 | Corpus on disk | ≈17.4 GB measured by sampling, 18.17 GB in the checkpoint | shard size sampling |
@@ -95,9 +95,9 @@ Regression test for the reporting arithmetic:
 - Only the newest ≈1,400 graded documents carry per-row date / narration /
   money facts. The earlier ≈47,000 were graded on counts, totals, balances and
   flags only. Old shards cannot be upgraded, because regeneration is not
-  bit-identical. field-level coverage is therefore a small slice, not 87,227.
+  bit-identical. field-level coverage is therefore a small slice, not 88,427.
 - "100% accuracy" means: every graded document matched its manifest. It is
-  not a claim about the 1,128,300 documents that have not been graded.
+  not a claim about the 1,127,100 documents that have not been graded.
 - Scanned-document grading depends on the local OCR engine (rapidocr, in
   process). Tesseract is not installed on this machine; that is expected and
   already reflected in the corpus.
@@ -149,4 +149,4 @@ restart never re-grades finished work. `factory_report.py` deduplicates by
 
 Run the two commands above, in that order, every batch; update
 `ANTARDOC_TESTING_CHECKPOINT.json` and this page after each fold. The queue
-resumes at `shard-000851`.
+resumes at `shard-000863`.
