@@ -17,7 +17,7 @@ CA Unpacker: a **Windows-only, offline-first** desktop app that turns a CA clien
 - `apps/desktop/` — pywebview shell. `app.py` exposes the JS bridge (`DesktopApi`); `protocol.py` = `caunpacker://`; `frozen_entry.py` = PyInstaller entry.
 - `apps/ui/` — the *desktop* UI (vanilla HTML/CSS/JS). `apps/ui/index.html` is the only surface the shell loads; it carries the sign-in screen and the practice desk.
 - `apps/engine/support/` — the in-app customer-service assistant (`docs/SUPPORT-BOT.md`): verified knowledge base, offline retrieval, escalation and the optional consented AI helper.
-- `apps/web/` — separate React 19 + Vite SPA (signup/login/admin), deployed to Netlify. Not bundled in the app.
+- `apps/web/` — separate React 19 + Vite SPA (signup/login/admin/support desk), deployed to Netlify. Not bundled in the app. Customer support is `/app/support`; the operator queue is its own URL at `/ops` (`docs/SUPPORT-TICKETS.md`).
 - `supabase/` — Deno Edge Functions + SQL migrations. `designs/ca-unpacker-landing/` — static landing page (Netlify root site).
 - `test-dump/` — **gitignored, generated fixtures** (see `build_test_dump.py`); `dump_paths.py` auto-builds it on import.
 

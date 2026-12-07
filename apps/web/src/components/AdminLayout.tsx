@@ -1,5 +1,5 @@
 import { Link, NavLink, Outlet, useNavigate } from "react-router-dom";
-import { LayoutDashboard, LogOut, Rocket, Sparkles, Users } from "lucide-react";
+import { Inbox, LayoutDashboard, LogOut, Rocket, Sparkles, Users } from "lucide-react";
 import { supabase } from "../lib/supabase";
 
 const NAV: Array<{
@@ -55,6 +55,13 @@ export default function AdminLayout() {
         </nav>
 
         <div className="border-t border-white/8 p-3">
+          <Link
+            to="/ops"
+            className="mb-1 flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-semibold text-desk-ink no-underline transition hover:bg-white/6 hover:text-paper"
+          >
+            <Inbox className="h-4 w-4" strokeWidth={2} />
+            Support desk
+          </Link>
           <Link
             to="/app"
             className="mb-1 flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-semibold text-desk-ink no-underline transition hover:bg-white/6 hover:text-paper"

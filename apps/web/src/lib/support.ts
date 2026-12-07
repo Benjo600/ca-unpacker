@@ -1,0 +1,251 @@
+import { supabase } from "./supabase";
+
+export type TicketStatus = "open" | "waiting_on_customer" | "resolved" | "closed";
+export type TicketPriority = "low" | "normal" | "high" | "urgent";
+export type TicketCategory =
+  | "question"
+  | "bug"
+  | "billing"
+  | "documents"
+  | "account"
+  | "other";
+
+export interface TicketListItem {
+  id: string;
+  reference: string;
+  subject: string;
+  category: TicketCategory;
+  status: TicketStatus;
+  priority: TicketPriority;
+  source: string;
+  assigned_email: string;
+  org_name: string;
+  created_at: string;
+  updated_at: string;
+  last_message_at: string | null;
+  last_message: string;
+  unread: boolean;
+}
+
+export interface TicketMessage {
+  id: string;
+  author_role: "customer" | "agent" | "system";
+  author_email: string;
+  body: string;
+  internal: boolean;
+  via: string;
+  created_at: string;
+}
+
+export interface TicketEvent {
+  id: number;
+  actor_email: string;
+  role: string;
+  kind: string;
+  from_value: string;
+  to_value: string;
+  created_at: string;
+}
+
+export interface TicketDetail {
+  id: string;
+  org_id: string;
+  org_name: string;
+  reference: string;
+  subject: string;
+  category: TicketCategory;
+  status: TicketStatus;
+  priority: TicketPriority;
+  source: string;
+  assigned_email: string;
+  created_by: string | null;
+  created_at: string;
+  updated_at: string;
+  last_customer_at: string | null;
+  last_agent_at: string | null;
+  page_url: string;
+  app_version: string;
+}
+
+export interface TicketCounts {
+  open: number;
+  waiting_on_customer: number;
+  unread: number;
+  total: number;
+}
+
+export type TicketScope = "org" | "desk";
+
+export const STATUS_LABELS: Record<TicketStatus, string> = {
+  open: "Open",
+  waiting_on_customer: "Waiting on you",
+  resolved: "Resolved",
+  closed: "Closed",
+};
+
+export const DESK_STATUS_LABELS: Record<TicketStatus, string> = {
+  open: "Needs an answer",
+  waiting_on_customer: "Waiting on customer",
+  resolved: "Resolved",
+  closed: "Closed",
+};
+
+export const CATEGORY_LABELS: Record<TicketCategory, string> = {
+  question: "A question",
+  bug: "Something went wrong",
+  billing: "Billing or plan",
+  documents: "A document did not read",
+  account: "Sign-in or account",
+  other: "Something else",
+};
+
+export const PRIORITY_LABELS: Record<TicketPriority, string> = {
+  low: "Low",
+  normal: "Normal",
+  high: "High",
+  urgent: "Urgent",
+};
+
+function functionsBaseUrl(): string {
+  return `${import.meta.env.VITE_SUPABASE_URL}/functions/v1`;
+}
+
+async function authHeaders(): Promise<HeadersInit> {
+  const {
+    data: { session },
+  } = await supabase.auth.getSession();
+  if (!session?.access_token) {
+    throw new Error("Not signed in");
+  }
+  return {
+    Authorization: `Bearer ${session.access_token}`,
+    apikey: import.meta.env.VITE_SUPABASE_ANON_KEY ?? "",
+    "Content-Type": "application/json",
+  };
+}
+
+async function readError(res: Response): Promise<string> {
+  try {
+    const body = await res.json();
+    if (body && typeof body.error === "string") return body.error;
+  } catch {
+    // fall through to the status line
+  }
+  return `Request failed (${res.status})`;
+}
+
+async function call<T>(name: string, query = "", init?: RequestInit): Promise<T> {
+  const res = await fetch(`${functionsBaseUrl()}/${name}${query}`, {
+    ...init,
+    headers: { ...(await authHeaders()), ...(init?.headers ?? {}) },
+  });
+  if (!res.ok) throw new Error(await readError(res));
+  return (await res.json()) as T;
+}
+
+export async function listTickets(params: {
+  scope: TicketScope;
+  status?: TicketStatus | "";
+  assigned?: "me" | "none" | "";
+  q?: string;
+  limit?: number;
+}): Promise<{ tickets: TicketListItem[]; counts: TicketCounts; scope: TicketScope }> {
+  const search = new URLSearchParams();
+  search.set("scope", params.scope);
+  if (params.status) search.set("status", params.status);
+  if (params.assigned) search.set("assigned", params.assigned);
+  if (params.q) search.set("q", params.q);
+  if (params.limit) search.set("limit", String(params.limit));
+  return call("support-tickets", `?${search.toString()}`);
+}
+
+export async function createTicket(input: {
+  subject: string;
+  body: string;
+  category: TicketCategory;
+  pageUrl?: string;
+  appVersion?: string;
+}): Promise<{ ok: boolean; reference: string; ticket: { id: string }; email_configured: boolean }> {
+  return call("support-tickets", "", {
+    method: "POST",
+    body: JSON.stringify({
+      subject: input.subject,
+      body: input.body,
+      category: input.category,
+      consent: true,
+      page_url: input.pageUrl ?? `${window.location.origin}/app/support`,
+      app_version: input.appVersion ?? "",
+    }),
+  });
+}
+
+export async function fetchThread(
+  id: string,
+  scope: TicketScope,
+): Promise<{
+  ticket: TicketDetail;
+  messages: TicketMessage[];
+  events: TicketEvent[];
+  scope: TicketScope;
+}> {
+  return call("support-ticket", `?id=${encodeURIComponent(id)}&scope=${scope}`);
+}
+
+export type TicketAction =
+  | { action: "reply"; body: string }
+  | { action: "note"; body: string }
+  | { action: "close" }
+  | { action: "reopen" }
+  | { action: "status"; status: TicketStatus }
+  | { action: "priority"; priority: TicketPriority }
+  | { action: "assign"; assign: string };
+
+export async function runTicketAction(
+  id: string,
+  scope: TicketScope,
+  payload: TicketAction,
+): Promise<{ ok: boolean; status?: TicketStatus; email_queued?: boolean }> {
+  return call("support-ticket", `?scope=${scope}`, {
+    method: "POST",
+    body: JSON.stringify({ id, ...payload }),
+  });
+}
+
+export function formatWhen(value: string | null | undefined): string {
+  if (!value) return "-";
+  const parsed = new Date(value);
+  if (Number.isNaN(parsed.getTime())) return "-";
+  return parsed.toLocaleString(undefined, {
+    day: "2-digit",
+    month: "short",
+    year: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+}
+
+export function statusTone(status: TicketStatus): string {
+  switch (status) {
+    case "open":
+      return "bg-accent/12 text-accent border-accent/25";
+    case "waiting_on_customer":
+      return "bg-amber-50 text-amber-800 border-amber-200";
+    case "resolved":
+      return "bg-emerald-50 text-ok border-emerald-200";
+    default:
+      return "border-rule bg-paper-bright text-mute";
+  }
+}
+
+export function priorityTone(priority: TicketPriority): string {
+  switch (priority) {
+    case "urgent":
+      return "bg-red-50 text-bad border-red-200";
+    case "high":
+      return "bg-amber-50 text-amber-800 border-amber-200";
+    case "low":
+      return "border-rule bg-paper-bright text-mute";
+    default:
+      return "border-rule bg-white text-ink";
+  }
+}
