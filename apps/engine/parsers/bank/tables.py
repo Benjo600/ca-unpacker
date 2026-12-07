@@ -11,6 +11,7 @@ from apps.engine.parsers.bank.money import (
     normalize_date,
     parse_amount,
     parse_amount_with_evidence,
+    strip_amount_tokens,
     strip_drcr_marker,
 )
 from apps.engine.parsers.bank.patterns import OPENING_RE, clean_text, is_boilerplate
@@ -340,7 +341,15 @@ def _cells_to_row(
                 debit = guessed_debit
             if credit is None:
                 credit = guessed_credit
-    description = _mapped_cell(cells, mapping, "narration") or DATE_RE.sub("", joined, count=1)
+    narration = _mapped_cell(cells, mapping, "narration")
+    if narration:
+        description = narration
+    else:
+        # No narration column was mapped: the row text is a join of every
+        # cell, money included.  Strip the money, or the description carries
+        # the amounts ("... Withdrawal 266.25 777.13") and stops matching the
+        # narration the engine would otherwise extract from the same row.
+        description = strip_amount_tokens(DATE_RE.sub("", joined, count=1))
     description = strip_drcr_marker(re.sub(r"\s{2,}", " ", description).strip(" -|"))
     cheque = _mapped_cell(cells, mapping, "cheque") or None
     if cheque and not re.search(r"\d", cheque):
@@ -350,7 +359,7 @@ def _cells_to_row(
         cheque = chq.group(1)
     return {
         "date": date,
-        "description": description or joined,
+        "description": description,
         "cheque_ref": cheque or None,
         "debit": float(debit) if debit is not None else None,
         "credit": float(credit) if credit is not None else None,

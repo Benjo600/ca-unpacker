@@ -105,6 +105,38 @@ Ground rules:
   page-level variant ladder.  Repeated-digit reads that come back at
   >= 0.95 confidence are not re-checked.
 
+## 2026-12-07 — FIXED: a wrong second opinion replaced a clean reading
+
+* **Found by:** the 22:36 grading batch (shard-000448).
+  `Hdfc_broken_running_085_Jul2026.pdf` (7 printed rows, one deliberately
+  broken running balance) produced **9 rows**.  The extra two were invented
+  "Inferred from the balance gap" rows.
+* **Root cause:** the printed lines and the word-column reading both gave the
+  correct 6 printed rows plus the one expected gap row whose balance the
+  statement itself breaks.  The pdfplumber second opinion split one amount's
+  digits across two table cells ("266.2" | "5"), which misread two balances
+  (777.13 as 5777.13, -231.12 as +231.12) and then "verified" itself by
+  inventing two more gap rows.  Both readings ended on the printed closing
+  balance, so the strategy chooser compared them on total row count and
+  preferred the one with more rows — the incorrect one.
+* **The fixes:**
+  1. `_choose_rows` now ranks a reading by the printed rows it holds together
+     and the rows it had to invent; fewer invented rows wins.  More printed
+     rows still decides when neither reading invents any.  (Regression:
+     `test_bank_strategy_choice.py`, 4 tests.)
+  2. A table row with no mapped narration column no longer carries the money
+     cells in its description ("... Withdrawal 266.25 777.13"); the amounts
+     are stripped the way the line reader already strips them.
+* **Verified:** the document now parses as exactly 7 rows (6 printed + 1
+  flagged gap row) and matches the manifest; shard-000448 re-graded through
+  the real application.
+* **Honest limit:** the table split-cell misread itself is not repaired —
+  when a table reading is the only one available, a grid line cutting
+  through a number can still misread it.  The chooser now refuses to prefer
+  that reading over a cleaner one, and the description no longer inherits
+  the money, but a misread digit inside a balance cell is still possible and
+  is caught by the grader's row comparison, not prevented.
+
 ## 2026-12-06 — Activating field-level facts: 100/100, and four more defects
 
 * **What was done:** after fixing the manifest writer, a fresh 100-document

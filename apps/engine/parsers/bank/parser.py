@@ -821,14 +821,18 @@ def _choose_rows(
     best_name = "lines"
     best_rows: list[dict] = []
     best_candidates = 0
-    best_key = (-2, 0, -1, 0, 0)
+    best_key = (-2, 0, -1, -1, 0)
     for name, rows, candidates in options:
         quality = _quality(rows, opening, closing)
+        invented = max(len(rows) - quality[2], 0)
         prefer = {"docling": 3, "pdfplumber": 2, "markdown": 1}.get(name, 0) if rows else 0
-        # Prefer a strategy that extracted more real transactions before falling
-        # back to source preference.  A parser that silently loses half the rows
-        # can still balance via inferred gap rows, so raw length is not enough.
-        key = (quality[0], quality[1], quality[2], quality[3], prefer)
+        # Prefer a strategy that extracted more real transactions, then the one
+        # that invented the fewest rows to make the balances tie, before falling
+        # back to source preference.  A table re-pass that misreads a balance
+        # can "verify" itself by inventing gap rows; counting those inventions
+        # keeps one wrong second opinion from replacing a clean reading (a real
+        # broken-running statement went from 7 rows to 9 that way).
+        key = (quality[0], quality[1], quality[2], -invented, prefer)
         if key > best_key:
             best_key = key
             best_name = name
