@@ -26,14 +26,14 @@ those machine files, not from the old prose.
 | Documents generated | 1,213,400 | 12,134 shards × 100 |
 | Generation checkpoint | 12,126 shards / 1,212,200 docs / 18.17 GB | `state.json` (written 2026-12-04T18:49Z, before the last 8 shards) |
 | Failed generation shards | 0 | `state.json` |
-| Documents graded through the app | 51,227 | `baseline.json` @ 2026-12-07T06:57Z |
-| Passed / failed | 51,227 / 0 | same |
-| Shards graded | 491 (`shard-000000`..`shard-000490`) | 491 shard CSVs in `08_REGRESSION` |
+| Documents graded through the app | 52,427 | `baseline.json` @ 2026-12-07T07:23Z |
+| Passed / failed | 52,427 / 0 | same |
+| Shards graded | 503 (`shard-000000`..`shard-000502`) | 503 shard CSVs in `08_REGRESSION` |
 | Pilot / adversarial CSVs graded | 29 files, 2,127 documents | `08_REGRESSION` non-shard CSVs |
-| Pending shards | 11,643 | 12,134 − 491 |
-| Pending documents | 1,164,300 | 11,643 × 100 |
-| Grading coverage | 4.05% of shards graded | 491 ÷ 12,134 |
-| Last batch folded | `shard-000479`..`shard-000490`, 1,200 documents, all exit 0 (12:04–12:26 IST) | batch log, folded 12:28 |
+| Pending shards | 11,631 | 12,134 − 503 |
+| Pending documents | 1,163,100 | 11,631 × 100 |
+| Grading coverage | 4.14% of shards graded | 503 ÷ 12,134 |
+| Last batch folded | `shard-000491`..`shard-000502`, 1,200 documents, all exit 0 (12:29–12:47 IST) | batch log, folded 12:49 |
 | Last re-grade | `shard-000448` (2026-12-07 11:09 IST), now 100/100 | `regrade-shard448.log`, baseline |
 | Disk free | 199.4 GB | volume query |
 | Corpus on disk | ≈17.4 GB measured by sampling, 18.17 GB in the checkpoint | shard size sampling |
@@ -95,9 +95,9 @@ Regression test for the reporting arithmetic:
 - Only the newest ≈1,400 graded documents carry per-row date / narration /
   money facts. The earlier ≈47,000 were graded on counts, totals, balances and
   flags only. Old shards cannot be upgraded, because regeneration is not
-  bit-identical. field-level coverage is therefore a small slice, not 51,227.
+  bit-identical. field-level coverage is therefore a small slice, not 52,427.
 - "100% accuracy" means: every graded document matched its manifest. It is
-  not a claim about the 1,164,300 documents that have not been graded.
+  not a claim about the 1,163,100 documents that have not been graded.
 - Scanned-document grading depends on the local OCR engine (rapidocr, in
   process). Tesseract is not installed on this machine; that is expected and
   already reflected in the corpus.
@@ -149,4 +149,4 @@ restart never re-grades finished work. `factory_report.py` deduplicates by
 
 Run the two commands above, in that order, every batch; update
 `ANTARDOC_TESTING_CHECKPOINT.json` and this page after each fold. The queue
-resumes at `shard-000491`.
+resumes at `shard-000503`.

@@ -1,8 +1,8 @@
 {
   "programme": "ANTARDOC synthetic-document quality assurance",
   "note": "Machine-verified state, rebuilt from the factory root on disk. Where the handover prose and the disk disagree, this file follows the disk. Coverage is quoted on shards, which is unambiguous: graded shards / complete shards.",
-  "written_at": "2026-12-07T12:30:00+05:30",
-  "written_at_utc": "2026-12-07T07:00:00+00:00",
+  "written_at": "2026-12-07T13:15:00+05:30",
+  "written_at_utc": "2026-12-07T07:45:00+00:00",
   "branch": "darshan-branch",
   "commit": "4be42c1635937691d98f3632b0870b4bd00842d6",
   "origin_branch_commit": "4be42c1635937691d98f3632b0870b4bd00842d6",
@@ -24,14 +24,14 @@
     "generation_policy": "paused by owner instruction; no new documents are generated"
   },
   "grading": {
-    "documents_graded": 51227,
-    "passed": 51227,
+    "documents_graded": 52427,
+    "passed": 52427,
     "failed": 0,
     "unable_to_grade": 0,
     "infrastructure_errors": 0,
     "accuracy": 1.0,
-    "shards_graded": 491,
-    "shard_range_graded": "shard-000000..shard-000490",
+    "shards_graded": 503,
+    "shard_range_graded": "shard-000000..shard-000502",
     "pilot_graded_csvs": 29,
     "pilot_graded_documents": 2127,
     "batches_this_session": [
@@ -58,24 +58,32 @@
         "finished_at": "2026-12-07T12:26:14+05:30",
         "failures": 0,
         "docs_per_hour": 3848
+      },
+      {
+        "shards": "shard-000491..shard-000502",
+        "documents": 1200,
+        "started_at": "2026-12-07T12:29:00+05:30",
+        "finished_at": "2026-12-07T12:47:00+05:30",
+        "failures": 0,
+        "docs_per_hour": 4000
       }
     ],
-    "baseline_written_at_utc": "2026-12-07T06:57:00+00:00",
+    "baseline_written_at_utc": "2026-12-07T07:23:00+00:00",
     "results_fresh_folder_files": 0,
-    "results_archive_csvs": 520
+    "results_archive_csvs": 532
   },
   "queue": {
-    "next_shard": "shard-000491",
-    "pending_shards": 11643,
-    "pending_documents": 1164300,
-    "coverage_graded_shards_over_complete_shards": 0.04047,
-    "running_batch": "12 shards, 2 workers, log grade-batch-1230.log"
+    "next_shard": "shard-000503",
+    "pending_shards": 11631,
+    "pending_documents": 1163100,
+    "coverage_graded_shards_over_complete_shards": 0.04145,
+    "running_batch": "none — grading paused while the unreadable-amount fix was tested; resumes at 000503"
   },
   "workers": {
     "runner": "grade_parallel.py",
     "concurrency": 2,
     "batch_size_shards": 12,
-    "measured_speed_docs_per_hour": 3848,
+    "measured_speed_docs_per_hour": 4000,
     "machine": {
       "cpu": "AMD Ryzen 5 5600H, 6 cores / 12 threads",
       "ram_total_gb": 7.3,

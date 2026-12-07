@@ -15,6 +15,47 @@ Ground rules:
 
 ---
 
+## 2026-12-07 — FIXED: one approval item per unreadable transaction row
+
+* **Found (owner review of the batch-321 evidence):** a row whose transaction
+  amount could not be read was read as if its printed *balance* were the
+  amount. The reader then invented a balance for that row and, at the next
+  printed balance, invented a bridging transaction to close the gap it had
+  created: **two approval items for one unreadable row**, and money that was
+  never on the page. The pre-fix reading of the batch-321 statement credited
+  ₹11,50,526.50 and debited ₹11,40,527.00 against a truth of ₹29,474 / ₹8,409.
+* **Root cause:** the line reader takes the last amount on a line as the
+  balance. When a row prints a single number because its amount is unreadable,
+  there is nothing to take, so that balance was treated as the amount;
+  `_align_to_running` then inferred a balance, and `_implied_gap_row` fabricated
+  the bridge.
+* **The fix:** before finishing rows, the *next* printed balance is used to
+  decide whether a lone number is this row's balance. When it ties, the row is
+  kept as a real printed row with its amount left unknown, flagged
+  `amount_unreadable`, approval pending — and no bridging row is created for it.
+  Nothing is filled in: the printed balance, date, narration, page and
+  coordinates stay exactly as printed. Rows that carry a printed balance, and
+  genuine missing-transaction gaps, are untouched.
+* **Approval sheet:** it now says which kind of row it is showing. An
+  amount-unreadable row *is* printed in the statement; an inferred row is not.
+  Both were previously described as "NOT printed in the statement", which was
+  untrue for the unreadable case.
+* **Before/after, same input, real engine:** 4 rows / 2 approval items, with a
+  fabricated ₹10,25,000 credit and ₹9,99,500 debit → **3 rows / 1 approval
+  item**, no fabricated money, printed balance ₹10,25,000 kept with its
+  coordinates.
+* **Regression tests:** `test_amount_unreadable.py` (8 tests): one unreadable
+  row; two unreadable rows in one statement; readable rows unaffected; repeat
+  processing keeps one fingerprint per row; approve, reject and resubmit.
+  Full suite: **1,314 passed, 5 skipped, 201 subtests passed**.
+* **Re-grade check through the real application:** shards 000321, 000448 and
+  000455 re-graded after the change — rows, totals and failures identical to
+  their archived runs (0 failures), so no previously passing document moved.
+* **Honest limit:** a row whose amount is *misread* as a smaller number but
+  which prints a valid balance is a different question (is a transaction
+  missing, or is the amount wrong?) and still produces its own bridge item; it
+  was not merged here, because the two items do not represent the same object.
+
 ## 2026-12-07 — VERIFIED CLOSED: the skewed-scan row/balance finding (batch 321)
 
 * **The claim being checked:** the 18-row Axis scanned statement in batch 000321

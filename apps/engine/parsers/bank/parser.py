@@ -783,8 +783,20 @@ def _finish_in_order(
 ) -> list[dict]:
     rows: list[dict] = []
     running = opening
-    for raw in raw_rows:
+    for index, raw in enumerate(raw_rows):
         row = dict(raw)
+        if _lone_amount_is_balance(raw_rows, index, running):
+            lone = row.get("debit") if row.get("debit") is not None else row.get("credit")
+            row = _mark_amount_unreadable(row, Decimal(str(lone)))
+            row["account_number"] = account
+            row["ifsc"] = ifsc
+            row["account_name"] = profile.label
+            # One approval item, no fabricated transaction: the row's own
+            # printed balance is the evidence, and the unread amount stays
+            # unknown until a person reads it off the page.
+            rows.append(row)
+            running = Decimal(str(row["balance"]))
+            continue
         gap = _implied_gap_row(row, running)
         if gap is not None:
             gap["account_number"] = account
@@ -912,6 +924,79 @@ def _balance_near(
         if found is not None:
             return found
     return None
+
+
+def _lone_amount_is_balance(
+    raw_rows: list[dict], index: int, running: Decimal | None
+) -> bool:
+    """True when a row's single printed number is its balance, not its amount.
+
+    A row whose transaction amount could not be read (a stamp over the column,
+    a fold, a token the OCR engine dropped) still prints its date, its
+    narration and its closing balance.  Read as an *amount*, that balance
+    invents a balance for the row and then forces a fabricated transaction at
+    the next row to close the gap between them: two approval items for one
+    unreadable row, and money that was never on the page.
+
+    The page settles the question.  The next printed balance ties when this
+    number is the balance, and does not tie when it is an amount, because the
+    amount reading needs a balance the page never printed.
+    """
+    row = raw_rows[index]
+    if row.get("balance") is not None:
+        return False
+    debit = Decimal(str(row["debit"])) if row.get("debit") else Decimal("0")
+    credit = Decimal(str(row["credit"])) if row.get("credit") else Decimal("0")
+    if bool(debit) == bool(credit):
+        # Both or neither: not a lone number, so nothing to reinterpret.
+        return False
+    lone = debit or credit
+    if index + 1 >= len(raw_rows):
+        return False
+    following = raw_rows[index + 1]
+    if following.get("balance") is None:
+        return False
+    next_debit = (
+        Decimal(str(following["debit"])) if following.get("debit") else Decimal("0")
+    )
+    next_credit = (
+        Decimal(str(following["credit"])) if following.get("credit") else Decimal("0")
+    )
+    stated_next = Decimal(str(following["balance"]))
+    tolerance = Decimal("1.00")
+    ties_as_balance = (lone - next_debit + next_credit - stated_next).copy_abs() <= tolerance
+    if not ties_as_balance:
+        return False
+    if running is None:
+        # Nothing to compare the amount reading against; the printed balance
+        # still ties, which is the stronger evidence of the two.
+        return True
+    ties_as_amount = (
+        running - debit + credit - next_debit + next_credit - stated_next
+    ).copy_abs() <= tolerance
+    return not ties_as_amount
+
+
+def _mark_amount_unreadable(row: dict, amount: Decimal) -> dict:
+    """Keep one real, printed row whose transaction amount could not be read.
+
+    The row keeps its date, narration, printed balance and source coordinates.
+    The number that was really the balance is removed from the money columns,
+    so nothing is invented or automatically filled; the row waits for a person
+    to read the amount off the page.  It is the single approval item for that
+    row, and no bridging transaction is fabricated for it.
+    """
+    row["debit"] = None
+    row["credit"] = None
+    row["balance"] = float(amount)
+    flags = list(row.get("flags") or row.get("validation_flags") or [])
+    if "amount_unreadable" not in flags:
+        flags.append("amount_unreadable")
+    row["flags"] = flags
+    row["validation_flags"] = flags
+    row["needs_approval"] = True
+    row["approval"] = "pending"
+    return row
 
 
 def _implied_gap_row(row: dict, running: Decimal | None) -> dict | None:
