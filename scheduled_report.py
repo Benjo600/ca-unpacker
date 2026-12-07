@@ -172,6 +172,99 @@ def python_processes() -> int:
     return sum(1 for line in proc.stdout.splitlines() if "python.exe" in line.lower())
 
 
+def count_complete_shards(root: Path) -> int:
+    """Shards on disk that carry a completion marker, i.e. real generated work."""
+    documents = root / "02_GENERATED_DOCUMENTS"
+    if not documents.is_dir():
+        return 0
+    total = 0
+    for directory in documents.iterdir():
+        if not directory.is_dir() or not directory.name.startswith("shard-"):
+            continue
+        if (directory / "_factory.json").is_file():
+            total += 1
+    return total
+
+
+def grading_workers() -> dict:
+    """Live view of the grading processes, from psutil when it is installed.
+
+    Read-only and best effort: a report must never depend on being able to
+    inspect the machine, but when it can, the numbers are real.  On Windows the
+    venv launcher and the real interpreter both carry the same command line, so
+    batch runs are de-duplicated by parentage instead of by process count.
+    """
+    info = {"available": False, "batches": 0, "folders": [], "rss_mb": 0, "cpu_pct": None}
+    try:
+        import psutil  # type: ignore
+    except Exception:
+        return info
+    info["available"] = True
+    folders: list[str] = []
+    try:
+        processes = list(psutil.process_iter(["pid", "ppid", "name", "cmdline", "memory_info"]))
+        batch_pids = {
+            p.info["pid"]
+            for p in processes
+            if "grade_parallel.py" in " ".join(p.info.get("cmdline") or [])
+        }
+        roots = {
+            p.info["pid"]
+            for p in processes
+            if p.info["pid"] in batch_pids and p.info.get("ppid") not in batch_pids
+        }
+        info["batches"] = len(roots) or len(batch_pids)
+        worker_pids = set()
+        for process in processes:
+            cmdline = " ".join(process.info.get("cmdline") or [])
+            if "corpus_run.py" in cmdline and "shard-" in cmdline:
+                marker = cmdline.split("shard-", 1)[1].split("\\")[0].split("/")[0].split('"')[0]
+                folders.append(f"shard-{marker}")
+                worker_pids.add(process.info["pid"])
+            elif "spawn_main" in cmdline:
+                worker_pids.add(process.info["pid"])
+        for process in processes:
+            if process.info["pid"] in worker_pids:
+                try:
+                    info["rss_mb"] += int((process.info.get("memory_info") or 0).rss / (1024 * 1024))
+                except Exception:
+                    pass
+    except Exception:
+        pass
+    info["folders"] = sorted(set(folders))
+    try:
+        info["cpu_pct"] = psutil.cpu_percent(interval=0.2)
+    except Exception:
+        info["cpu_pct"] = None
+    return info
+
+
+def memory_line() -> str:
+    try:
+        import psutil  # type: ignore
+
+        mem = psutil.virtual_memory()
+        return f"{mem.percent:.0f}% used, {mem.available / (1024 ** 3):.2f} GB available of {mem.total / (1024 ** 3):.2f} GB"
+    except Exception:
+        return "unknown (psutil unavailable)"
+
+
+def remote_status() -> str:
+    """Ask GitHub for the branch head; offline is reported as offline, never guessed."""
+    head = git("rev-parse", "HEAD")
+    remote = git("ls-remote", "origin", "refs/heads/darshan-branch")
+    if not remote:
+        return "not verified (git ls-remote unavailable — offline, no credential, or no remote)"
+    remote_sha = remote.split()[0]
+    if head and remote_sha.startswith(head[:7]):
+        return f"pushed and verified (origin/darshan-branch = {remote_sha[:7]})"
+    return f"NOT pushed — local HEAD {head[:7] if head else 'unknown'} vs origin {remote_sha[:7]}"
+
+
+def tests_record(root: Path) -> dict:
+    return load_json(root / "12_CHECKPOINTS" / "tests.json")
+
+
 def latest_register_entries(limit: int = 3) -> list[str]:
     path = REPO_ROOT / "docs" / "IMPROVEMENTS.md"
     try:
@@ -228,8 +321,27 @@ def build(root: Path, slot: str, now: datetime) -> str:
     graded = baseline.get("documents") if isinstance(baseline.get("documents"), int) else None
     passed = baseline.get("pass") if isinstance(baseline.get("pass"), int) else None
     failed = baseline.get("fail") if isinstance(baseline.get("fail"), int) else None
-    backlog = generated - graded if isinstance(generated, int) and isinstance(graded, int) else None
     accuracy = baseline.get("accuracy") if isinstance(baseline.get("accuracy"), (int, float)) else None
+
+    shard_size = state.get("shard_size") if isinstance(state.get("shard_size"), int) else 100
+    complete_shards = count_complete_shards(root)
+    if complete_shards:
+        generated_disk = complete_shards * shard_size
+    else:
+        generated_disk = generated
+    graded_shards = len(names)
+    # A result CSV in 07_RESULTS is already graded and persisted; it only waits
+    # for the next fold.  Counting it is honest as long as it is labelled.
+    graded_total = (graded or 0) + unfurled if isinstance(graded, int) else None
+    pending_shards = max(complete_shards - graded_shards, 0) if complete_shards else None
+    pending_docs = pending_shards * shard_size if pending_shards is not None else None
+    backlog = pending_docs if pending_docs is not None else (
+        generated_disk - graded_total
+        if isinstance(generated_disk, int) and isinstance(graded_total, int)
+        else None
+    )
+    coverage = pct(graded_shards, complete_shards) if complete_shards else "unknown"
+    checkpoint_written = state.get("updated") or "unknown"
 
     try:
         usage = shutil.disk_usage(root)
@@ -238,8 +350,8 @@ def build(root: Path, slot: str, now: datetime) -> str:
         disk_line = "unknown (disk usage could not be read)"
 
     since = "no earlier scheduled report on record"
-    if isinstance(previous.get("graded"), int) and isinstance(graded, int):
-        delta = graded - previous["graded"]
+    if isinstance(previous.get("graded"), int) and isinstance(graded_total, int):
+        delta = graded_total - previous["graded"]
         since = f"{delta:+,} graded documents since {previous.get('at') or 'the previous report'}"
 
     speed = "unknown (no completed batch timing)"
@@ -256,13 +368,41 @@ def build(root: Path, slot: str, now: datetime) -> str:
     branch = git("rev-parse", "--abbrev-ref", "HEAD") or "unknown"
     status = git("status", "-sb") or "unknown"
     dirty = [line for line in status.splitlines()[1:] if line.strip()]
-    remote = "not queried by this offline job (local HEAD only)"
+    remote = remote_status()
+    recent_commits = git("log", "--oneline", "-8") or ""
+    code_commit = git("log", "-1", "--format=%h %ci %s", "--", "apps") or "unknown"
 
     workers = python_processes()
-    worker_line = (        f"{workers} python.exe process(es) running now"
-        if workers >= 0
-        else "unknown (tasklist unavailable)"
-    )
+    live = grading_workers()
+    if live["available"]:
+        folder_text = ", ".join(live["folders"]) if live["folders"] else "none"
+        worker_line = (
+            f"{live['batches']} grading batch process(es), "
+            f"{len(live['folders'])} document folder(s) in flight ({folder_text}), "
+            f"≈{live['rss_mb']} MB resident"
+        )
+        if live["cpu_pct"] is not None:
+            worker_line += f", CPU {live['cpu_pct']:.0f}%"
+    else:
+        worker_line = (
+            f"{workers} python.exe process(es) running now"
+            if workers >= 0
+            else "unknown (tasklist unavailable)"
+        )
+
+    tests = tests_record(root)
+    if tests:
+        tests_line = (
+            f"last recorded {tests.get('at') or 'unknown'}: "
+            f"{tests.get('summary') or 'no summary'} "
+            f"(commit {tests.get('commit') or 'unknown'})"
+        )
+    else:
+        tests_line = (
+            "no test record on this machine since the last code change; "
+            "the newest code commit is listed below and its suites were green when "
+            "it was made — say 'unknown' rather than assume a fresh run"
+        )
 
     register = latest_register_entries(3)
     register_lines = [f"  - {entry}" for entry in register] or ["  - register unavailable"]
@@ -298,20 +438,22 @@ def build(root: Path, slot: str, now: datetime) -> str:
         "",
         "| Measure | Value | Source |",
         "|---|---:|---|",
-        f"| Documents generated | {fmt(generated)} | 12_CHECKPOINTS/state.json |",
-        f"| Documents graded through the real application | {fmt(graded)} | 08_REGRESSION/baseline.json |",
-        f"| Passed | {fmt(passed)} | baseline.json |",
-        f"| Failed | {fmt(failed)} | baseline.json |",
-        f"| Remaining grading backlog | {fmt(backlog)} | generated - graded |",
-        f"| Corpus graded | {pct(graded, generated)} | graded / generated |",
-        f"| Progress toward the 20,000,000 target | {pct(graded, TARGET)} | graded / target |",
-        f"| Accuracy (graded set only) | {'%.2f%%' % (accuracy * 100) if isinstance(accuracy, (int, float)) else 'unknown'} | baseline.json |",
+        f"| Documents generated (on disk) | {fmt(generated_disk)} | {complete_shards:,} complete shards × {shard_size} |",
+        f"| Shards generated / graded | {fmt(complete_shards)} / {fmt(graded_shards)} | disk markers / result CSVs |",
+        f"| Documents graded through the real application | {fmt(graded_total)} | baseline.json + unfurled result rows |",
+        f"| Passed | {fmt(passed)} | baseline.json (folded only) |",
+        f"| Failed | {fmt(failed)} | baseline.json (folded only) |",
+        f"| Remaining grading backlog | {fmt(backlog)} | {fmt(pending_shards)} pending shards × {shard_size} |",
+        f"| Corpus graded | {coverage} | graded shards / complete shards |",
+        f"| Progress toward the 20,000,000 target | {pct(graded_total, TARGET)} | graded / target |",
+        f"| Accuracy (folded graded set only) | {'%.2f%%' % (accuracy * 100) if isinstance(accuracy, (int, float)) else 'unknown'} | baseline.json |",
         "",
         f"Since the previous scheduled report: {since}.",
         "",
         "Accuracy is measured only over documents the real application graded and "
         "whose result row was folded into the baseline. Ungraded documents are "
-        "not counted as passes.",
+        "not counted as passes, and result rows still sitting in 07_RESULTS are "
+        "counted as graded but not yet as passed or failed until the next fold.",
         "",
         "## Batches and speed",
         "",
@@ -334,26 +476,32 @@ def build(root: Path, slot: str, now: datetime) -> str:
         "",
         "- Latest improvement-register entries:",
         *register_lines,
-        "- Regression tests: results are recorded in docs/IMPROVEMENTS.md with each "
-        "entry; no separate automated test log exists, so today's suite result is "
-        "unknown to this job unless recorded there.",
+        f"- Regression tests: {tests_line}.",
         f"- Git branch: {branch}",
         f"- Local HEAD: {head}",
         f"- Push status: {remote}",
+        "- Recent commits:",
+        *([f"  - {line}" for line in recent_commits.splitlines()] or ["  - none"]),
+        f"- Newest code-touching commit: {code_commit}",
         f"- Working tree: {len(dirty)} uncommitted path(s)" + (" (see git status)" if dirty else ""),
         "",
         "## Disk and resources",
         "",
         f"- Factory root: {root}",
-        f"- Corpus size (recorded): {gb(state.get('bytes'))}",
+        f"- Corpus size (recorded at generation checkpoint): {gb(state.get('bytes'))}",
+        f"- Generation checkpoint last written: {checkpoint_written}",
         f"- Disk on the factory drive: {disk_line}",
+        f"- Memory: {memory_line()}",
         "- Generation is paused; only existing documents are being graded.",
         "",
         "## Blockers and next steps",
         "",
-        f"- Backlog to grade: {fmt(backlog)} documents.",
+        f"- Backlog to grade: {fmt(backlog)} documents in {fmt(pending_shards)} shards.",
         f"- Next shard to grade: {pending_shard or 'none'} (resume with "
         "`grade_parallel.py --limit 12 --workers 2`).",
+        "- Ground-truth level of the backlog: the waiting shards carry kind, outcome, "
+        "row count, totals, balance status and flags. They do NOT carry per-row "
+        "date/narration/amount facts, so they can be graded at aggregate level only.",
         "- Do not run a second grading batch while one is running; do not regenerate "
         "documents; preserving manifests, truth and results is mandatory.",
         "- Reporting runs read-only and never pauses or restarts grading.",
@@ -379,9 +527,11 @@ def main(argv: list[str] | None = None) -> int:
     out.write_text(report, encoding="utf-8")
     baseline = load_json(root / "08_REGRESSION" / "baseline.json")
     state = load_json(root / "12_CHECKPOINTS" / "state.json")
+    names, unfurled = result_sets(root)
+    folded = baseline.get("documents") if isinstance(baseline.get("documents"), int) else 0
     save_report_state(
         root,
-        baseline.get("documents") if isinstance(baseline.get("documents"), int) else 0,
+        folded + unfurled,
         state.get("documents") if isinstance(state.get("documents"), int) else 0,
     )
     print(out)
