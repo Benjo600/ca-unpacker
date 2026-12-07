@@ -263,7 +263,7 @@ let updateLaterDismissed = false;
 let updateAutoInstallPending = false;
 let updatePopupDismissedVersion = "";
 
-const UPDATE_CHECK_INTERVAL_MS = 6 * 60 * 60 * 1000;
+const UPDATE_CHECK_INTERVAL_MS = 5 * 60 * 1000;
 
 const UI_SESSION_KEY = "caUnpackerUiSession";
 
@@ -1694,8 +1694,9 @@ function scheduleUpdateChecks() {
       clearUpdateTimers();
       return;
     }
-    // The six-hourly check is a real check; the desktop side still honours
-    // its cache and only reports a newer published release.
+    // Never discard an in-flight or verified download just to poll.
+    if (["checking", "downloading", "ready", "installing"].includes(updateState?.status)) return;
+    // Poll the published manifest but never download in the background.
     refreshUpdateState(true);
   }, UPDATE_CHECK_INTERVAL_MS);
 }

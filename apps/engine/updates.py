@@ -31,7 +31,7 @@ except Exception:  # pragma: no cover - import safety only
 
 APP_PLATFORM = "windows"
 
-CACHE_TTL = timedelta(hours=6)
+CACHE_TTL = timedelta(minutes=5)
 CACHE_FILENAME = "update_cache.json"
 UPDATE_DIR_NAME = "updates"
 INSTALLER_TEMPLATE = "CAUnpacker-Setup-{version}.exe"
@@ -423,7 +423,7 @@ def _fallback_state(cache: dict, error: str) -> UpdateState:
 def check_for_update(force: bool = False) -> UpdateState:
     """Ask the release endpoint whether a newer build exists.
 
-    A fresh cache (6 hours) is used unless ``force`` is set. Authentication
+    A fresh cache (5 minutes) is used unless ``force`` is set. Authentication
     errors propagate so the shell can prompt the user to sign in; transient
     network failures fall back to the last known newer release and never invent
     an update.

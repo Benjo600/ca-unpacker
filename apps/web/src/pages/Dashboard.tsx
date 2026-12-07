@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { FileStack, Monitor, Shield } from "lucide-react";
 import PlanBadge from "../components/PlanBadge";
+import WindowsRelease from "../components/WindowsRelease";
 import { Alert } from "../components/ui";
 import { fetchAccountSnapshot, type AccountSnapshot } from "../lib/account";
 import { formatDate, formatFileLimit } from "../lib/admin";
@@ -70,6 +71,7 @@ export default function Dashboard() {
         </div>
       ) : null}
 
+      <WindowsRelease />
       <div className="grid gap-5 lg:grid-cols-3">
         <section className="rounded-xl border border-rule/80 bg-white p-6 shadow-card lg:col-span-2">
           <div className="flex items-start justify-between gap-4">

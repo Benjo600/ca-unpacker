@@ -107,8 +107,9 @@ export function ReleasePublishDialog({
           onChange={(e) => setAcknowledged(e.target.checked)}
         />
         <span>
-          I have checked the version, download host and checksum above, and I
-          understand this cannot be edited afterwards.
+          I verified the installer’s Authenticode signature and approved publisher,
+          checked the size and checksum of that signed file, and understand that
+          I cannot edit this release afterwards.
         </span>
       </label>
       <div className="actions-row">
