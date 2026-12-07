@@ -1,7 +1,7 @@
 {
   "programme": "ANTARDOC synthetic-document quality assurance",
   "note": "Machine-verified state, rebuilt from the factory root on disk. Where the handover prose and the disk disagree, this file follows the disk. Coverage is quoted on shards, which is unambiguous: graded shards / complete shards.",
-  "written_at": "2026-12-07T13:15:00+05:30",
+  "written_at": "2026-12-07T13:35:00+05:30",
   "written_at_utc": "2026-12-07T07:45:00+00:00",
   "branch": "darshan-branch",
   "commit": "4be42c1635937691d98f3632b0870b4bd00842d6",
@@ -24,14 +24,14 @@
     "generation_policy": "paused by owner instruction; no new documents are generated"
   },
   "grading": {
-    "documents_graded": 52427,
-    "passed": 52427,
+    "documents_graded": 60827,
+    "passed": 60827,
     "failed": 0,
     "unable_to_grade": 0,
     "infrastructure_errors": 0,
     "accuracy": 1.0,
-    "shards_graded": 503,
-    "shard_range_graded": "shard-000000..shard-000502",
+    "shards_graded": 587,
+    "shard_range_graded": "shard-000000..shard-000586",
     "pilot_graded_csvs": 29,
     "pilot_graded_documents": 2127,
     "batches_this_session": [
@@ -70,14 +70,14 @@
     ],
     "baseline_written_at_utc": "2026-12-07T07:23:00+00:00",
     "results_fresh_folder_files": 0,
-    "results_archive_csvs": 532
+    "results_archive_csvs": 616
   },
   "queue": {
-    "next_shard": "shard-000503",
-    "pending_shards": 11631,
-    "pending_documents": 1163100,
-    "coverage_graded_shards_over_complete_shards": 0.04145,
-    "running_batch": "none — grading paused while the unreadable-amount fix was tested; resumes at 000503"
+    "next_shard": "shard-000587",
+    "pending_shards": 11547,
+    "pending_documents": 1154700,
+    "coverage_graded_shards_over_complete_shards": 0.04838,
+    "running_batch": "12 shards, 2 workers, log grade-batch-1605.log"
   },
   "workers": {
     "runner": "grade_parallel.py",
@@ -100,12 +100,36 @@
   "schedule_asia_kolkata": {
     "window": "10:45 to 01:30",
     "existing_automations": [
-      { "name": "10:45 morning report", "cron": "45 10 * * *", "file": "progress-1045.md" },
-      { "name": "12:15 midday report", "cron": "15 12 * * *", "file": "progress-1215.md" },
-      { "name": "14:15 progress report", "cron": "15 14 * * *", "file": "progress-1415.md" },
-      { "name": "15:45 progress report", "cron": "45 15 * * *", "file": "progress-1545.md" },
-      { "name": "21:00 evening report", "cron": "0 21 * * *", "file": "progress-2100.md" },
-      { "name": "01:00 final report", "cron": "0 1 * * *", "file": "progress-0100.md" }
+      {
+        "name": "10:45 morning report",
+        "cron": "45 10 * * *",
+        "file": "progress-1045.md"
+      },
+      {
+        "name": "12:15 midday report",
+        "cron": "15 12 * * *",
+        "file": "progress-1215.md"
+      },
+      {
+        "name": "14:15 progress report",
+        "cron": "15 14 * * *",
+        "file": "progress-1415.md"
+      },
+      {
+        "name": "15:45 progress report",
+        "cron": "45 15 * * *",
+        "file": "progress-1545.md"
+      },
+      {
+        "name": "21:00 evening report",
+        "cron": "0 21 * * *",
+        "file": "progress-2100.md"
+      },
+      {
+        "name": "01:00 final report",
+        "cron": "0 1 * * *",
+        "file": "progress-0100.md"
+      }
     ],
     "duplicate_schedules_created": false
   },
