@@ -1,0 +1,587 @@
+/* ==========================================================================
+   Studio skin — the workbench register for CA Unpacker.
+
+   Loaded after styles.css. Everything here is scoped to html[data-skin="studio"]
+   so the skin can be switched off by removing one attribute, and so the old
+   palette stays intact underneath while this is tuned.
+
+   Platform rules followed (Windows, WebView2 track):
+   - light AND dark are first-class; high contrast is left to the system
+   - capable radii: 8px for panels/windows, 4px for controls, 2px for dense grids
+   - structure is carried by tonal steps and 1px hairlines, not drop shadows
+   - one signal colour (indigo) does action + selection and nothing else
+   - figures are monospaced and tabular; UI text is the native Windows face
+   ========================================================================== */
+
+html[data-skin="studio"] {
+  /* ground: three tonal steps, no colour cast unlike the old paper set */
+  --color-page: #08090a;
+  --color-surface: #0e1011;
+  --color-surface-muted: #111314;
+  --color-surface-subtle: #16181a;
+
+  --color-text: #eceef0;
+  --color-text-secondary: #a2a8af;
+  --color-text-muted: #7b8288;
+
+  --color-border: rgba(255, 255, 255, 0.08);
+  --color-border-strong: rgba(255, 255, 255, 0.15);
+
+  /* one signal colour: action, selection, focus */
+  --color-primary: #5b6cff;
+  --color-primary-hover: #7181ff;
+  --color-primary-active: #4b5cf0;
+  --color-on-primary: #ffffff;
+
+  --color-success: #3ecf8e;
+  --color-warning: #d8a63a;
+  --color-error: #f2555a;
+
+  --color-focus: #8b97ff;
+  --color-focus-ring: rgba(91, 108, 255, 0.35);
+
+  --color-on-dark: #eceef0;
+  --color-on-dark-muted: #8b9298;
+  --color-on-dark-soft: #c9cfd3;
+  --color-shadow: rgba(0, 0, 0, 0.55);
+
+  /* the rail keeps its own ground so the work surface reads as a panel */
+  --desk: #0b0d0e;
+  --desk-ink: #a2a8af;
+  --tab: #5b6cff;
+  --paper: #0e1011;
+  --rule: rgba(255, 255, 255, 0.08);
+  --ink: #eceef0;
+  --mute: #8b9298;
+  --line: rgba(255, 255, 255, 0.08);
+
+  --font-sans: "Segoe UI Variable Text", "Segoe UI Variable", "Segoe UI",
+    system-ui, sans-serif;
+  --font-mono: "Cascadia Mono", "Spline Mono", Consolas, ui-monospace, monospace;
+
+  --radius-sm: 4px;
+  --radius-md: 8px;
+  --shadow-card: none;
+
+  --studio-raised: #151718;
+  --studio-raised-2: #1b1e20;
+  --studio-hair: rgba(255, 255, 255, 0.08);
+  --studio-hair-2: rgba(255, 255, 255, 0.15);
+  --studio-signal-wash: rgba(91, 108, 255, 0.12);
+
+  color-scheme: dark;
+}
+
+html[data-skin="studio"][data-theme="light"] {
+  --color-page: #f7f8f7;
+  --color-surface: #ffffff;
+  --color-surface-muted: #f2f4f3;
+  --color-surface-subtle: #ecefed;
+  --color-text: #14181b;
+  --color-text-secondary: #4d5560;
+  --color-text-muted: #6a727b;
+  --color-border: rgba(20, 24, 27, 0.12);
+  --color-border-strong: rgba(20, 24, 27, 0.22);
+  --color-primary: #3d4fe0;
+  --color-primary-hover: #3343c4;
+  --color-primary-active: #2b3aae;
+  --color-success: #1a7f4b;
+  --color-warning: #8a5a12;
+  --color-error: #b3261e;
+  --color-focus: #3d4fe0;
+  --color-focus-ring: rgba(61, 79, 224, 0.28);
+  --desk: #10201a;
+  --desk-ink: #c2cec8;
+  --tab: #3d4fe0;
+  --paper: #ffffff;
+  --rule: rgba(20, 24, 27, 0.12);
+  --ink: #14181b;
+  --mute: #5b636c;
+  --line: rgba(20, 24, 27, 0.1);
+  --studio-raised: #f2f4f3;
+  --studio-raised-2: #e9edeb;
+  --studio-hair: rgba(20, 24, 27, 0.12);
+  --studio-hair-2: rgba(20, 24, 27, 0.2);
+  --studio-signal-wash: rgba(61, 79, 224, 0.1);
+  color-scheme: light;
+}
+
+html[data-skin="studio"] body {
+  background: var(--color-page);
+  color: var(--color-text);
+  font-family: var(--font-sans);
+}
+
+/* ---------- type: figures are mono and tabular, everything else is not ---- */
+
+html[data-skin="studio"] .num,
+html[data-skin="studio"] .count,
+html[data-skin="studio"] .mono,
+html[data-skin="studio"] .gstin,
+html[data-skin="studio"] .amount,
+html[data-skin="studio"] td.num {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: "tnum" 1;
+}
+
+html[data-skin="studio"] .type-page-title,
+html[data-skin="studio"] h1 {
+  font-family: var(--font-sans);
+  font-weight: 600;
+  letter-spacing: -0.022em;
+  font-size: 22px;
+  line-height: 1.2;
+}
+
+html[data-skin="studio"] .type-card-title,
+html[data-skin="studio"] h2 {
+  font-family: var(--font-sans);
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  font-size: 14px;
+  line-height: 1.3;
+}
+
+html[data-skin="studio"] .eyebrow,
+html[data-skin="studio"] .type-label {
+  font-size: 10px;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  font-weight: 500;
+  color: var(--color-text-muted);
+}
+
+/* ---------- rail: the firm's spine, darker than the work surface ---------- */
+
+html[data-skin="studio"] .rail {
+  background: var(--desk);
+  border-right: 1px solid var(--studio-hair);
+}
+
+html[data-skin="studio"] .rail .brand-wordmark,
+html[data-skin="studio"] .rail .brand-mark {
+  color: var(--color-on-dark);
+}
+
+html[data-skin="studio"] .rail-link,
+html[data-skin="studio"] .rail-nav-item {
+  border-radius: var(--radius-sm);
+  color: var(--desk-ink);
+  transition: background 120ms ease, color 120ms ease;
+}
+
+html[data-skin="studio"] .rail-link:hover,
+html[data-skin="studio"] .rail-nav-item:hover {
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--color-on-dark);
+}
+
+html[data-skin="studio"] .rail-link.is-active,
+html[data-skin="studio"] .rail-nav-item.is-active {
+  background: var(--studio-signal-wash);
+  color: var(--color-on-dark);
+  box-shadow: inset 2px 0 0 var(--color-primary);
+}
+
+html[data-skin="studio"] .rail-account-btn {
+  border: 1px solid var(--studio-hair);
+  border-radius: var(--radius-sm);
+  background: rgba(255, 255, 255, 0.02);
+}
+
+html[data-skin="studio"] .rail-account-btn:hover {
+  background: rgba(255, 255, 255, 0.05);
+}
+
+html[data-skin="studio"] .rail-plan,
+html[data-skin="studio"] .rail-warn {
+  color: var(--color-warning);
+}
+
+/* ---------- window chrome: the desk nav is the command bar ---------------- */
+
+html[data-skin="studio"] .desk-nav {
+  background: var(--color-surface);
+  border-bottom: 1px solid var(--studio-hair);
+}
+
+html[data-skin="studio"] .desk-nav-btn {
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  color: var(--color-text-secondary);
+  transition: background 120ms ease, color 120ms ease, border-color 120ms ease;
+}
+
+html[data-skin="studio"] .desk-nav-btn:hover {
+  background: var(--studio-raised);
+  color: var(--color-text);
+}
+
+html[data-skin="studio"] .desk-nav-btn:active {
+  background: var(--studio-raised-2);
+}
+
+html[data-skin="studio"] .desk-nav-context {
+  color: var(--color-text-secondary);
+}
+
+/* ---------- sheets and panels: tonal steps, one hairline, no shadow ------- */
+
+html[data-skin="studio"] .sheet {
+  background: var(--color-surface);
+  border: 1px solid var(--studio-hair);
+  border-radius: var(--radius-md);
+  box-shadow: none;
+}
+
+html[data-skin="studio"] .sheet-head {
+  border-bottom: 1px solid var(--studio-hair);
+  padding-bottom: 14px;
+}
+
+html[data-skin="studio"] .treatment,
+html[data-skin="studio"] .pack,
+html[data-skin="studio"] .periods-board,
+html[data-skin="studio"] .periods-shell {
+  background: var(--color-surface);
+  border: 1px solid var(--studio-hair);
+  border-radius: var(--radius-md);
+  box-shadow: none;
+}
+
+html[data-skin="studio"] .treatment-head {
+  border-bottom: 1px solid var(--studio-hair);
+}
+
+html[data-skin="studio"] .pack h2,
+html[data-skin="studio"] .treatment h2 {
+  color: var(--color-text);
+}
+
+/* ---------- lists: hover is a wash, selection is a wash plus a signal edge - */
+
+html[data-skin="studio"] .client-row,
+html[data-skin="studio"] .period-row {
+  border-radius: var(--radius-sm);
+  border-bottom: 1px solid var(--studio-hair);
+  color: var(--color-text-secondary);
+  transition: background 120ms ease, color 120ms ease;
+}
+
+html[data-skin="studio"] .client-row:hover,
+html[data-skin="studio"] .period-row:hover {
+  background: var(--studio-raised);
+  color: var(--color-text);
+}
+
+html[data-skin="studio"] .client-row[aria-current="true"],
+html[data-skin="studio"] .period-row[aria-current="true"],
+html[data-skin="studio"] .client-row.is-active,
+html[data-skin="studio"] .period-row.is-active {
+  background: var(--studio-signal-wash);
+  color: var(--color-text);
+  box-shadow: inset 2px 0 0 var(--color-primary);
+}
+
+html[data-skin="studio"] .client-row .name,
+html[data-skin="studio"] .period-row .name {
+  color: var(--color-text);
+  font-weight: 500;
+}
+
+/* ---------- tables: hairlines only, figures right-aligned ---------------- */
+
+html[data-skin="studio"] table {
+  border-collapse: collapse;
+}
+
+html[data-skin="studio"] th {
+  font-size: 9.5px;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  font-weight: 500;
+  color: var(--color-text-muted);
+  border-bottom: 1px solid var(--studio-hair-2);
+}
+
+html[data-skin="studio"] td {
+  border-bottom: 1px solid var(--studio-hair);
+  color: var(--color-text-secondary);
+}
+
+html[data-skin="studio"] tbody tr:hover td {
+  background: rgba(255, 255, 255, 0.025);
+  color: var(--color-text);
+}
+
+/* ---------- buttons: 4px radius, one signal, no gradients ---------------- */
+
+html[data-skin="studio"] button,
+html[data-skin="studio"] .btn,
+html[data-skin="studio"] input[type="submit"] {
+  border-radius: var(--radius-sm);
+  font-family: var(--font-sans);
+  font-weight: 500;
+  transition: background 120ms ease, border-color 120ms ease, color 120ms ease;
+}
+
+html[data-skin="studio"] button:not(.ghost):not(.text-btn):not(.link):not(.danger-link):not(.rail-link):not(.desk-nav-btn) {
+  background: var(--color-primary);
+  border-color: transparent;
+  color: var(--color-on-primary);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14);
+}
+
+html[data-skin="studio"] button:not(.ghost):not(.text-btn):not(.link):not(.danger-link):not(.rail-link):not(.desk-nav-btn):hover {
+  background: var(--color-primary-hover);
+}
+
+html[data-skin="studio"] button:not(.ghost):not(.text-btn):not(.link):not(.danger-link):not(.rail-link):not(.desk-nav-btn):disabled {
+  background: var(--studio-raised-2);
+  color: var(--color-text-muted);
+  box-shadow: none;
+}
+
+/* text links are not buttons with a fill: they are words that respond */
+html[data-skin="studio"] button.link,
+html[data-skin="studio"] .link {
+  background: transparent !important;
+  border: 0;
+  padding: 0;
+  color: var(--color-text-secondary);
+  font-weight: 500;
+  box-shadow: none;
+  text-decoration: none;
+}
+
+html[data-skin="studio"] button.link:hover,
+html[data-skin="studio"] .link:hover {
+  color: var(--color-primary);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+html[data-skin="studio"] .ghost {
+  background: transparent;
+  border: 1px solid var(--studio-hair-2);
+  color: var(--color-text);
+}
+
+html[data-skin="studio"] .ghost:hover {
+  background: var(--studio-raised);
+  border-color: var(--color-border-strong);
+}
+
+html[data-skin="studio"] .text-btn {
+  color: var(--color-text-secondary);
+  border-radius: var(--radius-sm);
+}
+
+html[data-skin="studio"] .text-btn:hover {
+  background: var(--studio-raised);
+  color: var(--color-text);
+}
+
+html[data-skin="studio"] .danger-link {
+  color: var(--color-error);
+}
+
+/* ---------- fields ------------------------------------------------------- */
+
+html[data-skin="studio"] input,
+html[data-skin="studio"] select,
+html[data-skin="studio"] textarea {
+  background: var(--color-page);
+  border: 1px solid var(--studio-hair-2);
+  border-radius: var(--radius-sm);
+  color: var(--color-text);
+  font-family: var(--font-sans);
+}
+
+html[data-skin="studio"] input::placeholder,
+html[data-skin="studio"] textarea::placeholder {
+  color: var(--color-text-muted);
+}
+
+html[data-skin="studio"] input:focus,
+html[data-skin="studio"] select:focus,
+html[data-skin="studio"] textarea:focus {
+  outline: none;
+  border-color: var(--color-primary);
+  box-shadow: 0 0 0 3px var(--color-focus-ring);
+}
+
+/* ---------- the drop target --------------------------------------------- */
+
+html[data-skin="studio"] .drop-zone {
+  background: rgba(255, 255, 255, 0.012);
+  border: 1px dashed var(--studio-hair-2);
+  border-radius: var(--radius-md);
+  transition: background 120ms ease, border-color 120ms ease;
+}
+
+html[data-skin="studio"] .drop-zone:hover,
+html[data-skin="studio"] .drop-zone.over {
+  background: var(--studio-signal-wash);
+  border-color: var(--color-primary);
+}
+
+html[data-skin="studio"] .drop-zone.disabled {
+  opacity: 0.45;
+}
+
+/* ---------- pills: state by dot and ink, border only when it carries weight */
+
+html[data-skin="studio"] .pill {
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--studio-hair-2);
+  background: transparent;
+  color: var(--color-text-secondary);
+  font-size: 10.5px;
+  font-weight: 500;
+}
+
+html[data-skin="studio"] .pill.match,
+html[data-skin="studio"] .pill.outcome-processed {
+  border-color: rgba(62, 207, 142, 0.35);
+  color: var(--color-success);
+}
+
+html[data-skin="studio"] .pill.mismatch,
+html[data-skin="studio"] .pill.outcome-failed,
+html[data-skin="studio"] .pill.review,
+html[data-skin="studio"] .pill.duplicate {
+  border-color: rgba(216, 166, 58, 0.35);
+  color: var(--color-warning);
+}
+
+html[data-skin="studio"] .pill.mute,
+html[data-skin="studio"] .pill.unknown {
+  color: var(--color-text-muted);
+}
+
+/* ---------- notifications ------------------------------------------------ */
+
+html[data-skin="studio"] .notice,
+html[data-skin="studio"] .error,
+html[data-skin="studio"] .success {
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--studio-hair-2);
+  background: var(--studio-raised);
+}
+
+html[data-skin="studio"] .error {
+  border-color: rgba(242, 85, 90, 0.4);
+  color: var(--color-error);
+}
+
+html[data-skin="studio"] .success {
+  border-color: rgba(62, 207, 142, 0.35);
+  color: var(--color-success);
+}
+
+/* ---------- the sign-in gate: one panel on the ground, no theatre -------- */
+
+html[data-skin="studio"] .auth-gate {
+  background: rgba(8, 9, 10, 0.94);
+}
+
+html[data-skin="studio"] .docket {
+  background: var(--color-surface);
+  border: 1px solid var(--studio-hair-2);
+  border-top: 0;
+  border-radius: var(--radius-md);
+  box-shadow: none;
+}
+
+
+html[data-skin="studio"] .auth-gate .docket h1,
+html[data-skin="studio"] .auth-gate .docket h2 {
+  letter-spacing: -0.02em;
+}
+
+/* ---------- the support bubble: a quiet chip, not a beacon --------------- */
+
+html[data-skin="studio"] #chat-launcher,
+html[data-skin="studio"] .chat-launcher,
+html[data-skin="studio"] #support-open {
+  border-radius: var(--radius-sm);
+  background: var(--studio-raised);
+  border: 1px solid var(--studio-hair-2);
+  color: var(--color-text);
+  box-shadow: none;
+}
+
+/* ---------- modal: the one floating surface --------------------------------- */
+
+html[data-skin="studio"] .modal-backdrop {
+  background: rgba(4, 5, 6, 0.66);
+}
+
+html[data-skin="studio"] .modal-card,
+html[data-skin="studio"] .modal {
+  background: var(--color-surface);
+  border: 1px solid var(--studio-hair-2);
+  border-radius: var(--radius-md);
+  box-shadow: 0 18px 48px rgba(0, 0, 0, 0.55);
+}
+
+/* ---------- focus, selection, scrollbars ---------------------------------- */
+
+html[data-skin="studio"] :focus-visible {
+  outline: 2px solid var(--color-focus);
+  outline-offset: 1px;
+  border-radius: var(--radius-sm);
+}
+
+html[data-skin="studio"] ::selection {
+  background: rgba(91, 108, 255, 0.32);
+  color: var(--color-text);
+}
+
+html[data-skin="studio"] * {
+  scrollbar-color: rgba(255, 255, 255, 0.18) transparent;
+  caret-color: var(--color-primary);
+}
+
+/* ---------- empty states -------------------------------------------------- */
+
+html[data-skin="studio"] .empty {
+  border: 1px dashed var(--studio-hair);
+  border-radius: var(--radius-md);
+  color: var(--color-text-muted);
+  background: transparent;
+}
+
+/* ---------- high contrast: let Windows own the colours -------------------- */
+
+@media (forced-colors: active) {
+  html[data-skin="studio"] .sheet,
+  html[data-skin="studio"] .treatment,
+  html[data-skin="studio"] .pack,
+  html[data-skin="studio"] .rail,
+  html[data-skin="studio"] .desk-nav,
+  html[data-skin="studio"] .drop-zone,
+  html[data-skin="studio"] .pill,
+  html[data-skin="studio"] button,
+  html[data-skin="studio"] input,
+  html[data-skin="studio"] select,
+  html[data-skin="studio"] textarea {
+    border: 1px solid CanvasText;
+    background: Canvas;
+    color: CanvasText;
+    box-shadow: none;
+  }
+}
+
+/* ---------- small caps labels: used by the app and by the review page ------ */
+
+html[data-skin="studio"] .caps {
+  font-size: 10px;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  font-weight: 500;
+  color: var(--color-text-muted);
+  font-family: var(--font-sans);
+}

@@ -1,0 +1,267 @@
+<!doctype html>
+<html lang="en" data-skin="studio">
+<head>
+<meta charset="utf-8" />
+<title>CA Unpacker — Documents</title>
+<link rel="stylesheet" href="studio.css" />
+<style>
+  /* This page is the review surface for the studio skin: it uses the skin's own
+     tokens and nothing else, so what you see is what the app inherits. */
+  html, body { height: 100%; background: #000; }
+  body { margin: 0; overflow: hidden; }
+
+  .stage { width: 1440px; height: 960px; margin: 0 auto; overflow: hidden; background: var(--color-page); }
+  .app { display: grid; grid-template-columns: 248px minmax(0, 1fr) 332px; height: 960px; }
+
+  /* rail */
+  .firm { padding: 16px 16px 12px; border-bottom: 1px solid var(--studio-hair); }
+  .firm .name { font-size: 13px; font-weight: 600; color: var(--color-on-dark); }
+  .firm .sub { font-size: 11px; color: var(--desk-ink); margin-top: 2px; }
+  .nav { padding: 8px; display: grid; gap: 1px; }
+  .nav a { display: flex; align-items: center; height: 30px; padding: 0 8px; border-radius: var(--radius-sm); color: var(--desk-ink); text-decoration: none; font-size: 12.5px; font-weight: 500; }
+  .nav a:hover { background: rgba(255,255,255,.04); color: var(--color-on-dark); }
+  .nav a.on { background: var(--studio-signal-wash); color: var(--color-on-dark); box-shadow: inset 2px 0 0 var(--color-primary); }
+  .nav a .c { margin-left: auto; font-family: var(--font-mono); font-size: 10px; color: var(--color-text-muted); }
+  .rail-head { display: flex; align-items: baseline; padding: 10px 16px 6px; }
+  .rail-head .caps { flex: 1; }
+  .rail-head .n { font-family: var(--font-mono); font-size: 10px; color: var(--color-text-muted); }
+  .clients { padding: 0 8px; }
+  .cli { display: grid; grid-template-columns: minmax(0,1fr) auto; gap: 8px; align-items: center; height: 32px; padding: 0 8px; border-radius: var(--radius-sm); color: var(--desk-ink); font-size: 12.5px; }
+  .cli span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .cli .c { font-family: var(--font-mono); font-size: 10px; color: var(--color-text-muted); }
+  .cli:hover { background: rgba(255,255,255,.04); }
+  .cli.on { background: var(--studio-signal-wash); color: var(--color-on-dark); }
+  .cli.on .c { color: var(--color-primary); }
+
+  /* workspace */
+  .work { display: flex; flex-direction: column; min-width: 0; background: var(--color-page); }
+  .bar { height: 44px; display: flex; align-items: center; gap: 10px; padding: 0 20px; border-bottom: 1px solid var(--studio-hair); background: var(--color-surface); }
+  .crumb { font-size: 12px; color: var(--color-text-muted); }
+  .crumb b { color: var(--color-text); font-weight: 500; }
+  .crumb .p { font-family: var(--font-mono); font-size: 11.5px; }
+  .bar .right { margin-left: auto; display: flex; align-items: center; gap: 8px; }
+  .search { display: flex; align-items: center; gap: 8px; height: 26px; padding: 0 8px; border: 1px solid var(--studio-hair-2); border-radius: var(--radius-sm); color: var(--color-text-muted); font-size: 11.5px; min-width: 170px; }
+  .kbd { margin-left: auto; font-family: var(--font-mono); font-size: 9.5px; border: 1px solid var(--studio-hair-2); border-radius: 3px; padding: 1px 4px; }
+  .pill { display: inline-flex; align-items: center; gap: 6px; height: 24px; padding: 0 8px; border: 1px solid var(--studio-hair-2); border-radius: var(--radius-sm); font-size: 10.5px; color: var(--color-text-secondary); }
+  .pill .d { width: 5px; height: 5px; border-radius: 50%; background: var(--color-success); }
+
+  .head { padding: 20px 24px 0; }
+  .head-top { display: flex; align-items: flex-start; gap: 16px; }
+  h1 { margin: 0; font-size: 20px; }
+  .meta { margin-top: 4px; display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--color-text-muted); }
+  .meta .m { font-family: var(--font-mono); font-size: 11px; }
+  .acts { margin-left: auto; display: flex; gap: 8px; }
+  .btn { height: 30px; padding: 0 12px; border-radius: var(--radius-sm); font: inherit; font-size: 12px; font-weight: 500; cursor: pointer; }
+  .btn.primary { background: var(--color-primary); color: #fff; border: 1px solid transparent; box-shadow: inset 0 1px 0 rgba(255,255,255,.14); }
+  .btn.primary:hover { background: var(--color-primary-hover); }
+  .btn.quiet { background: transparent; border: 1px solid var(--studio-hair-2); color: var(--color-text); }
+  .btn.quiet:hover { background: var(--studio-raised); }
+
+  .stages { display: grid; grid-template-columns: repeat(4, 1fr); gap: 1px; margin: 18px 24px 0; background: var(--studio-hair); border-radius: var(--radius-md); overflow: hidden; }
+  .st { background: var(--color-surface); padding: 10px 12px 11px; }
+  .st .l { font-size: 9.5px; letter-spacing: .1em; text-transform: uppercase; color: var(--color-text-muted); }
+  .st .v { margin-top: 4px; font-family: var(--font-mono); font-size: 17px; color: var(--color-text); }
+  .st .s { margin-top: 2px; font-size: 11px; color: var(--color-text-muted); }
+  .st .track { margin-top: 8px; height: 2px; background: rgba(255,255,255,.07); border-radius: 2px; }
+  .st .track i { display: block; height: 100%; border-radius: 2px; background: var(--color-success); }
+  .st.warn .v { color: var(--color-warning); }
+  .st.warn .track i { background: var(--color-warning); }
+
+  .drop { margin: 16px 24px 0; border: 1px dashed var(--studio-hair-2); border-radius: var(--radius-md); padding: 12px 14px; display: flex; align-items: center; gap: 14px; }
+  .drop .t { font-size: 12.5px; color: var(--color-text-secondary); }
+  .drop .t b { color: var(--color-text); font-weight: 500; }
+  .drop .h { margin-top: 2px; font-size: 11px; color: var(--color-text-muted); }
+  .drop .a { margin-left: auto; display: flex; gap: 8px; }
+
+  .list { flex: 1; min-height: 0; overflow: hidden; padding: 16px 24px 0; }
+  .grp { margin-bottom: 14px; }
+  .grp-head { display: flex; align-items: center; gap: 8px; padding-bottom: 6px; }
+  .grp-head .caps { color: var(--color-text-muted); }
+  .grp-head .n { font-family: var(--font-mono); font-size: 10px; color: var(--color-text-muted); }
+  .grp-head .rule { flex: 1; height: 1px; background: var(--studio-hair); }
+
+  table { width: 100%; border-collapse: collapse; table-layout: fixed; }
+  th { font-size: 9.5px; letter-spacing: .1em; text-transform: uppercase; font-weight: 500; color: var(--color-text-muted); text-align: left; padding: 0 10px 6px 0; border-bottom: 1px solid var(--studio-hair-2); }
+  th.r, td.r { text-align: right; }
+  td { height: 34px; padding: 0 10px 0 0; border-bottom: 1px solid var(--studio-hair); font-size: 12.5px; color: var(--color-text-secondary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  tbody tr:hover td { background: rgba(255,255,255,.025); color: var(--color-text); }
+  tr.sel td { background: var(--studio-signal-wash); color: var(--color-text); }
+  tr.sel td:first-child { box-shadow: inset 2px 0 0 var(--color-primary); }
+  td.ref { font-family: var(--font-mono); font-size: 9.5px; color: var(--color-text-muted); width: 52px; }
+  td.doc { color: var(--color-text); }
+  td.num { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
+  .tag { font-family: var(--font-mono); font-size: 9px; letter-spacing: .06em; color: var(--color-text-muted); }
+  .stt { display: inline-flex; align-items: center; gap: 6px; font-size: 11.5px; color: var(--color-text-secondary); }
+  .stt .d { width: 5px; height: 5px; border-radius: 50%; background: currentColor; }
+  .stt.ok { color: var(--color-success); }
+  .stt.warn { color: var(--color-warning); }
+  .stt.wait { color: var(--color-text-muted); }
+  .stt.bad { color: var(--color-error); }
+  tr.held td.doc { color: var(--color-text-muted); text-decoration: line-through; text-decoration-color: rgba(255,255,255,.22); }
+
+  /* side */
+  .side { border-left: 1px solid var(--studio-hair); background: var(--color-surface); display: flex; flex-direction: column; min-height: 0; }
+  .pane { padding: 14px 16px; border-bottom: 1px solid var(--studio-hair); }
+  .pane h2 { margin: 0 0 8px; font-size: 12px; display: flex; align-items: baseline; gap: 8px; }
+  .pane h2 .caps { color: var(--color-text-muted); font-weight: 500; }
+  .pane h2 .more { margin-left: auto; font-size: 10.5px; color: var(--color-text-muted); font-weight: 400; }
+  .kv { display: flex; justify-content: space-between; align-items: baseline; padding: 5px 0; font-size: 12px; color: var(--color-text-muted); }
+  .kv .v { font-family: var(--font-mono); font-size: 12.5px; color: var(--color-text); }
+  .kv .v.big { font-size: 15px; }
+  .pack { display: flex; align-items: center; gap: 8px; padding: 7px 0; border-bottom: 1px solid var(--studio-hair); font-size: 12px; color: var(--color-text-secondary); }
+  .pack .when { margin-left: auto; font-family: var(--font-mono); font-size: 10px; color: var(--color-text-muted); }
+  .src { background: var(--color-page); border: 1px solid var(--studio-hair); border-radius: var(--radius-sm); overflow: hidden; }
+  .src .top { display: flex; gap: 8px; padding: 7px 10px; border-bottom: 1px solid var(--studio-hair); font-size: 10.5px; color: var(--color-text-muted); }
+  .src .top .k { font-family: var(--font-mono); font-size: 9.5px; color: var(--color-primary); }
+  .src .ln { display: grid; grid-template-columns: 20px minmax(0,1fr); gap: 8px; padding: 3px 10px; font-family: var(--font-mono); font-size: 10.5px; color: var(--color-text-muted); }
+  .src .ln .n { text-align: right; }
+  .src .hit { background: var(--studio-signal-wash); color: var(--color-text); }
+  .src .hit .n { color: var(--color-primary); }
+  .trust { margin-top: auto; padding: 10px 16px; border-top: 1px solid var(--studio-hair); font-size: 10.5px; color: var(--color-text-muted); display: flex; align-items: center; gap: 7px; }
+  .lock { width: 8px; height: 7px; border: 1px solid currentColor; border-radius: 1px; position: relative; }
+  .lock::before { content: ""; position: absolute; left: 1px; right: 1px; top: -4px; height: 4px; border: 1px solid currentColor; border-bottom: 0; border-radius: 3px 3px 0 0; }
+</style>
+</head>
+<body>
+<div class="stage"><div class="app">
+
+  <aside class="rail">
+    <div class="firm">
+      <div class="name">CA Unpacker</div>
+      <div class="sub">K. R. Rao &amp; Co. · Chartered Accountants</div>
+    </div>
+    <nav class="nav">
+      <a class="on" href="#">Documents<span class="c">421</span></a>
+      <a href="#">Dashboard</a>
+      <a href="#">Reconciliation<span class="c">3</span></a>
+      <a href="#">Reports</a>
+    </nav>
+    <div class="rail-head"><span class="caps">Clients</span><span class="n">9</span></div>
+    <div class="clients">
+      <div class="cli on"><span>Sunrise Chemicals LLP</span><span class="c">24</span></div>
+      <div class="cli"><span>Kaveri Textiles</span><span class="c">6</span></div>
+      <div class="cli"><span>Surya Industries Pvt Ltd</span><span class="c">13</span></div>
+      <div class="cli"><span>Ganesh Packaging</span><span class="c">9</span></div>
+      <div class="cli"><span>Meridian Infra</span><span class="c">4</span></div>
+      <div class="cli"><span>Priya Traders</span><span class="c">7</span></div>
+      <div class="cli"><span>Nadia Exports</span><span class="c">11</span></div>
+      <div class="cli"><span>Ashok Enterprises</span><span class="c">5</span></div>
+      <div class="cli"><span>Vasant Foods</span><span class="c">8</span></div>
+    </div>
+  </aside>
+
+  <main class="work">
+    <div class="bar">
+      <span class="crumb"><b>Sunrise Chemicals LLP</b> / <span class="p">Sep 2026</span></span>
+      <span class="right">
+        <span class="search">Search documents<span class="kbd">Ctrl K</span></span>
+        <span class="pill"><i class="d"></i>Local only</span>
+      </span>
+    </div>
+
+    <div class="head">
+      <div class="head-top">
+        <div>
+          <h1>Documents</h1>
+          <div class="meta">
+            <span class="m">29AAGCS7899K1Z9</span><span>·</span>
+            <span>421 files, 8,914 rows</span><span>·</span>
+            <span>last run 29 Nov, 07:42</span>
+          </div>
+        </div>
+        <div class="acts">
+          <button class="btn quiet">Open folder</button>
+          <button class="btn primary">Add files</button>
+        </div>
+      </div>
+
+      <div class="stages">
+        <div class="st"><div class="l">Intake</div><div class="v">421</div><div class="s">files received</div><div class="track"><i style="width:100%"></i></div></div>
+        <div class="st"><div class="l">Parsed</div><div class="v">408</div><div class="s">read cleanly</div><div class="track"><i style="width:97%"></i></div></div>
+        <div class="st warn"><div class="l">Needs a look</div><div class="v">13</div><div class="s">held for review</div><div class="track"><i style="width:34%"></i></div></div>
+        <div class="st"><div class="l">Packs</div><div class="v">3</div><div class="s">built 29 Nov</div><div class="track"><i style="width:100%"></i></div></div>
+      </div>
+
+      <div class="drop">
+        <div>
+          <div class="t"><b>Drop files or a folder</b> — statements, invoices, GST files and Tally exports together.</div>
+          <div class="h">Nested folders are unpacked · Excel needs .xlsx or .csv · nothing leaves this PC</div>
+        </div>
+        <div class="a"><button class="btn quiet">Choose folder</button><button class="btn quiet">Choose files</button></div>
+      </div>
+    </div>
+
+    <div class="list">
+      <div class="grp">
+        <div class="grp-head"><span class="caps">Needs a look</span><span class="n">4</span><span class="rule"></span></div>
+        <table>
+          <colgroup><col style="width:52px"><col style="width:38%"><col style="width:9%"><col style="width:8%"><col style="width:8%"><col style="width:16%"><col style="width:15%"></colgroup>
+          <thead><tr><th></th><th>Document</th><th>Type</th><th class="r">Read</th><th class="r">Rows</th><th class="r">Amount</th><th>State</th></tr></thead>
+          <tbody>
+            <tr class="sel"><td class="ref">A1.01</td><td class="doc">Axis Bank statement — Aug 2026.pdf</td><td><span class="tag">BANK</span></td><td class="r num">71%</td><td class="r num">1,204</td><td class="r num">6,42,18,400.00</td><td><span class="stt warn"><i class="d"></i>Needs review</span></td></tr>
+            <tr><td class="ref">A1.02</td><td class="doc">Delivery challans.xlsx</td><td><span class="tag">SALES</span></td><td class="r num">78%</td><td class="r num">44</td><td class="r num">18,600.00</td><td><span class="stt warn"><i class="d"></i>Needs review</span></td></tr>
+            <tr class="held"><td class="ref">A1.03</td><td class="doc">Kotak credit card statement.pdf</td><td><span class="tag">CARD</span></td><td class="r num">92%</td><td class="r num">212</td><td class="r num">42,180.00</td><td><span class="stt bad"><i class="d"></i>Held back</span></td></tr>
+            <tr><td class="ref">A1.04</td><td class="doc">HDFC statement — Aug 2026.pdf</td><td><span class="tag">BANK</span></td><td class="r num">88%</td><td class="r num">402</td><td class="r num">88,420.00</td><td><span class="stt wait"><i class="d"></i>Waiting on client</span></td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <div class="grp">
+        <div class="grp-head"><span class="caps">Read cleanly</span><span class="n">9</span><span class="rule"></span></div>
+        <table>
+          <colgroup><col style="width:52px"><col style="width:38%"><col style="width:9%"><col style="width:8%"><col style="width:8%"><col style="width:16%"><col style="width:15%"></colgroup>
+          <tbody>
+            <tr><td class="ref">A1.05</td><td class="doc">Purchase register Aug 2026.xlsx</td><td><span class="tag">BOOKS</span></td><td class="r num">99%</td><td class="r num">1,182</td><td class="r num">1,84,620.00</td><td><span class="stt ok"><i class="d"></i>Read</span></td></tr>
+            <tr><td class="ref">A1.06</td><td class="doc">GSTR-2B Sep 2026.json</td><td><span class="tag">GSTR</span></td><td class="r num">—</td><td class="r num">1,206</td><td class="r num">5,98,40,120.00</td><td><span class="stt ok"><i class="d"></i>Read</span></td></tr>
+            <tr><td class="ref">A1.07</td><td class="doc">Zoho sales register.xlsx</td><td><span class="tag">SALES</span></td><td class="r num">100%</td><td class="r num">864</td><td class="r num">2,14,600.00</td><td><span class="stt ok"><i class="d"></i>Read</span></td></tr>
+            <tr><td class="ref">A1.08</td><td class="doc">ICICI statement — Jul 2026.pdf</td><td><span class="tag">BANK</span></td><td class="r num">97%</td><td class="r num">986</td><td class="r num">3,71,09,880.00</td><td><span class="stt ok"><i class="d"></i>Read</span></td></tr>
+            <tr><td class="ref">A1.09</td><td class="doc">Tally sales vouchers.xml</td><td><span class="tag">XML</span></td><td class="r num">—</td><td class="r num">731</td><td class="r num">1,04,320.00</td><td><span class="stt ok"><i class="d"></i>Read</span></td></tr>
+            <tr><td class="ref">A1.10</td><td class="doc">Sales invoices — Sep 2026.zip</td><td><span class="tag">INVOICE</span></td><td class="r num">84%</td><td class="r num">96</td><td class="r num">4,12,900.00</td><td><span class="stt ok"><i class="d"></i>Read</span></td></tr>
+            <tr><td class="ref">A1.11</td><td class="doc">Kotak statement — Jul 2026.pdf</td><td><span class="tag">BANK</span></td><td class="r num">95%</td><td class="r num">388</td><td class="r num">92,140.00</td><td><span class="stt ok"><i class="d"></i>Read</span></td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </main>
+
+  <aside class="side">
+    <div class="pane">
+      <h2>This period <span class="caps">Sep 2026</span><span class="more">7 of 22</span></h2>
+      <div class="kv"><span>Documents</span><span class="v">421</span></div>
+      <div class="kv"><span>Rows read</span><span class="v">8,914</span></div>
+      <div class="kv"><span>Value on documents</span><span class="v big">6,39,73,200.00</span></div>
+      <div class="kv"><span>Held back</span><span class="v" style="color:var(--color-warning)">13</span></div>
+    </div>
+
+    <div class="pane">
+      <h2>Packs <span class="more">3 built</span></h2>
+      <div class="pack"><span>Bank book — Sep 2026.xlsx</span><span class="when">07:42</span></div>
+      <div class="pack"><span>Purchase register — Sep 2026.xlsx</span><span class="when">07:42</span></div>
+      <div class="pack"><span>GSTR-3B working — Sep 2026.xlsx</span><span class="when">26 Nov</span></div>
+      <div style="display:flex;gap:8px;margin-top:12px">
+        <button class="btn primary" style="flex:1">Open in Excel</button>
+        <button class="btn quiet">Folder</button>
+      </div>
+    </div>
+
+    <div class="pane" style="flex:1;min-height:0">
+      <h2>Source <span class="caps">line 42</span><span class="more">A1.01</span></h2>
+      <div class="src">
+        <div class="top"><span class="k">AXIS BANK · AUG 2026</span><span style="margin-left:auto">line 42 of 1,204</span></div>
+        <div class="ln"><span class="n">41</span><span>NEFT/ICICI/482910 Cr 4,82,000.00</span></div>
+        <div class="ln hit"><span class="n">42</span><span>RTGS/HDFC/771204 Dr 1,84,620.00</span></div>
+        <div class="ln"><span class="n">43</span><span>CHQ 448201 Dr 42,180.00</span></div>
+        <div class="ln"><span class="n">44</span><span>BANK CHARGES Dr 944.00</span></div>
+        <div class="ln"><span class="n">45</span><span>CLOSING BALANCE 6,39,90,656.00</span></div>
+      </div>
+      <p style="margin:10px 0 0;font-size:11.5px;color:var(--color-text-muted);line-height:1.5">
+        The figure in A1.01 comes from this line. If the reading changes, this line changes with it.
+      </p>
+    </div>
+
+    <div class="trust"><i class="lock"></i>Read locally · original unchanged on disk</div>
+  </aside>
+</div></div>
+<script src="fit.js"></script>
+</body>
+</html>
