@@ -1,15 +1,35 @@
 import { useEffect, useState } from "react";
 import { Link, NavLink, Outlet, useNavigate } from "react-router-dom";
-import { LayoutDashboard, LogOut, Shield } from "lucide-react";
+import { LifeBuoy, LayoutDashboard, LogOut, Shield } from "lucide-react";
 import { probeIsAdmin } from "../lib/admin";
+import { listTickets } from "../lib/support";
 import { supabase } from "../lib/supabase";
 
 export default function AppLayout() {
   const navigate = useNavigate();
   const [isAdmin, setIsAdmin] = useState(false);
+  const [unread, setUnread] = useState(0);
 
   useEffect(() => {
     probeIsAdmin().then(setIsAdmin);
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    async function loadUnread() {
+      try {
+        const data = await listTickets({ scope: "org", limit: 1 });
+        if (active) setUnread(data.counts.unread);
+      } catch {
+        // the badge is a convenience; a failed count must not break the shell
+      }
+    }
+    void loadUnread();
+    const timer = window.setInterval(() => void loadUnread(), 60_000);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+    };
   }, []);
 
   async function handleLogout() {
@@ -43,6 +63,24 @@ export default function AppLayout() {
           >
             <LayoutDashboard className="h-4 w-4 shrink-0 opacity-80" strokeWidth={2} />
             Usage
+          </NavLink>
+          <NavLink
+            to="/app/support"
+            className={({ isActive }) =>
+              `flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-semibold no-underline transition ${
+                isActive
+                  ? "bg-accent/20 text-paper"
+                  : "text-desk-ink hover:bg-white/6 hover:text-paper"
+              }`
+            }
+          >
+            <LifeBuoy className="h-4 w-4 shrink-0 opacity-80" strokeWidth={2} />
+            Support
+            {unread > 0 ? (
+              <span className="ml-auto rounded-full bg-accent px-2 py-0.5 text-[10px] font-bold text-paper">
+                {unread}
+              </span>
+            ) : null}
           </NavLink>
           {isAdmin ? (
             <Link

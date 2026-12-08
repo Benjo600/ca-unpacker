@@ -42,6 +42,41 @@ export async function requireAdmin(req: Request) {
   return user;
 }
 
+/**
+ * Whoever is calling: a signed-in customer, and additionally whether that
+ * account holds an operator grant with a second factor. Support functions serve
+ * both sides, so this decides which side's data may be returned — it never
+ * throws for a customer, and an operator whose MFA is not current is treated as
+ * a plain customer rather than being trusted by accident.
+ */
+export async function describeCaller(req: Request): Promise<{
+  supabase: ReturnType<typeof userClient>;
+  user: { id: string; email?: string };
+  admin: boolean;
+}> {
+  const token = /^Bearer ([^\s]+)$/i.exec(req.headers.get("Authorization") ?? "")?.[1] ?? "";
+  const { supabase, user } = await requireUser(req);
+  let admin = false;
+  if (token && user.email && user.email_confirmed_at) {
+    try {
+      const { data: jwt } = await supabase.auth.getClaims(token);
+      const claims = jwt?.claims;
+      if (
+        claims && claims.sub === user.id && claims.role === "authenticated" &&
+        claims.aal === "aal2"
+      ) {
+        const { data: grant } = await serviceClient()
+          .from("admin_account_grants").select("user_id").eq("user_id", user.id)
+          .maybeSingle();
+        admin = Boolean(grant);
+      }
+    } catch {
+      admin = false;
+    }
+  }
+  return { supabase, user: user as { id: string; email?: string }, admin };
+}
+
 export async function loadUserOrg(userId: string) {
   const admin = serviceClient();
   const { data: profile, error: profileError } = await admin

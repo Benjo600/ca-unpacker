@@ -109,6 +109,10 @@ safely" and offers a human. That is a feature, not a failure state.
 UI shows the reference only then, and otherwise says "Not sent" with a copy
 option. Rate limit: 5 requests per user per day.
 
+It also opens a ticket in the web support desk with the same reference, so the
+team answers it in one queue (`docs/SUPPORT-TICKETS.md`). The assistant
+transcript from that conversation is kept as an internal note on the ticket.
+
 ## Bridge contract (DesktopApi)
 
 | Method | Purpose |
@@ -144,7 +148,9 @@ one clean message in the panel.
 1. **Deploy the migration** (`support_requests`, `support_bot_log`) and the
    two new Edge Functions; set `OPENAI_API_KEY` and optionally
    `SUPPORT_BOT_MODEL` as function secrets.
-2. **A support inbox / reply process** — tickets are stored, nothing emails
-   anyone yet. The UI never claims an email was sent.
-3. **Ben's visual sign-off** — per the standing rule, the panel was not seen
+2. **Deploy the support desk** - the queue, thread and email path are built and
+   tested on branch `feat/support-tickets`; see `docs/SUPPORT-TICKETS.md` for
+   the migration, functions and Resend secrets it needs. Until then the desk is
+   not live and no email exists.
+3. **Ben's visual sign-off** - per the standing rule, the panel was not seen
    on a real desktop; the wording and layout need his click-through.

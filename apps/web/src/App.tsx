@@ -9,6 +9,11 @@ import ResetPassword from "./pages/ResetPassword";
 import Signup from "./pages/Signup";
 import HomeRedirect from "./pages/HomeRedirect";
 import Dashboard from "./pages/Dashboard";
+import SupportList from "./pages/SupportList";
+import SupportThread from "./pages/SupportThread";
+import OpsQueue from "./pages/support/OpsQueue";
+import OpsShell from "./pages/support/OpsShell";
+import OpsThread from "./pages/support/OpsThread";
 import Features from "./pages/admin/Features";
 import Overview from "./pages/admin/Overview";
 import ReleaseEditor from "./pages/admin/ReleaseEditor";
@@ -33,6 +38,19 @@ export default function App() {
         }
       >
         <Route index element={<Dashboard />} />
+        <Route path="support" element={<SupportList />} />
+        <Route path="support/:id" element={<SupportThread />} />
+      </Route>
+      <Route
+        path="/ops"
+        element={
+          <AdminGuard>
+            <OpsShell />
+          </AdminGuard>
+        }
+      >
+        <Route index element={<OpsQueue />} />
+        <Route path=":id" element={<OpsThread />} />
       </Route>
       <Route
         path="/admin"
