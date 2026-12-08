@@ -9,7 +9,7 @@ from openpyxl import Workbook
 from openpyxl.utils import get_column_letter
 
 from apps.engine.private_workbook import save_workbook
-from apps.engine.pack.formatting import plural
+from apps.engine.pack.formatting import money_text, plural
 from apps.engine.pack.style import (
     append_row,
     cover_identity,
@@ -69,9 +69,8 @@ LEGEND = (
 
 
 def _money(value) -> str:
-    if value is None:
-        return ""
-    return f"{float(value):,.2f}"
+    """The amount as prose, sign before the symbol: ``₹1,234.00`` / ``-₹1,234.00``."""
+    return money_text(value)
 
 
 def _observed_text(observed: Mapping | None) -> str:
@@ -97,7 +96,7 @@ def _observed_text(observed: Mapping | None) -> str:
             if key in {"count", "missing_days", "gstin_count", "name_count"}:
                 parts.append(plural(value, label))
             else:
-                parts.append(f"{label} ₹{_money(value)}")
+                parts.append(f"{label} {_money(value)}")
         else:
             parts.append(f"{label} {value}")
     extra_keys = [
@@ -116,7 +115,7 @@ def _threshold_text(threshold: Mapping | None) -> str:
     parts = []
     amount = threshold.get("amount")
     if amount is not None:
-        parts.append(f"₹{_money(amount)}")
+        parts.append(_money(amount))
     for key in ("enhanced", "tolerance", "basis", "rate", "gap_days", "as_of"):
         if threshold.get(key) is not None and key != "amount":
             parts.append(str(threshold[key]))
@@ -157,7 +156,7 @@ def _write_checklist(sheet, checklist: Sequence[Mapping], identity: dict) -> Non
     for excel_row in flagged:
         mark_exception(sheet, excel_row, 3)
 
-    set_widths(sheet, (14, 34, 18, 52, 52, 48))
+    set_widths(sheet, (14, 34, 18, 52, 52, 48), rows=(1, sheet.max_row))
     sheet.freeze_panes = "A2"
     last_col = get_column_letter(len(CHECKLIST_COLS))
     sheet.auto_filter.ref = f"A1:{last_col}{max(sheet.max_row, 1)}"
@@ -200,7 +199,7 @@ def _write_checks(sheet, flags: Sequence[Mapping], identity: dict) -> None:
     for excel_row in flagged:
         mark_exception(sheet, excel_row, 1)
 
-    set_widths(sheet, (11, 22, 34, 60, 32, 26, 30, 40, 42))
+    set_widths(sheet, (11, 22, 34, 60, 32, 26, 30, 40, 42), rows=(1, sheet.max_row))
     sheet.freeze_panes = "A2"
     last_col = get_column_letter(len(FLAG_COLS))
     sheet.auto_filter.ref = f"A1:{last_col}{max(sheet.max_row, 1)}"
@@ -253,6 +252,10 @@ def _write_summary(sheet, review: Mapping, identity: dict) -> None:
         ("Rules as of", review.get("as_of") or ""),
         ("How to read this sheet", review.get("disclaimer") or ""),
     ]
+    # Layout first, then the block: the block widens its own value column when
+    # a figure does not fit, so a width set afterwards would clip it again.
+    sheet.column_dimensions["A"].width = 30
+    sheet.column_dimensions["B"].width = 100
     cover_sheet(
         sheet,
         firm=identity.get("firm") or "",
@@ -267,8 +270,6 @@ def _write_summary(sheet, review: Mapping, identity: dict) -> None:
         legend=LEGEND,
         width=2,
     )
-    sheet.column_dimensions["A"].width = 30
-    sheet.column_dimensions["B"].width = 100
     sheet.freeze_panes = "A2"
     sheet.sheet_view.showGridLines = False
     cover_print_setup(sheet, 2, footer_parts=_footer(identity, "Contents"))

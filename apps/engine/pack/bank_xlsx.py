@@ -274,7 +274,7 @@ def _write_rows(sheet, rows: list[dict], currency: dict, header_row: int = 1) ->
     last_row = max(sheet.max_row, 1)
     sheet.auto_filter.ref = f"A{header_row}:{last_col}{last_row}"
     sheet.freeze_panes = f"A{header_row + 1}"
-    set_widths(sheet, [14, 48, 16, 14, 14, 14, 36, 30, 18])
+    set_widths(sheet, [14, 48, 16, 14, 14, 14, 36, 30, 18], rows=(header_row, sheet.max_row))
 
 
 def _sheet_name(filename: str, used: set[str]) -> str:
@@ -406,8 +406,7 @@ def _cover_multi(
     sheet.freeze_panes = "A5"
     sheet.row_dimensions[1].height = 22
     sheet.row_dimensions[2].height = 18
-    set_widths(sheet, [36, 22, 18, 18, 14, 10, 18, 16, 16, 12, 12, 34, 20])
-    sheet.column_dimensions["A"].width = 36
+    set_widths(sheet, [36, 22, 18, 18, 14, 10, 18, 16, 16, 12, 12, 34, 20], rows=(4, last_data))
     print_setup(
         sheet,
         len(COVER_HEADERS),

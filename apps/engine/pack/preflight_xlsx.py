@@ -12,7 +12,6 @@ name keep working.
 
 from __future__ import annotations
 
-from datetime import datetime
 from pathlib import Path
 
 from openpyxl import Workbook
@@ -97,7 +96,7 @@ def write_preflight_report(path: Path, report, identity: dict | None = None) -> 
     last_row = max(sheet.max_row, 1)
     sheet.auto_filter.ref = f"A1:{last_col}{last_row}"
     sheet.freeze_panes = "A2"
-    set_widths(sheet, PREFLIGHT_WIDTHS)
+    set_widths(sheet, PREFLIGHT_WIDTHS, rows=(1, sheet.max_row))
     _stamp = _report_stamp(report)
     who = cover_identity(identity or {}, folder_identity(path))
     print_setup(
@@ -116,13 +115,17 @@ def _write_cover(sheet, report, identity: dict, path: Path, stamp: str) -> None:
     issues = list(getattr(report, "issues", ()) or ())
     blocking = sum(1 for issue in issues if getattr(issue, "level", "") == "blocking")
     warnings = sum(1 for issue in issues if getattr(issue, "level", "") == "warning")
+    # One pack, one clock: the identity's stamp is the moment the pipeline
+    # stamped every other workbook with. The report's own time is only a
+    # fallback for a report written outside a pack.
+    when = identity.get("generated") or stamp
     facts = [
         identity.get("client") or "",
         identity.get("period") or "",
         plural(len(issues), "finding"),
         f"{blocking} blocking",
         f"{warnings} warning" + ("" if warnings == 1 else "s"),
-        f"generated {stamp or identity['generated']}",
+        f"generated {when}",
     ]
     cover_sheet(
         sheet,
@@ -153,11 +156,8 @@ def _write_cover(sheet, report, identity: dict, path: Path, stamp: str) -> None:
 
 
 def _report_stamp(report) -> str:
-    """The report's own timestamp in DD-MM-YYYY HH:MM, when it has one."""
-    raw = getattr(report, "generated_at", "")
-    if not isinstance(raw, str) or not raw.strip():
-        return ""
-    try:
-        return datetime.fromisoformat(raw).strftime("%d-%m-%Y %H:%M")
-    except ValueError:
-        return ""
+    """The report's own timestamp in local DD-MM-YYYY HH:MM, when it has one."""
+    from apps.engine.timestamps import display_stamp, read_stamp
+
+    moment = read_stamp(getattr(report, "generated_at", ""))
+    return display_stamp(moment) if moment is not None else ""

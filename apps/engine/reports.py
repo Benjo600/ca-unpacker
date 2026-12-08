@@ -43,6 +43,12 @@ def list_reports() -> dict:
                             "label": item.get("label") or "",
                             "path": item.get("path") or "",
                             "rows": int(item.get("rows") or 0),
+                            # What ``rows`` counts, when the workbook counts
+                            # something more specific than rows: the purchase
+                            # register counts invoices and carries its line
+                            # items separately, and its cover says so.
+                            "row_label": str(item.get("row_label") or ""),
+                            "line_item_rows": int(item.get("line_item_rows") or 0),
                             "status": item.get("status") or "",
                         }
                         for item in outputs

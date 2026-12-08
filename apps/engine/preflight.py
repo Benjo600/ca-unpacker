@@ -23,13 +23,12 @@ from __future__ import annotations
 
 import json
 from dataclasses import dataclass
-from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any, Iterable, Mapping, Sequence
 
 from apps.engine.library import init_library
-from apps.engine.validators.gstin import gstin_flags
+from apps.engine.validators.gstin import gstin_flags, gstin_state
 
 BLOCKING = "blocking"
 WARNING = "warning"
@@ -63,11 +62,27 @@ INVOICE_REGISTERS = frozenset({"purchase register", "sales register", "GSTR-1", 
 HSN_REGISTERS = INVOICE_REGISTERS | {"line items"}
 DUPLICATE_REGISTERS = frozenset({"purchase register", "sales register", "GSTR-2B"})
 
+#: Row flags the gate also writes into the register it is reporting on, so the
+#: workbook and the report agree. The names are the report's own codes.
+DUPLICATE_FLAG = "duplicate_invoice"
+INTERSTATE_FLAG = "interstate_cgst_sgst"
+SUPPLIER_FLAG = "supplier_missing"
+
+#: Registers whose rows are looked at for the inter-state tax split, and the
+#: side of the trade the register represents.
+INTERSTATE_REGISTERS = {
+    "purchase register": "purchase",
+    "sales register": "sales",
+    "GSTR-2B": "purchase",
+}
+
 REPORTS_FOLDER = "reports"
 
 
 def _now() -> str:
-    return datetime.now(timezone.utc).replace(microsecond=0).isoformat()
+    from apps.engine.timestamps import iso_local
+
+    return iso_local()
 
 
 def _text(value: Any, limit: int = 200) -> str:
@@ -271,6 +286,7 @@ def run_preflight(
     review_rows: Sequence[Mapping] = (),
     dest_dir: str | Path | None = None,
     destination_error: str | None = None,
+    client_gstin: str | None = None,
 ) -> PreflightReport:
     """Inspect the material the pipeline already parsed and report on it.
 
@@ -322,10 +338,199 @@ def run_preflight(
     issues.extend(_date_issues(registers))
     issues.extend(_invoice_math_issues(registers))
     issues.extend(_duplicate_invoice_issues(registers))
+    issues.extend(_interstate_issues(registers, client_gstin))
+    issues.extend(_supplier_issues(registers))
     issues.extend(_unparsed_file_issues(files))
     issues.extend(_bank_issues(bank_files))
 
     return PreflightReport(issues=tuple(issues), generated_at=_now())
+
+
+# --- row flags shared with the registers -----------------------------------
+# The registers print a Flags column, and the gate reports on the same rows.
+# These helpers are the one definition of each condition, so the workbook and
+# the report can never drift apart.
+
+
+def _with_flag(row: Mapping, flag: str) -> dict:
+    """A copy of *row* whose ``flags`` carries *flag* (once)."""
+    copied = dict(row)
+    raw = copied.get("flags")
+    if raw is None or raw == "":
+        items: list[str] = []
+    elif isinstance(raw, str):
+        items = [part.strip() for part in raw.split(",") if part.strip()]
+    else:
+        items = [str(item).strip() for item in raw if str(item).strip()]
+    if flag not in items:
+        items.append(flag)
+    copied["flags"] = items
+    return copied
+
+
+def duplicate_invoice_marks(rows: Sequence[Mapping]) -> set[int]:
+    """Row numbers (1-based) that repeat an invoice number already in *rows*.
+
+    The first row carrying a number is the one the register keeps; each later
+    copy is the repeat, which is exactly what the gate counts.
+    """
+    groups: dict[str, list[int]] = {}
+    for index, row in _iter_rows(rows):
+        number = _text(row.get("invoice_number"), 60)
+        if number:
+            groups.setdefault(number.upper(), []).append(index)
+    marks: set[int] = set()
+    for group in groups.values():
+        if len(group) > 1:
+            marks.update(group[1:])
+    return marks
+
+
+def _seller_state(row: Mapping, direction: str, client_gstin: str | None) -> str | None:
+    if direction == "sales":
+        return gstin_state(client_gstin)
+    return gstin_state(_first_value(row, ("supplier_gstin", "gstin", "party_gstin")))
+
+
+def _buyer_state(row: Mapping, direction: str, client_gstin: str | None) -> str | None:
+    if direction == "sales":
+        gstin = _first_value(row, ("party_gstin", "customer_gstin", "gstin", "recipient_gstin"))
+        return gstin_state(gstin)
+    gstin = _first_value(row, ("customer_gstin", "recipient_gstin"))
+    return gstin_state(gstin) or gstin_state(client_gstin)
+
+
+def interstate_split_tax(
+    row: Mapping, *, direction: str, client_gstin: str | None
+) -> bool:
+    """True when a supply crosses a state line but is taxed as CGST + SGST.
+
+    GST does not allow that: a supply from one state to another is an
+    inter-state supply and carries IGST. The check is advisory - it flags the
+    row and never rewrites the tax heads, because the CA may be looking at a
+    supplier's own mistake, a place-of-supply the document states differently,
+    or a bill that belongs to another client.
+    """
+    seller = _seller_state(row, direction, client_gstin)
+    buyer = _buyer_state(row, direction, client_gstin)
+    if not seller or not buyer or seller == buyer:
+        return False
+    if (_number(row.get("igst")) or Decimal("0")) > 0:
+        return False  # already taxed as an inter-state supply
+    split = (_number(row.get("cgst")) or Decimal("0")) + (
+        _number(row.get("sgst")) or Decimal("0")
+    )
+    if split <= 0:
+        return False
+    taxable = _number(row.get("taxable_value"))
+    if taxable is None:
+        taxable = _number(row.get("taxable"))
+    if taxable is not None and taxable <= 0:
+        return False
+    return True
+
+
+def flag_register_rows(
+    rows: Sequence[Mapping], *, direction: str, client_gstin: str | None
+) -> list[dict]:
+    """The rows with the gate's row-level findings written into their flags.
+
+    Duplicates and the impossible CGST/SGST split are properties of the rows
+    the workbook is about to print, so they are stamped on the rows themselves;
+    the same predicates feed the report, which is why the two agree.
+    """
+    duplicates = duplicate_invoice_marks(rows)
+    flagged: list[dict] = []
+    for index, row in enumerate(rows, start=1):
+        out = dict(row)
+        if index in duplicates:
+            out = _with_flag(out, DUPLICATE_FLAG)
+        if interstate_split_tax(row, direction=direction, client_gstin=client_gstin):
+            out = _with_flag(out, INTERSTATE_FLAG)
+        flagged.append(out)
+    return flagged
+
+
+def _interstate_issues(registers, client_gstin: str | None) -> list[PreflightIssue]:
+    count = 0
+    samples: list[PreflightSample] = []
+    for label, rows in registers:
+        direction = INTERSTATE_REGISTERS.get(label)
+        if direction is None:
+            continue
+        for index, row in _iter_rows(rows):
+            if not interstate_split_tax(row, direction=direction, client_gstin=client_gstin):
+                continue
+            count += 1
+            if len(samples) < SAMPLE_LIMIT:
+                samples.append(
+                    PreflightSample(
+                        file=_row_file(row),
+                        row=index,
+                        detail=(
+                            f"invoice {_text(row.get('invoice_number'), 40)} in {label}: "
+                            f"supplier state {_seller_state(row, direction, client_gstin)}, "
+                            f"buyer state {_buyer_state(row, direction, client_gstin)}, "
+                            "but the bill charges CGST and SGST"
+                        ),
+                    )
+                )
+    if not count:
+        return []
+    return [
+        PreflightIssue(
+            level=WARNING,
+            code=INTERSTATE_FLAG,
+            message=(
+                f"{count} {_rows_word(count)} charge CGST and SGST on a supply between two "
+                "different states, where GST expects IGST. Check the tax heads on those bills."
+            ),
+            count=count,
+            samples=tuple(samples),
+        )
+    ]
+
+
+def _supplier_issues(registers) -> list[PreflightIssue]:
+    """A purchase row with no supplier name is a hole a CA has to fill by hand."""
+    count = 0
+    samples: list[PreflightSample] = []
+    supplier_keys = ("supplier_name", "party_name", "trade_name")
+    for label, rows in registers:
+        if label != "purchase register":
+            continue
+        for index, row in _iter_rows(rows):
+            if _is_summary_row(row):
+                continue
+            if _first_value(row, supplier_keys):
+                continue
+            count += 1
+            if len(samples) < SAMPLE_LIMIT:
+                samples.append(
+                    PreflightSample(
+                        file=_row_file(row),
+                        row=index,
+                        detail=(
+                            f"invoice {_text(row.get('invoice_number'), 40)} in {label}"
+                            if _text(row.get("invoice_number"))
+                            else label
+                        ),
+                    )
+                )
+    if not count:
+        return []
+    return [
+        PreflightIssue(
+            level=WARNING,
+            code=SUPPLIER_FLAG,
+            message=(
+                f"No supplier name on {count} {_rows_word(count)}. The document does not print "
+                "one, so nothing was invented; identify the supplier from its GSTIN."
+            ),
+            count=count,
+            samples=tuple(samples),
+        )
+    ]
 
 
 # --- rules -----------------------------------------------------------------

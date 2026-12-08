@@ -64,6 +64,9 @@ FLAG_MARKERS = (
     "item_layout_uncertain",
     "unparsed_rows",
     "invoice_number_missing",
+    "supplier_missing",
+    "duplicate_invoice",
+    "interstate_cgst_sgst",
     "date_missing",
     "date_unlabelled",
     "currency_unknown",
@@ -120,7 +123,7 @@ def write_table(
         title=sheet_name,
         entries=[(data_sheet.title, SHEET_BLURBS.get(sheet_name, DEFAULT_BLURB), len(rows))],
         columns=len(columns),
-        row_count=len(rows),
+        counts=((len(rows), "row", "rows"),),
         identity=cover_identity(identity or {}, folder_identity(path)),
         path=path,
         sheet_name=sheet_name,
@@ -153,7 +156,10 @@ def write_purchase_workbook(
             ("Line items", SHEET_BLURBS["Line items"], len(line_items)),
         ],
         columns=max(len(invoice_cols), len(line_cols)),
-        row_count=len(invoices) + len(line_items),
+        # The cover counts what it holds, and says which is which: "10 invoices
+        # · 5 line items" is true and checkable, where one "15 rows" total told
+        # a CA the workbook had rows it does not have.
+        counts=((len(invoices), "invoice", "invoices"), (len(line_items), "line item", "line items")),
         identity=cover_identity(identity or {}, folder_identity(path)),
         path=path,
         sheet_name="Purchase register",
@@ -168,15 +174,21 @@ def _cover(
     title: str,
     entries: list[tuple[str, str, int | None]],
     columns: int,
-    row_count: int,
+    counts: tuple[tuple[int, str, str], ...],
     identity: dict,
     path: Path,
     sheet_name: str,
 ) -> None:
+    """The cover, stating exactly what each count counts.
+
+    ``counts`` is ``(number, singular, plural)`` per thing held, so a workbook
+    with two sheets says "10 invoices · 5 line items" instead of one total that
+    a CA cannot reconcile with either sheet.
+    """
     facts = [
         identity.get("client") or "",
         identity.get("period") or "",
-        plural(row_count, "row"),
+        " · ".join(plural(count, singular, plural_form) for count, singular, plural_form in counts),
         plural(columns, "column"),
         f"generated {identity['generated']}",
     ]
@@ -264,7 +276,7 @@ def _fill_sheet(sheet, sheet_name: str, rows: list[dict], columns: list[tuple[st
         if key == "source":
             width = 28
         widths.append(width)
-    set_widths(sheet, widths)
+    set_widths(sheet, widths, rows=(1, sheet.max_row))
     last_col = get_column_letter(max(len(columns), 1))
     last_row = max(sheet.max_row, 1)
     sheet.auto_filter.ref = f"A1:{last_col}{last_row}"

@@ -38,6 +38,7 @@ def _row(**overrides) -> dict:
         "source": "Batch_Jul.xlsx",
         "invoice_number": "INV-1",
         "invoice_date": "05-07-2026",
+        "supplier_name": "Acme Traders",
         "taxable_value": 100.0,
         "tax": 18.0,
         "invoice_value": 118.0,

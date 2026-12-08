@@ -32,7 +32,14 @@ from apps.engine.outcomes import (
 )
 from apps.engine.parse_budget import BudgetExceeded, ParseCancelled, parsing_budget
 from apps.engine.pdf_passwords import get_file_password, redact_known_passwords
-from apps.engine.preflight import PreflightReport, load_report, run_preflight, save_report
+from apps.engine import timestamps as clock
+from apps.engine.preflight import (
+    PreflightReport,
+    flag_register_rows,
+    load_report,
+    run_preflight,
+    save_report,
+)
 from apps.engine.settings import isolated_period_output_dir
 from apps.engine.row_approvals import (
     apply_decisions, approval_version, bank_export_view, decisions_for, exportable_bank_row,
@@ -43,6 +50,7 @@ from apps.engine.pack.gstr_json import (
     build_gstr3b_json,
     build_gstr_report,
 )
+from apps.engine.pack.names import PACK_OUTPUT_NAMES
 from apps.engine.file_review import evaluate_file_review
 from apps.engine.evidence_review import build_review, profile_signature, read_review, source_signature
 from apps.engine.profiles import resolve_profile
@@ -672,6 +680,22 @@ def _parse_period_locked(period_id: int, job_id: int | None = None) -> dict | No
         period = session.get(Period, period_id)
         client = session.get(Client, period.client_id) if period else None
         pack_identity = pack_cover_identity(client, period)
+        # One clock for the whole pack. Computed once, before anything is
+        # written, so every cover, the pre-flight report and pack_summary.json
+        # carry the same local minute instead of three different ones.
+        generated = utcnow()
+        pack_identity["generated"] = clock.display_stamp(generated)
+        client_gstin = str(getattr(client, "gstin", "") or "").strip() or None
+        # The rows the registers will print are the rows the gate reports on, so
+        # a duplicate invoice number and an impossible CGST/SGST split are
+        # stamped on the rows themselves before either sees them.
+        purchase_rows = flag_register_rows(
+            purchase_rows, direction="purchase", client_gstin=client_gstin
+        )
+        sales_rows = flag_register_rows(
+            sales_rows, direction="sales", client_gstin=client_gstin
+        )
+        gstr_2b = flag_register_rows(gstr_2b, direction="purchase", client_gstin=client_gstin)
         dest_dir: Path | None = None
         destination_error: str | None = None
         try:
@@ -699,6 +723,7 @@ def _parse_period_locked(period_id: int, job_id: int | None = None) -> dict | No
             review_rows=_review_rows(files),
             dest_dir=dest_dir,
             destination_error=destination_error,
+            client_gstin=client_gstin,
         )
         save_report(period_id, report)
         if report.blocking:
@@ -721,7 +746,6 @@ def _parse_period_locked(period_id: int, job_id: int | None = None) -> dict | No
 
         committing = False
         try:
-            generated = utcnow()
             generation = _generation(generated)
             dest_dir = safety.begin_pack_publish(live_dir, generation)
             outputs: list[dict] = []
@@ -815,7 +839,18 @@ def _parse_period_locked(period_id: int, job_id: int | None = None) -> dict | No
                     dest, purchase_rows, line_item_rows, PURCHASE_COLS, LINE_COLS,
                     identity=pack_identity,
                 )
-                outputs.append(_simple_out("purchase", dest.name, dest, len(purchase_rows)))
+                outputs.append(
+                    _simple_out(
+                        "purchase",
+                        dest.name,
+                        dest,
+                        len(purchase_rows),
+                        # What the number counts, so the summary and the cover
+                        # say the same thing in the same words.
+                        row_label="invoices",
+                        line_item_rows=len(line_item_rows),
+                    )
+                )
             elif purchase_rows:
                 dest = dest_dir / "Purchase_Register_Extracted.xlsx"
                 write_table(
@@ -983,6 +1018,9 @@ def _parse_period_locked(period_id: int, job_id: int | None = None) -> dict | No
                 "period_id": period_id,
                 "client_id": period.client_id,
                 "generation": generation,
+                # The same moment as the covers print, with its offset kept, so
+                # nothing reading the JSON has to guess which clock it is on.
+                "generated_at": clock.iso_local(generated),
                 "bank_approval_version": approval_version(approvals),
                 "outputs": outputs,
                 "total_rows": total_rows,
@@ -1172,7 +1210,7 @@ def _review_rows(files: list[StoredFile]) -> list[dict]:
     return rows
 
 
-def _simple_out(key: str, label: str, dest: Path, rows: int) -> dict:
+def _simple_out(key: str, label: str, dest: Path, rows: int, **extra) -> dict:
     return {
         "key": key,
         "label": label,
@@ -1180,6 +1218,7 @@ def _simple_out(key: str, label: str, dest: Path, rows: int) -> dict:
         "rows": rows,
         "status": "ready",
         "files": [],
+        **extra,
     }
 
 
@@ -1527,11 +1566,29 @@ def _dispatch(path: Path, kind: str, filename: str, client_id: int | None = None
 
 
 def _generation(value) -> str:
-    return value.replace(tzinfo=None).isoformat(timespec="microseconds")
+    """The pack's generation token: local wall-clock time, to the microsecond.
+
+    It is the pack's identity in ``pack_summary.json`` and in the publication
+    journal, and it is what the Reports list shows, so it is local time - the
+    same clock the workbook covers print.  Earlier builds wrote the same shape
+    in UTC; :func:`_generation_aliases` accepts both so a pack already on disk
+    still matches its database row.
+    """
+    return clock.generation_token(value)
+
+
+def _generation_aliases(value) -> set[str]:
+    return clock.generation_aliases(value)
 
 
 def _same_generation(pack: DataPack | None, summary: dict) -> bool:
-    return bool(pack and pack.created_at and summary.get("generation") == _generation(pack.created_at))
+    stored = (summary or {}).get("generation")
+    return bool(
+        pack
+        and pack.created_at
+        and isinstance(stored, str)
+        and stored in _generation_aliases(pack.created_at)
+    )
 
 
 def _recover_period_output(session, period_id: int, target: Path):
@@ -1611,6 +1668,7 @@ def _get_period_pack_locked(period_id: int) -> dict | None:
                 "balance_status": None,
                 "historical": historical,
                 "pack_generation": (summary or {}).get("generation"),
+                "generated_at": clock.summary_stamp(summary),
             }
             if historical:
                 # Never pair a historical workbook with current DB summaries,
@@ -1789,6 +1847,7 @@ def pack_dict(pack: DataPack, path: Path, summary: dict | None = None) -> dict:
         "bank_xlsx_key": pack.bank_xlsx_key,
         "balance_status": pack.balance_status,
         "pack_generation": (summary or {}).get("generation"),
+        "generated_at": clock.summary_stamp(summary),
         "row_count": pack.row_count,
         "path": str(path.parent if path.suffix == ".json" else path),
         "exists": bool(outputs) or path.exists(),
@@ -1823,6 +1882,7 @@ def _attach_preflight(
 
 def _blocked_payload(period_id: int, dest_dir: Path | None, report: PreflightReport) -> dict:
     """Returned when a blocking finding stops the pack before anything is written."""
+    blocked_at = clock.read_stamp(report.generated_at)
     return {
         "id": None,
         "period_id": period_id,
@@ -1835,6 +1895,7 @@ def _blocked_payload(period_id: int, dest_dir: Path | None, report: PreflightRep
         "outputs": [],
         "all_match": None,
         "blocked": True,
+        "generated_at": clock.iso_local(blocked_at) if blocked_at is not None else "",
         "preflight": report.to_dict(),
     }
 
@@ -1853,25 +1914,7 @@ def _apply_gstr_2b_matches(gstr_2b: list[dict], result: dict) -> None:
         item["books_ref"] = rec.get("invoice_books") or ""
 
 
-_PACK_OUTPUT_NAMES = {
-    "bank": "Bank_Statement_Cleaned.xlsx",
-    "purchase": "Purchase_Register_Extracted.xlsx",
-    "needs_review": "Needs_Review.xlsx",
-    "sales": "Sales_Register_Extracted.xlsx",
-    "gstr_2b": "GSTR_2B_Formatted.xlsx",
-    "gstr_2a": "GSTR_2A_Provisional.xlsx",
-    "gstr_1": "GSTR_1_Formatted.xlsx",
-    "gstr_3b": "GSTR_3B_Formatted.xlsx",
-    "books": "Books_Register_Extracted.xlsx",
-    "sap": "SAP_Reports_Extracted.xlsx",
-    "master": "Master_Reconciliation_Grid.xlsx",
-    "preflight": "Preflight_Report.xlsx",
-    "treatment": "Treatment_Review.xlsx",
-    "file_review": "File_Review.xlsx",
-    "gstr_1_json": "GSTR_1_Upload.json",
-    "gstr_3b_json": "GSTR_3B_Upload.json",
-    "gstr_cannot_include": "GSTR_Upload_Cannot_Include.xlsx",
-}
+_PACK_OUTPUT_NAMES = PACK_OUTPUT_NAMES
 
 
 def _pack_outputs(summary: dict | None, folder: Path | None) -> list[dict]:

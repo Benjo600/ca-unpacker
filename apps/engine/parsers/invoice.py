@@ -77,8 +77,14 @@ TAXABLE_LABELS = (
 TAX_LABELS = r"total\s+tax|tax\s+amount|total\s+gst"
 
 SUPPLIER_LABELS = re.compile(
-    r"(?:sold\s+by|supplier|seller|vendor|billed\s+by|invoice\s+from|m/s\.?|trade\s+name)"
-    r"\s*(?:name)?\s*[:.\-]\s*",
+    # "Supplier name Mehta Exports", "Supplier: Mehta Exports", "Sold by ...".
+    # The separator is optional: Indian invoices print the label and the value
+    # side by side without a colon, and the older pattern that demanded one
+    # swallowed the label word "name" into the supplier's own name. The trailing
+    # guard keeps "Suppliers" and "Supplier list" from being read as labels.
+    r"(?<![A-Za-z])(?:sold\s+by|supplier|seller|vendor|billed\s+by|invoice\s+from|"
+    r"m/s\.?|trade\s+name)(?![A-Za-z])"
+    r"\s*(?:(?:name|details|detail)\b\s*)?[:.\-]?\s*",
     re.I,
 )
 CUSTOMER_LABELS = re.compile(
@@ -1604,6 +1610,10 @@ def _item_from_values(
     description = values.description or _strip_hsn(_clean(text))
     if not description:
         return None
+    if combined_rate is None:
+        # The bill prints taxable value and tax but no "18 %" line. The rate is
+        # not guessed: it is derived only when the ratio lands on a GST slab.
+        combined_rate = implied_tax_rate(taxable, tax)
     notes = list(values.notes)
     return {
         "invoice_number": None,
@@ -1960,6 +1970,10 @@ def _build_row(
 
     flags: list[str] = []
     flags.extend(gstin_flags(gstin))
+    if not supplier_name:
+        # The document prints a GSTIN but no name. Nothing is invented; the row
+        # says so, so a blank Supplier cell is never a silent surprise.
+        flags.append("supplier_missing")
     if invoice_number is None:
         flags.append("invoice_number_missing")
     if invoice_date is None:
@@ -2006,6 +2020,10 @@ def _build_row(
     gross = totals.get("gross")
     adjustments = _non_taxable_adjustments(items)
     tax_rate = _common_tax_rate(items)
+    if tax_rate is None:
+        # No line printed a rate: derive it from the invoice's own totals when
+        # taxable value and tax are both known and the ratio is a GST slab.
+        tax_rate = implied_tax_rate(taxable, tax)
 
     checks = _checks(
         taxable=taxable,
@@ -2279,8 +2297,8 @@ def _common_tax_rate(items: list[dict]) -> Decimal | None:
     """A single printed tax rate shared by every taxable line item.
 
     Mixed-rate invoices return ``None`` rather than a misleading one-rate
-    summary.  Rates are only taken from printed rate lines, never inferred
-    from amounts.
+    summary.  Rates come from a printed rate line, or from the row's own
+    taxable and tax amounts when the two land on a standard GST slab.
     """
     rates: list[Decimal] = []
     for item in items:
@@ -2296,6 +2314,41 @@ def _common_tax_rate(items: list[dict]) -> Decimal | None:
     first = rates[0]
     if all(abs(rate - first) <= Decimal("0.01") for rate in rates):
         return first
+    return None
+
+
+#: The GST rates in force, and the tolerance a derived rate may drift by.
+#: Tax amounts are printed rounded to the paisa, so 1,234.56 + 222.22 comes to
+#: 18.0002 %, not 18. Anything that does not land on a slab stays blank: a made
+#: up rate on an invoice is worse than an empty cell.
+GST_SLABS = (
+    Decimal("0"),
+    Decimal("0.25"),
+    Decimal("3"),
+    Decimal("5"),
+    Decimal("12"),
+    Decimal("18"),
+    Decimal("28"),
+)
+GST_RATE_TOLERANCE = Decimal("0.10")
+
+
+def implied_tax_rate(taxable, tax) -> Decimal | None:
+    """The GST rate a taxable value and a tax amount imply, when it is a slab.
+
+    Returns ``None`` when either amount is missing, the tax is negative, the
+    taxable value is zero, or the ratio is not one of the standard slabs.
+    """
+    taxable_value = _decimal(taxable)
+    tax_value = _decimal(tax)
+    if taxable_value is None or tax_value is None:
+        return None
+    if taxable_value <= 0 or tax_value < 0:
+        return None
+    rate = (tax_value / taxable_value) * Decimal("100")
+    for slab in GST_SLABS:
+        if abs(rate - slab) <= GST_RATE_TOLERANCE:
+            return slab
     return None
 
 
@@ -2484,25 +2537,40 @@ def _supplier_gstin(lines: list[LineBox]) -> str | None:
     return gstins[0]
 
 
+_SUPPLIER_LABEL_WORDS = re.compile(
+    r"^(?:supplier|seller|vendor|sold\s+by|billed\s+by|invoice\s+from|m/s\.?|trade\s+name|"
+    r"name|details?)\b[\s:.\-]*",
+    re.I,
+)
+
+
 def _supplier_name(lines: list[LineBox]) -> str | None:
+    """The supplier's printed name, in the case the document prints it.
+
+    The name is only ever what the document says: the label in front of it is
+    stripped ("Supplier name Mehta Exports" is the name, not the label), and
+    the text keeps its own capitalisation, because a supplier list is read by a
+    person and a CA expects "Mehta Exports Pvt Ltd", not a lowercased string.
+    """
     for line in lines:
         text = _clean(line.text)
         match = SUPPLIER_LABELS.search(text)
         if not match:
             continue
-        name = _first_name_fragment(text[match.end() :])
+        name = _first_name_fragment(_strip_supplier_label(text[match.end() :]))
         if name:
             return name
     # Many invoices print "Supplier <name>" without a colon.
     loose = re.compile(
-        r"^(?:supplier|seller|vendor|sold\s+by|billed\s+by|invoice\s+from|m/s\.?|trade\s+name)\s+(.+)$",
+        r"^(?:supplier|seller|vendor|sold\s+by|billed\s+by|invoice\s+from|m/s\.?|trade\s+name)"
+        r"\s+(.+)$",
         re.I,
     )
     for line in lines:
         match = loose.match(_clean(line.text))
         if not match:
             continue
-        name = _first_name_fragment(match.group(1))
+        name = _first_name_fragment(_strip_supplier_label(match.group(1)))
         if name:
             return name
     # Fallback: a company-looking line near the top, before the GSTIN.
@@ -2522,12 +2590,30 @@ def _supplier_name(lines: list[LineBox]) -> str | None:
     return None
 
 
+def _strip_supplier_label(text: str) -> str:
+    """Remove a leading label word or two the pattern left behind."""
+    value = _clean(text)
+    for _ in range(2):
+        cleaned = _SUPPLIER_LABEL_WORDS.sub("", value, count=1)
+        if cleaned == value:
+            break
+        value = cleaned
+    return value.strip(" ,;:-")
+
+
 def _first_name_fragment(text: str) -> str | None:
     value = re.split(r",|\||\bGSTIN\b|\bGST\b|\bPhone\b|\bPAN\b", text, maxsplit=1, flags=re.I)[0]
     value = _clean(value).strip(" ,;:-")
     if not value or len(value) > 120:
         return None
     if find_gstins(value) or GSTIN_LOOSE_RE.search(value):
+        return None
+    # A bare label is not a name: "Supplier list" leaves the word "list".
+    if re.fullmatch(
+        r"(?:list|names?|details?|address|registered|supplier|seller|vendor|trade\s+name)",
+        value,
+        re.I,
+    ):
         return None
     if re.match(
         r"^(gstin|hsn|sac|invoice|tax|total|cgst|sgst|igst|billing|shipping|ship\s+to|"

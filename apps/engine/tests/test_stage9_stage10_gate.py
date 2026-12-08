@@ -218,18 +218,19 @@ class Stage10FirmReadyGateTests(unittest.TestCase):
             create_period(client["id"], "Jul 2026")
 
     def test_library_lock_blocks_a_second_writer(self) -> None:
-        from apps.engine.library import LOCK_FILENAME, acquire_library_lock, get_library_path, init_library
+        from apps.engine import library
+        from apps.engine.library import acquire_library_lock, init_library
 
         init_library()
         acquire_library_lock()
-        lock_path = get_library_path() / LOCK_FILENAME
-        lock_path.write_text('{"pid": 1}', encoding="utf-8")
-        from apps.engine import library as library_mod
-
-        library_mod._lock_held = False
-        with patch.object(library_mod, "_pid_alive", return_value=True):
+        try:
+            # A second window is a second acquisition; the exclusive handle this
+            # process holds refuses it, and the message names the folder.
+            library._lock_held = False
             with self.assertRaisesRegex(ValueError, "one window"):
                 acquire_library_lock()
+        finally:
+            library.release_library_lock()
 
     def test_windows_pid_alive_does_not_call_os_kill(self) -> None:
         if os.name != "nt":

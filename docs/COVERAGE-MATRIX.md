@@ -105,7 +105,7 @@ sample of that shape exists.
 | GSTR-1 | Tested | Same file, `kind="gstr_1"` |
 | GSTR-3B | Tested | Same file, `kind="gstr_3b"`. Carries section 3.1(a) outward taxable supplies net of credit notes only; exempt/nil and reverse-charge rows are **not** invented — a sale with a taxable value but no stated tax is excluded with a reason, counted separately as "maybe exempt or reverse charge" in the report, and named there so the CA can confirm it |
 | GSTR-2A | Tested | `parsers/gstr.py:_parse_2a` reads b2b/b2ba/cdnr/cdnra; written to `GSTR_2A_Provisional.xlsx`, never substituted for a settled 2B |
-| GST return identity check | Tested | Pack intake excludes returns with a missing or mismatched filing GSTIN/month; `test_gstr_return_identity.py` |
+| GST return identity check | Tested | Pack intake excludes returns with a missing or mismatched filing GSTIN/month; the mismatch message names both the return's GSTIN and the client's, so the CA does not have to open the client page to compare. `test_gstr_return_identity.py` |
 | GSTR-9 / 9C | Not implemented | No reader; an unrecognised GSTR kind is now refused with a reason instead of returning a blank 3B row |
 | E-invoice JSON with IRN | Partial | IRN is read per row and counted by `folder_health.py`; no e-invoice schema validation |
 | E-way bills | Not implemented | No reader |
@@ -207,8 +207,8 @@ sample of that shape exists.
 | 9 | Currency detection | Tested | `currency.py` (explicit > symbol > inferred) |
 | 10 | Indian number format | Tested | `money.py` |
 | 11 | GSTIN and PAN identification | Partial | GSTIN is validated with its checksum (`validators/gstin.py`); PAN is only ever matched as a text token, never checked against its pattern |
-| 12 | Invoice field extraction | Tested | Number, date, supplier, taxable, tax, total |
-| 13 | Vendor / customer identification | Tested | Supplier name + GSTIN; customer on the invoice |
+| 12 | Invoice field extraction | Tested | Number, date, supplier, taxable, tax, total, tax rate. A label in front of the supplier name is stripped ("Supplier name Mehta Exports" gives the name, not the label) and the printed capitalisation is kept. When taxable value and tax are both present the rate is derived, but only when the ratio lands on a GST slab (0/0.25/3/5/12/18/28 within 0.1 pp); anything else stays blank. `test_pack_output_quality.py` |
+| 13 | Vendor / customer identification | Tested | Supplier name + GSTIN; customer on the invoice. A document that prints a GSTIN but no name gets no invented supplier: the row carries `supplier_missing` and the pre-flight report counts it. `test_pack_output_quality.py` |
 | 14 | Bank statement processing | Tested | `parsers/bank/` |
 | 15 | Duplicate transaction detection | Partial | The same row twice in one file is flagged in reconciliation (`duplicate`); a duplicate *across* two statements of the same account is not detected |
 | 16 | Duplicate document detection | Tested | SHA-256 at intake (`_find_duplicate_content`) + content-hash notice. Scoped to one period: identical bytes in the same month are skipped and named in the import summary; the same file in another month or for another client is kept as that month's or client's own document (`test_ingestion_integrity.py`) |
@@ -218,11 +218,11 @@ sample of that shape exists.
 | 20 | Ledger reconciliation | Tested | `recon_engine.py` |
 | 21 | Trial balance analysis | Tested | Opening/closing kept; debit vs credit checked row-summed when the report has no totals line (`test_sap_parser.py`) |
 | 22 | Financial statement extraction | Not implemented | BS/P&L not parsed |
-| 23 | Data validation | Tested | GSTIN checksum, HSN rate, invoice math, balance check |
+| 23 | Data validation | Tested | GSTIN checksum, HSN rate, invoice math, balance check; a repeated invoice number is flagged `duplicate_invoice` on the repeated register rows (the same count the pre-flight report states), and a CGST+SGST split on a supply between two different GSTIN states is flagged `interstate_cgst_sgst` (advisory: the tax heads are never rewritten). `preflight.py:flag_register_rows`, `test_pack_output_quality.py` |
 | 24 | Error detection | Tested | Preflight + file review, plain-language reasons |
 | 25 | Missing-field detection | Tested | `file_review.py`, preflight issues |
 | 26 | Data normalisation | Tested | Dates and text read and normalised in `canonical.py` (`test_canonical.py`, `test_folder_health.py`); a comma decimal separator is not handled |
-| 27 | Excel export | Tested | `pack/*_xlsx.py` |
+| 27 | Excel export | Tested | `pack/*_xlsx.py`. Column widths are sized from the text Excel actually draws for the value and its number format, so a rupee amount with its suffix cannot render as `#####` and a long file or sheet name cannot bleed into the next column (`pack/formatting.py:render_cell_text`, `pack/style.py:set_widths`). Money keeps Indian lakh/crore grouping at three tiers and a negative prints with a literal minus before the symbol (`-₹1,68,372.50`); the tiering was measured against Excel 16, which rejects a fourth section and adds the minus itself (`pack/formatting.py:INR_MONEY_FORMAT`, `test_pack_output_quality.py:MoneyFormatTests`). Every workbook of one pack prints one local `generated` stamp, the same moment `pack_summary.json` records (`timestamps.py`, `test_pack_output_quality.py`). Pack folders are `<client>/<period>`, numbered only when another period already holds that name. |
 | 28 | CSV export | Not implemented | No CSV writer; reconciliation exports are Excel + PDF |
 | 29 | PDF report generation | Tested | `recon_report.py` (ReportLab) |
 | 30 | Tally-compatible export | Not implemented | Tally is read, not written |
