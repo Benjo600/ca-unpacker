@@ -8,6 +8,7 @@ import sys
 import tempfile
 import threading
 from collections import OrderedDict
+from functools import lru_cache
 from pathlib import Path
 
 from apps.engine.imageprep import (
@@ -634,6 +635,81 @@ def _reread_weak_numeric_words(
             file=sys.stderr,
         )
     return out
+
+
+def reread_row_amounts(
+    path: Path,
+    page_bbox: str,
+    *,
+    band_factor: float = 1.2,
+    upscale: int = 4,
+) -> list[tuple[str, float, float]]:
+    """OCR one printed row's full-width strip at a larger scale.
+
+    Used when a row's printed balance refuses to tie: the page is the evidence,
+    so the row is read again from the *same* prepared image, with a band one
+    row tall above and below, and the tokens come back as
+    ``(text, confidence, centre_x)``.  Nothing is chosen here — the caller
+    decides using the printed balance arithmetic, which is the only witness
+    that can tell two candidate amounts apart.
+
+    The band is deliberately wider than the tight strip used for weak-token
+    repair: at ±1.2 row heights the target amount is whole, while a tighter
+    band can clip its digits (measured: ``2345.50`` came back as ``234``).
+
+    Results are memoised per (file, box, band, scale): the strategy ladder can
+    ask for the same row from two readers, and preparing the page is the
+    expensive half.
+    """
+    return list(_reread_row_amounts_cached(str(path), page_bbox, band_factor, upscale))
+
+
+@lru_cache(maxsize=64)
+def _reread_row_amounts_cached(
+    path_text: str,
+    page_bbox: str,
+    band_factor: float,
+    upscale: int,
+) -> tuple[tuple[str, float, float], ...]:
+    path = Path(path_text)
+    try:
+        _x, y, _w, h = (float(part) for part in str(page_bbox).split(","))
+    except (TypeError, ValueError):
+        return []
+    if h <= 0:
+        return []
+
+    from PIL import Image
+
+    with tempfile.TemporaryDirectory(prefix="caunpacker_row_reread_") as tmp:
+        prepared = _prepare_image(Path(path), Path(tmp))
+        if prepared is None:
+            return []
+        ocr_path, _width_pts, height_pts, scale = prepared
+        page = Image.open(ocr_path).convert("L")
+        top_px = (height_pts - (y + h * band_factor)) * scale
+        bottom_px = (height_pts - (y - h * band_factor)) * scale
+        strip = page.crop(
+            (0, max(0, int(top_px)), page.width, min(page.height, int(bottom_px)))
+        )
+        if strip.width < 8 or strip.height < 4:
+            return []
+        big = strip.resize(
+            (strip.width * upscale, strip.height * upscale), Image.Resampling.LANCZOS
+        )
+        crop_path = Path(tmp) / "row.png"
+        big.save(crop_path)
+        words, _engine = _rapidocr_words(crop_path, big.width, big.height, 1.0)
+
+    amounts: list[tuple[str, float, float]] = []
+    for word in words:
+        text = (word[4] or "").strip()
+        token = text.replace(",", "").replace("₹", "").replace(" ", "")
+        if not token or not _PLAIN_AMOUNT_RE.match(token):
+            continue
+        confidence = float(word[5]) if word[5] is not None else 0.0
+        amounts.append((token, confidence, word[0] + word[2] / 2.0))
+    return tuple(amounts)
 
 
 def _weak_numeric_confidence(extracted: ExtractedPdf) -> float:

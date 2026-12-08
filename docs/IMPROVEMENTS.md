@@ -15,7 +15,55 @@ Ground rules:
 
 ---
 
-## 2026-12-07 — OPEN: a low-resolution Kotak scan reads one balance 2,106.25 out and bridges it
+## 2026-12-08 — FIXED: a low-resolution row is re-read and confirmed by its own balance
+
+* **What was wrong:** on five low-resolution scans the parser attached the
+  *next* row's amount to a printed row. The row then contradicted its own
+  printed balance, so `_implied_gap_row` invented a bridging transaction of
+  exactly the difference: 19 rows against 18, both totals high by the same
+  figure. The page-level OCR had read the right amount all along (for
+  shard-000740: `1157.25` at 0.94), so this was never an OCR failure in the
+  ordinary sense — it was the parser failing to ask the page again.
+* **The fix (two files):** `ocr.reread_row_amounts` reads one printed row's
+  full-width strip from the same prepared image at 4× with a band of ±1.2 row
+  heights, returning every plain amount token with its confidence and position.
+  A band narrower than that clips digits (measured: `2345.50` came back as
+  `234`), and a wider one merely adds neighbours, which the arithmetic then
+  rejects.
+  `parser._chain_checked_amount` is called only when a row refuses to tie: it
+  accepts a candidate only when OCR produced it *and* it makes the printed
+  balance arithmetic tie exactly, records the original reading, the corrected
+  reading, the token, the confidence, the page and the bbox on the row, and
+  drops the stale break flags. Two near-tie readings (within the one-rupee
+  tolerance) are ambiguous and change nothing. Genuine missing transactions —
+  where no printed amount can tie — keep their bridge and their pending row.
+  Arithmetic never produces a value; it only chooses among values the page
+  printed.
+* **Verification, all five fixtures re-parsed through the real engine:**
+
+  | Shard | Rows before → after | Totals before → after | Correction |
+  |---|---|---|---|
+  | 000721 | 19 → 18 | ₹1,148,936 debit → ₹9,552 | credit ₹239.25 → ₹2,345.50 |
+  | 000740 | 19 → 18 | ₹13,742.25 → ₹12,607 | debit ₹2,292.50 → ₹1,157.25 |
+  | 000756 | 19 → 18 | ₹19,782.25 → ₹12,949 | debit ₹8,142.50 → ₹1,309.25 |
+  | 000798 | 19 → 18 | ₹13,043.25 → ₹11,350 | debit ₹2,831.50 → ₹1,138.25 |
+  | 000813 | 19 → 18 | ₹13,058 credit → ₹33,521 | credit ₹723.25 → ₹11,217.50 |
+
+  Every row count and both totals now equal the manifest truth exactly, no
+  bridging row remains, and each document carries exactly one recorded
+  correction with its coordinates.
+* **Tests:** `test_chain_reread.py` — 11 unit tests (a confirmed reading is
+  accepted; no tie changes nothing; arithmetic alone invents nothing; two
+  near-tie readings are left for a person; the same reading twice is not
+  ambiguous; a credit correction works; no printed balance or two populated
+  columns are never rewritten; a genuine missing transaction keeps its bridge;
+  a readable statement triggers no re-read) plus 5 tests against the real
+  documents. Targeted bank, OCR, balance and approval suites: 90 passed.
+* **Honest limit:** the re-read can only rescue a row whose printed balance is
+  readable. A row whose balance is also unreadable still falls back to the
+  bridge and the pending approval; nothing is guessed.
+
+## 2026-12-07 — OPEN (fixed 2026-12-08): a low-resolution Kotak scan reads one balance 2,106.25 out and bridges it
 
 * **Found by batch 000721** (first grading of that shard):
   `Kotak_lowres_image_094_Jul2026.png` graded **19 rows against a truth of 18**.

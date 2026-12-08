@@ -200,7 +200,9 @@ class WriteReportTests(unittest.TestCase):
             text = (root / "11_REPORTS" / "latest.md").read_text(encoding="utf-8")
             self.assertIn("## Change against the previous baseline", text)
             self.assertIn("2026-01-01T00:00:00+00:00", text)
-            self.assertIn("- bank_statements: 50.00% -> 100.00%", text)
+            # A non-100% accuracy keeps three decimals so a failure is never
+            # rounded up to a clean run (2026-12-07 change).
+            self.assertIn("- bank_statements: 50.000% -> 100.00%", text)
 
 
 class UpdateSupervisorTests(unittest.TestCase):
