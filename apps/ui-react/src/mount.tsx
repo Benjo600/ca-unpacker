@@ -2,6 +2,7 @@ import type { ComponentType } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import tokens from "./styles/tokens.css?raw";
 import primitives from "./styles/primitives.css?raw";
+import screens from "./styles/screens.css?raw";
 import { SCREENS, isScreenName, type ScreenName } from "./screens";
 
 /**
@@ -23,7 +24,7 @@ export function injectStyles(doc: Document = document): void {
   const style = doc.createElement("style");
   style.id = STYLE_ID;
   style.setAttribute("data-ca-react", "styles");
-  style.textContent = `${tokens}\n${primitives}`;
+  style.textContent = `${tokens}\n${primitives}\n${screens}`;
   doc.head.append(style);
 }
 

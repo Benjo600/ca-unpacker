@@ -84,19 +84,186 @@ export class BridgeCallError extends Error {
   }
 }
 
+/* ---------------------------------------------------------------------------
+   Reconciliation payloads
+   ---------------------------------------------------------------------------
+   Read from `apps/engine/recon_service.py` (`control_centre`, `list_runs`,
+   `_decode_run`, `_refresh_run_summary`, `recon_filter_options`) and from
+   `DesktopApi` in `apps/desktop/app.py`, which merges `{"ok": True}` into each
+   result. Optional fields are optional because older persisted runs predate
+   them: `totals` is free-form JSON written by whichever engine version ran, so
+   a figure that is absent must render as "—" rather than as zero.
+
+   These live here, beside the method that produces them, so a renamed field is
+   a compile error in the screen instead of a blank cell in front of a CA.
+   ------------------------------------------------------------------------- */
+
+/** The filter dictionary both `control_centre` and `list_runs` accept. */
+export interface ReconRunFilters {
+  client_id?: string | number;
+  financial_year?: string;
+  period_id?: string | number;
+  workflow_id?: string;
+  source_file_id?: string | number;
+  run_status?: string;
+  exception_status?: string;
+  /** `list_recon_runs` only. Ignored by `control_centre`. */
+  page?: number;
+  page_size?: number;
+  /** `list_recon_runs` only: matches client, period, workflow or run id. */
+  search?: string;
+}
+
+/** `totals` on a run: written by `_refresh_run_summary`, plus older buckets. */
+export interface ReconRunTotals {
+  left_rows?: number;
+  right_rows?: number;
+  records_processed?: number;
+  matched_records?: number;
+  unmatched_records?: number;
+  proposed_records?: number;
+  duplicate_records?: number;
+  amount_discrepancies?: number;
+  open_exceptions?: number;
+  total_exceptions?: number;
+  match_rate?: number;
+  matched_amount?: number | null;
+  unresolved_amount?: number | null;
+  left_amount?: number;
+  right_amount?: number;
+  debit_total?: number;
+  credit_total?: number;
+  undirected_total?: number;
+  mixed_currencies?: boolean;
+}
+
+/** One persisted run, as `_decode_run` returns it. */
+export interface ReconRun {
+  id: number;
+  run_uuid: string;
+  client_id?: number;
+  client_name: string;
+  period_id?: number;
+  period_label: string;
+  financial_year: string;
+  workflow_id: string;
+  workflow_label: string;
+  status: string;
+  completion_status: string;
+  progress?: number;
+  actor?: string;
+  counts?: Record<string, number>;
+  totals?: ReconRunTotals;
+  error_message?: string;
+  parent_run_id?: number | null;
+  ruleset_version?: number;
+  started_at?: string | null;
+  completed_at?: string | null;
+  created_at?: string | null;
+  /** Added by `control_centre` to `recent_runs`: exception status -> count. */
+  exception_counts?: Record<string, number>;
+}
+
+export interface ReconFilterClient {
+  id: number;
+  name: string;
+  gstin?: string;
+}
+
+export interface ReconFilterPeriod {
+  id: number;
+  label: string;
+  client_id: number;
+  client_name: string;
+  financial_year: string;
+  /** Documents in the period, so an empty month can be labelled as such. */
+  file_count?: number;
+}
+
+export interface ReconFilterWorkflow {
+  id: string;
+  label: string;
+  group?: string;
+}
+
+export interface ReconFilterSourceFile {
+  id: number;
+  name: string;
+  period_id?: number | null;
+}
+
+/** The select options the service offers, from `recon_filter_options`. */
+export interface ReconFilterOptions {
+  clients: ReconFilterClient[];
+  periods: ReconFilterPeriod[];
+  financial_years: string[];
+  workflows: ReconFilterWorkflow[];
+  source_files: ReconFilterSourceFile[];
+  run_statuses: string[];
+  exception_statuses: string[];
+  exception_categories?: Array<{ id: string; label: string }>;
+}
+
+/** The figures across every run the filters matched, from `control_centre`. */
+export interface ReconControlCentreMetrics {
+  total_runs: number;
+  records_processed: number;
+  matched_records: number;
+  unmatched_records: number;
+  requires_investigation: number;
+  duplicate_records: number;
+  amount_discrepancies: number;
+  /** Percentage 0-100, already rounded to 2dp by the service. */
+  match_rate: number;
+  mixed_currencies?: boolean;
+  total_currency?: string | null;
+  debit_total?: number | null;
+  credit_total?: number | null;
+  undirected_total?: number | null;
+  records_amount_total?: number | null;
+  unresolved_exception_value?: number | null;
+  open_exceptions?: number;
+  completion_counts?: Record<string, number>;
+}
+
+export interface ReconControlCentrePayload {
+  generated_at?: string;
+  metrics: ReconControlCentreMetrics;
+  recent_runs?: ReconRun[];
+  outstanding_exceptions?: Array<Record<string, unknown>>;
+  exception_categories?: Array<{ category: string; label: string; count: number }>;
+  filters: ReconFilterOptions;
+}
+
+/** `list_recon_runs` result, paged. */
+export interface ReconRunsPayload {
+  runs?: ReconRun[];
+  total?: number;
+  page?: number;
+  page_size?: number;
+  pages?: number;
+}
+
+/** `export_recon_run` writes a workbook and returns where it went. */
+export interface ReconExportPayload {
+  export?: {
+    xlsx?: string;
+    csv?: string;
+    [key: string]: unknown;
+  };
+}
+
 /** Known DesktopApi methods, typed where the shape is stable today. */
 export interface KnownDesktopMethods {
   get_state: () => Promise<Record<string, unknown>>;
   get_recon_control_centre: (
-    filters?: Record<string, unknown>,
-  ) => Promise<Record<string, unknown>>;
+    filters?: ReconRunFilters,
+  ) => Promise<ReconControlCentrePayload>;
   get_recon_exceptions: (
     filters?: Record<string, unknown>,
   ) => Promise<Record<string, unknown>>;
-  list_recon_runs: (
-    filters?: Record<string, unknown>,
-  ) => Promise<Record<string, unknown>>;
-  export_recon_run: (runId: number) => Promise<Record<string, unknown>>;
+  list_recon_runs: (filters?: ReconRunFilters) => Promise<ReconRunsPayload>;
+  export_recon_run: (runId: number) => Promise<ReconExportPayload>;
 }
 
 export type DesktopMethodName = keyof KnownDesktopMethods;
@@ -333,8 +500,16 @@ export function createMockBridge(handlers: MockHandlers): BridgeConnection {
       result = await fn(...args);
     } catch (rejection) {
       if (rejection instanceof BridgeCallError) throw rejection;
-      const message = describe(rejection);
-      throw new BridgeCallError(method, message, "mock-error", undefined, rejection);
+      // Preserve a Python-shaped rejection (`name` = exception class) exactly
+      // as the real shell delivers it, so a screen cannot tell the two apart.
+      const shaped = toCallError(method, rejection);
+      throw new BridgeCallError(
+        method,
+        shaped.message,
+        "mock-error",
+        shaped.pythonName,
+        rejection,
+      );
     }
     if (!unwrap && isEnvelopeFailure(result)) {
       throw new BridgeCallError(

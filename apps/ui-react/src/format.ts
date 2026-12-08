@@ -58,6 +58,50 @@ export function formatDifference(value: number | null | undefined): string {
   return sign + count.format(Math.abs(value));
 }
 
+/**
+ * 93.3% — always one decimal, because a match rate and its complement must read
+ * as the same figure and never as "93%" beside "93.4%".
+ */
+export function formatPercent(value: number | null | undefined, digits = 1): string {
+  if (value === null || value === undefined || !Number.isFinite(value)) return "—";
+  return `${value.toFixed(digits)}%`;
+}
+
+/**
+ * 09:41 — the clock time alone, for a stacked date/time cell.
+ */
+export function formatTime(iso: string | null | undefined): string {
+  if (!iso) return "—";
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return "—";
+  return new Intl.DateTimeFormat("en-IN", {
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: false,
+  }).format(date);
+}
+
+/**
+ * 12 Aug 2026, 14:32 — the run time. The service stores naive local ISO strings,
+ * so this is formatted as local rather than converted from UTC.
+ */
+export function formatDateTime(iso: string | null | undefined): string {
+  if (!iso) return "—";
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return "—";
+  const day = new Intl.DateTimeFormat("en-IN", {
+    day: "2-digit",
+    month: "short",
+    year: "numeric",
+  }).format(date);
+  const time = new Intl.DateTimeFormat("en-IN", {
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: false,
+  }).format(date);
+  return `${day}, ${time}`;
+}
+
 /** 12 Aug 2026, en-IN, no locale surprises across WebView2 builds. */
 export function formatDate(iso: string | null | undefined): string {
   if (!iso) return "—";

@@ -7,11 +7,13 @@
   "scripts": {
     "dev": "vite",
     "typecheck": "tsc --noEmit",
-    "build": "tsc --noEmit && vite build",
+    "build": "tsc --noEmit && vite build && node scripts/sync-vendor.mjs",
     "check:bundle": "node scripts/inspect-bundle.mjs",
+    "check:vendor": "node scripts/check-vendor.mjs",
     "check:contrast": "node scripts/contrast.mjs",
-    "check": "npm run check:bundle && npm run check:contrast",
-    "verify:file": "node scripts/verify-file-url.mjs"
+    "check": "npm run check:bundle && npm run check:contrast && npm run check:vendor",
+    "verify:file": "node scripts/verify-file-url.mjs",
+    "verify:recon": "node scripts/verify-recon.mjs"
   },
   "dependencies": {
     "react": "19.0.0",

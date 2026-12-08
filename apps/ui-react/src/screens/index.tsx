@@ -1,5 +1,6 @@
 import type { ComponentType } from "react";
 import { Demo } from "../demo/Demo";
+import { ReconControlCentre } from "./recon/ReconControlCentre";
 
 /**
  * The screen registry.
@@ -9,10 +10,11 @@ import { Demo } from "../demo/Demo";
  * `apps/ui/index.html` changes except that one attribute and one `<script>`
  * tag, which keeps the conversion reversible screen by screen.
  */
-export type ScreenName = "demo";
+export type ScreenName = "demo" | "recon";
 
 export const SCREENS: Record<ScreenName, ComponentType> = {
   demo: Demo,
+  recon: ReconControlCentre,
 };
 
 export function isScreenName(value: string): value is ScreenName {

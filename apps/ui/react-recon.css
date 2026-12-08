@@ -1,0 +1,55 @@
+/* ==========================================================================
+   React Reconciliation pane — integration chrome (opt-in)
+   --------------------------------------------------------------------------
+   `apps/ui/react-recon.js` adds `data-ca-react-pane="recon"` to #pane-recon
+   only when the React control centre owns it. Nothing here matches the legacy
+   pane, so switching back needs no CSS change.
+
+   Two jobs:
+
+   1. Drop the legacy ruled-paper sheet chrome. The React screen paints its own
+      ground and padding (one `.cu-screen`), and the .sheet gradient underneath
+      would show through the table's empty rows as ruled lines.
+
+   2. Supply the shell aliases the React tokens expect. `tokens.css` asks for
+      --surface-card / --surface-head / --surface-hover, which the studio skin
+      does not define, so its documented fallbacks (a cream light palette) would
+      win inside the dark app. Point them at the shell's real surfaces instead.
+      The washes are set per theme because a 12%-tint of a bright dark-theme ink
+      is not a light-theme wash.
+   ========================================================================== */
+
+#pane-recon[data-ca-react-pane="recon"] {
+  padding: 0;
+  background: none;
+  /* The React screen has its own scroll contexts; the pane stays the outer
+     one so the sticky table header still has something to hold to. */
+  overflow: auto;
+}
+
+#pane-recon[data-ca-react-pane="recon"] > .ca-react-holder {
+  min-height: 100%;
+}
+
+/* ---- shell token aliases (dark studio, the shipped default) --------------- */
+
+html[data-skin="studio"] #pane-recon[data-ca-react-pane="recon"] {
+  --surface-card: var(--color-surface);
+  --surface-head: var(--color-surface-muted);
+  --surface-hover: var(--color-surface-subtle);
+  --wash-ok: rgba(62, 207, 142, 0.14);
+  --wash-warn: rgba(216, 166, 58, 0.14);
+  --wash-bad: rgba(242, 85, 90, 0.14);
+}
+
+/* ---- shell token aliases (light studio) ---------------------------------- */
+
+html[data-skin="studio"][data-theme="light"]
+  #pane-recon[data-ca-react-pane="recon"] {
+  --surface-card: var(--color-surface);
+  --surface-head: var(--color-surface-muted);
+  --surface-hover: var(--color-surface-subtle);
+  --wash-ok: #e7f4ec;
+  --wash-warn: #fff0dd;
+  --wash-bad: #fbe9e9;
+}

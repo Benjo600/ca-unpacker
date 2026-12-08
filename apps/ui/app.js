@@ -528,6 +528,9 @@ async function refreshCurrentView() {
     if (pane === "dashboard") {
       await loadDashboard();
     } else if (pane === "recon") {
+      // When the React screen owns the pane its own Refresh button is the
+      // control; the legacy module's DOM is no longer in the document.
+      if (window.CAReactRecon && window.CAReactRecon.ownsPane()) return;
       if (window.CAReconCentre && window.CAReconCentre.refresh) {
         await window.CAReconCentre.refresh();
       }
@@ -3033,6 +3036,19 @@ async function showReconciliation(options = {}) {
     });
   }
   syncGuide();
+  // The React control centre is opt-in (see react-recon.js). It loads its
+  // bundle on this first open — never on boot — and replaces the pane's
+  // contents only after it has mounted. `open` resolves false for "not opted
+  // in", "bundle missing" or "mount failed", and every one of those falls
+  // through to the legacy screen below, untouched.
+  if (window.CAReactRecon) {
+    const reactMounted = await window.CAReactRecon.open({
+      runId: options.runId,
+      periodId: options.periodId,
+      tab: options.tab,
+    });
+    if (reactMounted) return;
+  }
   // The reconciliation surface is a deferred module: load it before opening,
   // so the very first click on Reconciliation is not a race.
   if (window.CABoot) {

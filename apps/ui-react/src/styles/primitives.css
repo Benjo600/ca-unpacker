@@ -52,6 +52,13 @@
   min-width: 0;
 }
 
+/* A grid item defaults to min-width:auto and therefore refuses to shrink below
+   its content's min-content width. A table with a 1360px floor would then push
+   the whole page sideways instead of scrolling inside its own box. */
+.cu-root .cu-screen > * {
+  min-width: 0;
+}
+
 .cu-root .cu-screen__head {
   display: flex;
   align-items: flex-start;
