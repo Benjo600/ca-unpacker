@@ -4,8 +4,8 @@
   "written_at": "2026-12-07T13:35:00+05:30",
   "written_at_utc": "2026-12-07T07:45:00+00:00",
   "branch": "darshan-branch",
-  "commit": "4d8d9249c603d1abe4eeea8978caa49ad82171d6",
-  "origin_branch_commit": "4d8d9249c603d1abe4eeea8978caa49ad82171d6",
+  "commit": "b41eae1329e86bd334943d7a85c96ced7539ee37",
+  "origin_branch_commit": "b41eae1329e86bd334943d7a85c96ced7539ee37",
   "pushed": true,
   "push_verified_at": "2026-12-08T11:52:00+05:30",
   "push_verification": "git ls-remote origin refs/heads/darshan-branch matches the local HEAD",
@@ -24,14 +24,14 @@
     "generation_policy": "paused by owner instruction; no new documents are generated"
   },
   "grading": {
-    "documents_graded": 89227,
-    "passed": 89222,
-    "failed": 5,
+    "documents_graded": 90427,
+    "passed": 90427,
+    "failed": 0,
     "unable_to_grade": 0,
     "infrastructure_errors": 0,
-    "accuracy": 0.999944,
-    "shards_graded": 871,
-    "shard_range_graded": "shard-000000..shard-000870",
+    "accuracy": 1.0,
+    "shards_graded": 883,
+    "shard_range_graded": "shard-000000..shard-000882",
     "pilot_graded_csvs": 29,
     "pilot_graded_documents": 2127,
     "batches_this_session": [
@@ -68,16 +68,16 @@
         "docs_per_hour": 4000
       }
     ],
-    "baseline_written_at_utc": "2026-12-07T19:51:49+00:00",
+    "baseline_written_at_utc": "2026-12-08T06:54:47+00:00",
     "results_fresh_folder_files": 0,
     "results_archive_csvs": 900
   },
   "queue": {
-    "next_shard": "shard-000871",
-    "pending_shards": 11263,
-    "pending_documents": 1126300,
-    "coverage_graded_shards_over_complete_shards": 0.07178,
-    "running_batch": "12 shards, 2 workers, log grade-batch-1215.log"
+    "next_shard": "shard-000883",
+    "pending_shards": 11251,
+    "pending_documents": 1125100,
+    "coverage_graded_shards_over_complete_shards": 0.07277,
+    "running_batch": "12 shards, 2 workers, log grade-batch-1245.log"
   },
   "workers": {
     "runner": "grade_parallel.py",
@@ -177,9 +177,8 @@
     ]
   },
   "session_state": {
-    "state": "running",
+    "state": "running - grading queue resumed at shard 000883",
     "schedules_active": 6,
-    "next_batch_to_resume": "shard-000871",
-    "first_task_done": "low-resolution chain-checked re-read implemented, tested and pushed (4d8d924)"
+    "first_task_done": "low-resolution chain-checked re-read fixed (4d8d924); the five affected shards re-graded and folded, baseline now 0 failures"
   }
 }

@@ -25,10 +25,10 @@ the running note.
   5 skipped, 201 subtests**; 300 documents across three earlier shards re-graded
   with **zero** changes against their archives.
 * **Pushed:** `4d8d924`, confirmed against GitHub.
-* **One record still stale:** the five archived shard CSVs (000721, 000740,
-  000756, 000798, 000813) still contain their old failure rows, so the cumulative
-  baseline still counts 5 failures until those shards are re-graded. That
-  re-grade is the next task; the documents themselves already pass.
+* **The five affected shards were re-graded and folded** (`shard-000721`, `000740`,
+  `000756`, `000798`, `000813`): 500 documents, 0 failures. The cumulative
+  baseline is now **90,427 graded, 90,427 passed, 0 failed**, so the stale
+  failure rows are gone — replaced by results from the fixed code, not edited.
 
 ## Where the programme stands (verified 01:25 IST)
 
@@ -36,14 +36,14 @@ the running note.
 |---|---:|---|
 | Shards complete on disk | 12,134 (`shard-000000`..`shard-012133`) | completion markers |
 | Documents generated | 1,213,400 | 12,134 × 100 |
-| Documents graded through the app | 89,227 | `08_REGRESSION/baseline.json` |
-| Passed / failed | 89,222 / **5** | same |
-| Accuracy on what was graded | 99.994% | same |
-| Shards graded | 871 (`shard-000000`..`shard-000870`) | archived result CSVs |
-| Pending shards | 11,263 | 12,134 − 871 |
-| Pending documents | 1,126,300 | 11,263 × 100 |
-| Coverage | 7.18% of shards | 871 ÷ 12,134 |
-| **Next batch to resume** | **`shard-000871`** | first shard with no result |
+| Documents graded through the app | 90,427 | `08_REGRESSION/baseline.json` |
+| Passed / failed | 90,427 / **0** | same |
+| Accuracy on what was graded | 100.00% | same |
+| Shards graded | 883 (`shard-000000`..`shard-000882`) | archived result CSVs |
+| Pending shards | 11,251 | 12,134 − 883 |
+| Pending documents | 1,125,100 | 11,251 × 100 |
+| Coverage | 7.28% of shards | 883 ÷ 12,134 |
+| **Next batch to resume** | **`shard-000883`** | first shard with no result |
 | Workers alive at shutdown | 0 | process check |
 | Schedules active | 0 (six paused) | automation list |
 
