@@ -13,6 +13,7 @@ import {
   type TicketListItem,
   type TicketStatus,
 } from "../../lib/support";
+import { useDebouncedValue } from "../../lib/useDebouncedValue";
 
 const TABS: Array<{ value: TicketStatus | ""; label: string }> = [
   { value: "", label: "Everything" },
@@ -30,12 +31,13 @@ export default function OpsQueue() {
   const [query, setQuery] = useState("");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const debouncedQuery = useDebouncedValue(query, 300);
 
   const load = useCallback(async () => {
     setLoading(true);
     setError(null);
     try {
-      const data = await listTickets({ scope: "desk", status, assigned, q: query, limit: 100 });
+      const data = await listTickets({ scope: "desk", status, assigned, q: debouncedQuery, limit: 100 });
       setTickets(data.tickets);
       setCounts(data.counts);
     } catch (err) {
@@ -43,7 +45,7 @@ export default function OpsQueue() {
     } finally {
       setLoading(false);
     }
-  }, [status, assigned, query]);
+  }, [status, assigned, debouncedQuery]);
 
   useEffect(() => {
     void load();

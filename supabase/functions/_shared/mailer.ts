@@ -132,22 +132,57 @@ export interface OutboxRow {
   ticketId: string | null;
 }
 
-/** Queue one notification. Never throws: a failed queue must not fail a reply. */
-export async function queueEmail(
+/**
+ * What actually happened to one notification. The desk shows this verbatim, so
+ * every state here is a claim we can stand behind:
+ *
+ *   sent            the provider accepted it
+ *   queued          stored and waiting for the next send attempt
+ *   not_configured  stored, but no provider key, so nothing was sent
+ *   no_address      no recipient address, so nothing was stored or sent
+ *   failed          stored, the provider refused it (or it could not be stored)
+ */
+export type NotificationState =
+  | "sent"
+  | "queued"
+  | "not_configured"
+  | "no_address"
+  | "failed";
+
+export interface NotificationResult {
+  state: NotificationState;
+  /** Short technical reason, empty unless the state is `failed`. */
+  reason: string;
+  recipient: string;
+  /** The outbox row this notification became, when one was written. */
+  outbox_id: number | string | null;
+  /** True when a stored row will be retried by support-mail. */
+  will_retry: boolean;
+}
+
+interface QueueAttempt {
+  queued: boolean;
+  id: number | string | null;
+}
+
+function renderForKind(row: OutboxRow, context: MailEnv): EmailMessage {
+  if (row.kind === "new_ticket") return renderNewTicketEmail(row.ticket, context);
+  if (row.kind === "customer_reply") return renderCustomerReplyEmail(row.ticket, context);
+  return renderAgentReplyEmail(row.ticket, context);
+}
+
+/** Store one notification. Never throws: a failed queue must not fail a reply. */
+async function insertOutbox(
   db: { from: (table: string) => any },
   context: MailEnv,
   row: OutboxRow,
-  log: (message: string, error?: unknown) => void = () => {},
-): Promise<boolean> {
+  log: (message: string, error?: unknown) => void,
+): Promise<QueueAttempt> {
   const to = (row.toEmail ?? "").trim();
-  if (!to) return false;
-  const rendered = row.kind === "new_ticket"
-    ? renderNewTicketEmail(row.ticket, context)
-    : row.kind === "customer_reply"
-    ? renderCustomerReplyEmail(row.ticket, context)
-    : renderAgentReplyEmail(row.ticket, context);
+  if (!to) return { queued: false, id: null };
+  const rendered = renderForKind(row, context);
   try {
-    const { error } = await db.from("support_email_outbox").insert({
+    const { data, error } = await db.from("support_email_outbox").insert({
       ticket_id: row.ticketId,
       message_id: row.messageId,
       kind: row.kind,
@@ -156,16 +191,105 @@ export async function queueEmail(
       body: rendered.body,
       status: "pending",
       last_error: mailConfigured(context) ? "" : "not_configured",
-    });
+    }).select("id").single();
     if (error) {
       log("support email was not queued", error);
-      return false;
+      return { queued: false, id: null };
     }
-    return true;
+    return { queued: true, id: data?.id ?? null };
   } catch (err) {
     log("support email was not queued", err);
-    return false;
+    return { queued: false, id: null };
   }
+}
+
+/** Queue one notification. Never throws: a failed queue must not fail a reply. */
+export async function queueEmail(
+  db: { from: (table: string) => any },
+  context: MailEnv,
+  row: OutboxRow,
+  log: (message: string, error?: unknown) => void = () => {},
+): Promise<boolean> {
+  return (await insertOutbox(db, context, row, log)).queued;
+}
+
+/**
+ * Queue one notification and report what really happened to it.
+ *
+ * This is the only path the support desk should use when it tells an operator
+ * "the customer was emailed". A missing address writes no row at all, because
+ * an outbox row with no recipient is a lie that drains into nothing.
+ */
+export async function notify(
+  db: { from: (table: string) => any },
+  context: MailEnv,
+  row: OutboxRow,
+  fetchImpl: typeof fetch | null,
+  log: (message: string, error?: unknown) => void = () => {},
+): Promise<NotificationResult> {
+  const to = (row.toEmail ?? "").trim();
+  if (!to) {
+    return {
+      state: "no_address",
+      reason: "",
+      recipient: "",
+      outbox_id: null,
+      will_retry: false,
+    };
+  }
+
+  const stored = await insertOutbox(db, context, row, log);
+  if (!stored.queued) {
+    return {
+      state: "failed",
+      reason: "the notification could not be stored",
+      recipient: to,
+      outbox_id: null,
+      will_retry: false,
+    };
+  }
+
+  const base = {
+    recipient: to,
+    outbox_id: stored.id,
+  };
+
+  if (!mailConfigured(context)) {
+    return {
+      ...base,
+      state: "not_configured",
+      reason: "",
+      will_retry: true,
+    };
+  }
+  if (!fetchImpl) {
+    return { ...base, state: "queued", reason: "", will_retry: true };
+  }
+
+  const rendered = renderForKind(row, context);
+  const outcome = await attemptSend(db, context, fetchImpl, {
+    id: stored.id,
+    to_email: to,
+    subject: rendered.subject,
+    body: rendered.body,
+    attempts: 0,
+  });
+  if (outcome.ok) {
+    return { ...base, state: "sent", reason: "", will_retry: false };
+  }
+  return {
+    ...base,
+    state: "failed",
+    reason: shortReason(outcome.error),
+    // The row stays `pending` until the fifth attempt, so support-mail retries.
+    will_retry: outcome.attempts < MAX_ATTEMPTS,
+  };
+}
+
+/** One line, short enough to show an operator without a log viewer. */
+function shortReason(error: string): string {
+  const flat = String(error ?? "").replace(/\s+/g, " ").trim().slice(0, 160);
+  return flat || "send failed";
 }
 
 export interface DeliveryResult {
@@ -212,6 +336,49 @@ async function sendWithResend(
 }
 
 /**
+ * Send one stored row and record the outcome on it. Shared by the reply path
+ * (which reports to the desk) and the backlog drain (which only counts).
+ */
+async function attemptSend(
+  db: { from: (table: string) => any },
+  context: MailEnv,
+  fetchImpl: typeof fetch,
+  row: { id: unknown; to_email: string; subject: string; body: string; attempts?: number },
+): Promise<{ ok: boolean; error: string; attempts: number }> {
+  const attempts = Number(row.attempts ?? 0) + 1;
+  try {
+    const outcome = await sendWithResend(
+      fetchImpl,
+      context,
+      String(row.to_email),
+      { subject: String(row.subject), body: String(row.body) },
+      context.desk || undefined,
+    );
+    if (outcome.ok) {
+      await db.from("support_email_outbox").update({
+        status: "sent",
+        attempts,
+        last_error: "",
+        sent_at: new Date().toISOString(),
+      }).eq("id", row.id);
+      return { ok: true, error: "", attempts };
+    }
+    await db.from("support_email_outbox").update({
+      status: attempts >= MAX_ATTEMPTS ? "failed" : "pending",
+      attempts,
+      last_error: outcome.error.slice(0, 500),
+    }).eq("id", row.id);
+    return { ok: false, error: outcome.error, attempts };
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : "send failed",
+      attempts,
+    };
+  }
+}
+
+/**
  * Send what is due. Called after every support action and by support-mail on a
  * schedule, so a backlog drains on its own once a provider key exists.
  */
@@ -249,34 +416,11 @@ export async function deliverPending(
   }
 
   for (const row of rows) {
-    try {
-      const outcome = await sendWithResend(
-        fetchImpl,
-        context,
-        String(row.to_email),
-        { subject: String(row.subject), body: String(row.body) },
-        context.desk || undefined,
-      );
-      const attempts = Number(row.attempts ?? 0) + 1;
-      if (outcome.ok) {
-        result.sent += 1;
-        await db.from("support_email_outbox").update({
-          status: "sent",
-          attempts,
-          last_error: "",
-          sent_at: new Date().toISOString(),
-        }).eq("id", row.id);
-      } else {
-        result.failed += 1;
-        await db.from("support_email_outbox").update({
-          status: attempts >= MAX_ATTEMPTS ? "failed" : "pending",
-          attempts,
-          last_error: outcome.error.slice(0, 500),
-        }).eq("id", row.id);
-      }
-    } catch (err) {
+    const outcome = await attemptSend(db, context, fetchImpl, row);
+    if (outcome.ok) {
+      result.sent += 1;
+    } else {
       result.failed += 1;
-      log("support email send threw", err);
     }
   }
   return result;

@@ -14,6 +14,7 @@ import {
   type TicketListItem,
   type TicketStatus,
 } from "../lib/support";
+import { useDebouncedValue } from "../lib/useDebouncedValue";
 
 const FILTERS: Array<{ value: TicketStatus | ""; label: string }> = [
   { value: "", label: "All" },
@@ -41,12 +42,13 @@ export default function SupportList() {
   const [consent, setConsent] = useState(false);
   const [sending, setSending] = useState(false);
   const [sendError, setSendError] = useState<string | null>(null);
+  const debouncedQuery = useDebouncedValue(query, 300);
 
   const load = useCallback(async () => {
     setLoading(true);
     setError(null);
     try {
-      const data = await listTickets({ scope: "org", status, q: query });
+      const data = await listTickets({ scope: "org", status, q: debouncedQuery });
       setTickets(data.tickets);
       setCounts(data.counts);
     } catch (err) {
@@ -54,7 +56,7 @@ export default function SupportList() {
     } finally {
       setLoading(false);
     }
-  }, [status, query]);
+  }, [status, debouncedQuery]);
 
   useEffect(() => {
     void load();
@@ -69,7 +71,7 @@ export default function SupportList() {
     }
     setSending(true);
     try {
-      const result = await createTicket({ subject, body, category });
+      const result = await createTicket({ subject, body, category, consent });
       setSubject("");
       setBody("");
       setConsent(false);
