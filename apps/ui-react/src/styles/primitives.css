@@ -1,0 +1,651 @@
+/* ==========================================================================
+   CA Unpacker — React primitives
+   --------------------------------------------------------------------------
+   Scoping contract: every selector in this file begins with `.cu-root`.
+   (The token file may also open with `.cu-root[data-cu-theme=...]`, which is
+   still a `.cu-root` compound.) That means this layer cannot match a single
+   element outside a React screen, cannot be reordered into the legacy cascade,
+   and cannot restyle the legacy pages it is mounted beside.
+   ========================================================================== */
+
+.cu-root,
+.cu-root *,
+.cu-root *::before,
+.cu-root *::after {
+  box-sizing: border-box;
+}
+
+.cu-root :focus-visible {
+  outline: 2px solid var(--cu-focus);
+  outline-offset: 1px;
+  border-radius: var(--cu-radius-sm);
+}
+
+.cu-root ::selection {
+  background: var(--cu-accent-wash);
+  color: var(--cu-ink);
+}
+
+/* ---------- tone utilities ------------------------------------------------ */
+
+.cu-root .cu-tone-ok {
+  color: var(--cu-ok);
+}
+.cu-root .cu-tone-warn {
+  color: var(--cu-warn);
+}
+.cu-root .cu-tone-bad {
+  color: var(--cu-bad);
+}
+.cu-root .cu-tone-mute {
+  color: var(--cu-ink-2);
+}
+
+/* ---------- screen scaffolding -------------------------------------------- */
+
+.cu-root .cu-screen {
+  display: grid;
+  gap: var(--cu-space-8);
+  padding: var(--cu-space-8) var(--cu-space-10) var(--cu-space-11);
+  background: var(--cu-ground);
+  color: var(--cu-ink);
+  min-width: 0;
+}
+
+.cu-root .cu-screen__head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--cu-space-7);
+  flex-wrap: wrap;
+}
+
+.cu-root .cu-screen__titles {
+  min-width: 0;
+}
+
+.cu-root .cu-kicker {
+  margin: 0 0 var(--cu-space-2);
+  font-size: var(--cu-text-label);
+  line-height: var(--cu-leading-label);
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--cu-ink-3);
+}
+
+.cu-root .cu-title {
+  margin: 0;
+  font-size: var(--cu-text-display);
+  line-height: var(--cu-leading-display);
+  letter-spacing: var(--cu-track-display);
+  font-weight: 600;
+  color: var(--cu-ink);
+}
+
+.cu-root .cu-lede {
+  margin: var(--cu-space-2) 0 0;
+  max-width: 74ch;
+  font-size: var(--cu-text-body);
+  line-height: var(--cu-leading-body);
+  color: var(--cu-ink-2);
+}
+
+.cu-root .cu-section {
+  display: grid;
+  gap: var(--cu-space-3);
+  min-width: 0;
+}
+
+.cu-root .cu-section__head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--cu-space-5);
+  flex-wrap: wrap;
+}
+
+.cu-root .cu-section__title {
+  margin: 0;
+  font-size: var(--cu-text-headline);
+  line-height: var(--cu-leading-headline);
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  color: var(--cu-ink);
+}
+
+.cu-root .cu-section__note {
+  margin: 0;
+  font-size: var(--cu-text-label);
+  line-height: var(--cu-leading-label);
+  color: var(--cu-ink-2);
+}
+
+/* ---------- stat card ------------------------------------------------------ */
+
+.cu-root .cu-stats {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+  gap: var(--cu-space-5);
+}
+
+.cu-root .cu-stat {
+  display: grid;
+  grid-template-rows: auto 1fr auto;
+  gap: var(--cu-space-2);
+  padding: var(--cu-space-5) var(--cu-space-6);
+  background: var(--cu-surface);
+  border: 1px solid var(--cu-border);
+  border-radius: var(--cu-radius-lg);
+  min-width: 0;
+}
+
+.cu-root .cu-stat__label {
+  display: flex;
+  align-items: center;
+  gap: var(--cu-space-2);
+  margin: 0;
+  font-size: var(--cu-text-label);
+  line-height: var(--cu-leading-label);
+  font-weight: 500;
+  letter-spacing: 0.02em;
+  color: var(--cu-ink-2);
+}
+
+/* a 2px-radius square, the same state vocabulary as the client rail */
+.cu-root .cu-stat__mark {
+  width: 8px;
+  height: 8px;
+  flex: 0 0 8px;
+  border-radius: var(--cu-radius-xs);
+  background: var(--cu-ink-3);
+}
+
+.cu-root .cu-stat__mark[data-tone="ok"] {
+  background: var(--cu-ok);
+}
+.cu-root .cu-stat__mark[data-tone="warn"] {
+  background: var(--cu-warn);
+}
+.cu-root .cu-stat__mark[data-tone="bad"] {
+  background: var(--cu-bad);
+}
+.cu-root .cu-stat__mark[data-tone="accent"] {
+  background: var(--cu-accent);
+}
+
+.cu-root .cu-stat__figure {
+  margin: 0;
+  align-self: end;
+  font-family: var(--cu-font-figure);
+  font-size: var(--cu-text-display);
+  font-weight: 500;
+  line-height: 1.15;
+  letter-spacing: -0.01em;
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: "tnum" 1;
+  color: var(--cu-ink);
+  overflow-wrap: anywhere;
+}
+
+.cu-root .cu-stat__figure[data-unit="currency"] {
+  letter-spacing: 0;
+}
+
+.cu-root .cu-stat__foot {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--cu-space-3);
+  padding-top: var(--cu-space-2);
+  border-top: 1px solid var(--cu-border);
+  font-size: var(--cu-text-label);
+  line-height: var(--cu-leading-label);
+  color: var(--cu-ink-2);
+}
+
+.cu-root .cu-stat__meta {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cu-root .cu-stat__delta {
+  font-family: var(--cu-font-figure);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  color: var(--cu-ink-2);
+}
+
+.cu-root .cu-stat__delta[data-tone="ok"] {
+  color: var(--cu-ok);
+}
+.cu-root .cu-stat__delta[data-tone="warn"] {
+  color: var(--cu-warn);
+}
+.cu-root .cu-stat__delta[data-tone="bad"] {
+  color: var(--cu-bad);
+}
+
+/* ---------- data table ------------------------------------------------------ */
+
+.cu-root .cu-table {
+  border: 1px solid var(--cu-border);
+  border-radius: var(--cu-radius-lg);
+  background: var(--cu-surface);
+  overflow: hidden;
+  min-width: 0;
+}
+
+.cu-root .cu-table__scroll {
+  /* The header sticks inside this box. The page itself never scrolls. */
+  max-height: var(--cu-table-max-h, 320px);
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+
+.cu-root .cu-table__el {
+  /* Fixed layout pins the columns; min-width is the floor below which the
+     wrapper scrolls instead of squeezing a header into an ellipsis. */
+  width: 100%;
+  min-width: var(--cu-table-min-w, 860px);
+  table-layout: fixed;
+  /* separate is required: the collapsed border model drops position: sticky
+     on <th> in Chromium. This is the defect the legacy table has. */
+  border-collapse: separate;
+  border-spacing: 0;
+}
+
+.cu-root .cu-table__el th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  /* opaque, or rows show through the header as they pass under it */
+  background: var(--cu-surface-2);
+  border-bottom: 1px solid var(--cu-border-strong);
+  padding: var(--cu-space-3) var(--cu-space-4);
+  text-align: left;
+  vertical-align: bottom;
+  font-size: var(--cu-text-label);
+  font-weight: 500;
+  line-height: 1.3;
+  letter-spacing: 0.02em;
+  color: var(--cu-ink-2);
+  /* the header never truncates: it wraps to a second line instead */
+  white-space: normal;
+  overflow: visible;
+  text-overflow: clip;
+  word-break: normal;
+  hyphens: none;
+}
+
+.cu-root .cu-table__el th[data-align="right"],
+.cu-root .cu-table__el td[data-align="right"] {
+  text-align: right;
+}
+
+.cu-root .cu-table__el td {
+  height: var(--cu-row-h);
+  padding: 0 var(--cu-space-4);
+  border-bottom: 1px solid var(--cu-border);
+  font-size: var(--cu-text-body);
+  line-height: var(--cu-leading-body);
+  color: var(--cu-ink);
+  vertical-align: middle;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cu-root .cu-table__el tbody tr:last-child td {
+  border-bottom: 0;
+}
+
+.cu-root .cu-table__el tbody tr:hover td {
+  background: var(--cu-surface-3);
+}
+
+.cu-root .cu-table__el tbody tr[data-selected="true"] td {
+  background: var(--cu-accent-wash);
+}
+
+.cu-root .cu-table__el .cu-num {
+  font-family: var(--cu-font-figure);
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: "tnum" 1;
+  font-size: var(--cu-text-figure);
+}
+
+.cu-root .cu-table__el .cu-id {
+  font-family: var(--cu-font-figure);
+  font-size: var(--cu-text-label);
+  letter-spacing: 0.01em;
+  color: var(--cu-ink-2);
+}
+
+/* the one column that must never wrap or clip */
+.cu-root .cu-table__el th[data-col="actions"],
+.cu-root .cu-table__el td[data-col="actions"] {
+  white-space: nowrap;
+  text-align: right;
+  overflow: visible;
+  text-overflow: clip;
+}
+
+.cu-root .cu-table__actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--cu-space-2);
+  flex-wrap: nowrap;
+}
+
+.cu-root .cu-table__foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--cu-space-5);
+  padding: var(--cu-space-3) var(--cu-space-4);
+  border-top: 1px solid var(--cu-border);
+  background: var(--cu-surface-2);
+  font-size: var(--cu-text-label);
+  line-height: var(--cu-leading-label);
+  color: var(--cu-ink-2);
+}
+
+.cu-root .cu-table__foot strong {
+  font-family: var(--cu-font-figure);
+  font-variant-numeric: tabular-nums;
+  font-weight: 500;
+  color: var(--cu-ink);
+}
+
+/* ---------- buttons and pills ---------------------------------------------- */
+
+.cu-root .cu-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--cu-space-2);
+  height: var(--cu-control-h-compact);
+  padding: 0 var(--cu-space-4);
+  border-radius: var(--cu-radius-lg);
+  border: 1px solid var(--cu-border-strong);
+  background: var(--cu-surface);
+  color: var(--cu-ink);
+  font-family: inherit;
+  font-size: var(--cu-text-title);
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.cu-root .cu-btn:hover {
+  background: var(--cu-surface-3);
+}
+
+.cu-root .cu-btn--primary {
+  background: var(--cu-accent);
+  border-color: transparent;
+  color: var(--cu-accent-ink);
+}
+
+.cu-root .cu-btn--primary:hover {
+  background: var(--cu-accent-hover);
+}
+
+.cu-root .cu-btn--ghost {
+  background: transparent;
+  border-color: transparent;
+  color: var(--cu-ink-2);
+}
+
+.cu-root .cu-btn--ghost:hover {
+  background: var(--cu-surface-3);
+  color: var(--cu-ink);
+}
+
+.cu-root .cu-btn[aria-pressed="true"] {
+  background: var(--cu-accent-wash);
+  color: var(--cu-accent);
+  border-color: transparent;
+}
+
+.cu-root .cu-btn--danger {
+  border-color: var(--cu-border-strong);
+  color: var(--cu-bad);
+}
+
+.cu-root .cu-btn--danger:hover {
+  background: var(--cu-bad-wash);
+}
+
+.cu-root .cu-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--cu-space-2);
+  height: 22px;
+  padding: 0 var(--cu-space-3);
+  border-radius: var(--cu-radius-md);
+  border: 1px solid var(--cu-border-strong);
+  background: transparent;
+  font-size: var(--cu-text-label);
+  line-height: 1;
+  font-weight: 500;
+  white-space: nowrap;
+  color: var(--cu-ink-2);
+}
+
+.cu-root .cu-pill[data-tone="ok"] {
+  border-color: transparent;
+  background: var(--cu-ok-wash);
+  color: var(--cu-ok);
+}
+.cu-root .cu-pill[data-tone="warn"] {
+  border-color: transparent;
+  background: var(--cu-warn-wash);
+  color: var(--cu-warn);
+}
+.cu-root .cu-pill[data-tone="bad"] {
+  border-color: transparent;
+  background: var(--cu-bad-wash);
+  color: var(--cu-bad);
+}
+.cu-root .cu-pill[data-tone="accent"] {
+  border-color: transparent;
+  background: var(--cu-accent-wash);
+  color: var(--cu-accent);
+}
+
+.cu-root .cu-dot {
+  width: 6px;
+  height: 6px;
+  flex: 0 0 6px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.cu-root .cu-dot[data-live="true"] {
+  animation: cu-pulse 1.6s ease-in-out infinite;
+}
+
+/* ---------- empty / loading / error state ----------------------------------- */
+
+.cu-root .cu-state {
+  display: grid;
+  justify-items: center;
+  align-content: center;
+  gap: var(--cu-space-3);
+  padding: var(--cu-space-11) var(--cu-space-7);
+  min-height: 168px;
+  text-align: center;
+  background: var(--cu-surface);
+  border: 1px solid var(--cu-border);
+  border-radius: var(--cu-radius-lg);
+  color: var(--cu-ink);
+}
+
+.cu-root .cu-state__icon {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border: 1px solid var(--cu-border-strong);
+  border-radius: var(--cu-radius-md);
+  color: var(--cu-ink-2);
+}
+
+.cu-root .cu-state[data-variant="error"] .cu-state__icon,
+.cu-root .cu-state[data-variant="unavailable"] .cu-state__icon {
+  color: var(--cu-warn);
+  border-color: var(--cu-warn);
+}
+
+.cu-root .cu-state__title {
+  margin: 0;
+  font-size: var(--cu-text-headline);
+  line-height: var(--cu-leading-headline);
+  font-weight: 600;
+}
+
+.cu-root .cu-state__body {
+  margin: 0;
+  max-width: 48ch;
+  font-size: var(--cu-text-body);
+  line-height: var(--cu-leading-body);
+  color: var(--cu-ink-2);
+}
+
+.cu-root .cu-state__actions {
+  display: flex;
+  gap: var(--cu-space-3);
+  margin-top: var(--cu-space-2);
+  flex-wrap: wrap;
+  justify-content: center;
+}
+
+/* loading skeleton: opacity only, and it stops under reduced motion */
+.cu-root .cu-skeleton {
+  display: grid;
+  gap: var(--cu-space-3);
+  width: 100%;
+  max-width: 520px;
+  margin-top: var(--cu-space-2);
+}
+
+.cu-root .cu-skeleton__bar {
+  height: 10px;
+  border-radius: var(--cu-radius-xs);
+  background: var(--cu-border-strong);
+  animation: cu-skeleton 1.4s ease-in-out infinite;
+}
+
+.cu-root .cu-skeleton__bar:nth-child(2) {
+  width: 82%;
+}
+
+.cu-root .cu-skeleton__bar:nth-child(3) {
+  width: 64%;
+}
+
+/* a skeleton bar inside a table cell */
+.cu-root .cu-skeleton__bar--row {
+  display: block;
+  height: 8px;
+  max-width: 100%;
+  margin: 0;
+}
+
+.cu-root .cu-table .cu-state {
+  border: 0;
+  border-radius: 0;
+}
+
+.cu-root .cu-visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  border: 0;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
+@keyframes cu-pulse {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.35;
+  }
+}
+
+@keyframes cu-skeleton {
+  0%,
+  100% {
+    opacity: 0.55;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cu-root *,
+  .cu-root *::before,
+  .cu-root *::after {
+    animation-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.001ms !important;
+  }
+}
+
+/* ---------- demo-only chrome -----------------------------------------------
+   Used by the demo page, never by a screen. Still `.cu-root`-scoped, so the
+   demo can be mounted beside the legacy app without touching it.
+   -------------------------------------------------------------------------- */
+
+.cu-root .cu-demo__bar {
+  display: flex;
+  align-items: center;
+  gap: var(--cu-space-3);
+  flex-wrap: wrap;
+  padding: var(--cu-space-3) var(--cu-space-4);
+  border: 1px solid var(--cu-border);
+  border-radius: var(--cu-radius-lg);
+  background: var(--cu-surface);
+}
+
+.cu-root .cu-demo__bar-sep {
+  width: 1px;
+  height: 20px;
+  background: var(--cu-border);
+}
+
+.cu-root .cu-demo__grid2 {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+  gap: var(--cu-space-5);
+}
+
+.cu-root .cu-demo__log {
+  margin: 0;
+  padding: var(--cu-space-4);
+  max-height: 200px;
+  overflow: auto;
+  background: var(--cu-paper);
+  color: var(--cu-paper-ink);
+  border-radius: var(--cu-radius-md);
+  font-family: var(--cu-font-figure);
+  font-size: var(--cu-text-label);
+  line-height: 1.55;
+  white-space: pre-wrap;
+}
+
+.cu-root .cu-demo__log-line[data-tone="warn"] {
+  color: #8a5a12;
+}

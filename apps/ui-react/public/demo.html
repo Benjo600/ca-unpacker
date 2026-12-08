@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>CA Unpacker — React foundation (built bundle)</title>
+    <style>
+      /* Page chrome for this demo file only. Not part of the layer. */
+      html,
+      body {
+        margin: 0;
+        padding: 0;
+        background: #fffdf8;
+      }
+      /* Page chrome for this demo file only: the root fills the window so the
+         React ground paints edge to edge. Not part of the layer. */
+      #ca-react-demo-root {
+        min-height: 100vh;
+      }
+    </style>
+  </head>
+  <body>
+    <!--
+      This file is copied verbatim from apps/ui-react/public/ by `vite build`.
+      It loads the built bundle with a CLASSIC script tag - no type="module" -
+      because Chromium refuses module scripts over file://. Open this file
+      directly (file:///...\dist\demo.html) to test the shipping shape.
+    -->
+    <div id="ca-react-demo-root" data-ca-react-screen="demo"></div>
+    <script src="./ui-react.js"></script>
+    <noscript>The demo needs JavaScript enabled.</noscript>
+  </body>
+</html>

@@ -1,0 +1,28 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>CA Unpacker — React foundation (dev)</title>
+    <style>
+      /* Dev page chrome only. The layer's own styles are injected by the
+         bundle and are all scoped under .cu-root. */
+      html,
+      body {
+        margin: 0;
+        padding: 0;
+        background: #fffdf8;
+      }
+      /* Page chrome for the demo only: makes the root fill the window so the
+         React ground paints edge to edge. Not part of the layer. */
+      #ca-react-demo-root {
+        min-height: 100vh;
+      }
+    </style>
+  </head>
+  <body>
+    <!-- The only wiring a converted pane needs: one element, one attribute. -->
+    <div id="ca-react-demo-root" data-ca-react-screen="demo"></div>
+    <script type="module" src="/src/index.ts"></script>
+  </body>
+</html>

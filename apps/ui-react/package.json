@@ -1,0 +1,27 @@
+{
+  "name": "ca-unpacker-ui-react",
+  "private": true,
+  "version": "0.1.0",
+  "description": "React foundation for the CA Unpacker desktop UI. Builds a single classic-script bundle that loads over file:// inside WebView2.",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "typecheck": "tsc --noEmit",
+    "build": "tsc --noEmit && vite build",
+    "check:bundle": "node scripts/inspect-bundle.mjs",
+    "check:contrast": "node scripts/contrast.mjs",
+    "check": "npm run check:bundle && npm run check:contrast",
+    "verify:file": "node scripts/verify-file-url.mjs"
+  },
+  "dependencies": {
+    "react": "19.0.0",
+    "react-dom": "19.0.0"
+  },
+  "devDependencies": {
+    "@types/react": "^19.0.10",
+    "@types/react-dom": "^19.0.4",
+    "@vitejs/plugin-react": "^4.3.4",
+    "typescript": "~5.7.3",
+    "vite": "^6.1.0"
+  }
+}

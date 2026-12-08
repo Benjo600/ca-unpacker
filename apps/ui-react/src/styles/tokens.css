@@ -1,0 +1,214 @@
+/* ==========================================================================
+   CA Unpacker — React layer design tokens
+   --------------------------------------------------------------------------
+   Everything in this file lives on `.cu-root`. Nothing is declared on :root
+   and no selector reaches outside a `.cu-root` subtree, so mounting a React
+   screen next to the legacy pages cannot restyle the legacy pages.
+
+   Value sources, in priority order:
+
+   1. The live shell. `apps/ui/skin/studio.css` re-points --color-text,
+      --surface-card, --color-primary and friends per theme. Every --cu-*
+      token below reads the host variable first, so a React screen inherits
+      whatever theme the practice desk is currently in and never fights it.
+   2. DESIGN.md, as the documented fallback when there is no shell (the
+      standalone demo, a browser, a test). Light values come from the light
+      parity set, dark values from the canonical frontmatter.
+
+   Rules carried over from DESIGN.md:
+   - one signal colour (cobalt) for action and selection, never for meaning;
+   - amber for "a human must look", green/red for state only;
+   - hairlines and tonal steps for structure, no shadow for depth;
+   - 6px radius ceiling; 11px type floor; figures are mono and tabular;
+   - two font families, no third face, no glyph icon font.
+
+   One deliberate deviation, recorded so it is not mistaken for drift: the
+   light-theme `ok` ink is #177a33, not DESIGN.md's #1a7f37. The documented
+   green measures 4.49:1 against the ok wash (#e7f4ec) — one hundredth under
+   AA at 11px — while one step darker measures 4.80:1. scripts/contrast.mjs
+   fails the build on any pair below 4.5:1, so the shift is enforced, not
+   remembered.
+   ========================================================================== */
+
+.cu-root {
+  /* ---- type families ---------------------------------------------------- */
+  --cu-font-ui: var(
+    --font-sans,
+    "Segoe UI Variable Text",
+    "Segoe UI Variable",
+    "Segoe UI",
+    system-ui,
+    sans-serif
+  );
+  --cu-font-figure: var(
+    --font-mono,
+    "Cascadia Mono",
+    "Spline Sans Mono",
+    Consolas,
+    ui-monospace,
+    monospace
+  );
+
+  /* ---- type scale (11px floor, 13px body) ------------------------------- */
+  --cu-text-display: 17px;
+  --cu-leading-display: 1.2;
+  --cu-track-display: -0.015em;
+  --cu-text-headline: 13px;
+  --cu-leading-headline: 1.3;
+  --cu-text-title: 12px;
+  --cu-leading-title: 1.4;
+  --cu-text-body: 13px;
+  --cu-leading-body: 1.45;
+  --cu-text-label: 11px;
+  --cu-leading-label: 1.4;
+  --cu-text-figure: 13px;
+
+  /* ---- spacing scale --------------------------------------------------- */
+  --cu-space-1: 2px;
+  --cu-space-2: 6px;
+  --cu-space-3: 8px;
+  --cu-space-4: 10px;
+  --cu-space-5: 12px;
+  --cu-space-6: 14px;
+  --cu-space-7: 16px;
+  --cu-space-8: 18px;
+  --cu-space-9: 20px;
+  --cu-space-10: 22px;
+  --cu-space-11: 28px;
+  --cu-space-12: 32px;
+
+  /* ---- shape ----------------------------------------------------------- */
+  --cu-radius-xs: 2px;
+  --cu-radius-sm: 3px;
+  --cu-radius-md: 4px;
+  --cu-radius-lg: 6px; /* ceiling */
+
+  /* ---- control heights (system constants, not per-view choices) -------- */
+  --cu-control-h: 34px;
+  --cu-control-h-compact: 28px;
+  --cu-row-h: 42px;
+
+  /* ---- colour: inherits the shell, falls back to DESIGN.md light -------- */
+  --cu-ground: var(--surface-card, #fffdf8);
+  --cu-surface: var(--color-surface, #ffffff);
+  --cu-surface-2: var(--surface-head, #f3efe5);
+  --cu-surface-3: var(--surface-hover, #f7f3e9);
+
+  --cu-ink: var(--color-text, #1c2a3a);
+  --cu-ink-2: var(--color-text-secondary, #5b6b7c);
+  --cu-ink-3: var(--color-text-muted, #5f6c78);
+
+  --cu-border: var(--color-border, rgba(28, 42, 58, 0.14));
+  --cu-border-strong: var(--color-border-strong, rgba(28, 42, 58, 0.24));
+
+  --cu-accent: var(--color-primary, #2a5bd7);
+  --cu-accent-hover: var(--color-primary-hover, #2450c2);
+  --cu-accent-ink: var(--color-on-primary, #ffffff);
+  --cu-accent-wash: var(--studio-signal-wash, rgba(42, 91, 215, 0.1));
+
+  --cu-ok: var(--color-success, #177a33);
+  --cu-ok-wash: var(--wash-ok, #e7f4ec);
+  --cu-warn: var(--color-warning, #8a5a12);
+  --cu-warn-wash: var(--wash-warn, #fff0dd);
+  --cu-bad: var(--color-error, #b3261e);
+  --cu-bad-wash: var(--wash-bad, #fbe9e9);
+
+  --cu-focus: var(--color-focus, #2a5bd7);
+  --cu-focus-ring: var(--color-focus-ring, rgba(42, 91, 215, 0.32));
+
+  /* document ground: a source or an export never wears panel chrome */
+  --cu-paper: var(--paper, #e9ebed);
+  --cu-paper-ink: #22262b;
+  --cu-paper-rule: rgba(34, 38, 43, 0.16);
+
+  color: var(--cu-ink);
+  background: var(--cu-ground);
+  font-family: var(--cu-font-ui);
+  font-size: var(--cu-text-body);
+  line-height: var(--cu-leading-body);
+  -webkit-font-smoothing: antialiased;
+}
+
+/* --------------------------------------------------------------------------
+   Forced light. Used by the demo's theme switch, and available if a React
+   screen ever has to sit on a light sheet inside a dark shell.
+   -------------------------------------------------------------------------- */
+.cu-root[data-cu-theme="light"] {
+  --cu-ground: #fffdf8;
+  --cu-surface: #ffffff;
+  --cu-surface-2: #f3efe5;
+  --cu-surface-3: #f7f3e9;
+
+  --cu-ink: #1c2a3a;
+  --cu-ink-2: #5b6b7c;
+  --cu-ink-3: #5f6c78;
+
+  --cu-border: rgba(28, 42, 58, 0.14);
+  --cu-border-strong: rgba(28, 42, 58, 0.24);
+
+  --cu-accent: #2a5bd7;
+  --cu-accent-hover: #2450c2;
+  --cu-accent-ink: #ffffff;
+  --cu-accent-wash: rgba(42, 91, 215, 0.1);
+
+  --cu-ok: #177a33;
+  --cu-ok-wash: #e7f4ec;
+  --cu-warn: #8a5a12;
+  --cu-warn-wash: #fff0dd;
+  --cu-bad: #b3261e;
+  --cu-bad-wash: #fbe9e9;
+
+  --cu-focus: #2a5bd7;
+  --cu-focus-ring: rgba(42, 91, 215, 0.32);
+
+  --cu-paper: #e9ebed;
+  --cu-paper-ink: #22262b;
+  --cu-paper-rule: rgba(34, 38, 43, 0.16);
+
+  color-scheme: light;
+}
+
+/* --------------------------------------------------------------------------
+   Forced dark. DESIGN.md frontmatter, verbatim.
+   -------------------------------------------------------------------------- */
+.cu-root[data-cu-theme="dark"] {
+  --cu-ground: #0b0d0f;
+  --cu-surface: #111417;
+  --cu-surface-2: #171b1f;
+  --cu-surface-3: #1c2126;
+
+  --cu-ink: #eceef1;
+  --cu-ink-2: #98a2ad;
+  --cu-ink-3: #7c8794;
+
+  --cu-border: rgba(255, 255, 255, 0.08);
+  --cu-border-strong: rgba(255, 255, 255, 0.14);
+
+  --cu-accent: #4c7dff;
+  --cu-accent-hover: #6b93ff;
+  --cu-accent-ink: #0b0d0f;
+  --cu-accent-wash: rgba(76, 125, 255, 0.14);
+
+  --cu-ok: #3fb950;
+  --cu-ok-wash: rgba(63, 185, 80, 0.14);
+  --cu-warn: #e0a33e;
+  --cu-warn-wash: rgba(224, 163, 62, 0.14);
+  --cu-bad: #f85149;
+  --cu-bad-wash: rgba(248, 81, 73, 0.14);
+
+  --cu-focus: #4c7dff;
+  --cu-focus-ring: rgba(76, 125, 255, 0.4);
+
+  --cu-paper: #e9ebed;
+  --cu-paper-ink: #22262b;
+  --cu-paper-rule: rgba(34, 38, 43, 0.16);
+
+  color-scheme: dark;
+}
+
+@media (forced-colors: active) {
+  .cu-root {
+    --cu-border: CanvasText;
+    --cu-border-strong: CanvasText;
+  }
+}
