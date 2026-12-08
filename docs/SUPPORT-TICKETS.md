@@ -13,7 +13,7 @@ email.
 | Where | Who | What they get |
 |---|---|---|
 | `/app/support` | any signed-in user of a firm | that firm's tickets: new request, thread, reply, close/reopen |
-| `/ops` | an operator (admin grant + live MFA) | every firm's queue: filter by status, priority, assignee; reply, internal note, status/priority/assign, full change history |
+| `/ops` | an operator (admin grant + live MFA) | every firm's queue: filter by status, priority, assignee; reply, internal note, reopen/close, status/priority/assign, full change history |
 
 A ticket belongs to the **firm**, not the person who opened it, matching billing
 and quotas. Anyone in the firm can read the thread and reply; the unread badge
@@ -91,10 +91,19 @@ SUPPORT_MAIL_SECRET   # bearer for the support-mail cron call
 - Nothing is sent from the request handler itself: the notification is a row in
   `support_email_outbox` first, then the send is attempted (best effort, max 5
   tries, error recorded).
-- **No key set**: rows stay `pending` with `last_error = not_configured` and
-  attempts are *not* burned, so the backlog drains as soon as the key exists. The
-  desk is told "No email was queued — check the mail settings" instead of
-  pretending a customer was notified.
+- The reply response carries `email.state`, which is what the desk shows. The
+  states are `sent`, `queued`, `not_configured`, `no_address` and `failed`; a
+  failed send also carries a short `reason`. `email_queued` is kept for older
+  callers and is true only for `sent`/`queued`.
+- **No customer address**: nothing is written to the outbox and the desk is told
+  "no email was sent". A blank outbox row would drain into nothing and is never
+  created.
+- **No key set**: the row stays `pending` with `last_error = not_configured` and
+  attempts are *not* burned, so the backlog drains as soon as the key exists.
+  The reply is reported as `not_configured`, not `queued`: the customer was not
+  emailed now.
+- A reply is always stored on the thread and visible on the portal whatever
+  happens to the email. Email is a notification, not the message.
 - `support-mail` flushes the backlog on a schedule. Suggested cron: every 5
   minutes, `Authorization: Bearer $SUPPORT_MAIL_SECRET`.
 
@@ -103,12 +112,16 @@ email tells the customer to reply in the portal.
 
 ## Tests
 
-- `apps/web/tests/support-tickets.test.mjs` — 18 tests: reference format, message
+- `apps/web/tests/support-tickets.test.mjs` — 26 tests: reference format, message
   and subject limits, status rules, unread rule, inbox row, counts, the email
-  renderer/queue/retry paths (including "no key = nothing lost"), and the
-  endpoints: firm scoping, another firm's ticket is `404`, desk scope and desk
-  actions refused for a customer, a reply stored as a customer turn and
-  re-opening the thread, a note kept internal and never emailed.
+  renderer/queue/retry paths (including "no key = nothing lost"), the four reply
+  delivery states over the real reply path (`sent`, `failed`, `not_configured`,
+  `no_address`, including "no address writes nothing"), consent as the actual
+  tick, plain customer error text, an explicit desk reopen recorded as
+  `reopened`, and the endpoints: firm scoping, another
+  firm's ticket is `404`, desk scope and desk actions refused for a customer, a
+  reply stored as a customer turn and re-opening the thread, a note kept
+  internal and never emailed.
 - `supabase/tests/support_tickets.sql` — grants revoked for customer roles,
   defaults, unique reference, the internal-note constraint, empty body refused,
   the inbox view picking the newest public message. Needs a database (Docker) to

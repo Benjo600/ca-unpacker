@@ -195,6 +195,12 @@ def _write_cover(
     decision_pairs = [
         (label, int(decision_counts.get(key) or 0)) for label, key in DECISION_LABELS
     ]
+    # Set the cover's layout before the blocks are written: a block widens its
+    # own value column when a figure in crores would not fit, and a width set
+    # afterwards would put the ##### back.
+    sheet.column_dimensions["A"].width = 46
+    sheet.column_dimensions["B"].width = 18
+    sheet.column_dimensions["C"].width = 8
     cover_sheet(
         sheet,
         firm=identity.get("firm") or "",
@@ -221,9 +227,6 @@ def _write_cover(
         legend=LEGEND,
         width=2,
     )
-    sheet.column_dimensions["A"].width = 46
-    sheet.column_dimensions["B"].width = 18
-    sheet.column_dimensions["C"].width = 8
     sheet.freeze_panes = "A2"
     sheet.sheet_view.showGridLines = False
     cover_print_setup(
@@ -285,7 +288,7 @@ def _write_table(sheet, rows: list[dict], identity: dict | None = None) -> None:
     last_row = max(sheet.max_row, 1)
     sheet.auto_filter.ref = f"A1:{last_col}{last_row}"
     sheet.freeze_panes = "A2"
-    set_widths(sheet, WIDTHS)
+    set_widths(sheet, WIDTHS, rows=(1, sheet.max_row))
     footer = identity or {}
     print_setup(
         sheet,

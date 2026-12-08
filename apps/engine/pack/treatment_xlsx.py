@@ -9,7 +9,7 @@ from openpyxl import Workbook
 from openpyxl.utils import get_column_letter
 
 from apps.engine.private_workbook import save_workbook
-from apps.engine.pack.formatting import plural
+from apps.engine.pack.formatting import money_text, plural
 from apps.engine.pack.style import (
     LABEL_FONT,
     MONEY_FORMAT,
@@ -59,9 +59,8 @@ LEGEND = (
 
 
 def _money(value) -> str:
-    if value is None:
-        return ""
-    return f"{float(value):,.2f}"
+    """The amount as prose, sign before the symbol: ``₹1,234.00`` / ``-₹1,234.00``."""
+    return money_text(value)
 
 
 def _observed_text(observed: Mapping | None) -> str:
@@ -72,7 +71,7 @@ def _observed_text(observed: Mapping | None) -> str:
         parts.append(plural(observed["count"], "line"))
     for key, label in (("total", "total"), ("largest", "largest single"), ("turnover", "turnover")):
         if observed.get(key) is not None:
-            parts.append(f"{label} ₹{_money(observed[key])}")
+            parts.append(f"{label} {_money(observed[key])}")
     if observed.get("sales_lines") is not None and observed.get("count") is None:
         parts.append(plural(observed["sales_lines"], "sales line"))
     return " · ".join(parts)
@@ -84,9 +83,9 @@ def _threshold_text(threshold: Mapping | None) -> str:
     amount = threshold.get("amount")
     if amount is None:
         return str(threshold.get("basis") or "")
-    text = f"₹{_money(amount)}"
+    text = _money(amount)
     if threshold.get("enhanced"):
-        text += f" (enhanced ₹{_money(threshold['enhanced'])})"
+        text += f" (enhanced {_money(threshold['enhanced'])})"
     if threshold.get("basis"):
         text += f" {threshold['basis']}"
     if threshold.get("rate"):
@@ -112,6 +111,11 @@ def _write_cover(sheet, treatment: Mapping, identity: dict) -> None:
         identity.get("period") or "",
         f"generated {identity['generated']}",
     ]
+    # Layout first, then the blocks: a block widens its own value column when a
+    # figure would not fit, so a width set afterwards would clip it again.
+    sheet.column_dimensions["A"].width = 46
+    sheet.column_dimensions["B"].width = 18
+    sheet.column_dimensions["C"].width = 8
     cover_sheet(
         sheet,
         firm=identity.get("firm") or "",
@@ -128,9 +132,6 @@ def _write_cover(sheet, treatment: Mapping, identity: dict) -> None:
         legend=LEGEND,
         width=2,
     )
-    sheet.column_dimensions["A"].width = 46
-    sheet.column_dimensions["B"].width = 18
-    sheet.column_dimensions["C"].width = 8
     sheet.freeze_panes = "A2"
     sheet.sheet_view.showGridLines = False
     cover_print_setup(sheet, 2, footer_parts=_footer(identity, "Cover"))
@@ -167,7 +168,7 @@ def _write_flags(sheet, flags: Sequence[Mapping], identity: dict) -> None:
     for excel_row in flagged:
         mark_exception(sheet, excel_row, 1)
 
-    set_widths(sheet, (11, 18, 34, 60, 32, 26, 30, 34, 42))
+    set_widths(sheet, (11, 18, 34, 60, 32, 26, 30, 34, 42), rows=(1, sheet.max_row))
     sheet.freeze_panes = "A2"
     last_col = get_column_letter(len(FLAG_COLS))
     sheet.auto_filter.ref = f"A1:{last_col}{max(sheet.max_row, 1)}"
@@ -234,7 +235,7 @@ def _write_heads(sheet, heads: Sequence[Mapping], unmapped: Mapping | None, iden
             row_height=None,
         )
 
-    set_widths(sheet, (34, 13, 16, 30, 70))
+    set_widths(sheet, (34, 13, 16, 30, 70), rows=(1, sheet.max_row))
     sheet.freeze_panes = "A2"
     last_col = get_column_letter(len(HEAD_COLS))
     sheet.auto_filter.ref = f"A1:{last_col}{max(sheet.max_row, 1)}"
@@ -284,7 +285,7 @@ def _write_profile(sheet, treatment: Mapping, identity: dict) -> None:
         style_body(sheet, 2, sheet.max_row, 2, wrap_cols=(2,), row_height=None)
         for row in range(2, sheet.max_row + 1):
             sheet.cell(row, 1).font = LABEL_FONT
-    set_widths(sheet, (26, 100))
+    set_widths(sheet, (26, 100), rows=(1, sheet.max_row))
     sheet.freeze_panes = "A2"
     print_setup(sheet, 2, header_row=1, footer_parts=_footer(identity, "Profile"))
 

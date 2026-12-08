@@ -26,7 +26,7 @@ from __future__ import annotations
 
 import copy
 import re
-from datetime import datetime
+from decimal import Decimal
 from pathlib import Path
 from typing import Any, Iterable, Mapping, Sequence
 
@@ -36,7 +36,7 @@ from openpyxl.utils import get_column_letter
 from openpyxl.worksheet.hyperlink import Hyperlink
 from openpyxl.worksheet.properties import PageSetupProperties
 
-from apps.engine.pack.formatting import INR_MONEY_FORMAT, plural
+from apps.engine.pack.formatting import INR_MONEY_FORMAT, plural, rendered_length
 
 # --- palette ---------------------------------------------------------------
 # Every colour in a pack comes from here.  Nothing else defines a colour.
@@ -355,8 +355,56 @@ def mark_exception(sheet, row: int, col: int, tint: bool = True) -> None:
     cell.border = EXCEPTION_BORDER
 
 
-def set_widths(sheet, widths: Sequence[int]) -> None:
+def set_widths(
+    sheet,
+    widths: Sequence[int],
+    *,
+    rows: tuple[int, int] | None = None,
+    pad: int = 2,
+    text_cap: int = 64,
+    number_cap: int = 40,
+) -> None:
+    """Set a sheet's column widths, then widen any column that cannot fit.
+
+    ``widths`` is the writer's preferred layout: it stays the floor, so the
+    calm look of a pack is never disturbed.  When *rows* names the table's
+    first and last row (header included), each column is measured against the
+    text Excel actually draws for the cells in that band - a rupee amount with
+    its format applied, not the bare number - and widened if it would otherwise
+    render as ``#####`` or bleed into the column beside it.  Covers pass no
+    *rows*: their prose is meant to run across the page.
+
+    ``text_cap`` keeps one long description from turning a column into a
+    billboard; ``number_cap`` does the same for money, which never needs more
+    than 40 characters even in crores.
+    """
     for index, width in enumerate(widths, start=1):
+        sheet.column_dimensions[get_column_letter(index)].width = width
+    if rows is None:
+        return
+    first_row, last_row = rows
+    needed: dict[int, int] = {
+        index: width for index, width in enumerate(widths, start=1)
+    }
+    for row_index in range(max(first_row, 1), min(last_row, sheet.max_row) + 1):
+        for col_index in range(1, len(widths) + 1):
+            cell = sheet.cell(row_index, col_index)
+            if cell.value is None:
+                continue
+            if cell.alignment is not None and cell.alignment.wrap_text:
+                # Wrapped text is clipped to the column by design, not by width.
+                continue
+            length = rendered_length(cell.value, cell.number_format)
+            if not length:
+                continue
+            is_number = isinstance(cell.value, (int, float, Decimal)) and not isinstance(
+                cell.value, bool
+            )
+            cap = number_cap if is_number else text_cap
+            wanted = min(length + pad, cap)
+            if wanted > needed.get(col_index, 0):
+                needed[col_index] = wanted
+    for index, width in needed.items():
         sheet.column_dimensions[get_column_letter(index)].width = width
 
 
@@ -420,8 +468,15 @@ def cover_print_setup(sheet, ncols: int = 3, footer_parts: Sequence[str] = ()) -
 # cover / contents
 # ---------------------------------------------------------------------------
 def generated_stamp() -> str:
-    """The local date and time a pack was written, in DD-MM-YYYY HH:MM."""
-    return datetime.now().strftime("%d-%m-%Y %H:%M")
+    """The local date and time a pack was written, in DD-MM-YYYY HH:MM.
+
+    This is the fallback for a writer that was handed no identity.  The
+    pipeline computes one moment for the whole pack and passes it in, so every
+    workbook of one pack carries the same clock reading.
+    """
+    from apps.engine.timestamps import display_stamp
+
+    return display_stamp()
 
 
 def is_cover_sheet(name: str) -> bool:
@@ -450,6 +505,9 @@ _IDENTITY_KEYS: dict[str, tuple[str, ...]] = {
     "firm": ("firm", "firm_name", "practice", "practice_name"),
     "client": ("client", "client_name", "client_label"),
     "period": ("period", "period_label", "return_period", "rtnprd", "fp", "ret_period"),
+    # One pack, one clock: a writer handed the pack's own stamp must print that
+    # stamp, not the moment this particular workbook happened to be written.
+    "generated": ("generated", "generated_at", "generated_stamp"),
 }
 
 
@@ -510,8 +568,26 @@ def cover_identity(
                     break
             if found[key]:
                 break
-    found["generated"] = found["generated"] or generated_stamp()
+    found["generated"] = _normalise_stamp(found["generated"]) or generated_stamp()
     return found
+
+
+def _normalise_stamp(value: str) -> str:
+    """A cover stamp from whatever a source mapping carried.
+
+    A caller may hand over ``generated`` as the ready display string, or as the
+    ISO moment the pipeline computed. Both read the same on the cover; an
+    unparseable value is passed through untouched rather than guessed at.
+    """
+    from apps.engine.timestamps import display_stamp, read_stamp
+
+    text = str(value or "").strip()
+    if not text:
+        return ""
+    if re.fullmatch(r"\d{2}-\d{2}-\d{4} \d{2}:\d{2}", text):
+        return text
+    moment = read_stamp(text)
+    return display_stamp(moment) if moment is not None else text
 
 
 def _rule(sheet, row: int, ncols: int, colour: str | None = None) -> None:
@@ -597,9 +673,16 @@ def cover_pairs(
     heading: str | None = None,
     money_format: str | None = None,
 ) -> int:
-    """A ruled label/value block: bold label in A, value in B."""
+    """A ruled label/value block: bold label in A, value in B.
+
+    The value column is widened when a value cannot fit it - a rupee figure in
+    crores on a cover's "Money at stake" block would otherwise print ``#####``
+    in the one place a CA looks first. Only the value column moves, and only up
+    to a sane width, so a cover's prose still runs across the page.
+    """
     if heading:
         row = cover_heading(sheet, row, heading)
+    widest = 0
     for label, value in pairs:
         label_cell = put(sheet, row, 1, label, LABEL_FONT, _LEFT)
         label_cell.border = ROW_RULE
@@ -613,7 +696,13 @@ def cover_pairs(
                 value_cell.number_format = money_format or MONEY_FORMAT
         else:
             value_cell.alignment = _LEFT
+        widest = max(
+            widest, min(rendered_length(value, value_cell.number_format) + 2, 40)
+        )
         row += 1
+    current = sheet.column_dimensions["B"].width or 0
+    if widest > current:
+        sheet.column_dimensions["B"].width = widest
     return row + 1
 
 

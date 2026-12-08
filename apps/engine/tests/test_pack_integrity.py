@@ -152,12 +152,16 @@ def test_deleting_one_client_or_period_never_removes_legacy_or_neighbor(workspac
     from apps.engine.periods import delete_period, get_period
 
     _, source = workspace
-    first = _make_period("C/D Traders", source)
-    second = _make_period("C D Traders", source)
+    # A folder with a file the app never writes is not adopted as a pack folder:
+    # it keeps its name and a period that wants that name gets the numbered one.
     legacy = period_output_dir("C D Traders", "Jul 2026") / "old.xlsx"
     legacy.write_bytes(b"unknown legacy owner")
+    first = _make_period("C/D Traders", source)
+    second = _make_period("C D Traders", source)
     first_path = Path(open_pack_path(first, "bank"))
     second_path = Path(open_pack_path(second, "bank"))
+    assert first_path.parent != second_path.parent
+    assert legacy.parent not in (first_path.parent, second_path.parent)
     if remove_client:
         delete_client(get_period(first)["client_id"])
     else:

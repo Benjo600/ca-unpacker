@@ -30,6 +30,7 @@ const validate = load(shared + "validate.ts", (name) => {
   if (name === "./cors.ts") return cors;
   throw new Error(name);
 });
+const supportClient = load("apps/web/src/lib/supportClient.ts");
 
 // --- a tiny in-memory stand-in for the Supabase client ---------------------
 
@@ -69,12 +70,12 @@ function fakeDb(tables = {}, inserts = [], updates = []) {
   return { from, calls, inserts, updates };
 }
 
-function loadFunction(file, deps, globals = {}) {
+function loadFunction(file, deps, globals = {}, env = () => undefined) {
   let handler = null;
   load(file, (name) => {
     if (name in deps) return deps[name];
     throw new Error(`unexpected import ${name}`);
-  }, { Deno: { serve: (fn) => { handler = fn; }, env: { get: () => undefined } }, ...globals });
+  }, { Deno: { serve: (fn) => { handler = fn; }, env: { get: env } }, ...globals });
   return handler;
 }
 
@@ -276,6 +277,59 @@ test("a refused send stays pending and records why", async () => {
   assert.match(updates[0].row.last_error, /403/);
 });
 
+// --- what the desk is told, and what a customer is told --------------------
+
+test("consent is the tick the customer gave, never a constant", () => {
+  const base = { subject: "Invoice not read", body: "It came back empty.", category: "documents" };
+  const unticked = supportClient.buildTicketPayload({ ...base, consent: false });
+  const ticked = supportClient.buildTicketPayload({ ...base, consent: true });
+  assert.equal(unticked.consent, false);
+  assert.equal(ticked.consent, true);
+  assert.equal(supportClient.buildTicketPayload({
+    ...base, consent: true, pageUrl: "https://portal.example.com/app/support",
+  }).page_url, "https://portal.example.com/app/support");
+});
+
+test("a delivery notice never calls an unsent email sent", () => {
+  const sent = supportClient.deliveryNotice({ state: "sent", recipient: "ca@sharma.example" });
+  assert.equal(sent.tone, "success");
+  assert.equal(sent.followUp, false);
+  assert.equal(sent.recipient, "ca@sharma.example");
+
+  const queued = supportClient.deliveryNotice({ state: "queued" });
+  assert.equal(queued.tone, "warning");
+  assert.equal(queued.followUp, false);
+
+  for (const state of ["not_configured", "no_address", "failed", "none"]) {
+    const notice = supportClient.deliveryNotice({ state, reason: "403: domain not verified" });
+    assert.equal(notice.followUp, true, `${state} must ask for a follow-up`);
+    assert.notEqual(notice.tone, "success", `${state} must not look successful`);
+    assert.match(notice.title, /not|failed|no email/i);
+  }
+
+  const failed = supportClient.deliveryNotice({ state: "failed", reason: "403: domain not verified" });
+  assert.match(failed.detail, /403: domain not verified/);
+  assert.match(failed.detail, /portal/i);
+});
+
+test("a customer reads plain words, not server jargon", () => {
+  assert.doesNotMatch(supportClient.plainErrorMessage(403, "Forbidden"), /forbidden/i);
+  assert.match(supportClient.plainErrorMessage(403, "Forbidden"), /administrator|access/i);
+  assert.doesNotMatch(
+    supportClient.plainErrorMessage(404, "Request failed (404)"),
+    /request failed|404/i,
+  );
+  assert.match(supportClient.plainErrorMessage(404, ""), /could not be found/i);
+  assert.equal(
+    supportClient.plainErrorMessage(400, "Confirm that support may read this request"),
+    "Confirm that support may read this request",
+  );
+  assert.doesNotMatch(
+    supportClient.plainErrorMessage(500, "Internal Server Error"),
+    /internal server/i,
+  );
+});
+
 // --- the endpoints ---------------------------------------------------------
 
 const customer = { id: "user-1", email: "ca@sharma.example" };
@@ -323,6 +377,7 @@ test("a request without consent, or with a vague subject, is refused before it i
   }));
 
   assert.equal((await post({ subject: "Invoice not read", body: "It came back empty.", category: "documents" })).status, 400);
+  assert.equal((await post({ subject: "Invoice not read", body: "It came back empty.", category: "documents", consent: false })).status, 400);
   assert.equal((await post({ subject: "abc", body: "It came back empty.", category: "documents", consent: true })).status, 400);
   assert.equal(db.inserts.length, 0);
 
@@ -336,8 +391,17 @@ test("a request without consent, or with a vague subject, is refused before it i
   assert.equal(db.inserts.filter((row) => row.table === "support_ticket_messages").length, 1);
 });
 
-function ticketFunction({ admin = false, ticketRow = null, tickets = {}, inserts = [] } = {}) {
-  const db = fakeDb({ support_tickets: ticketRow ? [ticketRow] : [], ...tickets }, inserts);
+function ticketFunction({
+  admin = false,
+  ticketRow = null,
+  tickets = {},
+  inserts = [],
+  updates = [],
+  env = () => undefined,
+  fetchImpl = null,
+} = {}) {
+  const db = fakeDb({ support_tickets: ticketRow ? [ticketRow] : [], ...tickets }, inserts, updates);
+  const globals = fetchImpl ? { fetch: fetchImpl } : {};
   const handler = loadFunction("supabase/functions/support-ticket/index.ts", {
     "../_shared/auth.ts": {
       describeCaller: async () => ({ supabase: {}, user: customer, admin }),
@@ -348,7 +412,7 @@ function ticketFunction({ admin = false, ticketRow = null, tickets = {}, inserts
     "../_shared/validate.ts": validate,
     "../_shared/tickets.ts": ticketsModule,
     "../_shared/mailer.ts": mailer,
-  });
+  }, globals, env);
   return { handler, db };
 }
 
@@ -444,4 +508,158 @@ test("an operator reply is public, a note is internal, and notes are never email
   const replyUpdate = ticketUpdates[ticketUpdates.length - 1];
   assert.equal(replyUpdate.row.status, "waiting_on_customer");
   assert.ok(replyUpdate.row.last_agent_at);
+});
+
+// --- the four delivery states, through the real reply path ------------------
+
+const configuredEnv = (name) => ({
+  RESEND_API_KEY: "re_test",
+  SUPPORT_EMAIL_FROM: "CA Unpacker <support@example.com>",
+  SUPPORT_DESK_EMAIL: "desk@example.com",
+  SUPPORT_WEB_URL: "https://portal.example.com",
+}[name]);
+
+const deskReply = `https://example.invalid/functions/v1/support-ticket?scope=desk`;
+
+function replyRequest() {
+  return new Request(deskReply, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ id: ownTicket.id, action: "reply", body: "We rebuilt your pack." }),
+  });
+}
+
+test("a closed ticket is reopened as a real reopen event, not a status change", async () => {
+  const { handler, db } = ticketFunction({
+    admin: true,
+    ticketRow: { ...ownTicket, status: "closed" },
+  });
+  const response = await handler(new Request(deskReply, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ id: ownTicket.id, action: "reopen" }),
+  }));
+  assert.equal(response.status, 200);
+  const payload = await response.json();
+  assert.equal(payload.status, "open");
+
+  const event = db.inserts.find((row) => row.table === "support_ticket_events");
+  assert.equal(event.row.kind, "reopened");
+  assert.equal(event.row.to_value, "open");
+
+  const update = db.updates.filter((row) => row.table === "support_tickets").at(-1);
+  assert.equal(update.row.status, "open");
+  assert.equal(update.row.closed_at, null);
+});
+
+test("a reply says sent only after the provider accepted it", async () => {
+  let sends = 0;
+  const { handler, db } = ticketFunction({
+    admin: true,
+    ticketRow: ownTicket,
+    tickets: { profiles: [{ email: "ca@sharma.example" }] },
+    env: configuredEnv,
+    fetchImpl: async () => {
+      sends += 1;
+      return new Response("{}", { status: 200 });
+    },
+  });
+
+  const response = await handler(replyRequest());
+  assert.equal(response.status, 200);
+  const payload = await response.json();
+  assert.equal(payload.email.state, "sent");
+  assert.equal(payload.email_queued, true);
+  assert.equal(payload.email.recipient, "ca@sharma.example");
+  assert.equal(sends, 1);
+
+  const outbox = db.inserts.filter((row) => row.table === "support_email_outbox");
+  assert.equal(outbox.length, 1);
+  assert.equal(outbox[0].row.to_email, "ca@sharma.example");
+  assert.equal(outbox[0].row.status, "pending");
+});
+
+test("a rejected send is reported as failed, not queued, and the reply survives", async () => {
+  const { handler, db } = ticketFunction({
+    admin: true,
+    ticketRow: ownTicket,
+    tickets: { profiles: [{ email: "ca@sharma.example" }] },
+    env: configuredEnv,
+    fetchImpl: async () => new Response("domain not verified", { status: 403 }),
+  });
+
+  const response = await handler(replyRequest());
+  assert.equal(response.status, 200);
+  const payload = await response.json();
+  assert.equal(payload.email.state, "failed");
+  assert.equal(payload.email_queued, false);
+  assert.match(payload.email.reason, /403/);
+  assert.equal(payload.email.will_retry, true);
+
+  const stored = db.inserts.filter((row) => row.table === "support_ticket_messages");
+  assert.equal(stored.length, 1, "the customer's thread keeps the reply");
+  assert.equal(stored[0].row.internal, false);
+
+  const outbox = db.inserts.filter((row) => row.table === "support_email_outbox");
+  assert.equal(outbox.length, 1);
+  const sentAttempt = db.updates.find(
+    (row) => row.table === "support_email_outbox" && row.row.status === "pending",
+  );
+  assert.equal(sentAttempt.row.attempts, 1);
+  assert.match(sentAttempt.row.last_error, /403/);
+});
+
+test("no mail configured is reported as not configured, never queued", async () => {
+  let sends = 0;
+  const { handler, db } = ticketFunction({
+    admin: true,
+    ticketRow: ownTicket,
+    tickets: { profiles: [{ email: "ca@sharma.example" }] },
+    env: () => undefined,
+    fetchImpl: async () => {
+      sends += 1;
+      return new Response("{}", { status: 200 });
+    },
+  });
+
+  const payload = await (await handler(replyRequest())).json();
+  assert.equal(payload.email.state, "not_configured");
+  assert.equal(payload.email_queued, false);
+  assert.equal(sends, 0, "no provider call without a key");
+  assert.equal(payload.email.will_retry, true);
+
+  const outbox = db.inserts.filter((row) => row.table === "support_email_outbox");
+  assert.equal(outbox.length, 1);
+  assert.equal(outbox[0].row.last_error, "not_configured");
+});
+
+test("a customer with no address is told nothing was emailed, and nothing is queued", async () => {
+  let sends = 0;
+  const { handler, db } = ticketFunction({
+    admin: true,
+    ticketRow: ownTicket,
+    env: configuredEnv,
+    fetchImpl: async () => {
+      sends += 1;
+      return new Response("{}", { status: 200 });
+    },
+  });
+
+  const payload = await (await handler(replyRequest())).json();
+  assert.equal(payload.email.state, "no_address");
+  assert.equal(payload.email_queued, false);
+  assert.equal(payload.email.recipient, "");
+  assert.equal(payload.email.outbox_id, null);
+  assert.equal(sends, 0);
+
+  assert.equal(
+    db.inserts.filter((row) => row.table === "support_email_outbox").length,
+    0,
+    "no bogus outbox row without a recipient",
+  );
+  assert.equal(
+    db.inserts.filter((row) => row.table === "support_ticket_messages").length,
+    1,
+    "the customer still has the reply in the portal",
+  );
 });

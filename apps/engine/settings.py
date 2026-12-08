@@ -313,11 +313,87 @@ def _legacy_period_relative(period, library_id: str, identity: str) -> Path:
     )
 
 
-def _friendly_period_relative(period, client_name: str, period_label: str) -> Path:
-    """A folder a CA can recognise in Explorer, unique per period."""
+def _friendly_period_relative(
+    period, client_name: str, period_label: str, *, root: Path | None = None
+) -> Path:
+    """A folder a CA can recognise in Explorer: ``<client>/<period>``.
+
+    The plain name is the one a person writes by hand, so it is used whenever
+    it is free.  A ``(period id)`` suffix is only added when that folder
+    already belongs to a *different* period - two clients that genuinely hold
+    two "Jul 2026" periods, or a folder the CA created.  The suffix used to be
+    unconditional, which made ``Jul 2026 (8)`` look like the eighth copy of
+    July to every CA who saw it.
+    """
     client_part = safe_folder_name(client_name) if client_name else f"Client {period.client_id}"
     period_part = safe_folder_name(period_label) if period_label else "Period"
+    plain = Path(client_part) / period_part
+    if root is None or _plain_period_folder_is_free(period, plain, root):
+        return plain
     return Path(client_part) / f"{period_part} ({period.id})"
+
+
+def _plain_period_folder_is_free(period, plain: Path, root: Path) -> bool:
+    """True when *period* may use ``<client>/<period>`` without a suffix.
+
+    A suffix is only for a folder that is demonstrably someone else's: another
+    period records it as its own, its own ``pack_summary.json`` names another
+    period, or it holds something the app never writes. A folder left by an
+    interrupted run holds only the app's own files, so the period reclaims it
+    instead of producing ``Jul 2026 (8)`` on the second attempt.
+    """
+    folder = root / plain
+    if not folder.exists():
+        return True
+    owner = _period_folder_owner(folder)
+    if owner is not None:
+        return owner == int(period.id)
+    if _period_folder_claimed_elsewhere(period, plain):
+        return False
+    from apps.engine.pack.names import holds_only_pack_outputs
+
+    return holds_only_pack_outputs(folder)
+
+
+def _period_folder_claimed_elsewhere(period, plain: Path) -> bool:
+    """True when another period's stored ``output_dir`` is exactly *plain*."""
+    try:
+        from sqlalchemy import inspect as sa_inspect
+
+        session = sa_inspect(period).session
+    except Exception:  # noqa: BLE001 - a detached period has no other rows to ask
+        return False
+    if session is None:
+        return False
+    try:
+        from apps.engine.db import Period
+
+        return (
+            session.query(Period.id)
+            .filter(Period.output_dir == plain.as_posix(), Period.id != int(period.id))
+            .first()
+            is not None
+        )
+    except Exception:  # noqa: BLE001 - never fail a pack over the naming check
+        return False
+
+
+def _period_folder_owner(folder: Path) -> int | None:
+    """The period id recorded in *folder*'s own pack summary, when there is one."""
+    try:
+        raw = (folder / "pack_summary.json").read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return None
+    try:
+        summary = json.loads(raw)
+    except (ValueError, TypeError):
+        return None
+    if not isinstance(summary, dict):
+        return None
+    try:
+        return int(summary.get("period_id"))
+    except (TypeError, ValueError):
+        return None
 
 
 def _stored_relative(period) -> Path | None:
@@ -392,7 +468,9 @@ def isolated_period_output_dir(period, *, create: bool = False) -> Path:
         else:
             client_name = _period_client_name(period)
             if client_name:
-                relative = _friendly_period_relative(period, client_name, period.label)
+                relative = _friendly_period_relative(
+                    period, client_name, period.label, root=root
+                )
                 if create:
                     _remember_period_dir(period, relative)
             else:

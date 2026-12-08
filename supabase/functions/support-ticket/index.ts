@@ -15,7 +15,7 @@ import {
   statusAfterCustomerReply,
   type TicketStatus,
 } from "../_shared/tickets.ts";
-import { deliverPending, mailEnv, queueEmail } from "../_shared/mailer.ts";
+import { notify, mailEnv, type NotificationResult } from "../_shared/mailer.ts";
 
 /**
  * support-ticket: one thread, and every action on it.
@@ -166,6 +166,7 @@ Deno.serve(async (req) => {
     let assignedChanged: { from: string; to: string } | null = null;
     let messageRow: { id: string } | null = null;
     let outgoing: "none" | "customer_reply" | "agent_reply" = "none";
+    let email: NotificationResult | null = null;
 
     if (action === "reply") {
       let message = "";
@@ -367,7 +368,7 @@ Deno.serve(async (req) => {
       return errorResponse("Could not update the ticket", 500);
     }
 
-    if (outgoing !== "none") {
+    if (outgoing !== "none" && messageRow) {
       let recipient = "";
       if (outgoing === "agent_reply") {
         if (ticket.created_by) {
@@ -375,27 +376,38 @@ Deno.serve(async (req) => {
             .from("profiles").select("email").eq("id", ticket.created_by).maybeSingle();
           recipient = profile?.email ?? "";
         }
+        // A ticket filed from the desktop or by a colleague may have no profile
+        // row for its author; the address they wrote from is still a real one.
+        if (!recipient) {
+          const { data: firstCustomerMessage } = await admin
+            .from("support_ticket_messages")
+            .select("author_email")
+            .eq("ticket_id", ticket.id)
+            .eq("author_role", "customer")
+            .order("created_at", { ascending: true })
+            .limit(1)
+            .maybeSingle();
+          recipient = firstCustomerMessage?.author_email ?? "";
+        }
       } else {
         recipient = context.desk;
       }
-      if (messageRow) {
-        await queueEmail(admin, context, {
-          kind: outgoing,
-          toEmail: recipient,
-          ticketId: ticket.id,
-          messageId: messageRow.id,
-          ticket: {
-            reference: ticket.reference,
-            subject: ticket.subject,
-            orgName: ticket.organizations?.name ?? "",
-            authorEmail: actorEmail,
-            body: String(body.body ?? ""),
-            pageUrl: ticket.page_url ?? "",
-            appVersion: ticket.app_version ?? "",
-          },
-        }, (note, err) => console.error(note, err));
-      }
-      await deliverPending(admin, context, fetch, 5, (note, err) => console.error(note, err));
+
+      email = await notify(admin, context, {
+        kind: outgoing,
+        toEmail: recipient,
+        ticketId: ticket.id,
+        messageId: messageRow.id,
+        ticket: {
+          reference: ticket.reference,
+          subject: ticket.subject,
+          orgName: ticket.organizations?.name ?? "",
+          authorEmail: actorEmail,
+          body: String(body.body ?? ""),
+          pageUrl: ticket.page_url ?? "",
+          appVersion: ticket.app_version ?? "",
+        },
+      }, fetch, (note, err) => console.error(note, err));
     }
 
     return jsonResponse({
@@ -405,7 +417,16 @@ Deno.serve(async (req) => {
       priority_changed: priorityChanged,
       assigned_changed: assignedChanged,
       message_id: messageRow?.id ?? null,
-      email_queued: outgoing !== "none",
+      // The one field the desk should read. `email_queued` is kept for old
+      // callers, but it now means "a notification was sent or is waiting".
+      email: email ?? {
+        state: "none",
+        reason: "",
+        recipient: "",
+        outbox_id: null,
+        will_retry: false,
+      },
+      email_queued: email ? email.state === "sent" || email.state === "queued" : false,
     });
   } catch (err) {
     if (err instanceof Response) return withCors(err);

@@ -530,7 +530,7 @@ def _finish_table(
     last_row = max(sheet.max_row, 1)
     sheet.auto_filter.ref = f"A1:{last_col}{last_row}"
     sheet.freeze_panes = "A2"
-    set_widths(sheet, widths)
+    set_widths(sheet, widths, rows=(1, sheet.max_row))
     who = identity or {}
     print_setup(
         sheet,

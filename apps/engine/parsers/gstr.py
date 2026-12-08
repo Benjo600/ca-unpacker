@@ -97,7 +97,14 @@ def gst_return_identity_issue(
         if not isinstance(gstin, str) or not GSTIN_RE.fullmatch(gstin.strip().upper()):
             return ("gstr_identity_missing", "The GST return does not declare a valid GSTIN.")
         if gstin.strip().upper() != expected_gstin:
-            return ("gstr_wrong_client", "The GST return GSTIN does not match this client.")
+            # Both numbers, because the CA otherwise has to open the client
+            # page to find out which one is which. Short enough for the review
+            # sheet and the pre-flight drill-down, which cap at 160 characters.
+            return (
+                "gstr_wrong_client",
+                f"The GST return is for {gstin.strip().upper()}, but this client's GSTIN "
+                f"is {expected_gstin}. Check the file belongs to this client.",
+            )
     try:
         expected_period = normalize_period_label(period_label)
         actual_periods = {_filing_month(value) for value in periods}

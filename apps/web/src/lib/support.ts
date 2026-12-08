@@ -1,4 +1,9 @@
 import { supabase } from "./supabase";
+import {
+  buildTicketPayload,
+  plainErrorMessage,
+  type DeliveryOutcome,
+} from "./supportClient";
 
 export type TicketStatus = "open" | "waiting_on_customer" | "resolved" | "closed";
 export type TicketPriority = "low" | "normal" | "high" | "urgent";
@@ -125,13 +130,14 @@ async function authHeaders(): Promise<HeadersInit> {
 }
 
 async function readError(res: Response): Promise<string> {
+  let serverError = "";
   try {
     const body = await res.json();
-    if (body && typeof body.error === "string") return body.error;
+    if (body && typeof body.error === "string") serverError = body.error;
   } catch {
-    // fall through to the status line
+    // the status alone is enough for a plain message
   }
-  return `Request failed (${res.status})`;
+  return plainErrorMessage(res.status, serverError);
 }
 
 async function call<T>(name: string, query = "", init?: RequestInit): Promise<T> {
@@ -163,19 +169,13 @@ export async function createTicket(input: {
   subject: string;
   body: string;
   category: TicketCategory;
+  consent: boolean;
   pageUrl?: string;
   appVersion?: string;
 }): Promise<{ ok: boolean; reference: string; ticket: { id: string }; email_configured: boolean }> {
   return call("support-tickets", "", {
     method: "POST",
-    body: JSON.stringify({
-      subject: input.subject,
-      body: input.body,
-      category: input.category,
-      consent: true,
-      page_url: input.pageUrl ?? `${window.location.origin}/app/support`,
-      app_version: input.appVersion ?? "",
-    }),
+    body: JSON.stringify(buildTicketPayload(input)),
   });
 }
 
@@ -204,7 +204,12 @@ export async function runTicketAction(
   id: string,
   scope: TicketScope,
   payload: TicketAction,
-): Promise<{ ok: boolean; status?: TicketStatus; email_queued?: boolean }> {
+): Promise<{
+  ok: boolean;
+  status?: TicketStatus;
+  email?: DeliveryOutcome;
+  email_queued?: boolean;
+}> {
   return call("support-ticket", `?scope=${scope}`, {
     method: "POST",
     body: JSON.stringify({ id, ...payload }),

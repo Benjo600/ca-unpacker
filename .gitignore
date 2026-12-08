@@ -48,3 +48,6 @@ tmp[0-9a-z]*/
 
 # Derived page renders are regenerated from the tracked .docx-build/*.py sources
 .docx-build/render*/
+
+# React design track lives on feat/react-ui only
+apps/ui-react/

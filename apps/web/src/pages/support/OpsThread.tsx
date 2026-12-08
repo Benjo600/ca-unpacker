@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { Link, useParams } from "react-router-dom";
-import { ArrowLeft, Mail, RefreshCw, Send, StickyNote } from "lucide-react";
+import { ArrowLeft, Copy, Mail, RefreshCw, RotateCcw, Send, StickyNote } from "lucide-react";
 import { Alert, PrimaryButton, SelectInput, TextInput } from "../../components/ui";
 import {
   DESK_STATUS_LABELS,
@@ -16,6 +16,7 @@ import {
   type TicketPriority,
   type TicketStatus,
 } from "../../lib/support";
+import { deliveryNotice, type DeliveryNotice } from "../../lib/supportClient";
 
 const STATUSES: TicketStatus[] = ["open", "waiting_on_customer", "resolved", "closed"];
 const PRIORITIES: TicketPriority[] = ["low", "normal", "high", "urgent"];
@@ -27,7 +28,7 @@ export default function OpsThread() {
   const [events, setEvents] = useState<TicketEvent[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
+  const [notice, setNotice] = useState<DeliveryNotice | null>(null);
   const [reply, setReply] = useState("");
   const [internal, setInternal] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -58,18 +59,21 @@ export default function OpsThread() {
     setError(null);
     try {
       const result = await runTicketAction(id, "desk", payload);
-      if (payload.action === "reply" || payload.action === "note") {
-        const queued = result.email_queued;
-        setNotice(
-          payload.action === "note"
-            ? "Note saved. Notes are never emailed to the customer."
-            : queued
-            ? `${success} The customer was emailed.`
-            : `${success} No email was queued — check the mail settings.`,
-        );
+      if (payload.action === "reply") {
+        // The server tells us what really happened to the email. Never infer it.
+        setNotice(deliveryNotice(result.email));
+        setReply("");
+      } else if (payload.action === "note") {
+        setNotice({
+          tone: "success",
+          title: "Note saved.",
+          detail: "Notes are internal and are never emailed to the customer.",
+          followUp: false,
+          recipient: "",
+        });
         setReply("");
       } else {
-        setNotice(success);
+        setNotice({ tone: "success", title: success, detail: "", followUp: false, recipient: "" });
       }
       await load();
     } catch (err) {
@@ -77,6 +81,12 @@ export default function OpsThread() {
     } finally {
       setBusy(false);
     }
+  }
+
+  function noticeTone(tone: DeliveryNotice["tone"]): string {
+    if (tone === "success") return "border-emerald-200 bg-emerald-50 text-ok";
+    if (tone === "error") return "border-red-200 bg-red-50 text-bad";
+    return "border-amber-200 bg-amber-50 text-amber-900";
   }
 
   if (loading) {
@@ -138,21 +148,50 @@ export default function OpsThread() {
           >
             <RefreshCw className="h-4 w-4" /> Refresh
           </button>
-          <button
-            type="button"
-            disabled={busy}
-            onClick={() => void act({ action: "close" }, "Ticket closed.")}
-            className="inline-flex h-10 items-center rounded-lg border border-rule bg-white px-3 text-sm font-semibold text-ink transition hover:border-ink/40 disabled:opacity-50"
-          >
-            Close
-          </button>
+          {ticket.status === "resolved" || ticket.status === "closed" ? (
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() =>
+                void act(
+                  { action: "reopen" },
+                  "Ticket reopened. The customer can see the thread again.",
+                )
+              }
+              className="inline-flex h-10 items-center gap-2 rounded-lg border border-rule bg-white px-3 text-sm font-semibold text-ink transition hover:border-ink/40 disabled:opacity-50"
+            >
+              <RotateCcw className="h-4 w-4" /> Reopen
+            </button>
+          ) : (
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => void act({ action: "close" }, "Ticket closed.")}
+              className="inline-flex h-10 items-center rounded-lg border border-rule bg-white px-3 text-sm font-semibold text-ink transition hover:border-ink/40 disabled:opacity-50"
+            >
+              Close
+            </button>
+          )}
         </div>
       </header>
 
       {notice ? (
-        <p className="mb-5 rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-ok">
-          {notice}
-        </p>
+        <div
+          role="status"
+          className={`mb-5 rounded-lg border px-4 py-3 text-sm ${noticeTone(notice.tone)}`}
+        >
+          <p className="font-semibold">{notice.title}</p>
+          {notice.detail ? <p className="mt-1">{notice.detail}</p> : null}
+          {notice.followUp && notice.recipient ? (
+            <button
+              type="button"
+              onClick={() => void navigator.clipboard?.writeText(notice.recipient)}
+              className="mt-2 inline-flex items-center gap-1.5 rounded-md border border-current px-2 py-1 text-xs font-semibold"
+            >
+              <Copy className="h-3.5 w-3.5" /> Copy {notice.recipient}
+            </button>
+          ) : null}
+        </div>
       ) : null}
       {error ? <div className="mb-5"><Alert variant="error">{error}</Alert></div> : null}
 
@@ -246,8 +285,8 @@ export default function OpsThread() {
             </div>
             {!internal ? (
               <p className="mt-3 flex items-center gap-2 text-xs text-mute">
-                <Mail className="h-3.5 w-3.5" /> Sending this emails the customer who opened the
-                ticket.
+                <Mail className="h-3.5 w-3.5" /> The reply is always saved to the portal. If the
+                customer has an email on file, we email them too.
               </p>
             ) : null}
           </form>

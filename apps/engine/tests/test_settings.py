@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import os
 import sys
 import tempfile
@@ -189,9 +190,86 @@ class PackFolderNamingTests(unittest.TestCase):
         dest = isolated_period_output_dir(period, create=True)
 
         self.assertEqual(dest.parent.name, "Mehta Trading Co")
-        self.assertTrue(dest.name.startswith("Jul 2026 ("))
+        # The plain name: "Jul 2026 (8)" read as the eighth copy of July.
+        self.assertEqual(dest.name, "Jul 2026")
         self.assertTrue(str(dest).startswith(str(chosen)))
         self.assertTrue(dest.is_dir())
+
+    def test_a_second_period_with_the_same_label_gets_the_numbered_folder(self) -> None:
+        from apps.engine.clients import create_client
+        from apps.engine.db import Period, get_session
+        from apps.engine.periods import create_period
+        from apps.engine.settings import isolated_period_output_dir, set_output_root
+
+        set_output_root(str(Path(self._tmp) / "out"))
+        # Two clients whose names collapse to one folder name (a slash is not a
+        # folder character), which is the only way two "Jul 2026" folders can
+        # ever want the same path.
+        one = self._period("A/B Traders")
+        two_client = create_client("A B Traders")
+        two_id = create_period(two_client["id"], "Jul 2026")["id"]
+        session = get_session()
+        self.addCleanup(session.close)
+        two = session.get(Period, two_id)
+
+        first_dir = isolated_period_output_dir(one, create=True)
+        (first_dir / "pack_summary.json").write_text(
+            json.dumps({"period_id": one.id, "generation": "2026-07-31T10:00:00"}),
+            encoding="utf-8",
+        )
+        second_dir = isolated_period_output_dir(two, create=True)
+
+        self.assertNotEqual(first_dir, second_dir)
+        self.assertEqual(first_dir.name, "Jul 2026")
+        self.assertEqual(second_dir.name, f"Jul 2026 ({two.id})")
+
+    def test_this_period_reclaims_its_own_plain_folder(self) -> None:
+        """A failed memory of the folder must not add a second " (7)" copy."""
+        from apps.engine.settings import isolated_period_output_dir, set_output_root
+
+        set_output_root(str(Path(self._tmp) / "out"))
+        period = self._period()
+        first = isolated_period_output_dir(period, create=True)
+        (first / "pack_summary.json").write_text(
+            json.dumps({"period_id": period.id}), encoding="utf-8"
+        )
+        # The row's note was lost (a detached period), so the folder has to be
+        # recognised from its own summary instead of being treated as taken.
+        period.output_dir = ""
+
+        again = isolated_period_output_dir(period, create=True)
+
+        self.assertEqual(first, again)
+        self.assertEqual(again.name, "Jul 2026")
+
+    def test_a_folder_left_by_an_interrupted_run_is_reused(self) -> None:
+        """Only this app's own files are there, so the second attempt is not " (7)"."""
+        from apps.engine.settings import isolated_period_output_dir, set_output_root
+
+        set_output_root(str(Path(self._tmp) / "out"))
+        period = self._period()
+        plain = Path(self._tmp) / "out" / "Mehta Trading Co" / "Jul 2026"
+        plain.mkdir(parents=True)
+        (plain / "Preflight_Report.xlsx").write_bytes(b"half-written run")
+
+        dest = isolated_period_output_dir(period, create=True)
+
+        self.assertEqual(dest, plain)
+
+    def test_a_folder_with_a_foreign_file_keeps_its_name(self) -> None:
+        from apps.engine.settings import isolated_period_output_dir, set_output_root
+
+        set_output_root(str(Path(self._tmp) / "out"))
+        period = self._period()
+        plain = Path(self._tmp) / "out" / "Mehta Trading Co" / "Jul 2026"
+        plain.mkdir(parents=True)
+        (plain / "my-own-notes.txt").write_text("not the app's", encoding="utf-8")
+
+        dest = isolated_period_output_dir(period, create=True)
+
+        self.assertNotEqual(dest, plain)
+        self.assertEqual(dest.name, f"Jul 2026 ({period.id})")
+        self.assertTrue((plain / "my-own-notes.txt").is_file())
 
     def test_the_chosen_folder_is_remembered_and_survives_a_rename(self) -> None:
         from apps.engine.clients import update_client_identity
