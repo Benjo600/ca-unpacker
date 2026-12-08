@@ -1,12 +1,54 @@
 @echo off
-setlocal
-cd /d "%~dp0"
+setlocal EnableExtensions DisableDelayedExpansion
+cd /d "%~dp0" || goto fail
 
-set "PY=C:\Users\Admin\AppData\Local\Programs\Python\Python313\python.exe"
-if exist "%~dp0.venv\Scripts\python.exe" set "PY=%~dp0.venv\Scripts\python.exe"
+rem Match the Python version used by the Windows installer workflow.
+rem Keep packaging dependencies in this checkout's virtual environment.
+set "PY=%~dp0.venv\Scripts\python.exe"
+if exist "%PY%" goto check_python
+if exist "%~dp0.venv" (
+  echo The existing .venv is incomplete. Rename it and rerun this script.
+  goto fail
+)
 
-echo Using %PY%
+set "BOOTSTRAP="
+set "BOOTSTRAP_ARGS="
+py -3.13 -c "import sys; sys.exit(sys.version_info[:2] != (3, 13))" >nul 2>&1
+if not errorlevel 1 (
+  set "BOOTSTRAP=py"
+  set "BOOTSTRAP_ARGS=-3.13"
+)
+if not defined BOOTSTRAP (
+  python -c "import sys; sys.exit(sys.version_info[:2] != (3, 13))" >nul 2>&1
+  if not errorlevel 1 set "BOOTSTRAP=python"
+)
+if not defined BOOTSTRAP (
+  echo Python 3.13 was not found. Install Python 3.13 from python.org with the py launcher or add it to PATH, then rerun.
+  goto fail
+)
 
+echo Creating the local .venv with Python 3.13...
+"%BOOTSTRAP%" %BOOTSTRAP_ARGS% -m venv "%~dp0.venv"
+if errorlevel 1 (
+  echo Could not create .venv. Check the error above; rename any incomplete .venv before retrying.
+  goto fail
+)
+
+:check_python
+"%PY%" -c "import sys; sys.exit(sys.version_info[:2] != (3, 13))" >nul 2>&1
+if errorlevel 1 (
+  echo The local .venv cannot run Python 3.13. Rename it, install Python 3.13 if needed, and rerun.
+  goto fail
+)
+"%PY%" -m pip --version >nul 2>&1
+if errorlevel 1 (
+  echo The local .venv has no working pip. Rename it and rerun to create a fresh environment.
+  goto fail
+)
+
+echo Using "%PY%"
+
+set "APP_VERSION="
 for /f "delims=" %%v in ('call "%PY%" -c "from apps.version import APP_VERSION; print(APP_VERSION)"') do set "APP_VERSION=%%v"
 if not defined APP_VERSION (
   echo Could not read APP_VERSION from apps.version. Refusing to build an unversioned installer.
