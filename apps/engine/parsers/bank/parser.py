@@ -4,6 +4,7 @@ import copy
 import re
 from decimal import Decimal
 from pathlib import Path
+from typing import Callable
 
 from apps.engine.currency import detect_currency
 from apps.engine.evidence import (
@@ -196,6 +197,20 @@ def parse_bank_statement(
         )
         return result
 
+    # A printed row whose amount does not explain its own balance gets one
+    # targeted re-read of that row's strip, from the same prepared image the
+    # words came from.  Only image statements have a page to re-read.
+    row_reread: Callable[[str | None], list[tuple[str, float, float]]] | None = None
+    if is_image and extracted.engine and extracted.engine.split("+")[0] in {"rapidocr", "tesseract"}:
+        from apps.engine.ocr import reread_row_amounts
+
+        source_path = path
+
+        def row_reread(bbox: str | None) -> list[tuple[str, float, float]]:
+            if not bbox:
+                return []
+            return reread_row_amounts(source_path, bbox)
+
     separator = detect_decimal_separator(currency_text)
     with decimal_convention(separator):
         opening = _balance_near(extracted, OPENING_RE, pick="first")
@@ -239,16 +254,16 @@ def parse_bank_statement(
             docling_rows = rows_from_docling(path, profile, name)
 
         finished_lines, lines_newest_first = _read_rows_in_supported_order(
-            line_rows, opening, account, ifsc, profile, closing=closing
+            line_rows, opening, account, ifsc, profile, closing=closing, reread=row_reread
         )
         finished_words, words_newest_first = _read_rows_in_supported_order(
-            word_rows, opening, account, ifsc, profile, closing=closing
+            word_rows, opening, account, ifsc, profile, closing=closing, reread=row_reread
         )
         finished_markdown, markdown_newest_first = _read_rows_in_supported_order(
-            markdown_rows, opening, account, ifsc, profile, closing=closing
+            markdown_rows, opening, account, ifsc, profile, closing=closing, reread=row_reread
         )
         finished_docling, docling_newest_first = _read_rows_in_supported_order(
-            docling_rows, opening, account, ifsc, profile, closing=closing
+            docling_rows, opening, account, ifsc, profile, closing=closing, reread=row_reread
         )
         rows, candidate_count, strategy = _choose_rows(
             opening,
@@ -816,6 +831,7 @@ def _read_rows_in_supported_order(
     profile: BankProfile,
     *,
     closing: Decimal | None = None,
+    reread: Callable[[str | None], list[tuple[str, float, float]]] | None = None,
 ) -> tuple[list[dict], bool]:
     """Finish the rows in the order the printed balances support.
 
@@ -828,12 +844,14 @@ def _read_rows_in_supported_order(
     the page do not rule it out, the rows are also finished back to front,
     and whichever reading the printed balances support better is kept.
     """
-    forward = _finish_in_order(raw_rows, opening, account, ifsc, profile)
+    forward = _finish_in_order(raw_rows, opening, account, ifsc, profile, reread=reread)
     if len(raw_rows) < 2 or _reads_cleanly(forward, closing):
         return forward, False
     if not _may_be_newest_first(raw_rows):
         return forward, False
-    backward = _finish_in_order(list(reversed(raw_rows)), opening, account, ifsc, profile)
+    backward = _finish_in_order(
+        list(reversed(raw_rows)), opening, account, ifsc, profile, reread=reread
+    )
     if _reading_quality(backward, opening, closing) > _reading_quality(forward, opening, closing):
         return backward, True
     return forward, False
@@ -907,6 +925,7 @@ def _finish_in_order(
     account: str | None,
     ifsc: str | None,
     profile: BankProfile,
+    reread: Callable[[str | None], list[tuple[str, float, float]]] | None = None,
 ) -> list[dict]:
     rows: list[dict] = []
     running = opening
@@ -925,6 +944,14 @@ def _finish_in_order(
             running = Decimal(str(row["balance"]))
             continue
         gap = _implied_gap_row(row, running)
+        if gap is not None and reread is not None:
+            # The row's amount does not explain its own printed balance.  Ask
+            # the page again before inventing anything: a reading that ties the
+            # chain is the printed amount, and the bridge is not needed.
+            fixed = _chain_checked_amount(row, running, reread)
+            if fixed is not None:
+                row = fixed
+                gap = None
         if gap is not None:
             gap["account_number"] = account
             gap["ifsc"] = ifsc
@@ -1124,6 +1151,78 @@ def _mark_amount_unreadable(row: dict, amount: Decimal) -> dict:
     row["needs_approval"] = True
     row["approval"] = "pending"
     return row
+
+
+def _chain_checked_amount(
+    row: dict,
+    running: Decimal | None,
+    reread: Callable[[str | None], list[tuple[str, float, float]]],
+) -> dict | None:
+    """Re-read one printed row's amount when its own printed balance refuses to tie.
+
+    The row's own balance is printed evidence and is never changed.  The only
+    open question is which printed number is the transaction, and the page can
+    answer it: the row strip is read again at a larger scale, and a reading is
+    accepted only when OCR actually produced it from this row **and** it makes
+    the printed balance arithmetic tie exactly.  Arithmetic alone decides
+    nothing — a value that was not read on the page is never used, so no amount
+    is ever invented.
+
+    Two different tying readings are ambiguous and change nothing: the caller
+    keeps its honest bridge and the row stays for a person to approve.
+    """
+    if running is None or row.get("balance") is None:
+        return None
+    if row.get("debit") is not None and row.get("credit") is not None:
+        return None
+    stated = Decimal(str(row["balance"]))
+    candidates = reread(row.get("source_bbox"))
+    if not candidates:
+        return None
+
+    tolerance = Decimal("1.00")
+    solutions: list[tuple[Decimal, str, str, float]] = []
+    for text, confidence, _centre in candidates:
+        try:
+            value = Decimal(str(text))
+        except (ArithmeticError, ValueError):
+            continue
+        if value <= 0:
+            continue
+        if (running - value - stated).copy_abs() <= tolerance:
+            solutions.append((value, "debit", str(text), confidence))
+        elif (running + value - stated).copy_abs() <= tolerance:
+            solutions.append((value, "credit", str(text), confidence))
+    if not solutions:
+        return None
+    if len({item[0] for item in solutions}) > 1:
+        # Two readings both explain the balance: this is exactly the case a
+        # person must settle, so nothing is chosen.
+        return None
+
+    value, side, token, confidence = solutions[0]
+    original = row.get("debit") if side == "debit" else row.get("credit")
+    fixed = dict(row)
+    fixed["debit"] = float(value) if side == "debit" else None
+    fixed["credit"] = float(value) if side == "credit" else None
+    flags = list(row.get("flags") or row.get("validation_flags") or [])
+    for stale in ("running_balance_break", "balance_mismatch"):
+        if stale in flags:
+            flags.remove(stale)
+    if "ocr_amount_reread" not in flags:
+        flags.append("ocr_amount_reread")
+    fixed["flags"] = flags
+    fixed["validation_flags"] = flags
+    fixed["ocr_reread"] = {
+        "original": float(original) if original is not None else None,
+        "corrected": float(value),
+        "side": side,
+        "token": token,
+        "confidence": round(float(confidence), 6),
+        "bbox": row.get("source_bbox"),
+        "page": row.get("source_page"),
+    }
+    return fixed
 
 
 def _implied_gap_row(row: dict, running: Decimal | None) -> dict | None:

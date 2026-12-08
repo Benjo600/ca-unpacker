@@ -136,7 +136,11 @@ def build_snapshot(rows: list[dict]) -> dict:
 
 
 def _fmt(value: float | None) -> str:
-    return "n/a" if value is None else f"{value * 100:.2f}%"
+    """Accuracy for the report: never round a real failure up to 100%."""
+    if value is None:
+        return "n/a"
+    percent = value * 100
+    return f"{percent:.2f}%" if abs(percent - 100) < 0.0005 else f"{percent:.3f}%"
 
 
 def _table(rows: list[dict], key: str) -> str:

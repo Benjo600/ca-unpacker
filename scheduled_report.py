@@ -63,6 +63,15 @@ def fmt(value) -> str:
     return f"{value:,}" if isinstance(value, int) else f"{value:,.2f}"
 
 
+def accuracy_text(value) -> str:
+    """Accuracy that never rounds a real failure up to 100%."""
+    if not isinstance(value, (int, float)) or isinstance(value, bool):
+        return "unknown"
+    percent = value * 100
+    if abs(percent - 100) < 0.0005:
+        return "100.00%"
+    return f"{percent:.3f}%"
+
 def pct(part, whole) -> str:
     if not whole or not isinstance(part, (int, float)):
         return "unknown"
@@ -414,7 +423,7 @@ def build(root: Path, slot: str, now: datetime) -> str:
         family_lines.append(
             f"| {family.get('family')} | {fmt(family.get('documents'))} | "
             f"{fmt(family.get('pass'))} | {fmt(family.get('fail'))} | "
-            f"{'%.2f%%' % (family_accuracy * 100) if isinstance(family_accuracy, (int, float)) else 'unknown'} |"
+            f"{accuracy_text(family_accuracy)} |"
         )
     if not family_lines:
         family_lines = ["| unknown | unknown | unknown | unknown | unknown |"]
@@ -446,7 +455,7 @@ def build(root: Path, slot: str, now: datetime) -> str:
         f"| Remaining grading backlog | {fmt(backlog)} | {fmt(pending_shards)} pending shards × {shard_size} |",
         f"| Corpus graded | {coverage} | graded shards / complete shards |",
         f"| Progress toward the 20,000,000 target | {pct(graded_total, TARGET)} | graded / target |",
-        f"| Accuracy (folded graded set only) | {'%.2f%%' % (accuracy * 100) if isinstance(accuracy, (int, float)) else 'unknown'} | baseline.json |",
+        f"| Accuracy (folded graded set only) | {accuracy_text(accuracy)} | baseline.json |",
         "",
         f"Since the previous scheduled report: {since}.",
         "",
