@@ -4,10 +4,10 @@
   "written_at": "2026-12-07T13:35:00+05:30",
   "written_at_utc": "2026-12-07T07:45:00+00:00",
   "branch": "darshan-branch",
-  "commit": "4be42c1635937691d98f3632b0870b4bd00842d6",
-  "origin_branch_commit": "4be42c1635937691d98f3632b0870b4bd00842d6",
+  "commit": "4d8d9249c603d1abe4eeea8978caa49ad82171d6",
+  "origin_branch_commit": "4d8d9249c603d1abe4eeea8978caa49ad82171d6",
   "pushed": true,
-  "push_verified_at": "2026-12-07T12:24:00+05:30",
+  "push_verified_at": "2026-12-08T11:52:00+05:30",
   "push_verification": "git ls-remote origin refs/heads/darshan-branch matches the local HEAD",
   "never_push_to_main": true,
   "factory_root": "C:\\Users\\darsh\\AppData\\Local\\CAUnpackerTestFactory",
@@ -77,7 +77,7 @@
     "pending_shards": 11263,
     "pending_documents": 1126300,
     "coverage_graded_shards_over_complete_shards": 0.07178,
-    "running_batch": "none - workers stopped by owner instruction at 01:21 on 2026-12-08"
+    "running_batch": "12 shards, 2 workers, log grade-batch-1215.log"
   },
   "workers": {
     "runner": "grade_parallel.py",
@@ -139,33 +139,7 @@
     "safety": "grade_parallel skips any shard whose CSV already exists in 07_RESULTS or 08_REGRESSION, so a restart never duplicates completed work"
   },
   "known_bugs": {
-    "open": [
-      {
-        "id": "lowres-amount-misread-bridge",
-        "priority": "P1",
-        "summary": "a low-resolution scan reads one printed amount high by X; the engine bridges X, so the row count is 19 against 18 and both totals are X high",
-        "instances": 5,
-        "fixtures": [
-          {
-            "document": "Kotak_lowres_image_094_Jul2026.png",
-            "shards": [
-              "shard-000721",
-              "shard-000740",
-              "shard-000798"
-            ]
-          },
-          {
-            "document": "Hdfc_lowres_image_095_Jul2026.png",
-            "shards": [
-              "shard-000756",
-              "shard-000813"
-            ]
-          }
-        ],
-        "evidence": "08_REGRESSION/shard-000721.csv, -000740.csv, -000756.csv, -000798.csv, -000813.csv in the factory root",
-        "next_step": "chain-checked 4x row-strip re-read; accept a new value only when the printed balance arithmetic ties; never invent amounts; keep genuine missing-transaction bridges; leave ambiguity pending approval"
-      }
-    ],
+    "open": [],
     "closed_with_evidence": [
       {
         "id": "skewed-scan-band-association",
@@ -174,6 +148,15 @@
         "evidence": "11_REPORTS/evidence-shard321-before.csv, 11_REPORTS/evidence-shard321-after.csv",
         "before": "19 rows, credit 1170001.00, debit 1148936.00, flag inferred_from_balance, fail",
         "after": "18 rows, credit 29474.00, debit 8409.00, balance match, no flags, pass"
+      },
+      {
+        "id": "lowres-amount-misread-bridge",
+        "verified_at": "2026-12-08T11:45:00+05:30",
+        "commit": "4d8d924",
+        "evidence": "11_REPORTS/regrade-shard-0007xx-lowres-after.csv; apps/engine/tests/test_chain_reread.py",
+        "before": "five low-res statements: 19 rows vs 18, both totals high by the bridge amount",
+        "after": "all five re-graded through the real pipeline: 18/18 rows, exact truth totals, no bridge, one recorded correction each",
+        "note": "the archived shard CSVs still hold the old failures until those five shards are re-graded; that re-grade is the next step"
       }
     ],
     "open_design_questions": [
@@ -194,21 +177,9 @@
     ]
   },
   "session_state": {
-    "state": "stopped by owner instruction",
-    "stopped_at": "2026-12-08T01:21:00+05:30",
-    "workers_alive": 0,
-    "schedules_active": 0,
-    "schedules_paused": 6,
+    "state": "running",
+    "schedules_active": 6,
     "next_batch_to_resume": "shard-000871",
-    "partial_batch_note": "shards 000871 and 000872 were in flight when the runner was stopped; they wrote no result file, so they will be re-graded from scratch with no duplication.",
-    "first_task_next_session": "fix the recurring low-resolution OCR defect (chain-checked 4x row-strip re-read) with the five preserved fixtures",
-    "schedules_to_recreate_next_session": [
-      "10:45",
-      "12:30",
-      "14:15",
-      "15:45",
-      "21:00",
-      "01:00"
-    ]
+    "first_task_done": "low-resolution chain-checked re-read implemented, tested and pushed (4d8d924)"
   }
 }

@@ -1,11 +1,34 @@
 # ANTARDOC testing programme — handover
 
-**Session ended:** 2026-12-08 01:21 IST, stopped by owner instruction.
-**Branch:** `darshan-branch` (never main). Latest commit: see the push record below.
+**Last update:** 2026-12-08 11:55 IST — the low-resolution defect is fixed, verified
+and pushed; grading resumed at shard 000871.
+**Branch:** `darshan-branch` (never main). Latest verified commit: `4d8d924`.
 **Machine checkpoint:** `ANTARDOC_TESTING_CHECKPOINT.json` in the repository root is
 the authoritative number set. The live factory root is
 `%LOCALAPPDATA%\CAUnpackerTestFactory`; `12_CHECKPOINTS\RESUME-STATE.md` there is
 the running note.
+
+## 2026-12-08 — low-resolution defect: fixed and verified
+
+* **Root cause:** the parser attached the *next* row's amount to a printed row, so
+  the row contradicted its own printed balance and a bridging transaction of
+  exactly the difference was invented. The page OCR had the correct amount all
+  along (shard 000740 read `1157.25` at 0.94).
+* **Fix:** `ocr.reread_row_amounts` re-reads one row's full-width strip at 4× with
+  a ±1.2-row band; `parser._chain_checked_amount` accepts a candidate only when
+  OCR produced it *and* it makes the printed balance tie exactly, records the
+  original and corrected readings with page and bbox on the row, and leaves two
+  near-tie readings alone. Genuine missing transactions keep their bridge; no
+  amount is ever derived from arithmetic alone.
+* **Verified:** all five fixtures re-graded through the real pipeline — 18/18 rows
+  and exact truth totals, no bridge; 16 new tests; full suite **1,330 passed,
+  5 skipped, 201 subtests**; 300 documents across three earlier shards re-graded
+  with **zero** changes against their archives.
+* **Pushed:** `4d8d924`, confirmed against GitHub.
+* **One record still stale:** the five archived shard CSVs (000721, 000740,
+  000756, 000798, 000813) still contain their old failure rows, so the cumulative
+  baseline still counts 5 failures until those shards are re-graded. That
+  re-grade is the next task; the documents themselves already pass.
 
 ## Where the programme stands (verified 01:25 IST)
 
