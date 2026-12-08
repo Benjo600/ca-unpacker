@@ -1,10 +1,10 @@
 {
   "programme": "ANTARDOC synthetic-document quality assurance",
   "note": "Machine-verified state, rebuilt from the factory root on disk. Where the handover prose and the disk disagree, this file follows the disk. Coverage is quoted on shards, which is unambiguous: graded shards / complete shards.",
-  "written_at": "2026-12-07T13:35:00+05:30",
-  "written_at_utc": "2026-12-07T07:45:00+00:00",
+  "written_at": "2026-12-09T01:45:00+05:30",
+  "written_at_utc": "2026-12-08T20:15:00+00:00",
   "branch": "darshan-branch",
-  "commit": "b41eae1329e86bd334943d7a85c96ced7539ee37",
+  "commit": "e7668ef",
   "origin_branch_commit": "b41eae1329e86bd334943d7a85c96ced7539ee37",
   "pushed": true,
   "push_verified_at": "2026-12-08T11:52:00+05:30",
@@ -24,14 +24,14 @@
     "generation_policy": "paused by owner instruction; no new documents are generated"
   },
   "grading": {
-    "documents_graded": 90427,
-    "passed": 90427,
-    "failed": 0,
+    "documents_graded": 131227,
+    "passed": 131226,
+    "failed": 1,
     "unable_to_grade": 0,
     "infrastructure_errors": 0,
-    "accuracy": 1.0,
-    "shards_graded": 883,
-    "shard_range_graded": "shard-000000..shard-000882",
+    "accuracy": 0.999992,
+    "shards_graded": 1291,
+    "shard_range_graded": "shard-000000..shard-001290",
     "pilot_graded_csvs": 29,
     "pilot_graded_documents": 2127,
     "batches_this_session": [
@@ -68,16 +68,16 @@
         "docs_per_hour": 4000
       }
     ],
-    "baseline_written_at_utc": "2026-12-08T06:54:47+00:00",
+    "baseline_written_at_utc": "2026-12-08T20:10:49+00:00",
     "results_fresh_folder_files": 0,
-    "results_archive_csvs": 900
+    "results_archive_csvs": 1320
   },
   "queue": {
-    "next_shard": "shard-000883",
-    "pending_shards": 11251,
-    "pending_documents": 1125100,
-    "coverage_graded_shards_over_complete_shards": 0.07277,
-    "running_batch": "12 shards, 2 workers, log grade-batch-1245.log"
+    "next_shard": "shard-001291",
+    "pending_shards": 10843,
+    "pending_documents": 1084300,
+    "coverage_graded_shards_over_complete_shards": 0.1064,
+    "running_batch": "none - stopped at a clean shard boundary on 2026-12-09 at 01:40 IST"
   },
   "workers": {
     "runner": "grade_parallel.py",
@@ -139,7 +139,18 @@
     "safety": "grade_parallel skips any shard whose CSV already exists in 07_RESULTS or 08_REGRESSION, so a restart never duplicates completed work"
   },
   "known_bugs": {
-    "open": [],
+    "open": [
+      {
+        "id": "lowres-column-shift-pair",
+        "priority": "P1",
+        "status": "OPEN - do not close without fresh evidence",
+        "summary": "on one low-resolution scan the amount and the balance are both taken from the neighbouring line, so the row cannot tie and two bridges appear (20 rows vs 18)",
+        "fixture": "shard-001124 docs/banks/Kotak_lowres_image_094_Jul2026.png",
+        "incorrect_readings": "rows 19/07 and 22/07 carry the neighbouring line's amount and balance; the 19/07 row ends on the balance it started from",
+        "evidence": "08_REGRESSION/shard-001124.csv, the document and its manifest, and the diagnostics recorded in docs/IMPROVEMENTS.md (2026-12-08 entry)",
+        "next_step": "re-read the amount AND the balance as a pair; accept only when the pair ties the previous running balance and the next printed balance"
+      }
+    ],
     "closed_with_evidence": [
       {
         "id": "skewed-scan-band-association",
@@ -177,8 +188,20 @@
     ]
   },
   "session_state": {
-    "state": "running - grading queue resumed at shard 000883",
+    "state": "stopped by owner instruction for laptop shutdown",
+    "stopped_at": "2026-12-09T01:40:00+05:30",
+    "workers_alive": 0,
     "schedules_active": 6,
-    "first_task_done": "low-resolution chain-checked re-read fixed (4d8d924); the five affected shards re-graded and folded, baseline now 0 failures"
+    "schedules_note": "configured at 10:45, 12:30, 14:15, 15:45, 21:00, 01:00 IST; they cannot run while the laptop is off",
+    "next_batch_to_resume": "shard-001291",
+    "last_completed_shard": "shard-001290",
+    "partially_completed_shard": "none - the runner was allowed to finish its batch before stopping",
+    "verification": {
+      "result_files_valid": "the 12 newest result files each hold 100 rows",
+      "fresh_results_unfolded": 0,
+      "archived_shards": 1291,
+      "arithmetic": "1291 shards x 100 + 2,127 pilot documents = 131,227"
+    },
+    "first_task_next_session": "review and fix the pair-shift OCR defect on shard 001124 (OPEN, evidence preserved)"
   }
 }
