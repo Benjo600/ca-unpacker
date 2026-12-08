@@ -49,5 +49,6 @@ tmp[0-9a-z]*/
 # Derived page renders are regenerated from the tracked .docx-build/*.py sources
 .docx-build/render*/
 
-# React design track lives on feat/react-ui only
-apps/ui-react/
+# The React design track is developed and tracked on feat/react-ui. main keeps
+# an apps/ui-react/ ignore so a stray 'git add -A' cannot pull it into a product
+# commit; this branch is the exception and must be able to add its sources.
