@@ -526,9 +526,10 @@
       <div id="drop-zone" class="drop-zone">
         <p class="drop-title">Drop files or whole folders here</p>
         <p class="drop-copy">Add files, Add folder, or drag a client month from Explorer. Nested folders are unpacked. Bank PDFs, invoices, GSTR JSON and Tally exports can go in together. For spreadsheets, use .xlsx or .csv.</p>
+        <p class="drop-copy" id="import-file-limits">Up to <strong>400 files per import</strong> and <strong>2,000 documents per period</strong>. For larger folders, import smaller batches. If the period is full, use another period.</p>
         <div class="drop-actions">
-          <button type="button" id="add-files">Add files</button>
-          <button type="button" class="ghost" id="add-folder">Add folder</button>
+          <button type="button" id="add-files" aria-describedby="import-file-limits">Add files</button>
+          <button type="button" class="ghost" id="add-folder" aria-describedby="import-file-limits">Add folder</button>
         </div>
       </div>
       <section id="folder-processing" class="folder-processing" hidden aria-labelledby="folder-processing-label">
