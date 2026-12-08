@@ -238,6 +238,7 @@ let previewFit = true;
 let previewPageCount = 0;
 let previewSeq = 0;
 let previewTrigger = null;
+let previewReviewFileId = null;
 let profileOptions = { professions: [], entity_types: [] };
 let uiSessionActive = false;
 let navHistory = [];
@@ -1412,6 +1413,33 @@ function fileNeedsPassword(file) {
   return (file.classify_reason || "").toLowerCase().includes("password");
 }
 
+function reviewPreviewButtons() {
+  if (!reviewListEl) return [];
+  return [...reviewListEl.querySelectorAll("[data-review-file-id]")].filter(
+    (button) => !button.disabled && !button.closest("[hidden], .hidden")
+  );
+}
+
+function reviewKeyBlocked(event) {
+  return event.defaultPrevented || event.isComposing ||
+    event.altKey || event.ctrlKey || event.metaKey || event.shiftKey ||
+    isTypingTarget(event.target) ||
+    Boolean(document.querySelector("dialog[open], .modal:not(.hidden):not([hidden])"));
+}
+
+function onReviewListKeydown(event) {
+  if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
+  if (reviewKeyBlocked(event) || !deskIsVisible()) return;
+  const buttons = reviewPreviewButtons();
+  const index = buttons.indexOf(event.target);
+  if (index < 0) return;
+
+  const next = buttons[index + (event.key === "ArrowDown" ? 1 : -1)];
+  if (!next) return;
+  event.preventDefault();
+  next.focus();
+}
+
 function appendFileRow(container, file, className) {
   const row = document.createElement("div");
   row.className = className;
@@ -1422,7 +1450,15 @@ function appendFileRow(container, file, className) {
   name.className = "name file-preview-open";
   name.textContent = file.original_name;
   name.title = "Preview this file";
-  name.addEventListener("click", () => openFilePreview(file, 1));
+  if (container === reviewListEl) {
+    name.dataset.reviewFileId = String(file.id ?? file.file_id ?? "");
+    name.setAttribute("aria-describedby", "review-shortcuts");
+    name.setAttribute("aria-keyshortcuts", "ArrowUp ArrowDown Enter");
+    // Enter on a native button activates the existing preview click handler.
+    name.addEventListener("click", () => openFilePreview(file, 1, name));
+  } else {
+    name.addEventListener("click", () => openFilePreview(file, 1));
+  }
   const outcome = document.createElement("span");
   const outcomeName = window.CAStatusSummary.outcomeLabel(file.parse_outcome);
   outcome.className = `pill outcome-${file.parse_outcome || "unclassified"}`;
@@ -4412,9 +4448,10 @@ function previewMetaText(result) {
   return parts.join(" · ");
 }
 
-function openFilePreview(file, page = 1) {
+function openFilePreview(file, page = 1, reviewButton = null) {
   if (!file || !previewPaneEl) return;
-  previewTrigger = document.activeElement;
+  previewTrigger = reviewButton || document.activeElement;
+  previewReviewFileId = reviewButton?.dataset.reviewFileId || null;
   previewFile = file;
   previewPage = Math.max(1, Number(page) || 1);
   previewPassword = "";
@@ -4424,6 +4461,7 @@ function openFilePreview(file, page = 1) {
   previewTitleEl.textContent = file.original_name || file.filename || "File";
   previewMetaEl.textContent = "";
   previewPaneEl.classList.remove("hidden");
+  if (reviewButton) document.getElementById("preview-close")?.focus();
   loadFilePreview();
 }
 
@@ -4438,9 +4476,14 @@ function closeFilePreview() {
   previewPassword = "";
   previewSeq += 1;
   const target = previewTrigger;
+  const fileId = previewReviewFileId;
   previewTrigger = null;
+  previewReviewFileId = null;
   if (target && typeof target.focus === "function" && document.contains(target)) {
     target.focus();
+  } else if (fileId !== null) {
+    // A live refresh can replace the button while the preview is open.
+    reviewPreviewButtons().find((button) => button.dataset.reviewFileId === fileId)?.focus();
   }
 }
 
@@ -6704,6 +6747,8 @@ if (unlockForm) unlockForm.addEventListener("submit", submitUnlock);
 const unlockCancelBtn = document.getElementById("unlock-cancel");
 if (unlockCancelBtn) unlockCancelBtn.addEventListener("click", closeUnlockModal);
 
+if (reviewListEl) reviewListEl.addEventListener("keydown", onReviewListKeydown);
+
 document.addEventListener("keydown", (event) => {
   if (event.key === "Escape") {
     if (removeFileModal && !removeFileModal.classList.contains("hidden")) {
@@ -6731,6 +6776,7 @@ document.addEventListener("keydown", (event) => {
       return;
     }
     if (previewPaneEl && !previewPaneEl.classList.contains("hidden")) {
+      if (previewReviewFileId !== null && reviewKeyBlocked(event)) return;
       closeFilePreview();
     }
     return;
