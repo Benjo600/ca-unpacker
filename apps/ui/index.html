@@ -134,7 +134,7 @@
             <input id="auth-remember" type="checkbox" checked />
             <span>Keep me signed in on this PC</span>
           </label>
-          <button type="submit" id="auth-submit">Log in</button>
+          <button type="submit" id="auth-submit" class="ui-btn ui-btn-primary">Log in</button>
         </form>
         <p class="auth-links">
           <button type="button" class="link" id="auth-forgot">Forgot password?</button>
@@ -148,7 +148,7 @@
           <label for="auth-mfa-code">Code from your authenticator app</label>
           <input id="auth-mfa-code" type="text" inputmode="numeric" autocomplete="one-time-code"
                  maxlength="6" pattern="[0-9]*" placeholder="123456" />
-          <button type="submit" id="auth-mfa-submit">Verify and continue</button>
+          <button type="submit" id="auth-mfa-submit" class="ui-btn ui-btn-primary">Verify and continue</button>
         </form>
         <p class="auth-links">
           <button type="button" class="link" id="auth-mfa-back">Back to sign in</button>
@@ -238,7 +238,7 @@
       <p class="path-note">The app will create a subfolder per client and period. Originals stay in a private library on this PC.</p>
       <p id="path-warnings" class="path-warn" hidden></p>
       <p id="setup-error" class="error" hidden></p>
-      <button type="button" id="save-firm">Open the desk</button>
+      <button type="button" id="save-firm" class="ui-btn ui-btn-primary">Open the desk</button>
     </div>
   </div>
 
@@ -348,7 +348,15 @@
           </div>
         </div>
         <p class="desk-nav-context" id="desk-context" aria-live="polite">Clients</p>
-        <div class="desk-nav-right"></div>
+        <div class="desk-nav-right">
+          <!-- The support launcher lives in the bar, not floating over the work
+               surface: a fixed pill in the corner covered the last row of
+               whatever list was on screen. -->
+          <button type="button" id="chat-launcher" class="chat-launcher" aria-expanded="false" aria-controls="chat-panel">
+            <span class="chat-launcher-mark" aria-hidden="true">?</span>
+            <span>Help &amp; answers</span>
+          </button>
+        </div>
       </div>
       <div class="desk-panes">
     <main class="sheet" id="pane-clients">
@@ -480,7 +488,7 @@
           </div>
           <div class="profile-actions">
             <p class="type-muted" id="profile-note"></p>
-            <button type="submit" class="ui-btn ui-btn-primary">Save profile</button>
+            <button type="submit" class="ui-btn ui-btn-secondary">Save profile</button>
           </div>
         </form>
         <p id="profile-error" class="error type-status" hidden></p>
@@ -529,7 +537,7 @@
         <p class="drop-copy">Add files, Add folder, or drag a client month from Explorer. Nested folders are unpacked. Bank PDFs, invoices, GSTR JSON and Tally exports can go in together. For spreadsheets, use .xlsx or .csv.</p>
         <p class="drop-copy" id="import-file-limits">Up to <strong>400 files per import</strong> and <strong>2,000 documents per period</strong>. For larger folders, import smaller batches. If the period is full, use another period.</p>
         <div class="drop-actions">
-          <button type="button" id="add-files" aria-describedby="import-file-limits">Add files</button>
+          <button type="button" class="ui-btn ui-btn-primary" id="add-files" aria-describedby="import-file-limits">Add files</button>
           <button type="button" class="ghost" id="add-folder" aria-describedby="import-file-limits">Add folder</button>
         </div>
       </div>
@@ -601,7 +609,7 @@
           <p id="duplicate-note" class="notice" role="status" aria-live="polite" hidden></p>
         </div>
         <div class="drop-actions">
-          <button type="button" id="open-pack">Open in Excel</button>
+          <button type="button" class="ui-btn ui-btn-secondary" id="open-pack">Open in Excel</button>
           <button type="button" class="ghost" id="open-folder">Open pack folder</button>
           <button type="button" class="ghost" id="remove-duplicates">Remove duplicate files</button>
         </div>
@@ -775,6 +783,7 @@
           <p class="eyebrow">Practice / Reconciliation control</p>
           <h1>Reconciliation Control Centre</h1>
           <p class="practice-sub" id="recon-page-sub">Persisted runs, explainable matches, exception queues and audit history. Source accounting records are never modified.</p>
+          <p class="rc-scope" id="recon-scope" role="status" aria-live="polite" hidden></p>
         </div>
         <div class="practice-head-actions rc-head-actions">
           <button type="button" class="ui-btn ui-btn-secondary" id="recon-refresh">Refresh</button>
@@ -793,7 +802,26 @@
         <button type="button" class="rc-tab" data-rc-tab="rules">Rules &amp; Configuration</button>
       </nav>
 
-      <div id="recon-centre" class="recon-centre" aria-live="polite"></div>
+      <div id="recon-centre" class="recon-centre" aria-live="polite">
+        <!-- First paint, replaced by the first render. Kept in the document so
+             the pane never shows an empty white sheet while the bridge call
+             and the deferred module load run. -->
+        <div class="rc-skeleton" role="status" aria-busy="true">
+          <p class="rc-loading">Loading the reconciliation control centre…</p>
+          <div class="rc-skeleton-bar" aria-hidden="true"></div>
+          <div class="rc-skeleton-grid" aria-hidden="true">
+            <span class="rc-skeleton-cell"></span>
+            <span class="rc-skeleton-cell"></span>
+            <span class="rc-skeleton-cell"></span>
+            <span class="rc-skeleton-cell"></span>
+            <span class="rc-skeleton-cell"></span>
+            <span class="rc-skeleton-cell"></span>
+          </div>
+          <div class="rc-skeleton-line" aria-hidden="true"></div>
+          <div class="rc-skeleton-line short" aria-hidden="true"></div>
+          <div class="rc-skeleton-block" aria-hidden="true"></div>
+        </div>
+      </div>
     </main>
 
     <main class="sheet practice-sheet hidden" id="pane-reports">
@@ -873,7 +901,7 @@
       <p id="default-profession-error" class="error" role="alert" hidden></p>
       <p id="default-profession-status" class="mute-note" role="status"></p>
       <div class="drop-actions">
-        <button type="submit" id="default-profession-save" disabled>Save</button>
+        <button type="submit" id="default-profession-save" class="ui-btn ui-btn-primary" disabled>Save</button>
         <button type="button" class="ghost" id="settings-close" autofocus>Close</button>
       </div>
     </form>
@@ -889,7 +917,7 @@
         <input id="license-key" type="text" maxlength="80" placeholder="Paste the key we sent" />
         <p id="license-error" class="error" hidden></p>
         <div class="drop-actions">
-          <button type="submit">Activate</button>
+          <button type="submit" class="ui-btn ui-btn-primary">Activate</button>
           <button type="button" class="ghost" id="license-cancel">Close</button>
         </div>
       </form>
@@ -972,7 +1000,7 @@
         <input id="client-identity-gstin" type="text" maxlength="15" placeholder="27AAAAA0000A1Z5" />
         <p id="client-identity-error" class="error" hidden></p>
         <div class="drop-actions">
-          <button type="submit" id="client-identity-submit">Save changes</button>
+          <button type="submit" id="client-identity-submit" class="ui-btn ui-btn-primary">Save changes</button>
           <button type="button" class="ghost" id="client-identity-cancel">Cancel</button>
         </div>
       </form>
@@ -1051,7 +1079,7 @@
         <input id="unlock-password" type="password" autocomplete="off" />
         <p id="unlock-error" class="error" hidden></p>
         <div class="drop-actions">
-          <button type="submit" id="unlock-submit">Unlock</button>
+          <button type="submit" id="unlock-submit" class="ui-btn ui-btn-primary">Unlock</button>
           <button type="button" class="ghost" id="unlock-cancel">Cancel</button>
         </div>
       </form>
@@ -1082,14 +1110,10 @@
     </div>
   </div>
 
-  <!-- Floating support assistant. The launcher opens a panel that answers
-       from the app's own local help notes; nothing a customer types leaves
-       the PC unless they choose Contact support and tick the consent box. -->
-  <button type="button" id="chat-launcher" class="chat-launcher" aria-expanded="false" aria-controls="chat-panel">
-    <span class="chat-launcher-mark" aria-hidden="true">?</span>
-    <span>Help &amp; answers</span>
-  </button>
-
+  <!-- Support assistant. The launcher lives in the desk bar (see above) and
+       opens a panel that answers from the app's own local help notes; nothing
+       a customer types leaves the PC unless they choose Contact support and
+       tick the consent box. -->
   <section id="chat-panel" class="chat-panel hidden" role="dialog" aria-label="CA Unpacker support chat">
     <header class="chat-head">
       <div>

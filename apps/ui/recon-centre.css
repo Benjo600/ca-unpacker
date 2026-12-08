@@ -25,6 +25,73 @@
   flex-wrap: wrap;
 }
 
+/* Whose figures are on this page. The control centre defaults to the newest
+   period that has a run, which is correct but silent: the header said only
+   "Practice / Reconciliation" while the numbers belonged to one client's one
+   month. This strip names the scope in the same voice as the figures. */
+.rc-scope {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 3px 16px;
+  margin: 12px 0 0;
+  padding: 8px 12px;
+  border: 1px solid var(--line);
+  border-left: 3px solid var(--ink);
+  background: var(--surface-card);
+  color: var(--ink);
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.rc-scope[hidden] { display: none; }
+
+.rc-scope-part {
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: break-word;
+}
+
+.rc-scope-key {
+  margin-right: 6px;
+  color: var(--mute);
+  font-family: var(--font-sans);
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+}
+
+.rc-scope-value {
+  font-family: var(--font-mono);
+  font-size: 13px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.rc-scope-name {
+  font-family: var(--font-sans);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.rc-scope-note {
+  color: var(--mute);
+  font-size: 11.5px;
+}
+
+/* A filter that is set to something has to look set: the period select used to
+   read like any other unset control while it was scoping every figure below.
+   The extra selectors outrank the skin's blanket field rule, which loads after
+   this file. */
+.rc-filterbar select.rc-select.is-set,
+.rc-filterbar .rc-select.is-set {
+  border-color: var(--ink);
+  background: var(--surface-head);
+  color: var(--ink);
+  font-weight: 600;
+}
+
 .rc-tabs {
   display: flex;
   align-items: center;
@@ -52,7 +119,7 @@
 
 .rc-tab:hover {
   color: var(--ink);
-  background: #1b302808;
+  background: var(--surface-hover);
 }
 
 .rc-tab.is-active {
@@ -117,7 +184,7 @@
   padding: 10px 12px;
   margin-bottom: 14px;
   border: 1px solid var(--line);
-  background: #fffdf8;
+  background: var(--surface-card);
 }
 
 .rc-select,
@@ -127,7 +194,7 @@
   padding: 7px 9px;
   border: 1px solid var(--line);
   border-radius: var(--radius-sm);
-  background: #fff;
+  background: var(--surface-field);
   color: var(--ink);
   font-family: var(--font-sans);
   font-size: 12px;
@@ -181,7 +248,7 @@
   border-top: 2px solid var(--ink);
   border-left: 1px solid var(--line);
   margin-bottom: 16px;
-  background: #fffdf8;
+  background: var(--surface-card);
 }
 
 .rc-metric {
@@ -224,7 +291,7 @@
 }
 
 .rc-metric-ok .rc-metric-value { color: var(--ok); }
-.rc-metric-warn .rc-metric-value { color: var(--tab); }
+.rc-metric-warn .rc-metric-value { color: var(--color-warning); }
 .rc-metric-bad .rc-metric-value { color: var(--bad); }
 .rc-metric-muted .rc-metric-value { color: var(--mute); }
 .rc-metric-status .rc-metric-value {
@@ -255,7 +322,7 @@
   margin-bottom: 14px;
   padding: 13px 15px 12px;
   border: 1px solid var(--line);
-  background: #fffdf8;
+  background: var(--surface-card);
 }
 
 .rc-panel-head {
@@ -286,7 +353,7 @@
   min-width: 0;
   overflow-x: auto;
   border: 1px solid var(--line);
-  background: #fff;
+  background: var(--surface-field);
 }
 .rc-table-tall { max-height: 620px; overflow: auto; }
 
@@ -294,10 +361,10 @@
   width: 100%;
   min-width: 680px;
   border-collapse: collapse;
-  background: #fff;
+  background: var(--surface-field);
   font-size: 12px;
 }
-.rc-panel-runs .rc-table { min-width: 700px; }
+.rc-panel-runs .rc-table { min-width: 780px; }
 .rc-panel-exceptions .rc-table { min-width: 460px; }
 
 /* Pinned column widths. The working tables carry 9-12 columns of financial
@@ -345,7 +412,7 @@
 .rc-exception-table th:nth-child(8) { width: 9.5%; }  /* Assigned */
 .rc-exception-table th:nth-child(9) { width: 9%; }    /* Investigate */
 
-.rc-run-history-table { min-width: 770px; }
+.rc-run-history-table { min-width: 960px; }
 /* Twelve columns need a tighter header than the other tables: at 9.5px with the
    full tracking "MATCHED" alone is wider than its column. */
 .rc-table.rc-run-history-table th { font-size: 9px; letter-spacing: 0.05em; }
@@ -358,34 +425,40 @@
    whitespace. They now own the width their content actually needs (the pill
    breaks only between words, the stamp is date over time). Type must stay
    wide enough for "Purchase Invoices" on two lines: at 6.7% it wrapped to
-   four and made the row tall again. */
-.rc-run-history-table th:nth-child(1) { width: 3.4%; }  /* compare */
-.rc-run-history-table th:nth-child(2) { width: 8%; }    /* Run */
-.rc-run-history-table th:nth-child(3) { width: 14%; }   /* Client / period */
-.rc-run-history-table th:nth-child(4) { width: 10.4%; } /* Type */
-.rc-run-history-table th:nth-child(5) { width: 13.6%; } /* Status */
-.rc-run-history-table th:nth-child(6) { width: 4.1%; }  /* Rules */
-.rc-run-history-table th:nth-child(7) { width: 5.6%; }  /* Records */
-.rc-run-history-table th:nth-child(8) { width: 5.6%; }  /* Matched */
-.rc-run-history-table th:nth-child(9) { width: 7%; }    /* Unmatched */
-.rc-run-history-table th:nth-child(10) { width: 7%; }   /* Exceptions */
-.rc-run-history-table th:nth-child(11) { width: 11%; }  /* Created */
-.rc-run-history-table th:nth-child(12) { width: 10.3%; } /* Open / Audit / Export */
+   four and made the row tall again. The single-word headers (RULES, MATCHED,
+   UNMATCHED, EXCEPTIONS) set the floor: with `table-layout: fixed` a header
+   narrower than its own word is painted over by the next cell, which is what
+   turned "RULES" into "RULE:" and "EXCEPTIONS" into "EXCEPTION". 960px keeps
+   every one of them whole and still fits a 1366px laptop. */
+.rc-run-history-table th:nth-child(1) { width: 3%; }    /* compare */
+.rc-run-history-table th:nth-child(2) { width: 7%; }    /* Run */
+.rc-run-history-table th:nth-child(3) { width: 13%; }   /* Client / period */
+.rc-run-history-table th:nth-child(4) { width: 9%; }    /* Type */
+.rc-run-history-table th:nth-child(5) { width: 13%; }   /* Status */
+.rc-run-history-table th:nth-child(6) { width: 4.5%; }  /* Rules */
+.rc-run-history-table th:nth-child(7) { width: 6%; }    /* Records */
+.rc-run-history-table th:nth-child(8) { width: 6%; }    /* Matched */
+.rc-run-history-table th:nth-child(9) { width: 7.5%; }  /* Unmatched */
+.rc-run-history-table th:nth-child(10) { width: 8%; }   /* Exceptions */
+.rc-run-history-table th:nth-child(11) { width: 9%; }   /* Created */
+.rc-run-history-table th:nth-child(12) { width: 14%; }  /* Open / Audit / Export */
 
-.rc-panel-runs .rc-table th:nth-child(1) { width: 9%; }   /* Run */
-.rc-panel-runs .rc-table th:nth-child(2) { width: 24%; }  /* Client / period / type */
-.rc-panel-runs .rc-table th:nth-child(3) { width: 13%; }  /* Status */
-.rc-panel-runs .rc-table th:nth-child(4) { width: 8%; }   /* Records */
-.rc-panel-runs .rc-table th:nth-child(5) { width: 8%; }   /* Matched */
+.rc-panel-runs .rc-table th:nth-child(1) { width: 10%; }  /* Run */
+.rc-panel-runs .rc-table th:nth-child(2) { width: 22%; }  /* Client / period / type */
+.rc-panel-runs .rc-table th:nth-child(3) { width: 11%; }  /* Status */
+.rc-panel-runs .rc-table th:nth-child(4) { width: 9%; }   /* Records */
+.rc-panel-runs .rc-table th:nth-child(5) { width: 9%; }   /* Matched */
 .rc-panel-runs .rc-table th:nth-child(6) { width: 11%; }  /* Unmatched */
-.rc-panel-runs .rc-table th:nth-child(7) { width: 11%; }  /* Match rate */
-.rc-panel-runs .rc-table th:nth-child(8) { width: 16%; }  /* Open / Export / Re-run */
+.rc-panel-runs .rc-table th:nth-child(7) { width: 10%; }  /* Match rate */
+.rc-panel-runs .rc-table th:nth-child(8) { width: 18%; }  /* Open / Export / Re-run */
 
+/* Four columns, and the last head is empty: only Exception, Amount and Status
+   have words to fit, so this panel keeps its narrow floor and stays scroll-free
+   inside the control grid's right column. */
 .rc-panel-exceptions .rc-table th:nth-child(1) { width: 46%; }  /* Exception */
 .rc-panel-exceptions .rc-table th:nth-child(2) { width: 16%; }  /* Amount */
 .rc-panel-exceptions .rc-table th:nth-child(3) { width: 14%; }  /* Status */
-.rc-panel-exceptions .rc-table th:nth-child(4) { width: 12%; }  /* Severity */
-.rc-panel-exceptions .rc-table th:nth-child(5) { width: 12%; }  /* Investigate */
+.rc-panel-exceptions .rc-table th:nth-child(4) { width: 12%; }  /* Investigate */
 
 .rc-table th {
   position: sticky;
@@ -393,7 +466,7 @@
   z-index: 1;
   padding: 7px 8px;
   border-bottom: 1px solid var(--line);
-  background: #f3efe5;
+  background: var(--surface-head);
   color: var(--mute);
   font-family: var(--font-sans);
   font-size: 9.5px;
@@ -424,7 +497,7 @@
 }
 
 .rc-table tbody tr:last-child td { border-bottom: 0; }
-.rc-table tbody tr:hover { background: #f7f3e9; }
+.rc-table tbody tr:hover { background: var(--surface-hover); }
 .rc-table .rc-clickable { cursor: pointer; }
 .rc-table .rc-clickable:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
 
@@ -447,8 +520,8 @@
 .rc-table-compact th,
 .rc-table-compact td { padding: 5px 7px; }
 
-.rc-row-attention { background: #fff8ec; }
-.rc-row-attention:hover { background: #fdf1dc; }
+.rc-row-attention { background: var(--surface-attention); }
+.rc-row-attention:hover { background: var(--surface-attention-hover); }
 
 .rc-actions {
   white-space: nowrap;
@@ -456,8 +529,15 @@
 }
 
 /* Inside a table the action links wrap rather than run past the cell, so a
-   control is never half-hidden behind the scroll edge. */
+   control is never half-hidden behind the scroll edge. The two tables whose
+   action column is pinned wide enough for every link keep them on one line —
+   a stacked "Open / Audit / Export" was three rows of noise in the history. */
 .rc-table .rc-actions { white-space: normal; }
+.rc-run-history-table .rc-actions,
+.rc-panel-runs .rc-table .rc-actions {
+  white-space: nowrap;
+  text-align: right;
+}
 
 .rc-link-btn {
   margin: 0 0 0 7px;
@@ -494,7 +574,7 @@
   padding: 26px 28px;
   border: 1px solid var(--line);
   border-top: 4px solid var(--tab);
-  background: #fffdf8;
+  background: var(--surface-card);
   text-align: left;
 }
 .rc-empty h2 {
@@ -507,8 +587,8 @@
 
 .rc-error-panel {
   padding: 18px;
-  border: 1px solid #d9a6a6;
-  background: #fbeeee;
+  border: 1px solid var(--color-error);
+  background: var(--wash-bad);
   color: var(--bad);
 }
 .rc-error-panel p { margin: 4px 0 0; color: var(--ink); }
@@ -519,18 +599,94 @@
   font-size: 12px;
 }
 
+/* First paint of the control centre: the bridge call and the module fetch take
+   a couple of seconds, and an empty white sheet reads as "nothing here". A
+   still skeleton in the shape of what is coming (filter bar, metric strip,
+   table) says "loading" without inventing a spinner or a gradient. */
+.rc-skeleton {
+  display: block;
+  padding: 4px 0 20px;
+}
+
+.rc-skeleton .rc-loading {
+  padding: 0 0 12px;
+  font-weight: 600;
+}
+
+.rc-skeleton-bar {
+  height: 38px;
+  margin-bottom: 14px;
+  border: 1px solid var(--line);
+  background: var(--surface-card);
+}
+
+.rc-skeleton-grid {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  margin-bottom: 16px;
+  border-top: 2px solid var(--line);
+  border-left: 1px solid var(--line);
+}
+
+.rc-skeleton-cell {
+  height: 64px;
+  border-right: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
+  background: var(--surface-card);
+}
+
+.rc-skeleton-line {
+  height: 14px;
+  margin: 0 0 10px;
+  border: 1px solid var(--line);
+  background: var(--surface-head);
+}
+
+.rc-skeleton-line.short { width: 45%; }
+
+.rc-skeleton-block {
+  height: 132px;
+  border: 1px solid var(--line);
+  background: var(--surface-card);
+}
+
+.rc-skeleton-bar,
+.rc-skeleton-cell,
+.rc-skeleton-line,
+.rc-skeleton-block {
+  animation: rc-skeleton-pulse 1.6s ease-in-out infinite;
+}
+
+@keyframes rc-skeleton-pulse {
+  0%, 100% { opacity: 0.55; }
+  50% { opacity: 1; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .rc-skeleton-bar,
+  .rc-skeleton-cell,
+  .rc-skeleton-line,
+  .rc-skeleton-block {
+    animation: none;
+  }
+}
+
+@media (max-width: 1500px) {
+  .rc-skeleton-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+}
+
 .rc-callout {
   padding: 9px 11px;
   margin: 8px 0;
   border-left: 3px solid var(--ink);
-  background: #f6f2e8;
+  background: var(--surface-head);
   color: var(--ink);
   font-size: 12px;
   line-height: 1.45;
 }
 .rc-callout-warn {
-  border-left-color: var(--tab);
-  background: #fff4e6;
+  border-left-color: var(--color-warning);
+  background: var(--surface-attention);
 }
 
 /* Pills */
@@ -549,17 +705,17 @@
   text-transform: uppercase;
   white-space: nowrap;
 }
-.rc-pill.rc-ok { border-color: #bcd9c6; background: #e7f4ec; color: var(--ok); }
-.rc-pill.rc-warn { border-color: #e4c6a5; background: #fff0dd; color: var(--tab); }
-.rc-pill.rc-bad { border-color: #e1b4b4; background: #fbe9e9; color: var(--bad); }
-.rc-pill.rc-muted { border-color: var(--line); background: #f3f1ea; color: var(--mute); }
+.rc-pill.rc-ok { border-color: transparent; background: var(--wash-ok); color: var(--ok); }
+.rc-pill.rc-warn { border-color: transparent; background: var(--wash-warn); color: var(--color-warning); }
+.rc-pill.rc-bad { border-color: transparent; background: var(--wash-bad); color: var(--bad); }
+.rc-pill.rc-muted { border-color: var(--line); background: var(--wash-mute); color: var(--mute); }
 
 /* Category strip */
 
 .rc-category-strip {
   padding: 12px 15px;
   border: 1px solid var(--line);
-  background: #fffdf8;
+  background: var(--surface-card);
 }
 .rc-category-strip-head {
   display: flex;
@@ -580,7 +736,7 @@
   padding: 5px 9px;
   border: 1px solid var(--line);
   border-radius: 2px;
-  background: #fff;
+  background: var(--surface-field);
   color: var(--ink);
   font-family: var(--font-sans);
   font-size: 11px;
@@ -612,9 +768,9 @@
   padding: 10px 12px;
   border: 1px solid var(--line);
   border-left: 3px solid var(--ok);
-  background: #fff;
+  background: var(--surface-field);
 }
-.rc-dataset-card.is-missing { border-left-color: var(--bad); background: #fdf4f4; }
+.rc-dataset-card.is-missing { border-left-color: var(--bad); background: var(--wash-bad); }
 .rc-dataset-card strong { display: block; font-size: 13px; }
 .rc-dataset-count { display: block; margin: 2px 0; font-family: var(--font-mono); font-size: 13px; }
 
@@ -622,7 +778,7 @@
   margin-top: 16px;
   padding: 10px 12px;
   border: 1px solid var(--line);
-  background: #f7f4eb;
+  background: var(--surface-head);
 }
 .rc-progress-bar {
   height: 4px;
@@ -644,7 +800,7 @@
   margin-bottom: 12px;
   border: 1px solid var(--line);
   border-left: 4px solid var(--ink);
-  background: #fffdf8;
+  background: var(--surface-card);
 }
 .rc-run-head-actions {
   display: flex;
@@ -667,7 +823,7 @@
   min-width: 0;
   padding: 9px 11px;
   border: 1px solid var(--line);
-  background: #fffdf8;
+  background: var(--surface-card);
 }
 .rc-dataset-side strong { display: block; margin: 2px 0; font-size: 13px; }
 .rc-dataset-rule { border-left: 3px solid var(--tab); }
@@ -677,7 +833,7 @@
   margin: -6px 0 12px;
   padding: 8px 12px;
   border: 1px solid var(--line);
-  background: #f8f5ec;
+  background: var(--surface-head);
   font-size: 11.5px;
 }
 .rc-rule-snapshot summary {
@@ -702,7 +858,7 @@
   padding: 9px 11px;
   margin-bottom: 10px;
   border: 1px solid var(--line);
-  background: #fffdf8;
+  background: var(--surface-card);
 }
 
 .rc-workbench-panel { padding: 0; border: 0; background: transparent; }
@@ -721,7 +877,7 @@
   flex: 1 1 auto;
   width: 54px;
   height: 4px;
-  background: #e6e2d7;
+  background: var(--surface-head);
   overflow: hidden;
 }
 .rc-confidence-bar > span {
@@ -759,7 +915,7 @@
 .rc-check-card {
   padding: 10px 12px;
   border: 1px solid var(--line);
-  background: #fff;
+  background: var(--surface-field);
 }
 .rc-check-head {
   display: flex;
@@ -833,7 +989,7 @@
   line-height: 1;
   cursor: pointer;
 }
-.rc-icon-btn:hover { background: #1b30280a; }
+.rc-icon-btn:hover { background: var(--surface-hover); }
 .rc-modal-body {
   flex: 1 1 auto;
   min-height: 0;
@@ -847,7 +1003,7 @@
   gap: 8px;
   padding: 12px 20px 14px;
   border-top: 1px solid var(--line);
-  background: #f7f3e8;
+  background: var(--surface-head);
 }
 .rc-modal-foot:empty { display: none; }
 
@@ -873,7 +1029,7 @@
   gap: 8px;
   margin-bottom: 16px;
 }
-.rc-drawer-metrics .rc-metric { border: 1px solid var(--line); background: #fffdf8; padding: 9px 10px; }
+.rc-drawer-metrics .rc-metric { border: 1px solid var(--line); background: var(--surface-card); padding: 9px 10px; }
 .rc-drawer-metrics .rc-metric-value { font-size: 17px; }
 
 .rc-drawer-section {
@@ -898,7 +1054,7 @@
 .rc-record {
   padding: 10px 11px;
   border: 1px solid var(--line);
-  background: #fff;
+  background: var(--surface-field);
 }
 .rc-record-head {
   display: flex;
@@ -938,7 +1094,7 @@
   margin: 5px 0 0;
   padding: 8px;
   overflow: auto;
-  background: #f4f1e8;
+  background: var(--surface-head);
   font-family: var(--font-mono);
   font-size: 10px;
   line-height: 1.4;
@@ -953,7 +1109,7 @@
   gap: 10px;
   padding: 8px 10px;
   border: 1px solid var(--line);
-  background: #fff;
+  background: var(--surface-field);
 }
 .rc-exception-list { display: grid; gap: 6px; }
 .rc-exception-item {
@@ -963,7 +1119,7 @@
   align-items: center;
   padding: 8px 10px;
   border: 1px solid var(--line);
-  background: #fff;
+  background: var(--surface-field);
 }
 
 .rc-inline-form {
@@ -971,7 +1127,7 @@
   gap: 8px;
   padding: 10px 12px;
   border: 1px solid var(--line);
-  background: #fff;
+  background: var(--surface-field);
 }
 .rc-inline-form-actions { display: flex; justify-content: flex-end; gap: 8px; }
 .rc-evidence-form {
@@ -988,13 +1144,13 @@
   font-size: 11.5px;
 }
 .rc-source-refs { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 6px; }
-.rc-source-ref { padding: 8px 10px; border: 1px solid var(--line); background: #fff; }
+.rc-source-ref { padding: 8px 10px; border: 1px solid var(--line); background: var(--surface-field); }
 
 .rc-audit-list { display: grid; gap: 6px; }
 .rc-audit-item {
   padding: 8px 10px;
   border-left: 2px solid var(--line);
-  background: #faf7ef;
+  background: var(--surface-head);
 }
 .rc-audit-head {
   display: flex;
@@ -1013,7 +1169,7 @@
   margin-bottom: 8px;
   padding: 8px 10px;
   border: 1px solid var(--line);
-  background: #fff;
+  background: var(--surface-field);
 }
 .rc-manual-counterparts { margin: 10px 0; }
 .rc-manual-counterparts .rc-table-wrap { max-height: 350px; overflow: auto; }
@@ -1027,7 +1183,7 @@
   margin-top: 12px;
   padding: 12px;
   border: 1px solid var(--line);
-  background: #fff;
+  background: var(--surface-field);
 }
 .rc-allocation-editor h3 {
   margin: 0 0 4px;
@@ -1054,7 +1210,7 @@
   margin-bottom: 12px;
   border: 1px solid var(--line);
   border-left: 3px solid var(--tab);
-  background: #fffdf8;
+  background: var(--surface-card);
 }
 .rc-compare-actions { display: flex; align-items: center; gap: 12px; }
 
@@ -1088,7 +1244,7 @@
   padding: 0;
   border: 1px solid var(--mute);
   border-radius: 2px;
-  background: #fff;
+  background: var(--surface-field);
   accent-color: var(--tab);
 }
 .rc-rule-weights {
@@ -1114,7 +1270,7 @@
   gap: 10px;
   padding: 8px 10px;
   border: 1px solid var(--line);
-  background: #fff;
+  background: var(--surface-field);
 }
 .rc-ruleset-main { min-width: 0; }
 .rc-ruleset-main strong { display: block; font-size: 12px; }

@@ -21,6 +21,11 @@
   --color-on-dark-muted: #9eb0c4;
   --color-on-dark-soft: #c5d0dc;
   --color-shadow: #1c2a3a14;
+  /* Accent as ink, and a wash behind a quiet accent control. The fill is
+     reserved for the single primary action; these carry the accent on a
+     secondary control without painting a slab. */
+  --color-primary-text: #1c2a3a;
+  --color-primary-wash: #1c2a3a14;
 
   --desk: #2c3330;
   --desk-ink: #c8d2cb;
@@ -30,6 +35,21 @@
   --ink: #1b3028;
   --mute: #5c6b63;
   --line: #1b302814;
+  /* Surfaces for the practice, reports and reconciliation screens.
+     These are tokens, not literals, because skin/studio.css re-points the ink
+     tokens for its dark ground: a hardcoded cream card left the reconciliation
+     figures at about 1.04:1 against their own background. Every value here is
+     overridden for both studio themes. */
+  --surface-card: #fffdf8;
+  --surface-field: #fffdf8;
+  --surface-head: #f3efe5;
+  --surface-hover: #f7f3e9;
+  --surface-attention: #fff8ec;
+  --surface-attention-hover: #fdf1dc;
+  --wash-ok: #e7f4ec;
+  --wash-warn: #fff0dd;
+  --wash-bad: #fbe9e9;
+  --wash-mute: #f3f1ea;
   --bad: var(--color-error);
   --ok: var(--color-success);
   --focus: var(--color-focus);
@@ -299,7 +319,7 @@ html, body {
   font-family: Consolas, ui-monospace, monospace;
   font-size: 13px;
   letter-spacing: 0.08em;
-  background: #1b30280f;
+  background: var(--surface-head);
   border-left: 3px solid var(--ink);
   word-break: break-all;
 }
@@ -309,7 +329,7 @@ html, body {
 .update-card {
   margin: 0 0 12px;
   padding: 10px 10px 8px;
-  background: #fffdf8;
+  background: var(--surface-card);
   border: 1px solid var(--line);
   border-left: 3px solid var(--tab);
 }
@@ -405,7 +425,7 @@ html, body {
   z-index: 320;
   width: 300px;
   padding: 12px 14px 11px;
-  background: #fffdf8;
+  background: var(--surface-card);
   border: 1px solid var(--line);
   border-left: 4px solid var(--tab);
   box-shadow: 0 10px 26px rgba(27, 30, 26, 0.28);
@@ -546,7 +566,7 @@ body.auth-locked #setup {
   gap: 8px;
   margin-top: 0;
   padding: 10px 16px;
-  border: 1px solid transparent;
+  border: 1px solid var(--color-border-strong);
   border-radius: var(--radius-sm);
   font-family: var(--font-sans);
   font-size: var(--font-size-sm);
@@ -554,16 +574,18 @@ body.auth-locked #setup {
   line-height: 1.2;
   letter-spacing: var(--letter-spacing-normal);
   cursor: pointer;
-  background: var(--color-primary);
-  color: var(--color-on-primary);
+  /* A base `.ui-btn` is a quiet control. Only `.ui-btn-primary` is filled, so
+     an unqualified button class can never become a blue slab. */
+  background: var(--color-surface);
+  color: var(--color-text);
 }
 
 .ui-btn:hover {
-  background: var(--color-primary-hover);
+  background: var(--color-page);
 }
 
 .ui-btn:active {
-  background: var(--color-primary-active);
+  background: var(--color-surface-subtle);
 }
 
 .ui-btn:focus-visible {
@@ -579,13 +601,28 @@ body.auth-locked #setup {
 
 .ui-btn:disabled:hover,
 .ui-btn.is-disabled:hover {
-  background: var(--color-primary);
+  background: var(--color-surface);
 }
 
 .ui-btn-primary {
   background: var(--color-primary);
   color: var(--color-on-primary);
   border-color: var(--color-primary);
+}
+
+.ui-btn-primary:hover {
+  background: var(--color-primary-hover);
+  border-color: var(--color-primary-hover);
+}
+
+.ui-btn-primary:active {
+  background: var(--color-primary-active);
+  border-color: var(--color-primary-active);
+}
+
+.ui-btn-primary:disabled:hover,
+.ui-btn-primary.is-disabled:hover {
+  background: var(--color-primary);
 }
 
 .ui-btn-secondary {
@@ -605,6 +642,25 @@ body.auth-locked #setup {
 .ui-btn-secondary:disabled:hover,
 .ui-btn-secondary.is-disabled:hover {
   background: var(--color-surface);
+}
+
+/* A row-level action: a quiet control with accent ink. It carries the accent
+   as text, not as a fill, so a list of them never competes with the one
+   filled primary on the page. */
+.ui-btn-quiet {
+  background: transparent;
+  color: var(--color-primary-text);
+  border-color: var(--color-border);
+}
+
+.ui-btn-quiet:hover {
+  background: var(--color-primary-wash);
+  color: var(--color-primary-text);
+  border-color: var(--color-border-strong);
+}
+
+.ui-btn-quiet:active {
+  background: var(--color-primary-wash);
 }
 
 .ui-btn-ghost,
@@ -967,25 +1023,28 @@ input:focus {
   border-bottom-color: var(--tab);
 }
 
+/* A button with no component class is a neutral control. The accent fill is
+   opt-in (`.ui-btn-primary`), so a clickable row or a nav item can never
+   inherit it. */
 button {
   margin-top: 22px;
-  background: var(--ink);
-  color: var(--paper);
-  border: 0;
+  background: var(--surface-head);
+  color: var(--ink);
+  border: 1px solid var(--color-border-strong);
   padding: 10px 18px;
   font: inherit;
   font-weight: 600;
   cursor: pointer;
 }
 
-button:hover { background: #0f1c17; }
+button:hover { background: var(--surface-hover); }
 
 button:disabled {
   opacity: 0.45;
   cursor: not-allowed;
 }
 
-button:disabled:hover { background: var(--ink); }
+button:disabled:hover { background: var(--surface-head); }
 
 .error {
   color: var(--bad);
@@ -1000,7 +1059,7 @@ button:disabled:hover { background: var(--ink); }
 
 /* The client that was just added, so it is findable in a long list. */
 .client-row-new {
-  background: #e7f4ec;
+  background: var(--wash-ok);
   box-shadow: inset 3px 0 0 var(--ok);
 }
 
@@ -1008,9 +1067,9 @@ button:disabled:hover { background: var(--ink); }
   margin: 12px 0 0;
   padding: 8px 10px;
   font-size: 13px;
-  color: #1b3028;
-  background: #1b30280f;
-  border-left: 3px solid #1b3028;
+  color: var(--ink);
+  background: var(--surface-head);
+  border-left: 3px solid var(--mute);
 }
 
 button.link {
@@ -1418,6 +1477,7 @@ button.link:disabled:hover { background: transparent; }
   margin-top: 0;
   padding: 6px 2px;
   background: none;
+  border: 0;
   color: var(--color-on-dark);
   font-family: var(--font-sans);
   font-size: var(--font-size-xs);
@@ -1465,6 +1525,7 @@ button.link:disabled:hover { background: transparent; }
   margin-top: 0;
   padding: 6px 2px;
   background: none;
+  border: 0;
   color: #d4a39a;
   font-family: var(--font-sans);
   font-size: var(--font-size-xs);
@@ -1573,7 +1634,7 @@ button.danger:hover { background: #6e1f1f; }
   border: 1px solid var(--line);
   border-left: 3px solid var(--tab);
   border-radius: 8px;
-  background: #1b30280a;
+  background: var(--surface-head);
 }
 
 .crop-readout-label {
@@ -1888,6 +1949,7 @@ button.source-amt {
   margin: 0;
   padding: 0;
   background: none;
+  border: 0;
   color: var(--ink);
   font: inherit;
   font-weight: inherit;
@@ -1954,7 +2016,7 @@ button.source-amt:hover {
   align-items: center;
   justify-content: center;
   background: none;
-  color: #8a4b2a;
+  color: var(--color-error);
   border: 1px solid transparent;
   border-radius: var(--radius-sm);
   line-height: 1;
@@ -1962,8 +2024,8 @@ button.source-amt:hover {
 
 .file-remove:hover {
   color: var(--color-error);
-  border-color: #e6c9c9;
-  background: #fdf6f6;
+  border-color: var(--wash-bad);
+  background: var(--wash-bad);
 }
 
 .file-remove:focus-visible {
@@ -2019,7 +2081,7 @@ button.source-amt:hover {
   grid-template-columns: 1fr 220px auto;
   gap: 20px;
   align-items: end;
-  background: #fffdf8;
+  background: var(--surface-card);
   padding: 16px 18px 8px;
   border: 1px solid var(--line);
 }
@@ -2052,13 +2114,14 @@ button.source-amt:hover {
 
 .client-row:hover,
 .period-row:hover {
-  background: #fffdf8aa;
+  background: var(--surface-hover);
 }
 
 .text-btn {
   margin: 0 0 8px;
   padding: 0;
   background: none;
+  border: 0;
   color: var(--tab);
   font-size: 13px;
   font-weight: 600;
@@ -2067,15 +2130,15 @@ button.source-amt:hover {
 .text-btn:hover { background: none; text-decoration: underline; }
 
 .drop-zone {
-  border: 1px dashed #8a6a4a;
-  background: #fffdf8;
+  border: 1px dashed var(--color-border-strong);
+  background: var(--surface-card);
   padding: 22px 20px;
   margin-bottom: 18px;
 }
 
 .drop-zone.over {
-  border-color: var(--tab);
-  background: #fff6ee;
+  border-color: var(--color-primary);
+  background: var(--color-primary-wash);
 }
 
 .drop-zone.disabled {
@@ -2118,7 +2181,7 @@ button.ghost:disabled:hover { background: transparent; }
   gap: 16px;
   margin: 0 0 18px;
   padding: 16px 18px;
-  background: #fffdf8;
+  background: var(--surface-card);
   border: 1px solid var(--line);
 }
 
@@ -2134,12 +2197,12 @@ button.ghost:disabled:hover { background: transparent; }
 
 .pack.match {
   border-color: var(--ok);
-  background: #e8f1ea;
+  background: var(--wash-ok);
 }
 
 .pack.mismatch {
   border-color: var(--bad);
-  background: #f6e8e4;
+  background: var(--wash-bad);
 }
 
 .file-flag {
@@ -2383,7 +2446,7 @@ button.ghost:disabled:hover { background: transparent; }
 }
 
 .pill.mute {
-  background: #1b30280d;
+  background: var(--wash-mute);
   color: var(--mute);
   font-weight: 600;
   text-transform: none;
@@ -2399,8 +2462,8 @@ button.ghost:disabled:hover { background: transparent; }
 .review {
   margin: 8px 0 22px;
   padding: 14px 16px;
-  background: #f7ebe4;
-  border-left: 4px solid var(--tab);
+  background: var(--surface-attention);
+  border-left: 4px solid var(--color-warning);
 }
 
 .review h2 {
@@ -2412,7 +2475,7 @@ button.ghost:disabled:hover { background: transparent; }
 .review p { margin: 0 0 10px; color: var(--mute); }
 
 .count.status-success { color: var(--ok); font-weight: 700; }
-.count.status-warning { color: #8a4b20; font-weight: 700; }
+.count.status-warning { color: var(--color-warning); font-weight: 700; }
 .count.status-failure { color: var(--bad); font-weight: 700; }
 
 .files-head,
@@ -2482,7 +2545,7 @@ button.file-preview-open:focus-visible {
   display: block;
   margin: 4px 0 0;
   font-size: 12px;
-  color: #8a4b08;
+  color: var(--mute);
 }
 
 .pill {
@@ -2492,31 +2555,32 @@ button.file-preview-open:focus-visible {
   text-transform: uppercase;
   font-weight: 700;
   padding: 3px 8px;
-  background: #1b302814;
+  background: var(--wash-mute);
 }
 
-.pill.unknown { background: #c45a2a22; color: var(--tab); }
+.pill.unknown { background: var(--wash-warn); color: var(--color-warning); }
 
 .pill.match {
-  background: #d7eadc;
+  background: var(--wash-ok);
   color: var(--ok);
 }
 
 .pill.mismatch {
-  background: #f0d6d6;
+  background: var(--wash-bad);
   color: var(--bad);
 }
 
-.pill.outcome-processed { background: #d7eadc; color: var(--ok); }
+.pill.outcome-processed { background: var(--wash-ok); color: var(--ok); }
 .pill.outcome-needs_review,
-.pill.outcome-unclassified { background: #c45a2a22; color: var(--tab); }
-.pill.outcome-failed { background: #f0d6d6; color: var(--bad); }
+.pill.outcome-unclassified { background: var(--wash-warn); color: var(--color-warning); }
+.pill.outcome-failed { background: var(--wash-bad); color: var(--bad); }
 
 select.kind-pick {
   width: 100%;
   border: none;
   border-bottom: 1px solid var(--ink);
   background: transparent;
+  color: var(--ink);
   font: inherit;
   padding: 6px 0;
 }
@@ -2991,7 +3055,9 @@ select.kind-pick {
 }
 
 #pane-clients {
-  --client-cols: minmax(0, 1.4fr) minmax(0, 1.1fr) 150px 92px 104px;
+  /* `Latest month` clipped to "LATEST MON…" at 104px, so the two figure
+     columns now own the width their headers need and the name keeps the rest. */
+  --client-cols: minmax(0, 1.7fr) minmax(0, 1fr) 132px 100px 128px;
   background: var(--color-page);
   color: var(--color-text);
   padding: 28px 32px 36px;
@@ -3093,6 +3159,12 @@ select.kind-pick {
   color: var(--color-error);
 }
 
+/* The same element reports a confirmation ("… added"). Success is not a
+   failure: it keeps the state green, never the error red. */
+#pane-clients #desk-error.field-ok {
+  color: var(--color-success);
+}
+
 #pane-clients .ledger {
   margin-top: 20px;
   background: var(--color-surface);
@@ -3114,7 +3186,10 @@ select.kind-pick {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
-  white-space: nowrap;
+  /* A column head is allowed a second line rather than an ellipsis: a clipped
+     label ("LATEST MON…") reads as a different word, a wrapped one does not.
+     Body cells keep their single line. */
+  white-space: normal;
 }
 
 #pane-clients .ledger-head {
@@ -3130,6 +3205,12 @@ select.kind-pick {
 
 #pane-clients .client-row:last-child {
   border-bottom: none;
+}
+
+/* The "just added" row has to beat the pane's own row fill, which is an ID
+   selector; before this it was set and never seen. */
+#pane-clients .client-row.client-row-new {
+  background: var(--wash-ok);
 }
 
 #pane-clients .client-row:hover {
@@ -3546,23 +3627,27 @@ select.kind-pick {
   }
 }
 
+/* The Document Workspace is the screen a CA lives in, so it uses the same
+   surfaces and inks as the practice pages. It used to hard-code the old paper
+   palette (#edf0f3 ground, white cards, navy buttons); under the dark skin that
+   left dark-theme ink on cream cards and light-theme selects on white ones. */
 #pane-dump {
-  background: #edf0f3;
-  color: #1c2a3a;
+  background: var(--color-surface);
+  color: var(--color-text);
   padding: 28px 32px 36px;
 }
 
 #pane-dump .eyebrow {
-  color: #5b6b7c;
+  color: var(--color-text-secondary);
   letter-spacing: 0.12em;
 }
 
 #pane-dump h1,
 #pane-dump h2,
 #pane-dump .drop-title {
-  font-family: "Segoe UI", "Calibri", sans-serif;
+  font-family: var(--font-sans);
   font-weight: 650;
-  color: #1c2a3a;
+  color: var(--color-text);
 }
 
 #pane-dump h1 {
@@ -3584,48 +3669,54 @@ select.kind-pick {
   margin: 0 0 10px;
   padding: 0;
   background: none;
-  color: #3d5a78;
+  border: 0;
+  color: var(--color-primary-text);
   font-size: 13px;
   font-weight: 600;
 }
 
 #pane-dump #back-to-periods:hover {
   background: none;
-  color: #1c2a3a;
+  color: var(--color-text);
   text-decoration: none;
 }
 
+/* The import result. It reports an outcome, so the sentence stays in ink and
+   the 3px edge carries the tone: green completed, amber completed-with-warnings,
+   red failed. Card and ink are both tokens, so the counts are legible in the
+   dark skin, the light skin and the paper theme. */
 #pane-dump #dump-status {
   margin: 0;
-  max-width: 280px;
+  max-width: 300px;
   padding: 10px 14px;
-  background: #ffffff;
-  border: 1px solid #d5dce3;
-  box-shadow: 0 4px 12px #1c2a3a0d;
-  color: #5b6b7c;
+  background: var(--surface-card);
+  border: 1px solid var(--line);
+  border-left: 3px solid var(--line);
+  box-shadow: none;
+  color: var(--ink);
   font-size: 12px;
   font-weight: 600;
   text-align: right;
   line-height: 1.35;
 }
 
-#pane-dump #dump-status.status-success { color: #1f6b3a; }
-#pane-dump #dump-status.status-warning { color: #8a4b20; }
-#pane-dump #dump-status.status-failure { color: #8b2a2a; }
+#pane-dump #dump-status.status-success { border-left-color: var(--ok); }
+#pane-dump #dump-status.status-warning { border-left-color: var(--color-warning); }
+#pane-dump #dump-status.status-failure { border-left-color: var(--bad); }
 
 #pane-dump #dump-cancel {
   margin: 6px 0 0 auto;
   display: block;
   padding: 6px 12px;
-  border: 1px solid #d5dce3;
-  background: #ffffff;
-  color: #8b2a2a;
+  border: 1px solid var(--color-border-strong);
+  background: transparent;
+  color: var(--bad);
   font-size: 12px;
   font-weight: 600;
   cursor: pointer;
 }
 
-#pane-dump #dump-cancel:hover { background: #fdf3f3; }
+#pane-dump #dump-cancel:hover { background: var(--wash-bad); }
 #pane-dump #dump-cancel:disabled { opacity: 0.55; cursor: default; }
 
 #pane-dump .drop-zone,
@@ -3635,21 +3726,21 @@ select.kind-pick {
 #pane-dump .review,
 #pane-dump .ledger,
 #pane-dump .mute-note {
-  background: #ffffff;
-  border: 1px solid #d5dce3;
-  box-shadow: 0 8px 20px #1c2a3a0f;
+  background: var(--surface-card);
+  border: 1px solid var(--line);
+  box-shadow: none;
 }
 
 #pane-dump .drop-zone {
   border-style: dashed;
-  border-color: #9aa8b5;
+  border-color: var(--color-border-strong);
   padding: 24px 22px;
   margin-bottom: 16px;
 }
 
 #pane-dump .drop-zone.over {
-  border-color: #1c2a3a;
-  background: #eef3f7;
+  border-color: var(--color-primary);
+  background: var(--color-primary-wash);
 }
 
 #pane-dump .drop-title {
@@ -3659,36 +3750,13 @@ select.kind-pick {
 
 #pane-dump .drop-copy {
   margin: 0 0 16px;
-  color: #5b6b7c;
+  color: var(--color-text-secondary);
   font-size: 13px;
   max-width: 72ch;
 }
 
 #pane-dump .drop-actions {
   flex-wrap: wrap;
-}
-
-#pane-dump #add-files,
-#pane-dump #open-pack {
-  background: #1c2a3a;
-  color: #ffffff;
-}
-
-#pane-dump #add-files:hover,
-#pane-dump #open-pack:hover {
-  background: #152232;
-}
-
-#pane-dump #add-folder,
-#pane-dump #open-folder,
-#pane-dump button.ghost {
-  background: transparent;
-  color: #1c2a3a;
-  border: 1px solid #c5ced6;
-}
-
-#pane-dump button.ghost:hover {
-  background: #edf0f3;
 }
 
 #pane-dump #dump-error {
@@ -3703,22 +3771,22 @@ select.kind-pick {
 }
 
 #pane-dump .pack.match {
-  border-color: #2a6b3f;
-  background: #f3f8f4;
+  border-color: var(--ok);
+  background: var(--wash-ok);
 }
 
 #pane-dump .pack.mismatch {
-  border-color: #8b2a2a;
-  background: #f8f3f2;
+  border-color: var(--bad);
+  background: var(--wash-bad);
 }
 
 #pane-dump .pack p {
-  color: #5b6b7c;
+  color: var(--color-text-secondary);
 }
 
 #pane-dump .file-flag {
   margin-top: 8px;
-  color: #3d4d5c;
+  color: var(--color-text-secondary);
 }
 
 #pane-dump .recon,
@@ -3729,14 +3797,14 @@ select.kind-pick {
 }
 
 #pane-dump .review {
-  border-left: 3px solid #8a4b20;
-  background: #fbf7f4;
+  border-left: 3px solid var(--color-warning);
+  background: var(--surface-attention);
 }
 
 #pane-dump .recon #recon-counts,
 #pane-dump .preview > p,
 #pane-dump .review > p {
-  color: #5b6b7c;
+  color: var(--color-text-secondary);
   font-size: 13px;
 }
 
@@ -3744,9 +3812,12 @@ select.kind-pick {
   margin: 0 0 12px;
 }
 
+/* The chosen filter is a pressed control, not an action: a raised neutral
+   surface, so the accent fill stays on "Add files" alone. */
 #pane-dump .recon-filters button:not(.ghost) {
-  background: #1c2a3a;
-  color: #ffffff;
+  background: var(--surface-head);
+  border-color: var(--line);
+  color: var(--color-text);
 }
 
 #pane-dump .preview-table {
@@ -3755,29 +3826,29 @@ select.kind-pick {
 }
 
 #pane-dump .preview-table th {
-  background: #f4f7f9;
-  border-bottom: 1px solid #d5dce3;
-  color: #5b6b7c;
+  background: var(--surface-head);
+  border-bottom: 1px solid var(--line);
+  color: var(--color-text-secondary);
   padding: 8px 8px;
 }
 
 #pane-dump .preview-table td {
-  border-bottom: 1px solid #e6ebef;
+  border-bottom: 1px solid var(--line);
   padding: 7px 8px;
 }
 
 #pane-dump button.source-amt {
-  color: #1c2a3a;
+  color: var(--color-text);
 }
 
 #pane-dump button.source-amt:hover {
-  color: #3d5a78;
+  color: var(--color-primary-text);
 }
 
 #pane-dump .mute-note {
   padding: 12px 16px;
   margin: 0 0 16px;
-  color: #5b6b7c;
+  color: var(--color-text-secondary);
   font-size: 13px;
 }
 
@@ -3798,13 +3869,13 @@ select.kind-pick {
 }
 
 #pane-dump .files-head {
-  background: #f4f7f9;
-  color: #5b6b7c;
-  border-bottom: 1px solid #d5dce3;
+  background: var(--surface-head);
+  color: var(--color-text-secondary);
+  border-bottom: 1px solid var(--line);
 }
 
 #pane-dump .file-row {
-  border-bottom: 1px solid #e6ebef;
+  border-bottom: 1px solid var(--line);
 }
 
 #pane-dump .file-row:last-child {
@@ -3812,29 +3883,30 @@ select.kind-pick {
 }
 
 #pane-dump .review-row {
-  border-bottom: 1px solid #eadfd6;
+  border-bottom: 1px solid var(--line);
 }
 
 #pane-dump .file-row .name,
 #pane-dump .review-row .name {
-  font-family: "Segoe UI", "Calibri", sans-serif;
+  font-family: var(--font-sans);
   font-size: 14px;
   font-weight: 600;
-  color: #1c2a3a;
+  color: var(--color-text);
 }
 
 #pane-dump .file-reason {
-  color: #8a4b20;
+  color: var(--mute);
 }
 
 #pane-dump .unlock-btn {
-  color: #3d5a78;
+  color: var(--color-primary-text);
 }
 
 #pane-dump select.kind-pick {
-  border: 1px solid #c5ced6;
+  border: 1px solid var(--color-border-strong);
   border-radius: 2px;
-  background: #f8fafb;
+  background: var(--surface-field);
+  color: var(--ink);
   padding: 8px 10px;
 }
 
@@ -3842,7 +3914,7 @@ select.kind-pick {
   margin: 0;
   padding: 36px 18px;
   text-align: center;
-  color: #5b6b7c;
+  color: var(--color-text-secondary);
   font-size: 14px;
 }
 
@@ -3947,7 +4019,7 @@ select.kind-pick {
   margin-top: 24px;
   padding: 26px 22px;
   border: 1px solid var(--line);
-  background: #fffdf8;
+  background: var(--surface-card);
 }
 
 .practice-empty h2 {
@@ -4032,7 +4104,7 @@ select.kind-pick {
   margin-bottom: 18px;
   padding: 16px 18px 14px;
   border: 1px solid var(--line);
-  background: #fffdf8;
+  background: var(--surface-card);
 }
 
 .practice-panel-head {
@@ -4080,7 +4152,7 @@ select.kind-pick {
 }
 
 .practice-row:hover {
-  background: #1b30280a;
+  background: var(--surface-hover);
 }
 
 .practice-row:focus-visible {
@@ -4158,7 +4230,7 @@ select.kind-pick {
 }
 
 .practice-table tbody tr:hover {
-  background: #1b30280a;
+  background: var(--surface-hover);
 }
 
 .practice-table tbody tr.is-clickable {
@@ -4223,7 +4295,7 @@ select.kind-pick {
   margin-bottom: 18px;
   padding: 12px 14px;
   border: 1px solid var(--line);
-  background: #fffdf8;
+  background: var(--surface-card);
 }
 
 .practice-controls button {
@@ -4243,10 +4315,10 @@ select.kind-pick {
 .practice-notice {
   margin: 0 0 18px;
   padding: 14px 16px;
-  border: 1px solid #d8b28c;
-  border-left: 4px solid var(--tab);
-  background: #fbf2e8;
-  color: #5f3a1f;
+  border: 1px solid var(--color-warning);
+  border-left: 4px solid var(--color-warning);
+  background: var(--surface-attention);
+  color: var(--ink);
 }
 
 .practice-notice strong {
@@ -4274,14 +4346,14 @@ select.kind-pick {
   padding: 12px 14px;
   border: 1px solid var(--line);
   border-radius: 0;
-  background: #fffdf8;
+  background: var(--surface-card);
   color: var(--ink);
   font: inherit;
   text-align: left;
 }
 
 .recon-workflow:hover {
-  background: #1b30280a;
+  background: var(--surface-hover);
 }
 
 .recon-workflow:focus-visible {
@@ -4327,13 +4399,13 @@ select.kind-pick {
 }
 
 .pill.review {
-  background: #f7e6d5;
-  color: #8a4b20;
+  background: var(--wash-warn);
+  color: var(--color-warning);
 }
 
 .pill.duplicate {
-  background: #e8e4dc;
-  color: #5c4a33;
+  background: var(--wash-mute);
+  color: var(--mute);
 }
 
 .recon-summary {
@@ -4424,7 +4496,7 @@ select.kind-pick {
 }
 
 .practice-filters button:hover {
-  background: #1b30280a;
+  background: var(--surface-hover);
 }
 
 .practice-filters button[aria-pressed="true"] {
@@ -4439,7 +4511,7 @@ select.kind-pick {
   padding: 8px 10px;
   border: 1px solid var(--line);
   border-radius: var(--radius-sm);
-  background: #fffdf8;
+  background: var(--surface-field);
   color: var(--ink);
   font-family: var(--font-sans);
   font-size: 13px;
@@ -4510,7 +4582,7 @@ select.kind-pick {
   min-width: 0;
   padding: 12px 14px;
   border: 1px solid var(--line);
-  background: #fffdf8;
+  background: var(--surface-card);
 }
 
 .recon-source h2 {
@@ -4647,7 +4719,7 @@ select.kind-pick {
 .report-pack {
   padding: 16px 18px;
   border: 1px solid var(--line);
-  background: #fffdf8;
+  background: var(--surface-card);
 }
 
 .report-pack-head {
@@ -4747,7 +4819,7 @@ select.kind-pick {
   min-width: 0;
   padding: 8px 10px;
   border: 1px solid var(--line);
-  background: #fffdf8;
+  background: var(--surface-card);
   font-size: 12px;
   line-height: 1.4;
 }
@@ -4862,9 +4934,9 @@ select.kind-pick {
 
 #pane-dump .treatment {
   margin: 16px 0;
-  border: 1px solid var(--color-border);
+  border: 1px solid var(--line);
   border-radius: var(--radius-sm);
-  background: var(--color-surface);
+  background: var(--surface-card);
   padding: 16px 18px;
 }
 

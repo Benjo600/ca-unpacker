@@ -609,7 +609,7 @@ function fillWelcome(state) {
       if (license.file_limit == null) {
         text = `${license.plan_label} · unlimited files imported this month`;
       } else {
-        text = `${license.plan_label} · ${license.files_used} of ${license.file_limit} files imported this month`;
+        text = `${license.plan_label} · ${license.files_used} of ${license.file_limit} files imported across all clients this month`;
       }
     }
     licenseEl.textContent = text;
@@ -977,6 +977,7 @@ function renderClients(clients) {
     // unless the user is actively typing in the search box.
     if (clientSearchEl) clientSearchEl.value = "";
   }
+  retireAddConfirmation(clientsCache);
   renderClientRows();
 }
 
@@ -1111,6 +1112,10 @@ function showAddClientError(message) {
   if (target) target.focus();
 }
 
+// The client the "added" line is about, so it can be retired once that client
+// has documents.
+let revealedClientId = null;
+
 /** Show the client that was just added, and say so. */
 function revealNewClient(client) {
   if (!client) return;
@@ -1127,10 +1132,32 @@ function revealNewClient(client) {
     row.scrollIntoView({ block: "center" });
   }
   if (!deskErrorEl) return;
+  revealedClientId = Number(client.id);
   deskErrorEl.hidden = false;
   deskErrorEl.classList.remove("error");
   deskErrorEl.classList.add("field-ok");
   deskErrorEl.textContent = `${client.name} added. Open it to add this month's documents.`;
+}
+
+/**
+ * Retire the "added. Open it to add this month's documents." line once it has
+ * done its job. It used to survive every navigation, so a client with a whole
+ * processed month still carried an invitation to add documents — and it sat in
+ * the error colour while it did.
+ */
+function retireAddConfirmation(clients) {
+  if (!deskErrorEl || deskErrorEl.hidden) return;
+  if (!deskErrorEl.classList.contains("field-ok")) return;
+  if (revealedClientId === null) return;
+  const client = (clients || []).find((item) => Number(item.id) === revealedClientId);
+  const docs = client
+    ? window.CAClientsView
+      ? window.CAClientsView.documentCount(client)
+      : Number(client.document_count) || 0
+    : 0;
+  if (docs <= 0) return;
+  revealedClientId = null;
+  showError(deskErrorEl, "");
 }
 
 function renderPeriods(periods) {
@@ -1580,13 +1607,15 @@ function renderLicense(license) {
   if (nameEl) nameEl.textContent = license.plan_label || "";
   // The plan quota is a monthly import allowance, not the size of the library.
   // Say so, because the dashboard shows a different (lifetime) document count.
+  // It is also the firm's whole month, not the selected client's: a rail beside
+  // a client holding 27 documents read "35 of 100 files imported this month".
   if (license.file_limit == null) {
     el.textContent = "Unlimited files imported this month";
   } else {
-    el.textContent = `${license.files_used} of ${license.file_limit} files imported this month`;
+    el.textContent = `${license.files_used} of ${license.file_limit} files imported across all clients this month`;
   }
   el.title =
-    "Files imported into this PC's library since the 1st of this month. " +
+    "Files imported by every client on this PC since the 1st of this month, against your plan. " +
     "Re-importing the same file does not count twice.";
   const copy = document.getElementById("license-copy");
   if (copy) {
@@ -1643,14 +1672,16 @@ function renderQuotaBanner(state) {
   const limit = auth.file_limit;
   // The quota counts this calendar month; the Clients screen counts everything
   // kept on the PC. They are different numbers on purpose, so say so rather
-  // than leaving the two to look like they disagree.
+  // than leaving the two to look like they disagree. It is also the firm's
+  // whole month — every client, not the one in view.
   quotaTextEl.title =
-    "Files imported this month against your plan. Documents kept from earlier months stay in the library and are not counted again.";
+    "Files imported by every client on this PC this month, against your plan. " +
+    "Documents kept from earlier months stay in the library and are not counted again.";
   if (limit == null) {
     quotaTextEl.textContent = "Unlimited files imported this month";
     if (profileMeterEl) profileMeterEl.hidden = true;
   } else {
-    quotaTextEl.textContent = `${used} of ${limit} files imported this month`;
+    quotaTextEl.textContent = `${used} of ${limit} files imported across all clients this month`;
     if (profileMeterEl && profileMeterFillEl) {
       profileMeterEl.hidden = false;
       const ratio = limit > 0 ? Math.min(1, used / limit) : 0;
@@ -3862,7 +3893,8 @@ function renderReports(packs) {
       titleWrap.append(title, meta);
       const folder = document.createElement("button");
       folder.type = "button";
-      folder.className = "ui-btn ui-btn-secondary";
+      // The one filled action on this surface: open the pack's folder.
+      folder.className = "ui-btn ui-btn-primary";
       folder.textContent = "Open folder";
       folder.setAttribute("aria-label", `Open the pack folder for ${group.name} ${pack.period_label || ""}`.trim());
       folder.addEventListener("click", () => openReportFolder(pack.period_id));
@@ -3881,7 +3913,8 @@ function renderReports(packs) {
         details.textContent = `${window.CAFormat.rowsLabel(output.rows)}${statusText ? ` · ${statusText}` : ""}`;
         const open = document.createElement("button");
         open.type = "button";
-        open.className = "ui-btn ui-btn-secondary";
+        // A row action, not a page action: quiet accent ink, no fill.
+        open.className = "ui-btn ui-btn-quiet";
         open.textContent = "Open";
         open.setAttribute("aria-label", `Open ${name.textContent} for ${group.name} ${pack.period_label || ""}`.trim());
         open.addEventListener("click", () =>

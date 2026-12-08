@@ -39,6 +39,10 @@ html[data-skin="studio"] {
 
   --color-focus: #8b97ff;
   --color-focus-ring: rgba(91, 108, 255, 0.35);
+  /* #8b97ff reads at ~6.8:1 on the raised card, where the primary fill
+     colour (#5b6cff) only reaches ~4.3:1 as text. */
+  --color-primary-text: #8b97ff;
+  --color-primary-wash: rgba(91, 108, 255, 0.12);
 
   --color-on-dark: #eceef0;
   --color-on-dark-muted: #8b9298;
@@ -54,6 +58,22 @@ html[data-skin="studio"] {
   --ink: #eceef0;
   --mute: #8b9298;
   --line: rgba(255, 255, 255, 0.08);
+
+  /* The practice, reports and reconciliation surfaces sit one tonal step above
+     the sheet. Their cream values in styles.css assumed a paper ground; on this
+     one they would carry light ink on cream. */
+  --surface-card: #151718;
+  --surface-field: #0e1011;
+  --surface-head: #1b1e20;
+  --surface-hover: rgba(255, 255, 255, 0.04);
+  --surface-attention: #221d10;
+  --surface-attention-hover: #2a2414;
+  --wash-ok: rgba(62, 207, 142, 0.16);
+  --wash-warn: rgba(216, 166, 58, 0.18);
+  /* 0.12, not 0.16: the red ink loses contrast faster against its own wash than
+     against the plain card, and 0.16 fell to 4.3:1 for 9.5px pill labels. */
+  --wash-bad: rgba(242, 85, 90, 0.12);
+  --wash-mute: rgba(255, 255, 255, 0.05);
 
   --font-sans: "Segoe UI Variable Text", "Segoe UI Variable", "Segoe UI",
     system-ui, sans-serif;
@@ -90,6 +110,8 @@ html[data-skin="studio"][data-theme="light"] {
   --color-error: #b3261e;
   --color-focus: #3d4fe0;
   --color-focus-ring: rgba(61, 79, 224, 0.28);
+  --color-primary-text: #3343c4;
+  --color-primary-wash: rgba(61, 79, 224, 0.1);
   --desk: #10201a;
   --desk-ink: #c2cec8;
   --tab: #3d4fe0;
@@ -98,6 +120,16 @@ html[data-skin="studio"][data-theme="light"] {
   --ink: #14181b;
   --mute: #5b636c;
   --line: rgba(20, 24, 27, 0.1);
+  --surface-card: #ffffff;
+  --surface-field: #ffffff;
+  --surface-head: #f2f4f3;
+  --surface-hover: #f2f4f3;
+  --surface-attention: #fff8ec;
+  --surface-attention-hover: #fdf1dc;
+  --wash-ok: #e7f4ec;
+  --wash-warn: #fff0dd;
+  --wash-bad: #fbe9e9;
+  --wash-mute: #f3f1ea;
   --studio-raised: #f2f4f3;
   --studio-raised-2: #e9edeb;
   --studio-hair: rgba(20, 24, 27, 0.12);
@@ -167,6 +199,7 @@ html[data-skin="studio"] .rail .brand-mark {
 html[data-skin="studio"] .rail-link,
 html[data-skin="studio"] .rail-nav-item {
   border-radius: var(--radius-sm);
+  background: transparent;
   color: var(--desk-ink);
   transition: background 120ms ease, color 120ms ease;
 }
@@ -177,11 +210,24 @@ html[data-skin="studio"] .rail-nav-item:hover {
   color: var(--color-on-dark);
 }
 
+/* The current screen: one accent marker plus a wash, never a filled slab. The
+   2px inset bar carries the state for anyone who cannot separate the wash from
+   the rail, and the weight change carries it again in type. */
 html[data-skin="studio"] .rail-link.is-active,
 html[data-skin="studio"] .rail-nav-item.is-active {
   background: var(--studio-signal-wash);
   color: var(--color-on-dark);
+  font-weight: 600;
+  /* The paper theme drew a pale left border; the marker is the accent bar
+     below, so the second edge would read as a 4px two-tone stripe. */
+  border-left-color: transparent;
   box-shadow: inset 2px 0 0 var(--color-primary);
+}
+
+html[data-skin="studio"] .rail-link.is-active:hover,
+html[data-skin="studio"] .rail-nav-item.is-active:hover {
+  background: var(--studio-signal-wash);
+  color: var(--color-on-dark);
 }
 
 html[data-skin="studio"] .rail-account-btn {
@@ -315,7 +361,7 @@ html[data-skin="studio"] tbody tr:hover td {
   color: var(--color-text);
 }
 
-/* ---------- buttons: 4px radius, one signal, no gradients ---------------- */
+/* ---------- buttons: one filled action, everything else quiet ------------ */
 
 html[data-skin="studio"] button,
 html[data-skin="studio"] .btn,
@@ -326,21 +372,47 @@ html[data-skin="studio"] input[type="submit"] {
   transition: background 120ms ease, border-color 120ms ease, color 120ms ease;
 }
 
-html[data-skin="studio"] button:not(.ghost):not(.text-btn):not(.link):not(.danger-link):not(.rail-link):not(.desk-nav-btn) {
+/* The accent fill is opt-in. `.ui-btn-primary` is the one class that means
+   "this is the surface's main action". A bare button, a nav item or a
+   clickable row is a neutral control, so a new one can never inherit the fill
+   by accident. This replaces the old blanket rule whose `:not()` list had to
+   be extended every time a row or a nav item appeared. */
+html[data-skin="studio"] .ui-btn-primary,
+html[data-skin="studio"] button.primary {
   background: var(--color-primary);
   border-color: transparent;
   color: var(--color-on-primary);
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14);
 }
 
-html[data-skin="studio"] button:not(.ghost):not(.text-btn):not(.link):not(.danger-link):not(.rail-link):not(.desk-nav-btn):hover {
+html[data-skin="studio"] .ui-btn-primary:hover,
+html[data-skin="studio"] button.primary:hover {
   background: var(--color-primary-hover);
 }
 
-html[data-skin="studio"] button:not(.ghost):not(.text-btn):not(.link):not(.danger-link):not(.rail-link):not(.desk-nav-btn):disabled {
+html[data-skin="studio"] .ui-btn-primary:disabled,
+html[data-skin="studio"] button.primary:disabled {
   background: var(--studio-raised-2);
   color: var(--color-text-muted);
   box-shadow: none;
+}
+
+/* Delete is a destructive text action, not a filled primary control. The old
+   blanket fill painted it indigo and left the danger ink on top, so the client
+   row's Delete read as lavender on a red-washed button. Danger ink sits on the
+   danger wash here and nothing else is coloured. */
+html[data-skin="studio"] .row-delete {
+  background: transparent;
+  border: 1px solid transparent;
+  color: var(--color-error);
+  box-shadow: none;
+}
+
+html[data-skin="studio"] .row-delete:hover {
+  background: var(--wash-bad);
+  border-color: transparent;
+  color: var(--color-error);
+  text-decoration: underline;
 }
 
 /* text links are not buttons with a fill: they are words that respond */
@@ -449,15 +521,20 @@ html[data-skin="studio"] .pill.outcome-processed {
 }
 
 html[data-skin="studio"] .pill.mismatch,
-html[data-skin="studio"] .pill.outcome-failed,
 html[data-skin="studio"] .pill.review,
 html[data-skin="studio"] .pill.duplicate {
   border-color: rgba(216, 166, 58, 0.35);
   color: var(--color-warning);
 }
 
-html[data-skin="studio"] .pill.mute,
-html[data-skin="studio"] .pill.unknown {
+/* A parse failure is a state, not a warning: it keeps the red ink and the red
+   wash that `.pill.outcome-failed` already sets. */
+html[data-skin="studio"] .pill.outcome-failed {
+  border-color: rgba(242, 85, 90, 0.35);
+  color: var(--color-error);
+}
+
+html[data-skin="studio"] .pill.mute {
   color: var(--color-text-muted);
 }
 
@@ -501,15 +578,14 @@ html[data-skin="studio"] .auth-gate .docket h2 {
   letter-spacing: -0.02em;
 }
 
-/* ---------- the support bubble: a quiet chip, not a beacon --------------- */
+/* ---------- the support launcher: a quiet chip in the desk bar ------------ */
 
-html[data-skin="studio"] #chat-launcher,
-html[data-skin="studio"] .chat-launcher,
-html[data-skin="studio"] #support-open {
+/* Its shape and colour live in support-bot.css, in theme tokens. Only the
+   radius is set here so it matches the bar's other controls. `#support-open`
+   is a rail link and keeps the rail link look; giving it a box made one link
+   in the rail read as a button. */
+html[data-skin="studio"] #chat-launcher {
   border-radius: var(--radius-sm);
-  background: var(--studio-raised);
-  border: 1px solid var(--studio-hair-2);
-  color: var(--color-text);
   box-shadow: none;
 }
 

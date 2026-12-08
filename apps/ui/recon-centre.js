@@ -345,6 +345,9 @@
 
   function filterSelect(name, label, items, value, onChange) {
     const select = optionList(items, value, label);
+    // A filter that is set has to look set; the period select scopes every
+    // figure on the page and used to look like any other unset control.
+    select.classList.toggle("is-set", String(value || "") !== "");
     select.addEventListener("change", () => onChange(select.value));
     return select;
   }
@@ -481,9 +484,78 @@
     }
   }
 
+  // ---------------------------------------------------------------------
+  // Scope line
+  // ---------------------------------------------------------------------
+
+  // The landing view defaults to the newest period that has a run. That choice
+  // is deliberate, but it used to be invisible: the header said only "Practice
+  // / Reconciliation" while every figure belonged to one client's one month.
+  function scopePart(key, value, name) {
+    return node(
+      "span",
+      { class: "rc-scope-part" },
+      node("span", { class: "rc-scope-key", text: key }),
+      node("span", { class: name || "rc-scope-value", text: value })
+    );
+  }
+
+  function updateScope() {
+    const el = document.getElementById("recon-scope");
+    if (!el) return;
+    // Only the Control Centre is scoped by the control filters. The other tabs
+    // carry their own filters, so the strip stays out of the way there rather
+    // than naming a scope the figures below do not use.
+    if (state.tab !== "control" || !state.control) {
+      el.hidden = true;
+      el.textContent = "";
+      return;
+    }
+    const filters = state.controlFilters || {};
+    const options = state.control.filters || {};
+    const period = filters.period_id
+      ? (options.periods || []).find((item) => String(item.id) === String(filters.period_id))
+      : null;
+    const client = filters.client_id
+      ? (options.clients || []).find((item) => String(item.id) === String(filters.client_id))
+      : period
+        ? { name: period.client_name }
+        : null;
+    const workflow = filters.workflow_id
+      ? (options.workflows || []).find((item) => String(item.id) === String(filters.workflow_id))
+      : null;
+
+    clear(el);
+    el.append(node("span", { class: "rc-scope-key", text: "Showing" }));
+    if (!client && !period && !workflow) {
+      el.append(
+        scopePart("Client", "All clients", "rc-scope-name"),
+        scopePart("Period", "All periods"),
+        node("span", {
+          class: "rc-scope-note",
+          text: "Every stored run, all years — these figures are a lifetime aggregate, not one client's month.",
+        })
+      );
+      el.hidden = false;
+      return;
+    }
+    el.append(
+      scopePart("Client", client && client.name ? client.name : "All clients", "rc-scope-name"),
+      scopePart("Period", period ? period.label : "All periods"),
+      scopePart("Type", workflow ? workflow.label : "All reconciliation types", "rc-scope-name")
+    );
+    if (period && period.financial_year) {
+      el.append(
+        node("span", { class: "rc-scope-note", text: `Financial year ${period.financial_year}` })
+      );
+    }
+    el.hidden = false;
+  }
+
   function switchTab(tab) {
     state.tab = tab;
     renderTabs();
+    updateScope();
     if (tab === "control") {
       loadControl(true).then(() => renderControl());
     } else if (tab === "workbench") renderWorkbench();
@@ -503,6 +575,7 @@
     state.tab = config.tab || state.tab || "control";
     if (config.periodId) state.controlFilters.period_id = String(config.periodId);
     renderTabs();
+    updateScope();
     await Promise.all([loadControl(false), loadWorkspace()]);
     if (state.tab === "control") {
       if (await scopeToLatestPeriod()) {
@@ -586,6 +659,7 @@
   function renderControl() {
     const container = root();
     if (!container) return;
+    updateScope();
     clear(container);
     if (!state.control) {
       container.append(
