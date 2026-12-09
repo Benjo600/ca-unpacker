@@ -15,6 +15,61 @@ Ground rules:
 
 ---
 
+## 2026-12-09 — FIXED: a row whose amount *and* balance came from the neighbouring line
+
+* **Found:** shard 001124, `Kotak_lowres_image_094_Jul2026.png`, 20 rows against
+  18 with credit ₹35,106 → ₹38,520.50 and debit ₹12,415 → ₹15,829.50 — both high
+  by ₹3,414.50, i.e. two bridges of ₹1,707.25.
+* **Root cause:** the 19/07 row kept its correct amount (credit ₹3,414.50) but
+  took the *previous* line's balance (₹24,23,266.00 instead of ₹24,26,680.50).
+  No amount can tie a wrong balance, so the engine invented a bridge, then a
+  second one at the next printed balance: a one-row column shift, not a misread
+  number.
+* **The fix:** the chain-checked re-read now evaluates **(amount, balance)
+  pairs**, not amounts alone. The strip supplies both numbers with their
+  horizontal centres, and the pair is accepted only when the amount is printed
+  to the left of its balance, the pair ties the running balance exactly, and
+  exactly one pair fits. The corrected balance is written to the audit beside
+  the amount, with page and coordinates. Two plausible pairs still change
+  nothing; nothing is derived from arithmetic alone.
+* **Verified:** the document now parses as **18 rows** with debit ₹12,415 and
+  credit ₹35,106 — exactly the manifest truth, no bridges, one recorded
+  correction (amount unchanged, balance corrected). All five earlier fixtures
+  still parse to 18 rows with exact totals. 18 tests (13 unit incl. the pair
+  shift and the ambiguity guard, 6 real fixtures); targeted bank, OCR, balance
+  and approval suites 90 passed; full suite **1,332 passed, 5 skipped, 201
+  subtests**. Shard 001124 re-graded through the queue's own command; two earlier
+  shards re-graded and compared row-for-row with their archives.
+* **Honest limit:** the rule relies on printed column order — an amount sits to
+  the left of its balance. A page that printed them the other way round would
+  not be resolved here; it would surface as a statement-level balance mismatch
+  rather than a silent swap.
+
+## 2026-12-08 — OPEN (fixed 2026-12-09): amount and balance shift together on one low-res scan (shard 001124)
+
+* **Found:** `Kotak_lowres_image_094_Jul2026.png` in shard 001124 graded
+  **20 rows against 18**, credit ₹35,106 → ₹38,520.50 and debit ₹12,415 →
+  ₹15,829.50 — both high by ₹3,414.50, which is **two** bridges of ₹1,707.25.
+* **The shape:** the printed 19/07 and 22/07 rows have both their amount *and*
+  their balance taken from the wrong neighbouring line, so each row contradicts
+  the running balance and a bridge is invented. The parsed 19/07 row even lands
+  back on the balance it started from (net zero after the bridge), which is the
+  signature of a one-row column shift.
+* **Why the chain-checked re-read cannot fix it:** that repair proposes
+  *amounts* and accepts one only when it ties the row's **printed balance**. Here
+  the printed balance is itself the wrong line's, so no amount can tie it — and
+  inventing a balance from arithmetic is exactly what the rules forbid.
+* **Not a regression:** parsing the same file with the re-read disabled produces
+  the identical 20 rows and totals, so the fix neither caused nor worsened it.
+* **Proposed direction (not started):** when a row's amount cannot tie *and* its
+  stated balance equals the previous running balance while the row carries a
+  non-zero amount, treat the pair as shifted: re-read both the amount and the
+  balance from the strip and accept the pair only when it ties the previous
+  balance *and* the next printed balance. Two-point verification, still no
+  invented figures; anything else stays pending for a person.
+* **Status: OPEN.** Document, shard and result row preserved; the batch is
+  folded honestly with this one failure.
+
 ## 2026-12-08 — FIXED: a low-resolution row is re-read and confirmed by its own balance
 
 * **What was wrong:** on five low-resolution scans the parser attached the
