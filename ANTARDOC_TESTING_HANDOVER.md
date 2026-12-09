@@ -1,5 +1,21 @@
 # ANTARDOC testing programme — handover
 
+<!-- LIVE-STATE:BEGIN -->
+**Live state — published 2026-12-10 00:36 IST**
+
+| Measure | Value |
+|---|---:|
+| Documents graded through the app | **170,827** |
+| Passed | 170,827 |
+| Failed | **0** |
+| Shards graded | 1,687 |
+| Last completed shard | `shard-001686` |
+| Next shard | `shard-001687` |
+| Pending | 10,447 shards / 1,044,700 documents |
+| Coverage | 13.90% of shards |
+| Unfolded result files | 0 |
+<!-- LIVE-STATE:END -->
+
 **Last update:** 2026-12-09 11:35 IST — pair-shift defect fixed (`4a9cc6e`);
 queue resumed at shard 001291.
 **Branch:** `darshan-branch` (never main). Latest pushed commit: `4a9cc6e`.
