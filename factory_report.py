@@ -24,6 +24,8 @@ from collections import Counter
 from datetime import datetime, timezone
 from pathlib import Path
 
+REPO_ROOT = Path(__file__).resolve().parent
+
 try:
     from tools.docfactory.config import default_root
 except ImportError:  # run from the repo root without the package importable
@@ -259,6 +261,11 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root", help="factory root (default: %%LOCALAPPDATA%%\\CAUnpackerTestFactory)")
     parser.add_argument("--keep-results", action="store_true", help="do not rotate graded CSVs into 08_REGRESSION")
+    parser.add_argument(
+        "--no-publish",
+        action="store_true",
+        help="skip the automatic checkpoint commit and push (only for debugging)",
+    )
     args = parser.parse_args(argv)
 
     root = Path(args.root).expanduser().resolve() if args.root else default_root().resolve()
@@ -300,6 +307,23 @@ def main(argv: list[str] | None = None) -> int:
         for csv_path in results.glob("*.csv"):
             shutil.move(str(csv_path), str(regression / csv_path.name))
         print(f"Rotated graded CSVs into {regression}")
+
+    # A fold is never the end of the work: the checkpoint is committed and
+    # pushed here, automatically, and only a verified remote SHA counts.  A
+    # publishing failure must not fail the fold (the queue keeps running), so
+    # the publisher reports through its own status file and its exit code.
+    if not args.no_publish and root == default_root().resolve():
+        publish = REPO_ROOT / "publish_checkpoint.py"
+        if publish.is_file():
+            completed = subprocess.run(
+                [sys.executable, str(publish), "--root", str(root), "--quiet"],
+                cwd=str(REPO_ROOT),
+                capture_output=True,
+                text=True,
+            )
+            tail = (completed.stdout + completed.stderr).strip().splitlines()
+            summary = tail[-1] if tail else f"exit {completed.returncode}"
+            print(f"publish: {summary}")
     return 0 if not snapshot["fail"] else 1
 
 
