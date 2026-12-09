@@ -1,7 +1,7 @@
 # ANTARDOC testing programme — handover
 
 <!-- LIVE-STATE:BEGIN -->
-**Live state — published 2026-12-10 01:25 IST**
+**Live state — published 2026-12-10 01:33 IST**
 
 | Measure | Value |
 |---|---:|
@@ -59,6 +59,48 @@ recorded correction and no bridge.
 
 Evidence kept: `08_REGRESSION/shard-001124.csv`, the document and manifest under
 `02_GENERATED_DOCUMENTS`, and the register entry in `docs/IMPROVEMENTS.md`.
+
+## Automatic checkpoint publishing (enforced, not remembered)
+
+One command advances the queue: `python run_batch.py --limit 12 --workers 2`. It
+grades, folds, and publishes. Folding is the trigger: `factory_report.py` calls
+`publish_checkpoint.py` after every successful fold against the real factory
+root, so a completed batch cannot stop before its checkpoint reaches GitHub.
+
+What the publisher does, in order:
+
+1. **Reconcile** — reads every result CSV plus the folded baseline and refuses to
+   continue if the two disagree, or if any result is still unfolded.
+2. **Write atomically** — the checkpoint JSON and the handover's live-state block
+   are written to temp files and moved into place, so a crash can never leave a
+   half checkpoint.
+3. **Validate** — re-reads both files and checks them against the measurement.
+4. **Stage only two paths** — `ANTARDOC_TESTING_CHECKPOINT.json` and
+   `ANTARDOC_TESTING_HANDOVER.md`. Never `git add -A`; `start-log.txt`, the
+   colleague's files and generated documents are never staged.
+5. **Commit, push, verify** — pushes `HEAD` to `refs/heads/darshan-branch`, then
+   confirms the remote SHA with `git ls-remote`. A local commit is not success and
+   a push command exiting zero is not success; only a matching remote SHA is.
+6. **Record the four states separately** in
+   `%LOCALAPPDATA%\CAUnpackerTestFactory\12_CHECKPOINTS\BACKUP-STATUS.json`:
+   `saved_locally`, `committed`, `pushed`, `remote_verified` — plus the local and
+   remote SHAs, the last error, the attempt count and the number of batches
+   awaiting backup.
+
+Failure behaviour: a failed push keeps the local commit and checkpoint, retries
+with a short backoff without creating a second commit, records the exact error,
+and alerts on stderr. It never force-pushes and refuses to publish from any
+branch other than `darshan-branch`. Grading is never stopped because GitHub is
+unavailable — the checkpoint stays durable locally and the status file says how
+many batches are waiting.
+
+Tested in `apps/engine/tests/test_publish_checkpoint.py` (13 tests): normal
+publish and verified SHA; only the two paths staged while a colleague's modified
+and untracked files stay untouched; a duplicate completion producing no second
+commit; a failed push keeping the commit; a retry reusing that commit once
+connectivity returns; a diverged remote left untouched; refusal from `main`;
+count reconciliation; a stale baseline; unfolded results; a stale handover;
+atomic writes; and the four-state status record.
 
 ## What was completed on 2026-12-08
 
