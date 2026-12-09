@@ -4,10 +4,10 @@
   "written_at": "2026-12-09T01:45:00+05:30",
   "written_at_utc": "2026-12-08T20:15:00+00:00",
   "branch": "darshan-branch",
-  "commit": "e7668ef",
-  "origin_branch_commit": "b41eae1329e86bd334943d7a85c96ced7539ee37",
+  "commit": "4a9cc6eff6173dc9bad641bc55d41d933eab7cdf",
+  "origin_branch_commit": "4a9cc6eff6173dc9bad641bc55d41d933eab7cdf",
   "pushed": true,
-  "push_verified_at": "2026-12-08T11:52:00+05:30",
+  "push_verified_at": "2026-12-09T11:33:00+05:30",
   "push_verification": "git ls-remote origin refs/heads/darshan-branch matches the local HEAD",
   "never_push_to_main": true,
   "factory_root": "C:\\Users\\darsh\\AppData\\Local\\CAUnpackerTestFactory",
@@ -25,11 +25,11 @@
   },
   "grading": {
     "documents_graded": 131227,
-    "passed": 131226,
-    "failed": 1,
+    "passed": 131227,
+    "failed": 0,
     "unable_to_grade": 0,
     "infrastructure_errors": 0,
-    "accuracy": 0.999992,
+    "accuracy": 1.0,
     "shards_graded": 1291,
     "shard_range_graded": "shard-000000..shard-001290",
     "pilot_graded_csvs": 29,
@@ -77,7 +77,7 @@
     "pending_shards": 10843,
     "pending_documents": 1084300,
     "coverage_graded_shards_over_complete_shards": 0.1064,
-    "running_batch": "none - stopped at a clean shard boundary on 2026-12-09 at 01:40 IST"
+    "running_batch": "12 shards, 2 workers, log grade-batch-1132.log"
   },
   "workers": {
     "runner": "grade_parallel.py",
@@ -139,18 +139,7 @@
     "safety": "grade_parallel skips any shard whose CSV already exists in 07_RESULTS or 08_REGRESSION, so a restart never duplicates completed work"
   },
   "known_bugs": {
-    "open": [
-      {
-        "id": "lowres-column-shift-pair",
-        "priority": "P1",
-        "status": "OPEN - do not close without fresh evidence",
-        "summary": "on one low-resolution scan the amount and the balance are both taken from the neighbouring line, so the row cannot tie and two bridges appear (20 rows vs 18)",
-        "fixture": "shard-001124 docs/banks/Kotak_lowres_image_094_Jul2026.png",
-        "incorrect_readings": "rows 19/07 and 22/07 carry the neighbouring line's amount and balance; the 19/07 row ends on the balance it started from",
-        "evidence": "08_REGRESSION/shard-001124.csv, the document and its manifest, and the diagnostics recorded in docs/IMPROVEMENTS.md (2026-12-08 entry)",
-        "next_step": "re-read the amount AND the balance as a pair; accept only when the pair ties the previous running balance and the next printed balance"
-      }
-    ],
+    "open": [],
     "closed_with_evidence": [
       {
         "id": "skewed-scan-band-association",
@@ -168,6 +157,14 @@
         "before": "five low-res statements: 19 rows vs 18, both totals high by the bridge amount",
         "after": "all five re-graded through the real pipeline: 18/18 rows, exact truth totals, no bridge, one recorded correction each",
         "note": "the archived shard CSVs still hold the old failures until those five shards are re-graded; that re-grade is the next step"
+      },
+      {
+        "id": "lowres-column-shift-pair",
+        "verified_at": "2026-12-09T11:25:00+05:30",
+        "commit": "4a9cc6e",
+        "evidence": "08_REGRESSION/shard-001124.csv re-graded to 0 failures; apps/engine/tests/test_chain_reread.py",
+        "before": "20 rows vs 18; credit 38,520.50 and debit 15,829.50, both 3,414.50 high",
+        "after": "18 rows, debit 12,415 and credit 35,106 exactly the truth, no bridges, one recorded correction"
       }
     ],
     "open_design_questions": [
@@ -188,20 +185,9 @@
     ]
   },
   "session_state": {
-    "state": "stopped by owner instruction for laptop shutdown",
-    "stopped_at": "2026-12-09T01:40:00+05:30",
-    "workers_alive": 0,
+    "state": "running - queue resumed at shard 001291",
     "schedules_active": 6,
-    "schedules_note": "configured at 10:45, 12:30, 14:15, 15:45, 21:00, 01:00 IST; they cannot run while the laptop is off",
-    "next_batch_to_resume": "shard-001291",
-    "last_completed_shard": "shard-001290",
-    "partially_completed_shard": "none - the runner was allowed to finish its batch before stopping",
-    "verification": {
-      "result_files_valid": "the 12 newest result files each hold 100 rows",
-      "fresh_results_unfolded": 0,
-      "archived_shards": 1291,
-      "arithmetic": "1291 shards x 100 + 2,127 pilot documents = 131,227"
-    },
-    "first_task_next_session": "review and fix the pair-shift OCR defect on shard 001124 (OPEN, evidence preserved)"
+    "schedules_note": "10:45 was missed while the laptop was off; the rest of the day is scheduled",
+    "first_task_done": "pair-shift defect fixed, verified and pushed (4a9cc6e)"
   }
 }

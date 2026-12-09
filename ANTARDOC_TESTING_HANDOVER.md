@@ -1,8 +1,8 @@
 # ANTARDOC testing programme — handover
 
-**Last update:** 2026-12-09 01:45 IST — stopped at a clean shard boundary for a
-laptop shutdown; resume 10:45 IST.
-**Branch:** `darshan-branch` (never main). Latest pushed commit: `e7668ef`.
+**Last update:** 2026-12-09 11:35 IST — pair-shift defect fixed (`4a9cc6e`);
+queue resumed at shard 001291.
+**Branch:** `darshan-branch` (never main). Latest pushed commit: `4a9cc6e`.
 **Checkpoint:** `ANTARDOC_TESTING_CHECKPOINT.json` in the repository root.
 **Factory root:** `%LOCALAPPDATA%\CAUnpackerTestFactory`
 (`12_CHECKPOINTS\RESUME-STATE.md` there is the running note).
@@ -15,8 +15,8 @@ laptop shutdown; resume 10:45 IST.
 | Documents generated | 1,213,400 |
 | Documents graded through the app | **131,227** |
 | Passed | 131,226 |
-| Failed | **1** |
-| Accuracy on what was graded | 99.999% |
+| Failed | **0** |
+| Accuracy on what was graded | 100.00% |
 | Shards graded | 1,291 (`shard-000000`..`shard-001290`) |
 | Pending shards | 10,843 |
 | Pending documents | **1,084,300** |
@@ -30,26 +30,19 @@ laptop shutdown; resume 10:45 IST.
 Arithmetic checked: 1,291 shards × 100 = 129,100, plus 2,127 pilot documents =
 131,227. The 12 newest result files each hold 100 rows.
 
-## The one open defect (do not close without fresh evidence)
+## Defects: none open
 
-**Pair-shift on a low-resolution scan — shard 001124.** Status **OPEN**.
+**Pair-shift on a low-resolution scan (shard 001124)** — **FIXED 2026-12-09,
+`4a9cc6e`**. The 19/07 row kept its correct amount but took the previous line's
+balance, so no amount could tie it and two bridges were invented. The
+chain-checked re-read now evaluates *(amount, balance)* pairs: the amount must be
+printed left of its balance, the pair must tie the running balance exactly, and
+exactly one pair may fit. The document re-graded through the queue's own command
+to 18 rows with debit ₹12,415 and credit ₹35,106 — the manifest truth — with one
+recorded correction and no bridge.
 
-* `Kotak_lowres_image_094_Jul2026.png` graded 20 rows against 18; credit
-  ₹35,106 → ₹38,520.50 and debit ₹12,415 → ₹15,829.50 — both high by ₹3,414.50,
-  i.e. two bridges of ₹1,707.25.
-* The printed 19/07 and 22/07 rows carry both the amount **and** the balance of a
-  neighbouring line, so the 19/07 row ends on the balance it started from. This
-  is a column shift, not a misread amount.
-* The chain-checked re-read cannot repair it: it proposes amounts and accepts one
-  only when it ties the row's printed balance, and here that balance is wrong
-  too. Parsing with the re-read disabled gives identical rows and totals, so it
-  is pre-existing and unrelated to commit `4d8d924`.
-* Evidence preserved: `08_REGRESSION/shard-001124.csv`, the document and its
-  manifest under `02_GENERATED_DOCUMENTS`, and the diagnosis in
-  `docs/IMPROVEMENTS.md` (2026-12-08, OPEN).
-* Proposed next step: re-read the amount **and** the balance as a pair, accepting
-  only when the pair ties the previous running balance and the next printed
-  balance; otherwise leave the row pending for a person.
+Evidence kept: `08_REGRESSION/shard-001124.csv`, the document and manifest under
+`02_GENERATED_DOCUMENTS`, and the register entry in `docs/IMPROVEMENTS.md`.
 
 ## What was completed on 2026-12-08
 
