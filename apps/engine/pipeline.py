@@ -928,9 +928,11 @@ def _parse_period_locked(period_id: int, job_id: int | None = None) -> dict | No
             write_preflight_report(dest, report, identity=pack_identity)
             outputs.append(_simple_out("preflight", dest.name, dest, len(report.issues)))
 
-            # The preflight report is a finding list, so its rows never inflate the
-            # data row count the pack reports.
-            total_rows = sum(item["rows"] for item in outputs if item["key"] != "preflight")
+            # Findings and export evidence describe the pack, not new data rows.
+            total_rows = sum(
+                item["rows"] for item in outputs
+                if item["key"] not in {"preflight", "gstr_export_evidence"}
+            )
             bank_status = next((item["status"] for item in outputs if item["key"] == "bank"), None)
 
             treatment = None

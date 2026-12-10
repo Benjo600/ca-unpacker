@@ -254,6 +254,12 @@ class GstrEvidencePackTests(unittest.TestCase):
                 summary = json.loads((Path(pack["path"]) / "pack_summary.json").read_text(encoding="utf-8"))
                 self.assertEqual(summary["gstr_json"]["evidence_file"], EVIDENCE_NAME)
                 self.assertEqual(summary["gstr_json"]["counts"]["excluded"], 2)
+                expected_data_rows = sum(
+                    out["rows"] for out in summary["outputs"]
+                    if out["key"] not in {"preflight", "gstr_export_evidence", "treatment", "file_review"}
+                )
+                self.assertEqual(summary["total_rows"], expected_data_rows)
+                self.assertEqual(pack["row_count"], expected_data_rows)
                 workbook = load_workbook(outputs["gstr_cannot_include"], read_only=True)
                 try:
                     self.assertIn("Cannot include", workbook.sheetnames)
