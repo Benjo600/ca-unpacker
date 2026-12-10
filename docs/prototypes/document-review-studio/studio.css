@@ -8,4 +8,4 @@ main{min-width:0;padding:34px clamp(16px,3vw,46px);max-width:1670px;width:100%;m
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{transition:none!important;animation:none!important}}
 @media(forced-colors:active){.pill,.paper{border:1px solid CanvasText}.finding{border-left:3px solid CanvasText}.row-button[aria-pressed="true"]{outline:1px solid Highlight}.source:focus-within,:focus-visible{outline-color:Highlight}}
 
-.pdf-note{font-size:12px;margin:0 0 9px;color:var(--muted)}.pdf-note a{color:#453572;font-weight:650}.source-pdf{display:block;width:100%;height:clamp(290px,49vh,510px);background:#fff;border:1px solid var(--hair)}.source-pdf p{padding:12px;font-size:13px}
+.pdf-note{font-size:12px;margin:0 0 9px;color:var(--muted)}.pdf-note a{color:#453572;font-weight:650}.source-pdf{display:block;width:100%;height:auto;background:#fff;border:1px solid var(--hair)}

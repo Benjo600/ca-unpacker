@@ -19,7 +19,14 @@ test('local review pilot renders and responds to pointer, keyboard and preferenc
     assert.match(await get(),/Matched.*4,790\.00/);
     assert.equal(await publisher.getAttribute('aria-pressed'),'true');
     assert.equal(await page.locator('#pdf-preview').isVisible(),true);
-    assert.equal(await page.locator('object[type="application/pdf"]').getAttribute('data'),'./fixtures/office-supplies-invoice.pdf#page=1');
+    const scan = page.locator('#pdf-render img');
+    await scan.evaluate(image=>image.decode());
+    assert.ok(await scan.evaluate(image=>image.naturalWidth>700&&image.naturalHeight>1000));
+    const scanBox = await scan.boundingBox();
+    const queueBox = await page.getByRole('table').boundingBox();
+    assert.ok(scanBox.x>queueBox.x+queueBox.width);
+    assert.equal(await page.getByRole('link',{name:'Open original PDF'}).getAttribute('href'),'./fixtures/office-supplies-invoice.pdf#page=1');
+    if (process.env.PILOT_PDF_SCREENSHOT) await page.screenshot({path:process.env.PILOT_PDF_SCREENSHOT});
     assert.equal(await page.locator('#facsimile-preview').isVisible(),false);
     const filter = page.getByRole('checkbox',{name:'Needs attention only'});
     await filter.focus();

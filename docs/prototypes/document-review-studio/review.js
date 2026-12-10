@@ -2,7 +2,7 @@
 const fixtures = [
   {name:'Professional services invoice', ref:'INV-DEMO-1042', extracted:45000, source:42500, state:'mismatch', page:2, line:'Bookkeeping and month-end reconciliation'},
   {name:'Courier receipt photo', ref:'REC-DEMO-1190', extracted:null, source:null, state:'unreadable', page:1, line:'The amount in this sample is deliberately not shown.'},
-  {name:'Office supplies invoice', ref:'INV-DEMO-1045', extracted:4790, source:4790, state:'match', page:1, pdf:'./fixtures/office-supplies-invoice.pdf', line:'Printer paper and office stationery'},
+  {name:'Office supplies invoice', ref:'INV-DEMO-1045', extracted:4790, source:4790, state:'match', page:1, pdf:'./fixtures/office-supplies-invoice.pdf', pageImage:'./fixtures/office-supplies-invoice-page-1.png', line:'Printer paper and office stationery'},
   {name:'Utility bill', ref:'BILL-DEMO-2011', extracted:6820, source:6820, state:'match', page:1, line:'Workplace electricity and meter charges'}
 ];
 const format = new Intl.NumberFormat('en-IN',{minimumFractionDigits:2,maximumFractionDigits:2});
@@ -42,22 +42,18 @@ function select(ref, announce = false) {
   }
   el('page-mark').textContent = 'Page '+entry.page;
   const source = el('pdf-preview');
-  const embed = el('pdf-embed');
+  const raster = el('pdf-render');
   source.hidden = !entry.pdf;
   el('facsimile-preview').hidden = Boolean(entry.pdf);
-  embed.replaceChildren();
+  raster.replaceChildren();
   if (entry.pdf) {
     const url = entry.pdf+'#page='+entry.page;
     el('pdf-open').setAttribute('href',url);
-    const view = document.createElement('object');
+    const view = document.createElement('img');
     view.className = 'source-pdf';
-    view.setAttribute('type','application/pdf');
-    view.setAttribute('aria-label','Fictional source PDF: '+entry.name+', page '+entry.page);
-    view.setAttribute('data',url);
-    const fallback = document.createElement('p');
-    fallback.textContent = 'Inline PDF preview is unavailable in this browser. Use Open source PDF above.';
-    view.append(fallback);
-    embed.append(view);
+    view.setAttribute('src',entry.pageImage);
+    view.setAttribute('alt','Page '+entry.page+' of '+entry.name+', '+entry.ref+'. Source total ₹'+amount(entry.source)+'.');
+    raster.append(view);
   }
   el('paper-title').textContent = entry.name;
   el('paper-ref').textContent = entry.ref+' · Aster & Finch';
