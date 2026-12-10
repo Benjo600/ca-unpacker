@@ -102,6 +102,23 @@
     return "₹" + num.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   }
 
+  // Spot-check tables used to print "INR 1,500.00" while the prose around them
+  // said "₹1,500": the same rupees written two ways on one screen. Tables now
+  // use the rupee form the rest of the shell and the workbooks use — Indian
+  // grouping, two decimals so the figures line up, and the empty-cell dash.
+  function tableMoney(value, currency) {
+    if (value === null || value === undefined || value === "") return "—";
+    const number = Number(value);
+    if (!Number.isFinite(number)) return "—";
+    const body = number.toLocaleString("en-IN", {
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2,
+    });
+    const code = typeof currency === "string" ? currency.trim().toUpperCase() : "";
+    if (/^[A-Z]{3}$/.test(code) && code !== "INR") return `${code} ${body}`;
+    return `₹${body}`;
+  }
+
   function formatWhen(value) {
     if (!value) return "";
     const when = new Date(value);
@@ -145,7 +162,9 @@
       const raw = value === null || value === undefined ? "" : String(value).trim();
       return raw || "—";
     }
-    return money(value, currency);
+    // The caption names the figure the CA just clicked in a table, so it uses
+    // the same rupee form the table cell does.
+    return tableMoney(value, currency);
   }
 
   function observedText(observed) {
@@ -200,6 +219,7 @@
     money,
     dash,
     formatReconMoney,
+    tableMoney,
     formatWhen,
     formatFileSize,
     countLabel,

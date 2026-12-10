@@ -10,6 +10,7 @@ const {
   money,
   dash,
   formatReconMoney,
+  tableMoney,
   formatWhen,
   formatFileSize,
   countLabel,
@@ -44,6 +45,24 @@ assert.equal(formatReconMoney(null), "₹0.00");
 assert.equal(formatReconMoney("nope"), "₹0.00");
 assert.equal(formatReconMoney(1234.5), "₹1,234.50");
 assert.equal(formatReconMoney(-1234.5), "₹-1,234.50");
+
+// ---- table money: one rupee form in every spot-check table ---------------
+// The tables used to print "INR 1,500.00" beside prose that said "₹1,500".
+// They now use the rupee form the rest of the shell and the workbooks use.
+assert.equal(tableMoney(1500, "INR"), "₹1,500.00");
+assert.equal(tableMoney(1500), "₹1,500.00");
+assert.equal(tableMoney(1500, ""), "₹1,500.00");
+assert.equal(tableMoney("212738", "inr"), "₹2,12,738.00", "Indian grouping");
+assert.equal(tableMoney(0, "INR"), "₹0.00");
+assert.equal(tableMoney(-1500, "INR"), "₹-1,500.00");
+assert.equal(tableMoney(null), "—", "an empty cell keeps its dash");
+assert.equal(tableMoney(undefined), "—");
+assert.equal(tableMoney(""), "—");
+assert.equal(tableMoney("not a number"), "—");
+// A genuinely foreign amount keeps its code, so rupees are never invented.
+assert.equal(tableMoney(1500, "USD"), "USD 1,500.00");
+// No "INR" prefix anywhere: that was the second way of writing the same money.
+assert.equal(tableMoney(1500, "INR").includes("INR"), false);
 
 assert.equal(formatFileSize(0), "");
 assert.equal(formatFileSize(undefined), "");
@@ -80,8 +99,26 @@ assert.equal(looksLikeGstin(null), false);
 assert.equal(cropCaptionValue("supplier_gstin", " 27AAPFU0939F1ZV "), "27AAPFU0939F1ZV");
 assert.equal(cropCaptionValue("supplier_gstin", null), "—");
 assert.equal(cropCaptionValue("taxable_value", "27AAPFU0939F1ZV"), "27AAPFU0939F1ZV");
-assert.ok(cropCaptionValue("taxable_value", 100, "INR").includes("100.00"));
+assert.equal(cropCaptionValue("taxable_value", 100, "INR"), "₹100.00");
 assert.equal(cropCaptionValue("taxable_value", null), "—");
+
+// ---- the tables and the page call the same formatter ---------------------
+const fs = require("node:fs");
+const path = require("node:path");
+const appSource = fs.readFileSync(path.join(__dirname, "..", "app.js"), "utf8");
+assert.ok(
+  /function moneyCell\([\s\S]{0,400}tableMoney\(/.test(appSource),
+  "spot-check money cells use the rupee formatter"
+);
+assert.ok(
+  /function reconAmountCell\([\s\S]{0,400}tableMoney\(/.test(appSource),
+  "reconciliation money cells use the rupee formatter"
+);
+assert.equal(
+  /CAFormat\.money\([^)]*currency/i.test(appSource),
+  false,
+  "no table asks the code-prefixed formatter for a currency"
+);
 
 assert.equal(severityClass("review"), "mismatch");
 assert.equal(severityClass("check"), "unknown");

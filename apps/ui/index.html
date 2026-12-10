@@ -898,16 +898,14 @@
     </div>
   </aside>
 
-  <dialog id="support-summary" aria-labelledby="support-title">
-    <div class="modal-card">
-      <h1 id="support-title">Support summary</h1>
-      <p>Review and copy this if you choose to share it with support. It includes the app version and update status, not financial files, file paths, names, or logs. Nothing is sent automatically.</p>
-      <label for="support-report">Summary</label>
-      <textarea id="support-report" readonly rows="8" style="width: 100%"></textarea>
-      <div class="drop-actions">
-        <button id="support-copy" type="button" disabled>Copy summary</button>
-        <form method="dialog"><button type="submit" class="ghost">Close</button></form>
-      </div>
+  <dialog id="support-summary" class="modal-card support-dialog" aria-labelledby="support-title">
+    <h1 id="support-title">Support summary</h1>
+    <p>Review and copy this if you choose to share it with support. It includes the app version and update status, not financial files, file paths, names, or logs. Nothing is sent automatically.</p>
+    <label for="support-report">Summary</label>
+    <textarea id="support-report" readonly rows="8" style="width: 100%"></textarea>
+    <div class="drop-actions">
+      <button id="support-copy" type="button" disabled>Copy summary</button>
+      <button id="support-close" type="button" class="ghost">Close</button>
     </div>
   </dialog>
 
@@ -1149,7 +1147,7 @@
     </header>
     <div id="chat-messages" class="chat-messages" role="log" aria-live="polite"></div>
     <div id="chat-suggestions" class="chat-suggestions"></div>
-    <p id="chat-typing" class="chat-typing" hidden>
+    <p id="chat-typing" class="chat-typing" hidden aria-live="polite">
       <span class="chat-typing-dot" aria-hidden="true"></span>
       <span class="chat-typing-dot" aria-hidden="true"></span>
       <span class="chat-typing-dot" aria-hidden="true"></span>
@@ -1184,6 +1182,7 @@
   <script src="status-summary.js" defer></script>
   <script src="recon-summary.js" defer></script>
   <script src="format.js" defer></script>
+  <script src="desk-ui.js" defer></script>
   <script src="remove-file.js" defer></script>
   <script src="clients-view.js" defer></script>
   <script src="reports-view.js" defer></script>

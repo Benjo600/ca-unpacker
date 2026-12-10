@@ -221,6 +221,12 @@ html, body {
   left: 248px;
   bottom: 96px;
   width: 260px;
+  /* A fixed layer is clipped by the window, so a tall docket lost its header,
+     email and plan behind the top edge. It is now capped to the visible height
+     and scrolls inside itself. */
+  max-height: calc(100vh - 24px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
   z-index: 40;
   padding: 18px 18px 16px;
   background: var(--paper);
@@ -1574,6 +1580,31 @@ button.link:disabled:hover { background: transparent; }
 .settings-dialog::backdrop { background: #141816cc; }
 .settings-dialog .ui-select { display: block; width: 100%; }
 .settings-dialog [role="status"]:empty { margin: 0; }
+
+/* Support summary: the same centred docket as Settings. It used to be an
+   unstyled <dialog>, which the browser drew as a tall bordered box pinned to
+   the left with no dimmed backdrop and a clipped bottom edge. */
+.support-dialog {
+  box-sizing: border-box;
+  width: min(560px, calc(100% - 48px));
+  max-height: calc(100% - 48px);
+  margin: auto;
+  overflow: auto;
+  color: var(--ink);
+  border-right: 0;
+  border-bottom: 0;
+  border-left: 0;
+}
+
+.support-dialog::backdrop { background: #141816cc; }
+.support-dialog h1 { margin-top: 0; }
+.support-dialog label { display: block; margin: 14px 0 4px; }
+.support-dialog textarea {
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  line-height: 1.5;
+  resize: vertical;
+}
 
 button.danger {
   background: var(--bad);
@@ -3528,14 +3559,39 @@ select.kind-pick {
 
 #pane-periods .period-row {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto auto;
+  grid-template-columns: minmax(0, 1fr) auto;
   gap: 16px;
   align-items: center;
   min-height: 44px;
   padding: 0 16px;
   border-bottom: 1px solid var(--color-border);
   background: var(--color-surface);
+}
+
+/* The row used to be a clickable <div>, so a keyboard or screen-reader user
+   could not open a month. The whole row is a real button now, with the shared
+   focus ring, and Delete sits beside it rather than inside it. */
+#pane-periods .period-open {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 16px;
+  align-items: center;
+  min-height: 44px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
   cursor: pointer;
+}
+
+#pane-periods .period-open:focus-visible {
+  outline: 2px solid var(--color-focus-ring);
+  outline-offset: 2px;
 }
 
 #pane-periods .period-row:last-child {
@@ -3546,9 +3602,11 @@ select.kind-pick {
   background: var(--color-surface-subtle);
 }
 
-#pane-periods .period-row:focus-visible {
-  outline: 2px solid var(--color-focus-ring);
-  outline-offset: -2px;
+#pane-periods .period-open > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 #pane-periods .period-row .name {
@@ -3823,9 +3881,19 @@ select.kind-pick {
 #pane-dump .preview-table {
   font-size: 12px;
   margin: 10px 0 14px;
+  /* A collapsed border belongs to the table, so it scrolls away from a sticky
+     header and leaves the headings looking half cut off. Separate borders keep
+     each header cell's own rule with it. */
+  border-collapse: separate;
+  border-spacing: 0;
 }
 
-#pane-dump .preview-table th {
+#pane-dump .preview-table thead th {
+  /* The pane is the scroll container. Pin the headings to its top edge so
+     DATE / SUPPLIER / GSTIN stay readable while the rows move underneath. */
+  position: sticky;
+  top: 0;
+  z-index: 1;
   background: var(--surface-head);
   border-bottom: 1px solid var(--line);
   color: var(--color-text-secondary);
@@ -4235,6 +4303,13 @@ select.kind-pick {
 
 .practice-table tbody tr.is-clickable {
   cursor: pointer;
+}
+
+/* The clickable row is a control, so it takes the same cobalt ring as every
+   other focusable thing. The inset offset keeps the ring inside the table. */
+.practice-table tbody tr.is-clickable:focus-visible {
+  outline: 2px solid var(--color-focus);
+  outline-offset: -2px;
 }
 
 .practice-table .practice-mono {

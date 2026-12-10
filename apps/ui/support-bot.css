@@ -53,13 +53,17 @@
 
 .chat-panel {
   position: fixed;
-  right: 18px;
-  bottom: 18px;
+  right: 12px;
+  bottom: 12px;
   z-index: 340;
   display: flex;
   flex-direction: column;
-  width: min(380px, calc(100vw - 36px));
-  height: min(560px, calc(100vh - 36px));
+  /* A drawer, not a second window: it stays clear of the pane's first columns
+     and never grows tall enough to cover the table headings or the composer
+     underneath it. */
+  width: min(320px, calc(100vw - 24px));
+  height: min(440px, calc(100vh - 96px));
+  max-height: calc(100vh - 96px);
   background: var(--paper);
   border: 1px solid var(--ink);
   border-top: 6px solid var(--tab);
@@ -68,6 +72,7 @@
 
 .chat-head {
   display: flex;
+  flex: 0 0 auto;
   align-items: flex-start;
   justify-content: space-between;
   gap: 10px;
@@ -237,6 +242,13 @@
   color: var(--mute);
 }
 
+/* `display: inline-flex` above used to beat the browser's `[hidden]` rule, so
+   the "Thinking…" line sat under every finished answer as though the assistant
+   were stuck. The attribute now actually hides it. */
+.chat-typing[hidden] {
+  display: none;
+}
+
 .chat-typing-dot {
   width: 6px;
   height: 6px;
@@ -255,6 +267,7 @@
 
 .chat-composer {
   display: flex;
+  flex: 0 0 auto;
   align-items: flex-end;
   gap: 8px;
   padding: 10px 14px 12px;
@@ -272,6 +285,7 @@
 .chat-composer button { margin-top: 0; }
 
 .chat-privacy {
+  flex: 0 0 auto;
   padding: 0 14px 10px;
   font-size: 10px;
   color: var(--mute);
@@ -292,6 +306,7 @@
     inset: 0;
     width: 100%;
     height: 100%;
+    max-height: none;
     border: 0;
     border-top: 6px solid var(--tab);
   }

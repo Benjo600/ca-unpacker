@@ -245,6 +245,10 @@ let navHistory = [];
 let navIndex = -1;
 let navSilent = false;
 let navBusy = false;
+// Incremented by every pane change. A document-workspace click that is still
+// waiting on the bridge compares its token before it paints, so a slow reply
+// can never re-activate a rail item the user has already left.
+let docsNavToken = 0;
 let dashboardData = null;
 let reconWorkspaceData = null;
 let selectedReconPeriodId = null;
@@ -318,24 +322,33 @@ function showError(el, message) {
   el.textContent = message;
 }
 
+// The support drawer belongs to the screen it was opened on. Nothing else in
+// the app can close it, so this is the hook navigation uses.
+function closeSupportChat() {
+  const bot = window.CASupportBot;
+  if (bot && typeof bot.close === "function") bot.close();
+}
+
 function showPane(name) {
+  // Any navigation supersedes a document-workspace load that is still waiting
+  // on the bridge; without this a slow reply could re-activate the rail item
+  // the user just left.
+  docsNavToken += 1;
   paneClients.classList.toggle("hidden", name !== "clients");
   panePeriods.classList.toggle("hidden", name !== "periods");
   paneDump.classList.toggle("hidden", name !== "dump");
   if (paneDashboard) paneDashboard.classList.toggle("hidden", name !== "dashboard");
   if (paneRecon) paneRecon.classList.toggle("hidden", name !== "recon");
   if (paneReports) paneReports.classList.toggle("hidden", name !== "reports");
+  // The support drawer is about the screen you were on; it must not follow you.
+  closeSupportChat();
   if (name === "clients") navLabelEl.textContent = "Clients";
   if (name === "periods") navLabelEl.textContent = "Periods";
   if (name === "dump") navLabelEl.textContent = "Document Workspace";
   if (name === "dashboard") navLabelEl.textContent = "Dashboard";
   if (name === "recon") navLabelEl.textContent = "Reconciliation";
   if (name === "reports") navLabelEl.textContent = "Reports";
-  setRailPage(
-    name === "dashboard" || name === "recon" || name === "reports"
-      ? name
-      : "documents"
-  );
+  setRailPage(name);
   updateDeskContext(name);
 }
 
@@ -346,13 +359,23 @@ function setRailPage(page) {
     recon: "nav-recon",
     reports: "nav-reports",
   };
+  // The map is the single source of truth: exactly one page is current, and
+  // every other rail item loses both the marker and `aria-current`. Reading the
+  // live list as well clears a marker left behind by anything else that touched
+  // a row, which is how two items could look active at once.
+  const state = window.CADeskUI.railNavState(page);
   for (const [name, id] of Object.entries(items)) {
     const button = document.getElementById(id);
     if (!button) continue;
-    const active = name === page;
+    const active = Boolean(state[name]);
     button.classList.toggle("is-active", active);
     if (active) button.setAttribute("aria-current", "page");
     else button.removeAttribute("aria-current");
+  }
+  for (const button of document.querySelectorAll(".rail-nav-item")) {
+    if (Object.values(items).includes(button.id)) continue;
+    button.classList.remove("is-active");
+    button.removeAttribute("aria-current");
   }
 }
 
@@ -732,14 +755,13 @@ function readProfile(professionEl, entityEl, gstEl, customEl) {
 // A GSTIN typed on the create form infers GST registration, and the engine
 // counts that alone as a set profile. The badge promises treatment checks, and
 // those need a profession or an entity, so it follows what was actually chosen.
+// The rule itself lives in desk-ui.js so the card and the rail agree.
 function profileIsChosen(client) {
-  const profile = (client && client.profile) || {};
-  return Boolean(profile.profession_key || profile.entity_type);
+  return window.CADeskUI.profileCard(client).chosen;
 }
 
 function fillProfileForm(client) {
   const profile = (client && client.profile) || {};
-  const chosen = profileIsChosen(client);
   if (profileProfessionEl) profileProfessionEl.value = profile.profession_key || "";
   if (profileEntityEl) profileEntityEl.value = profile.entity_type || "";
   if (profileGstEl) {
@@ -751,16 +773,19 @@ function fillProfileForm(client) {
       profile.profession_key === "custom" ? profile.profession_label || "" : "";
   }
   syncProfileCustomFields();
-  if (profileSummaryEl) {
-    profileSummaryEl.textContent = chosen
-      ? client.profile_summary || "Profile set"
-      : "No profile set. Pick a profession to turn on treatment checks.";
-  }
-  if (profileStateEl) {
-    profileStateEl.textContent = chosen ? "Profile set" : "Not set";
-    profileStateEl.className = "pill" + (chosen ? " match" : "");
-  }
+  renderProfileCard(client);
   if (profileNoteEl) profileNoteEl.textContent = "";
+}
+
+// The card, the badge and their wording all come from one helper so a save can
+// repaint them without waiting for a refresh.
+function renderProfileCard(client) {
+  const card = window.CADeskUI.profileCard(client);
+  if (profileSummaryEl) profileSummaryEl.textContent = card.summary;
+  if (profileStateEl) {
+    profileStateEl.textContent = card.badge;
+    profileStateEl.className = card.tone ? `pill ${card.tone}` : "pill";
+  }
 }
 
 function renderTreatment(pack) {
@@ -1166,13 +1191,22 @@ function renderPeriods(periods) {
   for (const period of periods) {
     const row = document.createElement("div");
     row.className = "period-row";
-    row.tabIndex = 0;
     const name = document.createElement("span");
     name.className = "name";
     name.textContent = period.label;
     const hint = document.createElement("span");
     hint.className = "period-action";
     hint.textContent = "Open Document Workspace";
+    // A real button, so Enter, Space, a mouse click and the accessibility
+    // invoke path all open the month. The row used to be a clickable div with
+    // Enter only, which screen readers announced as plain text.
+    const open = document.createElement("button");
+    open.type = "button";
+    open.className = "period-open";
+    open.append(name, hint);
+    open.title = `Open ${period.label}`;
+    open.setAttribute("aria-label", `${period.label}. Open Document Workspace.`);
+    open.addEventListener("click", () => openPeriod(period.id));
     // A mistyped month used to be permanent. Deleting the month leaves the
     // client and their other months alone.
     const del = document.createElement("button");
@@ -1184,11 +1218,7 @@ function renderPeriods(periods) {
       event.stopPropagation();
       deletePeriodRow(period);
     });
-    row.append(name, hint, del);
-    row.addEventListener("click", () => openPeriod(period.id));
-    row.addEventListener("keydown", (event) => {
-      if (event.key === "Enter") openPeriod(period.id);
-    });
+    row.append(open, del);
     periodListEl.append(row);
   }
 }
@@ -2266,7 +2296,9 @@ function textCell(value, className) {
 function moneyCell(value, currency) {
   const td = document.createElement("td");
   td.className = "num";
-  const text = window.CAFormat.money(value, currency);
+  // Tables speak the same currency as the prose around them: ₹1,500.00, not
+  // "INR 1,500.00". The dash keeps empty cells aligned.
+  const text = window.CAFormat.tableMoney(value, currency);
   td.textContent = text;
   if (value !== null && value !== undefined && value !== "") td.title = text;
   return td;
@@ -2423,7 +2455,7 @@ function renderPack(pack) {
     }
     head.append(name, chip);
     const moneyLine = document.createElement("p");
-    moneyLine.textContent = `Opening ${window.CAFormat.money(file.opening_balance, file.currency_code)} · Stated close ${window.CAFormat.money(file.stated_closing, file.currency_code)} · Computed close ${window.CAFormat.money(file.computed_closing, file.currency_code)}`;
+    moneyLine.textContent = `Opening ${window.CAFormat.tableMoney(file.opening_balance, file.currency_code)} · Stated close ${window.CAFormat.tableMoney(file.stated_closing, file.currency_code)} · Computed close ${window.CAFormat.tableMoney(file.computed_closing, file.currency_code)}`;
     if (file.currency_label) {
       const currencyLine = document.createElement("p");
       currencyLine.className = "file-meta";
@@ -2791,6 +2823,7 @@ function clearNode(node) {
 
 async function openDocumentWorkspace() {
   const api = desktopApi();
+  const token = ++docsNavToken;
   let state = lastAppState;
   if (api && api.get_state) {
     try {
@@ -2799,6 +2832,9 @@ async function openDocumentWorkspace() {
       state = lastAppState;
     }
   }
+  // The user may have clicked Dashboard (or another rail item) while this was
+  // in flight. Their choice wins; this reply is stale.
+  if (token !== docsNavToken) return;
   if (state && state.firm && state.output_path) {
     showDesk(state);
     return;
@@ -3448,7 +3484,7 @@ function renderReconTotals(result) {
     key.textContent = label;
     const amount = document.createElement("span");
     amount.className = "recon-total-v";
-    amount.textContent = window.CAFormat.money(value);
+    amount.textContent = window.CAFormat.tableMoney(value);
     box.append(key, amount);
     reconTotalsEl.append(box);
   }
@@ -3502,7 +3538,8 @@ function reconDate(row) {
 function reconAmountCell(value, currency) {
   const td = document.createElement("td");
   td.className = "num";
-  td.textContent = window.CAFormat.money(value, currency);
+  // The same rupee form as the summary prose above the table.
+  td.textContent = window.CAFormat.tableMoney(value, currency);
   return td;
 }
 
@@ -3528,7 +3565,6 @@ function renderReconPageRows() {
   for (const row of rows) {
     const tr = document.createElement("tr");
     tr.className = "is-clickable";
-    tr.tabIndex = 0;
     const status = document.createElement("td");
     status.append(reconStatusPillForPage(row.status, workflow));
     const reference = document.createElement("td");
@@ -3565,12 +3601,10 @@ function renderReconPageRows() {
       explanation
     );
     const open = () => openReconDetail(row);
-    tr.addEventListener("click", open);
-    tr.addEventListener("keydown", (event) => {
-      if (event.key === "Enter" || event.key === " ") {
-        event.preventDefault();
-        open();
-      }
+    // The whole row is the control, so it carries button semantics, a tab stop,
+    // Enter and Space, and the shared focus ring — not just a mouse handler.
+    window.CADeskUI.makeActivatable(tr, open, {
+      label: `Open the detail for ${reconReference(row)}`,
     });
     reconTableBodyEl.append(tr);
   }
@@ -3809,7 +3843,7 @@ function openReconDetail(row) {
     shown.className = "recon-total-v";
     shown.textContent =
       typeof value === "number" && label !== "Date gap"
-        ? window.CAFormat.money(value)
+        ? window.CAFormat.tableMoney(value)
         : sourceFieldValue(value);
     box.append(key, shown);
     reconDetailDiffsEl.append(box);
@@ -4162,6 +4196,7 @@ function amountCell(file, row, field, value, currency) {
   const btn = document.createElement("button");
   btn.type = "button";
   btn.className = "source-amt";
+  // Rupees, so an amount in the table reads the same as an amount in the prose.
   const text = window.CAFormat.cropCaptionValue(field, value, currency);
   btn.textContent = text;
   btn.title = text && text !== "—" ? `${text} · click to see it on the page` : "View source";
@@ -4199,7 +4234,10 @@ function renderPreview(preview) {
     const currencyNote = file.currency && file.currency.currency_label
       ? ` · ${file.currency.currency_label}`
       : "";
-    title.textContent = `${file.filename} · ${file.kind || ""} · ${window.CAFormat.rowsLabel(file.row_count)}${currencyNote}`;
+    // The engine may name a group itself (display_name); when it does not, the
+    // filename is still the label, exactly as before.
+    const groupLabel = window.CADeskUI.previewGroupLabel(file);
+    title.textContent = `${groupLabel} · ${file.kind || ""} · ${window.CAFormat.rowsLabel(file.row_count)}${currencyNote}`;
     if (file.flagged_rows) {
       const hiddenFlags = Number(file.more_flagged_rows) || 0;
       title.textContent += ` · ${file.flagged_rows} flagged or pending${hiddenFlags ? ` (${hiddenFlags} not shown)` : ""}`;
@@ -4369,13 +4407,13 @@ function renderPreview(preview) {
             const right = row.balance ?? row.invoice_value ?? row.amount;
             const leftTd = document.createElement("td");
             leftTd.className = "num";
-            leftTd.textContent = window.CAFormat.money(left);
+            leftTd.textContent = window.CAFormat.tableMoney(left);
             const midTd = document.createElement("td");
             midTd.className = "num";
-            midTd.textContent = window.CAFormat.money(mid);
+            midTd.textContent = window.CAFormat.tableMoney(mid);
             const rightTd = document.createElement("td");
             rightTd.className = "num";
-            rightTd.textContent = window.CAFormat.money(right);
+            rightTd.textContent = window.CAFormat.tableMoney(right);
             tr.append(dateTd, detailTd, leftTd, midTd, rightTd);
           }
         }
@@ -5660,25 +5698,30 @@ saveFirmBtn.addEventListener("click", async () => {
 const supportDialog = document.getElementById("support-summary");
 const supportReport = document.getElementById("support-report");
 const supportCopy = document.getElementById("support-copy");
+const supportClose = document.getElementById("support-close");
+const supportDialogBox = window.CADeskUI.wireDialog(supportDialog, {
+  initialFocus: supportReport,
+});
 let supportGeneration = 0;
 document.getElementById("support-open")?.addEventListener("click", async () => {
-  if (!supportDialog || supportDialog.open) return;
+  if (!supportDialogBox || supportDialogBox.isOpen()) return;
   const generation = ++supportGeneration;
   supportCopy.disabled = true;
   supportCopy.textContent = "Copy summary";
   supportReport.value = "Preparing summary…";
-  supportDialog.showModal();
+  supportDialogBox.open();
   try {
     const summary = await window.pywebview.api.support_summary();
-    if (!supportDialog.open || generation !== supportGeneration) return;
+    if (!supportDialogBox.isOpen() || generation !== supportGeneration) return;
     supportReport.value = JSON.stringify(summary, null, 2);
     supportCopy.disabled = false;
   } catch {
-    if (supportDialog.open && generation === supportGeneration) {
+    if (supportDialogBox.isOpen() && generation === supportGeneration) {
       supportReport.value = "The summary is unavailable. Nothing was sent.";
     }
   }
 });
+supportClose?.addEventListener("click", () => supportDialogBox?.close());
 supportCopy?.addEventListener("click", async () => {
   try {
     await navigator.clipboard.writeText(supportReport.value);
@@ -5779,13 +5822,41 @@ profileForm.addEventListener("submit", async (event) => {
     profileProfessionCustomEl
   );
   const result = await window.pywebview.api.update_client_profile(currentClient.id, profile);
-  if (!result.ok) {
-    showError(profileErrorEl, result.error);
+  if (!result || !result.ok) {
+    showError(profileErrorEl, (result && result.error) || "Could not save the profile.");
     return;
   }
-  currentClient = result.client;
-  fillProfileForm(currentClient);
-  renderClients(result.clients || []);
+  // The page updates from the save itself. When the bridge hands back the
+  // saved client we paint that; when it does not (an older build, or a reply
+  // without a profile), we paint the profile we just submitted — the old code
+  // painted an empty client and silently fell back to "No profile set" until a
+  // refresh.
+  const responseClient = result.client || null;
+  const responseHasProfile = Boolean(
+    responseClient &&
+      responseClient.profile &&
+      typeof responseClient.profile === "object"
+  );
+  const formClient = responseHasProfile
+    ? responseClient
+    : Object.assign({}, responseClient || currentClient || {}, {
+        profile: profile,
+        profile_summary: "",
+      });
+  if (responseClient) currentClient = responseClient;
+  fillProfileForm(formClient);
+  if (Array.isArray(result.clients)) {
+    renderClients(result.clients);
+  } else if (responseClient) {
+    // No fresh list came back: patch the row we already have so the rail does
+    // not keep showing the old profile summary.
+    clientsCache = clientsCache.map((client) =>
+      Number(client.id) === Number(responseClient.id)
+        ? Object.assign({}, client, responseClient)
+        : client
+    );
+    renderClientRows();
+  }
   if (profileNoteEl) {
     profileNoteEl.textContent =
       "Saved. Open a period and re-parse it to refresh its document checks and treatment notes.";
@@ -6280,11 +6351,18 @@ function positionProfilePanel() {
   const anchor = profileButtonEl.getBoundingClientRect();
   const rail = profileButtonEl.closest(".rail");
   const railRight = rail ? rail.getBoundingClientRect().right : anchor.right;
-  const width = profilePanelEl.offsetWidth || 260;
-  const left = Math.min(railRight + 12, window.innerWidth - width - 12);
-  const bottom = Math.max(12, window.innerHeight - anchor.bottom);
-  profilePanelEl.style.left = `${Math.round(Math.max(12, left))}px`;
-  profilePanelEl.style.bottom = `${Math.round(bottom)}px`;
+  const box = window.CADeskUI.profilePanelBox({
+    railRight: railRight,
+    anchorBottom: anchor.bottom,
+    panelWidth: profilePanelEl.offsetWidth || 260,
+    viewportWidth: window.innerWidth,
+    viewportHeight: window.innerHeight,
+  });
+  profilePanelEl.style.left = `${box.left}px`;
+  profilePanelEl.style.bottom = `${box.bottom}px`;
+  // Never taller than the window: the header, email and plan stay reachable and
+  // the panel scrolls inside itself instead of losing its top off-screen.
+  profilePanelEl.style.maxHeight = `${box.maxHeight}px`;
 }
 
 if (profileButtonEl && profilePanelEl) {

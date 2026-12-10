@@ -15,6 +15,24 @@
 
   const CONVERSATION_KEY = "caUnpackerChatConversation";
   const MAX_MESSAGE = 1200;
+  // A bridge call that never settles used to leave the "Thinking…" line on
+  // screen for the rest of the session. A question now gives up after this
+  // long and says so.
+  const ASK_TIMEOUT_MS = 20000;
+
+  function withTimeout(promise, ms, onTimeout) {
+    const limit = Number(ms) > 0 ? Number(ms) : ASK_TIMEOUT_MS;
+    let timer = null;
+    const timeout = new Promise((resolve, reject) => {
+      timer = setTimeout(() => {
+        if (typeof onTimeout === "function") onTimeout();
+        reject(new Error("timeout"));
+      }, limit);
+    });
+    return Promise.race([Promise.resolve(promise), timeout]).finally(() => {
+      if (timer) clearTimeout(timer);
+    });
+  }
 
   const SUGGESTIONS = [
     "How do I upload documents?",
@@ -28,6 +46,20 @@
 
   function bridge() {
     return (typeof window !== "undefined" && window.pywebview && window.pywebview.api) || null;
+  }
+
+  // Set by init(); navigation closes the drawer through it so an open chat
+  // never follows the user onto another screen.
+  let current = null;
+
+  // The chat is a drawer over the desk, not a modal, so it must give way the
+  // moment the user starts typing into a real field. That is what keeps it from
+  // sitting on top of the form they are working in.
+  function chatShouldCloseForFocus(detail) {
+    const d = detail || {};
+    if (!d.open || d.insidePanel) return false;
+    const tag = String(d.tagName || "").toUpperCase();
+    return tag === "INPUT" || tag === "SELECT" || tag === "TEXTAREA";
   }
 
   function hasBridge(name) {
@@ -75,8 +107,9 @@
     }
   }
 
-  function init() {
+  function init(options) {
     if (typeof document === "undefined") return null;
+    const opts = options || {};
     const launcher = document.getElementById("chat-launcher");
     const panel = document.getElementById("chat-panel");
     if (!launcher || !panel) return null;
@@ -95,6 +128,7 @@
     let history = [];
     let busy = false;
     let escalated = false;
+    const askTimeoutMs = Number(opts.askTimeoutMs) > 0 ? Number(opts.askTimeoutMs) : ASK_TIMEOUT_MS;
 
     function clearNode(node) {
       if (node) node.innerHTML = "";
@@ -241,8 +275,16 @@
     }
 
     function close() {
+      const wasOpen = !panel.classList.contains("hidden");
       panel.classList.add("hidden");
       launcher.setAttribute("aria-expanded", "false");
+      setBusy(false);
+      // Closing must give the page back, not park focus on a hidden drawer.
+      if (wasOpen && typeof launcher.focus === "function") launcher.focus();
+    }
+
+    function isOpen() {
+      return !panel.classList.contains("hidden");
     }
 
     function toggle() {
@@ -263,10 +305,13 @@
           append(bubble("error", "This build cannot answer questions yet."));
           return;
         }
-        const result = await api.support_bot_ask({
-          conversation_id: conversationId,
-          text: truncate(question, MAX_MESSAGE),
-        });
+        const result = await withTimeout(
+          api.support_bot_ask({
+            conversation_id: conversationId,
+            text: truncate(question, MAX_MESSAGE),
+          }),
+          askTimeoutMs
+        );
         if (!result || !result.ok) {
           append(bubble("error", (result && result.error) || "Something went wrong. Try again."));
           return;
@@ -280,8 +325,17 @@
         });
         if (reply.suggestions && reply.suggestions.length) renderSuggestions(reply.suggestions);
         else if (!reply.topic) renderSuggestions(SUGGESTIONS.slice(0, 3));
-      } catch {
-        append(bubble("error", "That did not send. Check the app is running and try again."));
+      } catch (error) {
+        // Success, failure and a timeout all land here, and every one of them
+        // clears the pending line in the `finally` below.
+        append(
+          bubble(
+            "error",
+            error && error.message === "timeout"
+              ? "That answer took too long. Ask again, or use the help topics above."
+              : "That did not send. Check the app is running and try again."
+          )
+        );
       } finally {
         setBusy(false);
         if (inputEl) inputEl.focus();
@@ -444,8 +498,32 @@
     document.addEventListener("keydown", (event) => {
       if (event.key === "Escape" && !panel.classList.contains("hidden")) close();
     });
+    // The drawer is not a modal, so it must give way the moment the user starts
+    // working in a real field. This is what keeps it off a form — the GSTIN
+    // box, the period name, the composer of another screen.
+    document.addEventListener("focusin", (event) => {
+      const target = event && event.target;
+      if (!target) return;
+      if (chatShouldCloseForFocus({
+        open: !panel.classList.contains("hidden"),
+        insidePanel: typeof panel.contains === "function" ? panel.contains(target) : false,
+        tagName: target.tagName,
+      })) {
+        close();
+      }
+    });
 
-    return { open, close, ask, toggle, newConversation };
+    const instance = {
+      open,
+      close,
+      ask,
+      toggle,
+      newConversation,
+      isOpen,
+      typing: () => Boolean(typingEl && !typingEl.hidden),
+    };
+    current = instance;
+    return instance;
   }
 
   if (typeof document !== "undefined") {
@@ -462,8 +540,17 @@
   return {
     SUGGESTIONS,
     MAX_MESSAGE,
+    ASK_TIMEOUT_MS,
     truncate,
     buildEscalationSummary,
+    withTimeout,
+    chatShouldCloseForFocus,
     init,
+    // Navigation closes the drawer through these, so it can never follow the
+    // user onto another screen.
+    close: () => {
+      if (current) current.close();
+    },
+    isOpen: () => Boolean(current && current.isOpen()),
   };
 });
