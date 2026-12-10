@@ -212,7 +212,7 @@ class Stage8MasterDumpGateTests(_IsolatedApp):
         self.assertTrue(ACME.is_file(), ACME)
         self.assertTrue(GSTR_2B_JSON.is_file(), GSTR_2B_JSON)
 
-        _period, pack, job = self._dump_paths([ACME, GSTR_2B_JSON])
+        period, pack, job = self._dump_paths([ACME, GSTR_2B_JSON])
         self.assertNotEqual(job.get("status"), "failed", job)
         self.assertIsNotNone(pack, "period pack was not written")
         assert pack is not None
@@ -243,6 +243,31 @@ class Stage8MasterDumpGateTests(_IsolatedApp):
             )
         self.assertIn("recon", pack)
         self.assertEqual(pack["recon"]["counts"]["matched"], 1)
+
+        import hashlib
+        from apps.engine.db import StoredFile, get_session
+
+        with get_session() as session:
+            by_hash = {
+                stored.content_sha256: stored.id
+                for stored in session.query(StoredFile).filter_by(period_id=period["id"])
+            }
+        expected = {
+            "Books contributor": hashlib.sha256(ACME.read_bytes()).hexdigest(),
+            "GSTR-2B contributor": hashlib.sha256(GSTR_2B_JSON.read_bytes()).hexdigest(),
+        }
+        try:
+            self.assertEqual(book.sheetnames[:4], ["Cover", "Grid", "Unmatched", "Evidence Sources"])
+            evidence = list(book["Evidence Sources"].iter_rows(min_row=2))
+            self.assertEqual(len(evidence), 2)
+            self.assertEqual({row[1].value: row[3].value for row in evidence}, expected)
+            for row in evidence:
+                self.assertEqual(row[2].value, by_hash[row[3].value])
+                self.assertEqual(row[4].value, 1)
+                self.assertEqual(row[0].hyperlink.location, "'Grid'!A2")
+                self.assertIsNone(row[0].hyperlink.target)
+        finally:
+            book.close()
 
 
 class Stage8PortalOnlyGateTests(_IsolatedApp):
@@ -279,6 +304,18 @@ class Stage8PortalOnlyGateTests(_IsolatedApp):
         blob = _workbook_blob(book)
         self.assertIn(EXTRA_INV, blob)
         self.assertIn("portal_only", blob)
+        try:
+            source_rows = list(book["Evidence Sources"].iter_rows(min_row=2))
+            review = next(row for row in source_rows if row[0].hyperlink.location == "'Unmatched'!A2")
+            self.assertEqual(review[1].value, "GSTR-2B contributor")
+            self.assertEqual(review[4].value, 2)
+            self.assertIsNone(review[0].hyperlink.target)
+            self.assertTrue(any(
+                row[0].hyperlink.location.startswith("'Grid'!A") and row[3].value == review[3].value
+                and row[4].value == review[4].value for row in source_rows
+            ))
+        finally:
+            book.close()
 
 
 class Stage8AmountMismatchGateTests(_IsolatedApp):

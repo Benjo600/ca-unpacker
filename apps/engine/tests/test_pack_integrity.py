@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from copy import deepcopy
+import hashlib
 from pathlib import Path
 
 import pytest
@@ -71,6 +72,54 @@ def test_colliding_client_names_have_separate_packs_and_no_cross_restore(workspa
     assert Path(get_period_pack(second)["path"]).is_relative_to(export)
 
 
+def _bank_evidence(path: str):
+    book = load_workbook(path)
+    try:
+        assert book.sheetnames[:2] == ["Balance Check", "Transactions"]
+        return [
+            (row[0].hyperlink.location, row[0].hyperlink.target, *(cell.value for cell in row[1:]))
+            for row in book["Evidence Sources"].iter_rows(min_row=2)
+        ]
+    finally:
+        book.close()
+
+
+def test_real_bank_workbook_records_source_digest_and_compact_parser_range(workspace):
+    from apps.engine.db import StoredFile, get_session
+
+    _, source = workspace
+    pid = _make_period("Evidence Ledger", source)
+    with get_session() as session:
+        file_id = session.query(StoredFile).filter_by(period_id=pid).one().id
+    evidence = _bank_evidence(open_pack_path(pid, "bank"))
+    assert len(evidence) == 1
+    row_count = get_period_pack(pid)["files"][0]["row_count"]
+    assert row_count >= 2
+    assert evidence[0] == (
+        "'Transactions'!A2", None, "Bank parser row",
+        file_id, hashlib.sha256(source.read_bytes()).hexdigest(), f"1–{row_count}",
+    )
+
+
+def test_evidence_continues_on_a_new_sheet_without_renaming_an_existing_sheet(monkeypatch):
+    from openpyxl import Workbook
+    from apps.engine.pack import source_evidence_xlsx as evidence
+
+    book = Workbook()
+    book.active.title = "Evidence Sources"
+    book.active["A1"] = "Existing user data"
+    monkeypatch.setattr(evidence, "MAX_EVIDENCE_DATA_ROWS", 2)
+    first = evidence.write_evidence_sheet(
+        book, (("Evidence Sources", row, "Unresolved", None) for row in range(2, 6)),
+    )
+    assert first != "Evidence Sources"
+    assert book["Evidence Sources"]["A1"].value == "Existing user data"
+    assert len(book.worksheets) == 3
+    assert [sheet.max_row for sheet in book.worksheets[1:]] == [3, 3]
+    assert book.worksheets[-1]["A2"].hyperlink.location == "'Evidence Sources'!A4"
+    assert book.worksheets[-1]["A2"].hyperlink.target is None
+
+
 def _fake_dispatch(name: str, *, inferred: bool):
     def parse(_stored, _path, _kind):
         rows = [
@@ -98,6 +147,10 @@ def test_pending_rejected_and_approved_rows_flow_to_all_bank_outputs(workspace, 
     details, sheets = _transaction_details(path)
     assert "Inferred adjustment" not in details
     assert any(name.startswith("Approve ") for name in sheets)
+    first = _bank_evidence(path)
+    assert [entry[-1] for entry in first] == [1, 3, 2]
+    assert first[-1][0].endswith("'!A5")
+    assert "Pending inferred — not printed" in first[-1][2]
     bank = get_period_pack(pid)["files"][0]
     assert bank["row_count"] == 2
     assert bank["computed_closing"] == 80
@@ -113,11 +166,13 @@ def test_pending_rejected_and_approved_rows_flow_to_all_bank_outputs(workspace, 
     details, sheets = _transaction_details(open_pack_path(pid, "bank"))
     assert "Inferred adjustment" not in details
     assert not any(name.startswith("Approve ") for name in sheets)
+    assert [entry[-1] for entry in _bank_evidence(open_pack_path(pid, "bank"))] == [1, 3]
 
     review = next(row for group in get_period_preview(pid)["files"] for row in group["preview"] if row.get("needs_approval"))
     assert decide_row(review["row_id"], "approved")["ok"]
     parse_period(pid)
     assert "Inferred adjustment" in _transaction_details(open_pack_path(pid, "bank"))[0]
+    assert _bank_evidence(open_pack_path(pid, "bank"))[1][2] == "Approved inferred — not printed on the statement"
     assert "Inferred adjustment" in {row.get("description") for row in _all_extracted(pid)}
     assert get_period_pack(pid)["files"][0]["computed_closing"] == 70
 

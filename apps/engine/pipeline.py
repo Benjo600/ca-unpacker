@@ -299,7 +299,9 @@ def _stored_currency(stored: StoredFile) -> dict:
     return data
 
 
-def _recon_bank_rows(bank_files: list[dict]) -> list[dict]:
+def _recon_bank_rows(
+    bank_files: list[dict], *, source_refs: list[dict | None] | None = None,
+) -> list[dict]:
     """Explicitly non-INR bank rows are excluded from GST bank hints.
 
     Rows with unknown currency stay in the reconciliation because older
@@ -307,14 +309,47 @@ def _recon_bank_rows(bank_files: list[dict]) -> list[dict]:
     """
     rows: list[dict] = []
     for item in bank_files:
-        for row in item.get("rows") or []:
+        for position, row in enumerate(item.get("rows") or []):
             if not exportable_bank_row(row):
                 continue
             code = (row.get("currency_code") or "").upper()
             if code and code != "INR":
                 continue
             rows.append(row)
+            if source_refs is not None:
+                catalog = item.get("source_catalog")
+                ordinals = item.get("source_row_ordinals") or ()
+                source_refs.append(
+                    {**catalog, "extracted_row_ordinal": ordinals[position]}
+                    if catalog and position < len(ordinals) else None
+                )
     return rows
+
+
+def _recon_grid_source_entries(
+    rows: list[dict],
+    trace: list[tuple[list[int], list[int], int | None]],
+    book_refs: list[dict],
+    portal_refs: list[dict],
+    bank_refs: list[dict | None],
+):
+    def lookup(refs, position):
+        return refs[position] if 0 <= position < len(refs) else None
+
+    for index, _row in enumerate(rows):
+        if index >= len(trace):
+            yield "Grid", index + 2, "Unresolved — reconciliation source trace was not recorded", None
+            continue
+        book_positions, portal_positions, bank_position = trace[index]
+        for label, positions, refs in (
+            ("Books contributor", book_positions, book_refs),
+            ("GSTR-2B contributor", portal_positions, portal_refs),
+            ("Bank hint only — candidate, not a confirmed match",
+             [] if bank_position is None else [bank_position], bank_refs),
+        ):
+            for position in positions:
+                ref = lookup(refs, position)
+                yield "Grid", index + 2, label if ref else f"{label} — unresolved", ref
 
 
 def pack_cover_identity(client, period) -> dict:
@@ -386,6 +421,8 @@ def _parse_period_locked(period_id: int, job_id: int | None = None) -> dict | No
         line_item_rows: list[dict] = []
         sales_rows: list[dict] = []
         sales_source_refs: list[dict] = []
+        purchase_source_refs: list[dict] = []
+        gstr_2b_source_refs: list[dict] = []
         review_source_ids: dict[str, set[int]] = {
             token: set() for token in ("bank", "purchase", "sales", "books", "gstr_1", "gstr_2b", "gstr_3b")
         }
@@ -641,6 +678,7 @@ def _parse_period_locked(period_id: int, job_id: int | None = None) -> dict | No
                 bank_files.append(
                     {
                         "file_id": stored.id,
+                        "source_catalog": gstr_source_reference(stored.id, getattr(stored, "content_sha256", None), None),
                         "rows": rows,
                         "check": extra["check"],
                         "meta": extra.get("meta") or {"filename": stored.original_name},
@@ -650,6 +688,10 @@ def _parse_period_locked(period_id: int, job_id: int | None = None) -> dict | No
             elif kind == "invoice":
                 if rows:
                     purchase_rows.extend(rows)
+                    purchase_source_refs.extend(
+                        gstr_source_reference(stored.id, getattr(stored, "content_sha256", None), ordinal)
+                        for ordinal in range(1, len(rows) + 1)
+                    )
                     review_source_ids["purchase"].add(stored.id)
             elif kind == "gstr_1":
                 gstr_1.extend(rows)
@@ -659,6 +701,10 @@ def _parse_period_locked(period_id: int, job_id: int | None = None) -> dict | No
                 gstr_2a.extend(rows)
             elif kind == "gstr_2b":
                 gstr_2b.extend(rows)
+                gstr_2b_source_refs.extend(
+                    gstr_source_reference(stored.id, getattr(stored, "content_sha256", None), ordinal)
+                    for ordinal in range(1, len(rows) + 1)
+                )
                 if rows:
                     review_source_ids["gstr_2b"].add(stored.id)
             elif kind == "gstr_3b":
@@ -673,6 +719,9 @@ def _parse_period_locked(period_id: int, job_id: int | None = None) -> dict | No
                     register = _books_register(row, kind)
                     if register == "purchase":
                         purchase_rows.append(_as_register_row(row))
+                        purchase_source_refs.append(
+                            gstr_source_reference(stored.id, getattr(stored, "content_sha256", None), parsed_row)
+                        )
                         review_source_ids["purchase"].add(stored.id)
                     elif register == "sales":
                         sales_rows.append(_as_register_row(row))
@@ -767,8 +816,10 @@ def _parse_period_locked(period_id: int, job_id: int | None = None) -> dict | No
             from apps.engine.pack.treatment_xlsx import write_treatment_workbook
 
             recon_result = None
+            recon_source_trace: list[tuple[list[int], list[int], int | None]] = []
+            recon_bank_refs: list[dict | None] = []
             if gstr_2b and purchase_rows:
-                bank_txns = _recon_bank_rows(bank_files)
+                bank_txns = _recon_bank_rows(bank_files, source_refs=recon_bank_refs)
                 tolerance_days, tolerance_amount = effective_tolerances(period_id)
                 recon_result = reconcile(
                     purchase_rows,
@@ -776,6 +827,7 @@ def _parse_period_locked(period_id: int, job_id: int | None = None) -> dict | No
                     bank_txns,
                     date_tolerance_days=tolerance_days,
                     amount_tolerance=tolerance_amount,
+                    source_trace=recon_source_trace,
                 )
                 _apply_gstr_2b_matches(gstr_2b, recon_result)
                 # Decisions are remembered per row so a re-run of the month keeps
@@ -934,7 +986,13 @@ def _parse_period_locked(period_id: int, job_id: int | None = None) -> dict | No
 
             if recon_result is not None and (recon_result.get("rows") or []):
                 dest = dest_dir / "Master_Reconciliation_Grid.xlsx"
-                write_master_grid(dest, recon_result, identity=pack_identity)
+                write_master_grid(
+                    dest, recon_result, identity=pack_identity,
+                    source_entries=_recon_grid_source_entries(
+                        recon_result["rows"], recon_source_trace,
+                        purchase_source_refs, gstr_2b_source_refs, recon_bank_refs,
+                    ),
+                )
                 outputs.append(
                     _simple_out("master", dest.name, dest, len(recon_result.get("rows") or []))
                 )

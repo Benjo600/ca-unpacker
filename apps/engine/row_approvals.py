@@ -176,11 +176,17 @@ def bank_export_view(files: list[dict]) -> list[dict]:
             result.append(item)
             continue
         rows = item.get("rows") or []
-        kept = [row for row in rows if exportable_bank_row(row)]
-        withheld = [row for row in rows if not exportable_bank_row(row)]
-        pending = [row for row in withheld if row.get("approval") != REJECTED]
+        kept_indexed, withheld_indexed = [], []
+        for ordinal, row in enumerate(rows, start=1):
+            target = kept_indexed if exportable_bank_row(row) else withheld_indexed
+            target.append((ordinal, row))
+        pending_indexed = [
+            (ordinal, row) for ordinal, row in withheld_indexed if row.get("approval") != REJECTED
+        ]
+        kept = [row for _ordinal, row in kept_indexed]
+        pending = [row for _ordinal, row in pending_indexed]
         check = dict(item.get("check") or {})
-        if withheld:
+        if withheld_indexed:
             kept = [dict(row) for row in kept]
             opening = None if check.get("opening_inferred") else check.get("opening_balance")
             closing = check.get("stated_closing")
@@ -211,6 +217,10 @@ def bank_export_view(files: list[dict]) -> list[dict]:
             "rows": kept,
             "check": check,
             "approval_review_rows": pending,
-            "withheld_row_count": len(withheld),
+            "withheld_row_count": len(withheld_indexed),
+            **({
+                "source_row_ordinals": [ordinal for ordinal, _row in kept_indexed],
+                "source_pending_ordinals": [ordinal for ordinal, _row in pending_indexed],
+            } if item.get("source_catalog") else {}),
         })
     return result

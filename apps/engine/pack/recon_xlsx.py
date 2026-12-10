@@ -1,11 +1,13 @@
 from __future__ import annotations
 
+from collections.abc import Iterable, Mapping
 from pathlib import Path
 
 from openpyxl import Workbook
 from openpyxl.utils import get_column_letter
 
 from apps.engine.private_workbook import save_workbook
+from apps.engine.pack.source_evidence_xlsx import write_evidence_sheet
 from apps.engine.pack.formatting import (
     guard_sheet_capacity,
     parse_date_value,
@@ -151,7 +153,11 @@ LEGEND = (
 
 
 def write_master_grid(
-    path: Path, result: dict, identity: dict | None = None
+    path: Path,
+    result: dict,
+    identity: dict | None = None,
+    *,
+    source_entries: Iterable[tuple[str, int, str, Mapping | None]] | None = None,
 ) -> Path:
     rows = list((result or {}).get("rows") or [])
     counts = (result or {}).get("counts") or {}
@@ -161,10 +167,26 @@ def write_master_grid(
     cover = book.active
     cover.title = "Cover"
     identity = cover_identity(identity or {}, result or {}, folder_identity(path))
-    unmatched = [row for row in rows if str(row.get("status") or "") in UNMATCHED_STATUSES]
-    _write_cover(cover, counts, len(rows), totals, decisions, identity, unmatched)
+    unmatched_indices = [
+        index for index, row in enumerate(rows) if str(row.get("status") or "") in UNMATCHED_STATUSES
+    ]
+    unmatched = [rows[index] for index in unmatched_indices]
     _write_table(book.create_sheet("Grid"), rows, identity)
     _write_table(book.create_sheet("Unmatched"), unmatched, identity)
+    evidence_sheet = None
+    if source_entries is not None:
+        unmatched_addresses = {
+            grid_index + 2: sheet_index + 2 for sheet_index, grid_index in enumerate(unmatched_indices)
+        }
+
+        def entries():
+            for sheet, n, status, ref in source_entries:
+                yield sheet, n, status, ref
+                if sheet == "Grid" and n in unmatched_addresses:
+                    yield "Unmatched", unmatched_addresses[n], status, ref
+
+        evidence_sheet = write_evidence_sheet(book, entries())
+    _write_cover(cover, counts, len(rows), totals, decisions, identity, unmatched, evidence_sheet=evidence_sheet)
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     save_workbook(book, path)
@@ -179,6 +201,8 @@ def _write_cover(
     decisions: dict | None,
     identity: dict,
     unmatched: list[dict] | None = None,
+    *,
+    evidence_sheet: str | None = None,
 ) -> None:
     facts = [
         identity.get("client") or "",
@@ -211,7 +235,8 @@ def _write_cover(
                 "Only the rows that do not agree.",
                 len(unmatched or []),
             ),
-        ],
+        ] + ([(evidence_sheet, "Source IDs for Grid and Unmatched rows; bank hints are candidates only.", None)]
+             if evidence_sheet else []),
         blocks=[
             ("How the month stands", count_pairs),
             ("Money at stake", money_pairs),

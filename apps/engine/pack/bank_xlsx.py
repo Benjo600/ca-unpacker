@@ -15,6 +15,7 @@ from apps.engine.currency import (
     excel_number_format,
 )
 from apps.engine.pack.formatting import parse_date_value, plural
+from apps.engine.pack.source_evidence_xlsx import write_evidence_sheet
 from apps.engine.pack.style import (
     COVER_META_FONT,
     COVER_TITLE_FONT,
@@ -157,11 +158,13 @@ def write_bank_workbook(
 
     identity = _identity(files, path, identity)
     pending_sheets: list[tuple[str, int]] = []
+    evidence_tabs: list[tuple[str, dict, str, str, int]] = []
 
     for item, title in zip(files, names):
         currency = item.get("currency") or _currency_from_rows(item["rows"])
         sheet = book.create_sheet(title)
         _write_rows(sheet, item["rows"], currency)
+        evidence_tabs.append((sheet.title, item, "rows", "source_row_ordinals", 2))
         print_setup(
             sheet,
             len(HEADERS),
@@ -174,10 +177,53 @@ def write_bank_workbook(
             used.add(approval_sheet.title)
             _write_pending_sheet(approval_sheet, pending, currency, identity)
             pending_sheets.append((approval_sheet.title, len(pending)))
+            evidence_tabs.append((approval_sheet.title, item, "approval_review_rows", "source_pending_ordinals", 5))
 
-    _cover_multi(cover, files, names, identity, pending_sheets)
+    evidence_sheet = None
+    if any(item.get("source_catalog") for item in files):
+        evidence_sheet = write_evidence_sheet(book, (
+            entry for title, item, key, ordinal_key, first in evidence_tabs
+            for entry in _bank_evidence_entries(title, item, key, ordinal_key, first)
+        ))
+    _cover_multi(cover, files, names, identity, pending_sheets, evidence_sheet=evidence_sheet)
     save_workbook(book, path)
     return path
+
+
+def _bank_evidence_entries(title: str, item: dict, key: str, ordinal_key: str, first: int):
+    """Compact consecutive one-to-one ranges; a withheld row always breaks a range."""
+    catalog = item.get("source_catalog")
+    ordinals = item.get(ordinal_key) or ()
+    rows = item.get(key) or ()
+    run = None
+    for index, row in enumerate(rows):
+        workbook_row = first + index
+        ordinal = ordinals[index] if index < len(ordinals) else None
+        if catalog and type(ordinal) is int and ordinal > 0:
+            status = (
+                "Pending inferred — not printed on the statement" if key == "approval_review_rows"
+                else "Approved inferred — not printed on the statement" if is_inferred(row)
+                else "Bank parser row"
+            )
+            if run and status == run[2] and ordinal == run[3]["extracted_row_ordinal_end"] + 1:
+                run[3]["extracted_row_ordinal_end"] = ordinal
+                run[3]["workbook_row_end"] = workbook_row
+                continue
+            if run:
+                yield run
+            run = (title, workbook_row, status, {
+                **catalog,
+                "extracted_row_ordinal": ordinal,
+                "extracted_row_ordinal_end": ordinal,
+                "workbook_row_end": workbook_row,
+            })
+        else:
+            if run:
+                yield run
+                run = None
+            yield title, workbook_row, "Unresolved — exact parser ordinal not recorded", catalog
+    if run:
+        yield run
 
 
 def _identity(
@@ -294,6 +340,8 @@ def _cover_multi(
     names: list[str],
     identity: dict,
     pending_sheets: list[tuple[str, int]],
+    *,
+    evidence_sheet: str | None = None,
 ) -> None:
     """The summary sheet.
 
@@ -400,6 +448,8 @@ def _cover_multi(
         (name, "Rows inferred from a balance gap, waiting for approval.", count)
         for name, count in pending_sheets
     )
+    if evidence_sheet:
+        entries.append((evidence_sheet, "Source IDs and parser-ordinal ranges; inferred rows are not printed.", None))
     row = cover_index(sheet, row, entries)
     cover_sign_off(sheet, row)
 
