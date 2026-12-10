@@ -13,6 +13,7 @@ import threading
 import time
 import secrets
 import webbrowser
+from uuid import uuid4
 from pathlib import Path
 from typing import TYPE_CHECKING
 from urllib.parse import parse_qs, urlparse
@@ -274,6 +275,7 @@ def write_exceptions_workbook(
     period_label: str,
     recon: dict,
     firm: str = "",
+    export_id: str | None = None,
 ) -> Path:
     from apps.engine.recon_exports import write_exceptions_workbook as run
 
@@ -283,6 +285,7 @@ def write_exceptions_workbook(
         period_label=period_label,
         recon=recon,
         firm=firm,
+        export_id=export_id,
     )
 
 
@@ -293,6 +296,7 @@ def write_audit_summary(
     period_label: str,
     recon: dict,
     firm: str = "",
+    export_id: str | None = None,
 ) -> Path:
     from apps.engine.recon_exports import write_audit_summary as run
 
@@ -302,6 +306,7 @@ def write_audit_summary(
         period_label=period_label,
         recon=recon,
         firm=firm,
+        export_id=export_id,
     )
 
 
@@ -2312,12 +2317,13 @@ class DesktopApi:
         period = get_period(pid)
         client = get_client(period["client_id"]) if period else None
         folder = Path(pack.get("path") or "")
-        name = (
-            "Exceptions_Only.xlsx"
+        export_id = str(uuid4())
+        stem = (
+            "Exceptions_Only"
             if kind == "exceptions"
-            else "Reconciliation_Summary.xlsx"
+            else "Reconciliation_Summary"
         )
-        dest = folder / name
+        dest = folder / f"{stem}_{export_id}.xlsx"
         firm_name = ""
         try:
             firm_name = str((get_firm() or {}).get("name") or "").strip()
@@ -2331,6 +2337,7 @@ class DesktopApi:
                     period_label=(period or {}).get("label") or "",
                     recon=pack.get("recon") or {},
                     firm=firm_name,
+                    export_id=export_id,
                 )
             else:
                 write_audit_summary(
@@ -2339,6 +2346,7 @@ class DesktopApi:
                     period_label=(period or {}).get("label") or "",
                     recon=pack.get("recon") or {},
                     firm=firm_name,
+                    export_id=export_id,
                 )
         except OSError as exc:
             return {"ok": False, "error": f"Could not write the file: {exc}"}
@@ -2346,7 +2354,7 @@ class DesktopApi:
             _open_path(str(dest))
         except OSError:
             pass
-        return {"ok": True, "path": str(dest)}
+        return {"ok": True, "path": str(dest), "export_id": export_id}
     def list_pack_versions(self, period_id: int) -> dict:
         try:
             return {"ok": True, "versions": list_pack_versions(int(period_id))}
