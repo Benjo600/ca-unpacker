@@ -82,6 +82,16 @@ def preview_file(
     }
 
     try:
+        # Ingestion identifies PDFs and raster scans by bytes. Match that
+        # decision here so a file sent to Review can show its retained source
+        # even when the sender used the wrong extension.
+        from apps.engine.classifier import sniff_file_kind
+
+        content = sniff_file_kind(path)
+        if content == "pdf":
+            return _pdf_preview(base, path, int(file_id), int(page or 1), password)
+        if content in {"image", "webp"}:
+            return _image_preview(base, path)
         if suffix in PDF_SUFFIXES:
             return _pdf_preview(base, path, int(file_id), int(page or 1), password)
         if suffix in IMAGE_SUFFIXES:
