@@ -49,7 +49,10 @@ class CommonQuestionTests(unittest.TestCase):
         ("how do I download the excel", "exporting-results"),
         ("my upload failed", "failed-upload"),
         ("the bank balance is wrong", "balance-mismatch"),
-        ("can it read a credit card statement", "bank-not-supported"),
+        ("can it read a credit card statement", "credit-card-statements"),
+        ("can I import my HDFC credit card PDF", "credit-card-statements"),
+        ("does it read loan statements", "bank-not-supported"),
+        ("mutual fund statement", "bank-not-supported"),
         ("does it work with tally", "tally-workflow"),
         ("does it work with sap", "sap-workflow"),
         ("how much does it cost", "billing"),
@@ -96,10 +99,17 @@ class CommonQuestionTests(unittest.TestCase):
         self.assertIn("does not write", reply["text"])
         self.assertIn("Excel", reply["text"])
 
-    def test_answer_never_claims_credit_card_support(self) -> None:
+    def test_credit_card_answer_describes_tested_layouts_and_limits(self) -> None:
         reply = answer("can it read a credit card statement")
-        self.assertIn("not read", reply["text"])
-        self.assertIn("unclassified", reply["text"])
+        self.assertEqual(reply["topic"], "credit-card-statements")
+        for phrase in ("some credit card statement layouts", "HDFC-style PDF",
+                       "against the original", "running balance", "not guaranteed"):
+            self.assertIn(phrase, reply["text"])
+
+    def test_mutual_fund_answer_does_not_inherit_card_support(self) -> None:
+        reply = answer("mutual fund statement")
+        self.assertEqual(reply["topic"], "bank-not-supported")
+        self.assertIn("mutual fund statements are not supported", reply["text"])
 
     def test_answer_never_claims_csv_export(self) -> None:
         reply = answer("can I get a csv export of the reconciliation")
