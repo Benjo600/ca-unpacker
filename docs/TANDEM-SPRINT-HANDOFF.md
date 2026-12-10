@@ -28,6 +28,8 @@ Evidence cutoff: **2026-12-10, 08:15 UTC checkpoint**. Baseline: [`main` at `4e2
 
 | [`review/desktop-logo-assets` · `28fbd81`](https://github.com/Benjo600/ca-unpacker/commit/28fbd81f9e146520c9ee4eae90a01cf2e7582b20) | Aligns desktop favicon and Windows installer icon with the existing ledger mark. No rebrand or website change. | Two Node checks passed; all eight icon sizes decoded. Windows installation not tested. |
 
+| [`fix/gst-portal-export-evidence` · `a4e7148`](https://github.com/Benjo600/ca-unpacker/commit/a4e71480d2f878639cfab122f1725c7cb2b8dfe4) | Adds a separate atomic evidence manifest with a unique ID and hash per portal export and references to their actual contributors. Upload JSON remains byte-identical. | 58 tests passed. Real synthetic intake, SQLite, both JSON files, a workbook and the pack manifest reopened. No portal submission or packaged Windows check. |
+
 Related reminder evidence remains on two separate branches: [delivery-status UI · `a3d939f`](https://github.com/Benjo600/ca-unpacker/commit/a3d939f469c621f1c944904aff959aac8a2b1c41) (22 desktop JS tests passed) and [restart and cancellation regression · `14a8168`](https://github.com/Benjo600/ca-unpacker/commit/14a8168af72df34afe942b052a2fe2d3682dd562) (12 focused tests passed; dummy relay only). Neither is needed to reproduce the separate main-branch composition check below.
 
 ## Integrated local check
@@ -49,7 +51,7 @@ The current profession compatibility fix, invoice/credit-note fix, scan preview 
 - **Isolated staging:** verify the candidate migrations and account/licensing behavior in a non-production environment. Use a dummy mail relay for reminder checks; relay acceptance does not confirm inbox delivery. Keep real client files out of these checks.
 - **Still open:** production large-folder resume, actual Windows large-folder benchmarks, independent anonymized field-accuracy fixtures, website-to-desktop sign-in, and the real-account release checks. The tracker snapshot is **54 of 111 done (34 newly verified), 57 open**. Do not mark broader or acceptance tasks complete on the strength of focused tests.
 
-The two portal-upload JSON files (`GSTR_1_Upload.json`, `GSTR_3B_Upload.json`) still do not carry document-level IDs and source mappings. Preserve the portal schema: a future evidence manifest beside the files can hold per-export IDs and source references rather than modifying the upload payloads. The all-export evidence tracker item stays open.
+The portal JSON provenance gap is addressed on its separate review branch without changing the portal payloads. The broader all-export item stays open until the other traceability branches are verified together against the user-facing export inventory.
 
 ## Attaching evidence to the next patch
 
