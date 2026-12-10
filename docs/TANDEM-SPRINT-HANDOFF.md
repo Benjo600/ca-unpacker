@@ -76,7 +76,7 @@ Exact inputs were baseline `4e2141a`, client-pack IDs `700b8d4`, standalone reco
 
 ## What to review first
 
-1. **Windows checkout:** review the stray-gitlink fix first; run CI on the exact candidate, then a clean signed install and upgrade using dummy data. The checkout patch is not proof the installer runs.
+1. **Windows checkout:** select `fix/windows-checkout-stray-gitlink` and manually dispatch [Build Windows Installer](https://github.com/Benjo600/ca-unpacker/blob/fix/windows-checkout-stray-gitlink/.github/workflows/build-installer.yml). A branch push alone does not run it. This tests checkout, Python, and the UI on Windows; its package job only runs on `main`. To test an installer without merging, use a clean Windows build or an approved review-only packaging workflow. Signed installation and upgrade remain separate checks.
 2. **Exports:** the top of the GST/workbook stack is `b42aae3`; do not apply its intermediate branches a second time. Review it with `700b8d4`, `2b423af` (which includes `b5e99ac`) and `4078631`. A shared import anchor in `pipeline.py` requires keeping both imports. The disposable integration was not pushed.
 3. **Interrupted import:** `e273780` includes the verified-copy checkpoint and read-only desktop prompt. The latest receipt primitive is only a proof: it has no app caller or billing sender. Do not review it as production resume.
 4. **Hosted usage:** use `f6f80f4` in an isolated non-production project after an explicit staging setup. The rollback-only tests do not verify the hosted account, two-device state or hosted plan dates.
