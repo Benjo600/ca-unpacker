@@ -31,7 +31,9 @@ def test_changed_default_and_client_override_use_correct_document_checks(workspa
     stale = get_period_pack(period_id)
     assert stale["profile_review_stale"]
     assert stale["evidence_review"] is None
-    assert "file_review" not in stale and "treatment" not in stale
+    assert stale["file_review"] == first["file_review"]
+    assert stale["treatment"] == first["treatment"]
+    assert {"file_review", "treatment"}.isdisjoint(item["key"] for item in stale["outputs"])
     assert Path(open_pack_path(period_id, "bank")).exists()
     with pytest.raises(ValueError, match="not available"):
         open_pack_path(period_id, "file_review")

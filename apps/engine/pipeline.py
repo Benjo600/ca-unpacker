@@ -1650,8 +1650,8 @@ def _get_period_pack_locked(period_id: int) -> dict | None:
         payload = pack_dict(pack, summary_path, summary)
         client = session.get(Client, period.client_id)
         if _profile_review_is_stale(summary, client):
-            payload.pop("file_review", None)
-            payload.pop("treatment", None)
+            # Keep the saved review data readable for history and existing API callers.
+            # Only its current presentation and export links are suppressed.
             payload["outputs"] = [
                 item for item in payload["outputs"] if item["key"] not in _PROFILE_REVIEW_OUTPUTS
             ]
