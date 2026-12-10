@@ -1,5 +1,6 @@
 """Focused tests for the standalone SQLite import checkpoint proof."""
 import hashlib
+from contextlib import closing
 from pathlib import Path
 import sqlite3
 import subprocess
@@ -84,18 +85,21 @@ class ImportCheckpointTests(unittest.TestCase):
             j.create_batch(self.scope, "batch", ["a"])
         # Abort the receipt write after the retained-index insert; the DB
         # should roll back both and leave the cursor on the same item.
-        with sqlite3.connect(self.db) as db:
+        # `closing`, not `with connect()`, so Windows can delete the temp file.
+        with closing(sqlite3.connect(self.db)) as db:
             db.execute(
                 "CREATE TRIGGER fail_once BEFORE INSERT ON import_checkpoint_usage "
                 "BEGIN SELECT RAISE(ABORT, 'test fault'); END"
             )
+            db.commit()
         with ImportCheckpoint(self.db) as j:
             with self.assertRaisesRegex(sqlite3.IntegrityError, "test fault"):
                 j.finish_item(self.scope, "batch", "a", copy())
             self.assertEqual(j.next_item(self.scope, "batch"), "a")
             self.assertEqual(j.pending_usage(self.scope), [])
-        with sqlite3.connect(self.db) as db:
+        with closing(sqlite3.connect(self.db)) as db:
             db.execute("DROP TRIGGER fail_once")
+            db.commit()
         with ImportCheckpoint(self.db) as j:
             result = j.finish_item(self.scope, "batch", "a", copy())
             self.assertEqual(result.status, "retained")
