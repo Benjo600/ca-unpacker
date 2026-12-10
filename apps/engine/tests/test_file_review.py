@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import os
 import tempfile
 import unittest
@@ -170,6 +171,30 @@ class ChecklistOutcomeTests(unittest.TestCase):
         self.assertEqual(item["status"], ATTACHED)
         self.assertIn("file name only", item["evidence"])
 
+    def test_checklist_catalog_refs_distinguish_filename_hints_from_parsed_sources(self) -> None:
+        hint = _file(name="Form16A_Jul2026.pdf", kind="unknown", outcome="unclassified")
+        hint.id, hint.content_sha256 = 33, "a" * 64
+        sales = _file(name="Daybook.xml", kind="tally", outcome="processed")
+        sales.id, sales.content_sha256 = 45, "b" * 64
+        references = []
+        review = evaluate_file_review(
+            profile=_profile(),
+            files=[hint, sales],
+            sales_rows=[{"invoice_value": 9000}],
+            checklist_sources=references,
+            source_ids_by_token={"sales": {45}},
+        )
+        indexed = {item["key"]: refs for item, refs in zip(review["checklist"], references)}
+        self.assertEqual(indexed["tds_certificates"], [
+            ("Filename hint only — not read", {
+                "workspace_file_id": 33, "source_content_sha256": "a" * 64, "extracted_row_ordinal": None,
+            }),
+        ])
+        self.assertEqual(indexed["sales_record"][0][0], "Contributed parsed rows")
+        self.assertEqual(indexed["sales_record"][0][1]["workspace_file_id"], 45)
+        self.assertEqual(indexed["bank_statement"], [("No matching source in this period", None)])
+        self.assertNotIn("checklist_sources", review)
+
     def test_sales_rows_verify_the_sales_record(self) -> None:
         review = evaluate_file_review(
             profile=_profile(),
@@ -179,6 +204,91 @@ class ChecklistOutcomeTests(unittest.TestCase):
         )
         item = next(x for x in review["checklist"] if x["key"] == "sales_record")
         self.assertEqual(item["status"], VERIFIED)
+
+
+class ComparisonSourceTests(unittest.TestCase):
+    def test_check_trace_follows_actual_amount_operands_in_sorted_order(self) -> None:
+        from apps.engine.pack.gstr_export_evidence import source_reference
+
+        purchases = [
+            {"invoice_value": 100},
+            {"invoice_value": 200},
+            {"invoice_value": "unreadable"},
+        ]
+        portal = [{"invoice_value": 1200}]
+        sales = [{"invoice_value": 400}]
+        gstr1 = [{"invoice_value": 800}]
+        bank = [{"credit": 12000}, {"credit": -250}, {"credit": 300}]
+        groups = [
+            (purchases, 11), (portal, 12), (sales, 13), (gstr1, 14), (bank, 15),
+        ]
+        refs = {
+            id(row): source_reference(file_id, "a" * 64, ordinal)
+            for rows, file_id in groups for ordinal, row in enumerate(rows, start=1)
+        }
+        refs.pop(id(bank[2]))  # This positive credit really was used, but its catalog row is missing.
+        kwargs = dict(
+            profile=_profile(), purchase_rows=purchases, gstr_2b_rows=portal,
+            sales_rows=sales, gstr_1_rows=gstr1, bank_rows=bank,
+        )
+        output = []
+        review = evaluate_file_review(**kwargs, comparison_sources=output, resolve_source_row=lambda row: refs.get(id(row)))
+        self.assertEqual(review, evaluate_file_review(**kwargs))
+        by_code = {flag["code"]: evidence for flag, evidence in zip(review["checks"], output)}
+        purchase, portal_ref = by_code["review_purchases_vs_2b"]
+        self.assertEqual(purchase[0], "Purchase amount used")
+        self.assertEqual(purchase[1]["workspace_file_id"], 11)
+        self.assertEqual(purchase[1]["extracted_row_ordinal"], 1)
+        self.assertEqual(purchase[1]["extracted_row_ordinal_end"], 2)
+        self.assertEqual(portal_ref[1]["workspace_file_id"], 12)
+        self.assertEqual([ref["workspace_file_id"] for _, ref in by_code["review_sales_vs_gstr1"]], [13, 14])
+        bank_check = by_code["check_sales_vs_bank"]
+        self.assertEqual(bank_check[1][1]["extracted_row_ordinal"], 1)
+        self.assertIn("1 exact row reference(s) unresolved", bank_check[2][0])
+        self.assertIsNone(bank_check[2][1])
+
+    def test_identity_and_duplicate_findings_keep_only_the_rows_actually_counted(self) -> None:
+        from apps.engine.pack.gstr_export_evidence import source_reference
+
+        purchases = [
+            {"supplier_name": "Same Supplier", "supplier_gstin": "GST-A", "invoice_number": "INV-1"},
+            {"supplier_name": "Same Supplier", "supplier_gstin": "GST-A", "invoice_number": "INV-1"},
+            {"supplier_name": "Same Supplier", "supplier_gstin": "GST-B", "invoice_number": "INV-2"},
+            {"supplier_name": "Same Supplier", "invoice_number": "INV-3"},
+        ]
+        portal = [{"trade_name": "Another Supplier", "gstin": "GST-A", "invoice_number": "2B-1"}]
+        refs = {
+            id(row): source_reference(61, "b" * 64, i + 1) for i, row in enumerate(purchases)
+        }
+        refs[id(portal[0])] = source_reference(62, "c" * 64, 1)
+        evidence = []
+        review = evaluate_file_review(
+            profile=_profile(), purchase_rows=purchases, gstr_2b_rows=portal,
+            comparison_sources=evidence, resolve_source_row=lambda row: refs[id(row)],
+        )
+        checks = {flag["code"]: records for flag, records in zip(review["checks"], evidence)}
+        self.assertEqual(checks["check_supplier_gstin_conflict"][0][1]["extracted_row_ordinal_end"], 3)
+        self.assertEqual(checks["check_duplicate_invoice"][0][1]["extracted_row_ordinal_end"], 2)
+        self.assertEqual({ref["workspace_file_id"] for _, ref in checks["check_gstin_multiple_names"]}, {61, 62})
+
+    def test_cash_and_statement_gap_use_only_the_relevant_transactions(self) -> None:
+        from apps.engine.pack.gstr_export_evidence import source_reference
+
+        rows = [
+            _bank_row("2026-07-01", debit=100, text="Routine cheque"),
+            _bank_row("2026-07-02", debit=12000, text="Cash withdrawal"),
+            _bank_row("2026-08-18", credit=210000, text="Cash deposit"),
+            _bank_row("2026-08-19", credit=250, text="NEFT"),
+        ]
+        refs = {id(row): source_reference(41, "b" * 64, index + 1) for index, row in enumerate(rows)}
+        evidence = []
+        review = evaluate_file_review(
+            profile=_profile(), bank_rows=rows, comparison_sources=evidence, resolve_source_row=lambda row: refs[id(row)],
+        )
+        checks = {flag["code"]: evidence for flag, evidence in zip(review["checks"], evidence)}
+        self.assertEqual([ref["extracted_row_ordinal"] for _, ref in checks["check_statement_gap"]], [2, 3])
+        self.assertEqual(checks["check_cash_payments"][0][1]["extracted_row_ordinal"], 2)
+        self.assertEqual(checks["check_cash_receipts"][0][1]["extracted_row_ordinal"], 3)
 
 
 class GstSwitchTests(unittest.TestCase):
@@ -413,7 +523,8 @@ class EndToEndFileReviewTests(unittest.TestCase):
         )
         period = create_period(client["id"], "Jul 2026")
         job = start_job(period["id"])
-        ingest_paths(job["id"], [str(self._write_statement())])
+        statement = self._write_statement()
+        ingest_paths(job["id"], [str(statement)])
 
         pack = get_period_pack(period["id"])
         self.assertIsNotNone(pack)
@@ -429,7 +540,70 @@ class EndToEndFileReviewTests(unittest.TestCase):
         workbook_path = Path(outputs["file_review"]["path"])
         self.assertTrue(workbook_path.is_file(), workbook_path)
         book = load_workbook(workbook_path)
-        self.assertEqual(set(book.sheetnames), {"Contents", "Checklist", "Cross-checks"})
+        try:
+            self.assertEqual(book.sheetnames[:4], ["Contents", "Checklist", "Cross-checks", "Evidence Sources"])
+            from apps.engine.db import StoredFile, get_session
+
+            with get_session() as session:
+                catalogued = session.query(StoredFile).filter_by(period_id=period["id"]).one()
+                expected = (catalogued.id, hashlib.sha256(statement.read_bytes()).hexdigest())
+            row = next(cells for cells in book["Evidence Sources"].iter_rows(min_row=2)
+                       if cells[1].value == "Contributed parsed rows")
+            self.assertEqual((row[2].value, row[3].value), expected)
+            self.assertIsNone(row[4].value)
+            self.assertTrue(row[0].hyperlink.location.startswith("'Checklist'!A"))
+            self.assertIsNone(row[0].hyperlink.target)
+            self.assertNotIn(str(statement), str(list(book["Evidence Sources"].values)))
+        finally:
+            book.close()
+
+    def test_pack_cross_check_links_actual_purchase_and_portal_rows(self) -> None:
+        from apps.engine.db import StoredFile, get_session
+        from apps.engine.tests.fixtures_stage5 import invoice_lines, write_invoice_pdf
+        from apps.engine.tests.test_stage8_gate import INVOICE_2B, _gstr2b_json
+
+        inbox = Path(self._tmp.name) / "inbox"
+        inbox.mkdir()
+        bill = write_invoice_pdf(
+            inbox / "Tax_Invoice_Acme.pdf",
+            invoice_lines(invoice_no=INVOICE_2B, date="12/07/2026", taxable="10000.00",
+                          cgst="900.00", sgst="900.00", total="11800.00"),
+        )
+        gstr = _gstr2b_json(inbox / "GSTR-2B_extra.json", [
+            {"inum": INVOICE_2B, "val": 11000, "dt": "12-07-2026"},
+        ])
+        client = create_client(
+            "Review evidence fixture", "29AABCR9603R1ZM",
+            {"profession_key": "doctor", "entity_type": "proprietorship", "gst_registered": True},
+        )
+        period = create_period(client["id"], "Jul 2026")
+        ingest_paths(start_job(period["id"])["id"], [str(bill), str(gstr)])
+        pack = get_period_pack(period["id"])
+        outputs = {item["key"]: item for item in pack["outputs"]}
+        checks = pack["file_review"]["checks"]
+        target = next(i + 2 for i, check in enumerate(checks) if check["code"] == "review_purchases_vs_2b")
+        self.assertNotIn("comparison_sources", pack["file_review"])
+        by_role = {
+            "Purchase amount used": hashlib.sha256(bill.read_bytes()).hexdigest(),
+            "GSTR-2B amount used": hashlib.sha256(gstr.read_bytes()).hexdigest(),
+        }
+        with get_session() as session:
+            catalog = {
+                stored.content_sha256: stored.id
+                for stored in session.query(StoredFile).filter_by(period_id=period["id"])
+            }
+        workbook = load_workbook(outputs["file_review"]["path"])
+        try:
+            refs = [row for row in workbook["Evidence Sources"].iter_rows(min_row=2)
+                    if row[0].hyperlink.location == f"'Cross-checks'!A{target}"]
+            self.assertEqual({row[1].value: row[3].value for row in refs}, by_role)
+            self.assertEqual(len(refs), 2)
+            for row in refs:
+                self.assertIsNone(row[0].hyperlink.target)
+                self.assertEqual(row[2].value, catalog[row[3].value])
+                self.assertEqual(row[4].value, 1)
+        finally:
+            workbook.close()
 
     def test_no_file_review_without_a_profile(self) -> None:
         client = create_client("Acme")

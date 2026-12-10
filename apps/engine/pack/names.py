@@ -32,6 +32,8 @@ PACK_OUTPUT_NAMES = {
     "file_review": "File_Review.xlsx",
     "gstr_1_json": "GSTR_1_Upload.json",
     "gstr_3b_json": "GSTR_3B_Upload.json",
+    #: The portal-export evidence manifest written beside the two upload files.
+    "gstr_export_evidence": "GSTR_Export_Evidence.json",
     "gstr_cannot_include": "GSTR_Upload_Cannot_Include.xlsx",
 }
 

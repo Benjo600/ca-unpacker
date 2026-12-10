@@ -104,6 +104,25 @@ class ReconMatcherTests(unittest.TestCase):
         self.assertEqual(_statuses(result), ["matched"])
         self.assertTrue(result["rows"][0].get("bank_hint"))
 
+    def test_trace_keeps_split_rows_original_portal_order_and_bank_hint_position(self) -> None:
+        from apps.engine.recon import reconcile
+
+        books = [_books()]
+        portal = [
+            _gstr(document_type="CDNR", invoice_number="CN-9", invoice_value=12),
+            _gstr(invoice_value=40),
+            _gstr(invoice_value=60),
+        ]
+        bank = [
+            {"date": "2026-07-12", "narration": "Unrelated", "debit": 1000},
+            {"date": "2026-07-14", "narration": "NEFT ACME", "debit": 100},
+        ]
+        trace = []
+        result = reconcile(books, portal, bank, source_trace=trace)
+        self.assertEqual(result, reconcile(books, portal, bank))
+        self.assertEqual(_statuses(result), ["split_merged", "credit_note"])
+        self.assertEqual(trace, [([0], [1, 2], 1), ([], [0], None)])
+
     def test_matched_when_one_date_unparseable(self) -> None:
         from apps.engine.recon import reconcile
 

@@ -47,6 +47,11 @@ from apps.engine.row_approvals import (
     is_inferred, row_key,
 )
 from apps.engine.pack.export_identity import workbook_export_scope
+from apps.engine.pack.gstr_export_evidence import (
+    EVIDENCE_NAME as GSTR_EVIDENCE_NAME,
+    source_reference as gstr_source_reference,
+    write_evidence as write_gstr_evidence,
+)
 from apps.engine.pack.gstr_json import (
     build_gstr1_json,
     build_gstr3b_json,
@@ -304,7 +309,22 @@ def _stored_currency(stored: StoredFile) -> dict:
     return data
 
 
-def _recon_bank_rows(bank_files: list[dict]) -> list[dict]:
+def _catalog_row_refs(stored: StoredFile, count: int) -> list[dict]:
+    fingerprint = getattr(stored, "content_sha256", None)
+    return [gstr_source_reference(stored.id, fingerprint, ordinal) for ordinal in range(1, count + 1)]
+
+
+def _bank_source_ref(item: dict, position: int) -> dict | None:
+    catalog = item.get("source_catalog")
+    ordinals = item.get("source_row_ordinals") or ()
+    if catalog and 0 <= position < len(ordinals):
+        return {**catalog, "extracted_row_ordinal": ordinals[position]}
+    return None
+
+
+def _recon_bank_rows(
+    bank_files: list[dict], *, source_refs: list[dict | None] | None = None,
+) -> list[dict]:
     """Explicitly non-INR bank rows are excluded from GST bank hints.
 
     Rows with unknown currency stay in the reconciliation because older
@@ -312,14 +332,42 @@ def _recon_bank_rows(bank_files: list[dict]) -> list[dict]:
     """
     rows: list[dict] = []
     for item in bank_files:
-        for row in item.get("rows") or []:
+        for position, row in enumerate(item.get("rows") or []):
             if not exportable_bank_row(row):
                 continue
             code = (row.get("currency_code") or "").upper()
             if code and code != "INR":
                 continue
             rows.append(row)
+            if source_refs is not None:
+                source_refs.append(_bank_source_ref(item, position))
     return rows
+
+
+def _recon_grid_source_entries(
+    rows: list[dict],
+    trace: list[tuple[list[int], list[int], int | None]],
+    book_refs: list[dict],
+    portal_refs: list[dict],
+    bank_refs: list[dict | None],
+):
+    def lookup(refs, position):
+        return refs[position] if 0 <= position < len(refs) else None
+
+    for index, _row in enumerate(rows):
+        if index >= len(trace):
+            yield "Grid", index + 2, "Unresolved — reconciliation source trace was not recorded", None
+            continue
+        book_positions, portal_positions, bank_position = trace[index]
+        for label, positions, refs in (
+            ("Books contributor", book_positions, book_refs),
+            ("GSTR-2B contributor", portal_positions, portal_refs),
+            ("Bank hint only — candidate, not a confirmed match",
+             [] if bank_position is None else [bank_position], bank_refs),
+        ):
+            for position in positions:
+                ref = lookup(refs, position)
+                yield "Grid", index + 2, label if ref else f"{label} — unresolved", ref
 
 
 def pack_cover_identity(client, period) -> dict:
@@ -390,6 +438,18 @@ def _parse_period_locked(period_id: int, job_id: int | None = None) -> dict | No
         purchase_rows: list[dict] = []
         line_item_rows: list[dict] = []
         sales_rows: list[dict] = []
+        sales_source_refs: list[dict] = []
+        purchase_source_refs: list[dict] = []
+        gstr_2b_source_refs: list[dict] = []
+        gstr_1_source_refs: list[dict] = []
+        gstr_2a_source_refs: list[dict] = []
+        gstr_3b_source_refs: list[dict] = []
+        line_item_source_refs: list[dict] = []
+        books_source_refs: list[dict] = []
+        sap_source_refs: list[dict] = []
+        review_source_ids: dict[str, set[int]] = {
+            token: set() for token in ("bank", "purchase", "sales", "books", "gstr_1", "gstr_2b", "gstr_3b")
+        }
         books_rows: list[dict] = []
         sap_rows: list[dict] = []
         gstr_1: list[dict] = []
@@ -571,6 +631,7 @@ def _parse_period_locked(period_id: int, job_id: int | None = None) -> dict | No
                     items = []
                 else:
                     line_item_rows.extend(items)
+                    line_item_source_refs.extend(_catalog_row_refs(stored, len(items)))
                     for item in items:
                         pending_extracted.append(
                             {
@@ -642,6 +703,7 @@ def _parse_period_locked(period_id: int, job_id: int | None = None) -> dict | No
                 bank_files.append(
                     {
                         "file_id": stored.id,
+                        "source_catalog": gstr_source_reference(stored.id, getattr(stored, "content_sha256", None), None),
                         "rows": rows,
                         "check": extra["check"],
                         "meta": extra.get("meta") or {"filename": stored.original_name},
@@ -651,33 +713,58 @@ def _parse_period_locked(period_id: int, job_id: int | None = None) -> dict | No
             elif kind == "invoice":
                 if rows:
                     purchase_rows.extend(rows)
+                    purchase_source_refs.extend(_catalog_row_refs(stored, len(rows)))
+                    review_source_ids["purchase"].add(stored.id)
             elif kind == "gstr_1":
                 gstr_1.extend(rows)
+                gstr_1_source_refs.extend(_catalog_row_refs(stored, len(rows)))
+                if rows:
+                    review_source_ids["gstr_1"].add(stored.id)
             elif kind == "gstr_2a":
                 gstr_2a.extend(rows)
+                gstr_2a_source_refs.extend(_catalog_row_refs(stored, len(rows)))
             elif kind == "gstr_2b":
                 gstr_2b.extend(rows)
+                gstr_2b_source_refs.extend(_catalog_row_refs(stored, len(rows)))
+                if rows:
+                    review_source_ids["gstr_2b"].add(stored.id)
             elif kind == "gstr_3b":
                 gstr_3b.extend(rows)
+                gstr_3b_source_refs.extend(_catalog_row_refs(stored, len(rows)))
+                if rows:
+                    review_source_ids["gstr_3b"].add(stored.id)
             elif kind in {"tally", "zoho"}:
                 books_rows.extend(rows)
-                for row in rows:
+                books_source_refs.extend(_catalog_row_refs(stored, len(rows)))
+                if rows:
+                    review_source_ids["books"].add(stored.id)
+                for parsed_row, row in enumerate(rows, start=1):
                     register = _books_register(row, kind)
                     if register == "purchase":
                         purchase_rows.append(_as_register_row(row))
+                        purchase_source_refs.append(
+                            gstr_source_reference(stored.id, getattr(stored, "content_sha256", None), parsed_row)
+                        )
+                        review_source_ids["purchase"].add(stored.id)
                     elif register == "sales":
                         sales_rows.append(_as_register_row(row))
+                        review_source_ids["sales"].add(stored.id)
+                        sales_source_refs.append(
+                            gstr_source_reference(stored.id, getattr(stored, "content_sha256", None), parsed_row)
+                        )
             elif kind in {"sap", "vendor_statement"}:
                 # A vendor statement is a ledger extract: its rows are real
                 # financial rows, so they must count as usable material. They
                 # were parsed and then dropped, which blocked the whole pack
                 # with "no usable rows" and left nothing for reconciliation.
                 sap_rows.extend(rows)
+                sap_source_refs.extend(_catalog_row_refs(stored, len(rows)))
             session.commit()
 
         approvals = decisions_for(period_id)
         apply_decisions(period_id, bank_files, decisions=approvals)
         bank_files = bank_export_view(bank_files)
+        review_source_ids["bank"] = {item["file_id"] for item in bank_files if item.get("rows")}
 
         period = session.get(Period, period_id)
         client = session.get(Client, period.client_id) if period else None
@@ -771,8 +858,10 @@ def _parse_period_locked(period_id: int, job_id: int | None = None) -> dict | No
             from apps.engine.pack.treatment_xlsx import write_treatment_workbook
 
             recon_result = None
+            recon_source_trace: list[tuple[list[int], list[int], int | None]] = []
+            recon_bank_refs: list[dict | None] = []
             if gstr_2b and purchase_rows:
-                bank_txns = _recon_bank_rows(bank_files)
+                bank_txns = _recon_bank_rows(bank_files, source_refs=recon_bank_refs)
                 tolerance_days, tolerance_amount = effective_tolerances(period_id)
                 recon_result = reconcile(
                     purchase_rows,
@@ -780,6 +869,7 @@ def _parse_period_locked(period_id: int, job_id: int | None = None) -> dict | No
                     bank_txns,
                     date_tolerance_days=tolerance_days,
                     amount_tolerance=tolerance_amount,
+                    source_trace=recon_source_trace,
                 )
                 _apply_gstr_2b_matches(gstr_2b, recon_result)
                 # Decisions are remembered per row so a re-run of the month keeps
@@ -841,7 +931,8 @@ def _parse_period_locked(period_id: int, job_id: int | None = None) -> dict | No
                 dest = dest_dir / "Purchase_Register_Extracted.xlsx"
                 write_purchase_workbook(
                     dest, purchase_rows, line_item_rows, PURCHASE_COLS, LINE_COLS,
-                    identity=pack_identity,
+                    identity=pack_identity, invoice_sources=purchase_source_refs,
+                    line_item_sources=line_item_source_refs,
                 )
                 outputs.append(
                     _simple_out(
@@ -859,7 +950,7 @@ def _parse_period_locked(period_id: int, job_id: int | None = None) -> dict | No
                 dest = dest_dir / "Purchase_Register_Extracted.xlsx"
                 write_table(
                     dest, "Purchase register", purchase_rows, PURCHASE_COLS,
-                    identity=pack_identity,
+                    identity=pack_identity, source_refs=purchase_source_refs,
                 )
                 outputs.append(_simple_out("purchase", dest.name, dest, len(purchase_rows)))
 
@@ -876,7 +967,7 @@ def _parse_period_locked(period_id: int, job_id: int | None = None) -> dict | No
                 dest = dest_dir / "Sales_Register_Extracted.xlsx"
                 write_table(
                     dest, "Sales register", sales_rows, SALES_COLS,
-                    identity=pack_identity,
+                    identity=pack_identity, source_refs=sales_source_refs,
                 )
                 outputs.append(_simple_out("sales", dest.name, dest, len(sales_rows)))
 
@@ -888,7 +979,7 @@ def _parse_period_locked(period_id: int, job_id: int | None = None) -> dict | No
             }
             if gstr_2b:
                 dest = dest_dir / "GSTR_2B_Formatted.xlsx"
-                write_gstr_2b(dest, gstr_2b, gstr_meta, identity=pack_identity)
+                write_gstr_2b(dest, gstr_2b, gstr_meta, identity=pack_identity, source_refs=gstr_2b_source_refs)
                 outputs.append(_simple_out("gstr_2b", dest.name, dest, len(gstr_2b)))
 
             if gstr_2a:
@@ -902,6 +993,7 @@ def _parse_period_locked(period_id: int, job_id: int | None = None) -> dict | No
                     gstr_meta,
                     identity=pack_identity,
                     title="GSTR-2A pack (provisional)",
+                    source_refs=gstr_2a_source_refs,
                     note=(
                         "GSTR-2A is provisional: a supplier can still change or "
                         "withdraw these lines. Reconcile against GSTR-2B once it "
@@ -912,16 +1004,18 @@ def _parse_period_locked(period_id: int, job_id: int | None = None) -> dict | No
 
             if gstr_1:
                 dest = dest_dir / "GSTR_1_Formatted.xlsx"
-                write_gstr_1(dest, gstr_1, gstr_meta, identity=pack_identity)
+                write_gstr_1(dest, gstr_1, gstr_meta, identity=pack_identity, source_refs=gstr_1_source_refs)
                 outputs.append(_simple_out("gstr_1", dest.name, dest, len(gstr_1)))
 
             if gstr_3b:
                 dest = dest_dir / "GSTR_3B_Formatted.xlsx"
-                write_gstr_3b(dest, gstr_3b, gstr_meta, identity=pack_identity)
+                write_gstr_3b(dest, gstr_3b, gstr_meta, identity=pack_identity, source_refs=gstr_3b_source_refs)
                 outputs.append(_simple_out("gstr_3b", dest.name, dest, len(gstr_3b)))
 
             try:
-                gstr_json_summary = _write_gstr_upload_files(dest_dir, outputs, sales_rows, gstr_meta)
+                gstr_json_summary = _write_gstr_upload_files(
+                    dest_dir, outputs, sales_rows, gstr_meta, source_refs=sales_source_refs,
+                )
             except Exception:
                 # The Excels are the primary product; never lose the pack over the upload files.
                 gstr_json_summary = {
@@ -933,7 +1027,7 @@ def _parse_period_locked(period_id: int, job_id: int | None = None) -> dict | No
                 dest = dest_dir / "Books_Register_Extracted.xlsx"
                 write_table(
                     dest, "Books", books_rows, BOOKS_COLS,
-                    identity=pack_identity,
+                    identity=pack_identity, source_refs=books_source_refs,
                 )
                 outputs.append(_simple_out("books", dest.name, dest, len(books_rows)))
 
@@ -941,13 +1035,19 @@ def _parse_period_locked(period_id: int, job_id: int | None = None) -> dict | No
                 dest = dest_dir / "SAP_Reports_Extracted.xlsx"
                 write_table(
                     dest, "SAP reports", sap_rows, SAP_COLS,
-                    identity=pack_identity,
+                    identity=pack_identity, source_refs=sap_source_refs,
                 )
                 outputs.append(_simple_out("sap", dest.name, dest, len(sap_rows)))
 
             if recon_result is not None and (recon_result.get("rows") or []):
                 dest = dest_dir / "Master_Reconciliation_Grid.xlsx"
-                write_master_grid(dest, recon_result, identity=pack_identity)
+                write_master_grid(
+                    dest, recon_result, identity=pack_identity,
+                    source_entries=_recon_grid_source_entries(
+                        recon_result["rows"], recon_source_trace,
+                        purchase_source_refs, gstr_2b_source_refs, recon_bank_refs,
+                    ),
+                )
                 outputs.append(
                     _simple_out("master", dest.name, dest, len(recon_result.get("rows") or []))
                 )
@@ -956,9 +1056,11 @@ def _parse_period_locked(period_id: int, job_id: int | None = None) -> dict | No
             write_preflight_report(dest, report, identity=pack_identity)
             outputs.append(_simple_out("preflight", dest.name, dest, len(report.issues)))
 
-            # The preflight report is a finding list, so its rows never inflate the
-            # data row count the pack reports.
-            total_rows = sum(item["rows"] for item in outputs if item["key"] != "preflight")
+            # Findings and export evidence describe the pack, not new data rows.
+            total_rows = sum(
+                item["rows"] for item in outputs
+                if item["key"] not in {"preflight", "gstr_export_evidence"}
+            )
             bank_status = next((item["status"] for item in outputs if item["key"] == "bank"), None)
 
             treatment = None
@@ -967,8 +1069,11 @@ def _parse_period_locked(period_id: int, job_id: int | None = None) -> dict | No
             if client is not None and outputs:
                 if resolved.get("is_set"):
                     bank_rows_all: list[dict] = []
+                    bank_sources_all: list[dict | None] = []
                     for item in bank_files:
-                        bank_rows_all.extend(item.get("rows") or [])
+                        for position, row in enumerate(item.get("rows") or []):
+                            bank_rows_all.append(row)
+                            bank_sources_all.append(_bank_source_ref(item, position))
                     treatment = evaluate_treatment(
                         profile=resolved,
                         bank_rows=bank_rows_all,
@@ -989,6 +1094,21 @@ def _parse_period_locked(period_id: int, job_id: int | None = None) -> dict | No
                             _simple_out("treatment", dest.name, dest, len(treatment["flags"]))
                         )
 
+                    checklist_sources: list[list[tuple[str, dict | None]]] = []
+                    comparison_sources: list[list[tuple[str, dict | None]]] = []
+                    # Resolve the actual row objects passed to the checks. A
+                    # matching filename, value or invoice number is not proof.
+                    review_row_refs = {
+                        id(row): ref
+                        for rows, refs in (
+                            (bank_rows_all, bank_sources_all),
+                            (purchase_rows, purchase_source_refs),
+                            (sales_rows, sales_source_refs),
+                            (gstr_1, gstr_1_source_refs),
+                            (gstr_2b, gstr_2b_source_refs),
+                        )
+                        for row, ref in zip(rows, refs)
+                    }
                     file_review = evaluate_file_review(
                         profile=resolved,
                         files=files,
@@ -1001,12 +1121,19 @@ def _parse_period_locked(period_id: int, job_id: int | None = None) -> dict | No
                         gstr_3b_rows=gstr_3b,
                         recon_rows=(recon_result or {}).get("rows") if recon_result else None,
                         treatment_flags=treatment["flags"],
+                        checklist_sources=checklist_sources,
+                        source_ids_by_token=review_source_ids,
+                        comparison_sources=comparison_sources,
+                        resolve_source_row=lambda row: review_row_refs.get(id(row)),
                     )
                     # The review is always kept: its checklist names the
                     # documents the month still needs, so the workbook carries
                     # rows even when the cross-checks found nothing.
                     dest = dest_dir / "File_Review.xlsx"
-                    write_file_review_workbook(dest, file_review, identity=pack_identity)
+                    write_file_review_workbook(
+                        dest, file_review, identity=pack_identity, checklist_sources=checklist_sources,
+                        comparison_sources=comparison_sources,
+                    )
                     outputs.append(
                         _simple_out("file_review", dest.name, dest, len(file_review["checks"]))
                     )
@@ -1263,6 +1390,8 @@ def _write_gstr_upload_files(
     outputs: list[dict],
     sales_rows: list[dict],
     meta: dict,
+    *,
+    source_refs: list[dict] | None = None,
 ) -> dict:
     """Write GSTR-1 / GSTR-3B upload JSON when the data supports it.
 
@@ -1278,7 +1407,8 @@ def _write_gstr_upload_files(
             "reason": "No outward supply rows (sales register) in this pack, so no GSTR upload file was written.",
         }
 
-    report = build_gstr_report(sales_rows, meta)
+    excluded_source_indices: list[int] = []
+    report = build_gstr_report(sales_rows, meta, excluded_source_indices=excluded_source_indices)
     counts = report.get("counts") or {}
     block: dict = {
         "gstin": report.get("gstin"),
@@ -1290,17 +1420,31 @@ def _write_gstr_upload_files(
         "excluded": report.get("excluded") or [],
     }
     rows_in_file = int(counts.get("included") or 0)
+    prepared: list[tuple[str, Path, dict[str, list[int]]]] = []
     for key, filename, builder in (
         ("gstr_1_json", "GSTR_1_Upload.json", build_gstr1_json),
         ("gstr_3b_json", "GSTR_3B_Upload.json", build_gstr3b_json),
     ):
+        trace: dict[str, list[int]] = {}
         try:
-            payload = builder(sales_rows, meta)
+            payload = builder(sales_rows, meta, trace=trace)
         except ValueError as exc:
             block["files"][key] = {"status": "skipped", "reason": str(exc)}
             continue
         dest = Path(dest_dir) / filename
         dest.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+        prepared.append((key, dest, trace))
+
+    if prepared:
+        # Register only after all payloads and the sidecar are on disk. If the
+        # sidecar fails, the existing publication seal drops all unlisted files
+        # from this staging directory without touching earlier packs.
+        evidence = Path(dest_dir) / GSTR_EVIDENCE_NAME
+        write_gstr_evidence(evidence, prepared, source_refs or [])
+        outputs.append(_simple_out("gstr_export_evidence", evidence.name, evidence, len(prepared)))
+        block["evidence_file"] = evidence.name
+
+    for key, dest, _trace in prepared:
         outputs.append(_simple_out(key, dest.name, dest, rows_in_file))
         block["files"][key] = {
             "status": "written",
@@ -1311,7 +1455,14 @@ def _write_gstr_upload_files(
     excluded = report.get("excluded") or []
     if excluded:
         dest = Path(dest_dir) / "GSTR_Upload_Cannot_Include.xlsx"
-        write_cannot_include(dest, excluded, meta)
+        refs = source_refs or []
+        write_cannot_include(
+            dest, excluded, meta,
+            excluded_sources=[
+                refs[index] if 0 <= index < len(refs) else None
+                for index in excluded_source_indices
+            ],
+        )
         outputs.append(_simple_out("gstr_cannot_include", dest.name, dest, len(excluded)))
         block["files"]["cannot_include"] = {
             "status": "written",

@@ -79,11 +79,22 @@ def reconcile(
     *,
     date_tolerance_days: int = 0,
     amount_tolerance=None,
+    source_trace: list[tuple[list[int], list[int], int | None]] | None = None,
 ) -> dict:
+    """Optional trace records original books/2B indices and the bank-hint candidate index."""
     books = list(books_rows or [])
     portal_all = list(gstr_2b_rows or [])
-    credit_notes = [row for row in portal_all if _is_cdn(row)]
-    twob = [row for row in portal_all if not _is_cdn(row)]
+    credit_notes, twob = [], []
+    credit_positions, twob_positions = [], []
+    for position, portal_row in enumerate(portal_all):
+        if _is_cdn(portal_row):
+            credit_notes.append(portal_row)
+            if source_trace is not None:
+                credit_positions.append(position)
+        else:
+            twob.append(portal_row)
+            if source_trace is not None:
+                twob_positions.append(position)
     bank = list(bank_rows or [])
     tolerance = money(amount_tolerance)
     if tolerance is None:
@@ -243,12 +254,17 @@ def reconcile(
             side=side,
             same_bill_of=note,
         )
-        row["bank_hint"] = _bank_hint(row, book, portal, bank_index, tolerance)
+        selected_bank = [] if source_trace is not None else None
+        row["bank_hint"] = _bank_hint(row, book, portal, bank_index, tolerance, selected=selected_bank)
+        if source_trace is not None:
+            source_trace.append((bis, [twob_positions[gi] for gi in gis], selected_bank[0] if selected_bank else None))
         rows.append(row)
         counts[status] = counts.get(status, 0) + 1
-    for note in credit_notes:
+    for index_pos, note in enumerate(credit_notes):
         row = _recon_row("credit_note", {}, note)
         row["bank_hint"] = ""
+        if source_trace is not None:
+            source_trace.append(([], [credit_positions[index_pos]], None))
         rows.append(row)
         counts["credit_note"] += 1
     return {"rows": rows, "counts": counts, "totals": _totals(rows)}
@@ -1065,6 +1081,8 @@ def _bank_hint(
     portal: dict,
     bank: _BankHintIndex,
     tolerance: Decimal | None = None,
+    *,
+    selected: list[int] | None = None,
 ) -> str:
     amount = _books_amount(book) if book else None
     if amount is None and portal:
@@ -1079,6 +1097,8 @@ def _bank_hint(
     best_line = bank.best(amount, when, str(row.get("party") or ""), tolerance)
     if best_line is None:
         return ""
+    if selected is not None:
+        selected.append(best_line.position)
     shown = best_line.debit if best_line.debit else best_line.credit
     narr = best_line.narration.strip()
     snippet = re.sub(r"\s+", " ", narr)[:40]
