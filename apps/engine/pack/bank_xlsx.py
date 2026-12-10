@@ -8,7 +8,7 @@ from openpyxl import Workbook
 from openpyxl.utils import get_column_letter
 
 from apps.engine.private_workbook import save_workbook
-from apps.engine.row_approvals import bank_export_view
+from apps.engine.row_approvals import bank_export_view, is_inferred
 from apps.engine.currency import (
     currency_label,
     excel_neutral_number_format,
