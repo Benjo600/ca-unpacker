@@ -287,15 +287,13 @@ def _build(corpus, category, count: int) -> None:
 
     builder = category.builder
     if builder == "banks":
-        # The builder always appends two statements that matter for the balance
-        # rules: no printed closing (must stay unverified) and a valid empty one.
-        extras = 2
-        planned = max(0, count - extras)
-        build_banks(corpus, plan=split_counts(planned, category.variants), extras=True)
+        # Reserve space for both balance-control statements only when both
+        # fit. A one-document shard gets one ordinary planned statement.
+        extras = 2 if count >= 2 else 0
+        build_banks(corpus, plan=split_counts(count - extras, category.variants), extras=bool(extras))
     elif builder == "invoices":
-        extras = 1  # impossible invoice date
-        planned = max(0, count - extras)
-        build_invoices(corpus, plan=split_counts(planned, category.variants), extras=True)
+        extras = 1 if count else 0  # impossible invoice date
+        build_invoices(corpus, plan=split_counts(count - extras, category.variants), extras=bool(extras))
     elif builder == "gst":
         build_gst(corpus, plan=split_counts(count, category.variants), large=False)
     elif builder == "books":
@@ -382,6 +380,12 @@ def verify_shard(directory: Path, *, hashes: bool = False, limit: int | None = N
     return problems
 
 
+def marker_matches_spec(marker: dict, spec: ShardSpec) -> bool:
+    return all(marker.get(key) == value for key, value in {
+        "index": spec.index, "category": spec.category, "count": spec.count, "seed": spec.seed,
+    }.items())
+
+
 def generate_shard(
     root: Path,
     spec: ShardSpec,
@@ -390,10 +394,14 @@ def generate_shard(
     force: bool = False,
     verify_hashes: bool = False,
 ) -> dict:
+    if spec.count < 1:
+        raise ValueError("A shard must contain at least one planned document.")
     root = Path(root)
     final = shard_dir(root, spec)
     existing = shard_marker(final)
     if existing and not force:
+        if not marker_matches_spec(existing, spec):
+            raise ValueError(f"{spec.name} already exists with different plan settings; use a new factory root.")
         return existing
     if final.exists():
         if not force:

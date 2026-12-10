@@ -807,7 +807,7 @@ def _write_bank_text(corpus: Corpus, relative: str, spec: BankSpec, *, grouped: 
 def build_banks(corpus: Corpus, plan: list[tuple[str, int]] | None = None, scale: int = 1,
                 extras: bool = True) -> None:
     rng = corpus.rng
-    variants: list[tuple[str, int]] = plan or [
+    variants: list[tuple[str, int]] = plan if plan is not None else [
         ("clean_text", 23),
         ("multipage", 15),
         ("indian_grouping", 15),
@@ -1171,7 +1171,7 @@ def _item_set(rng: random.Random, count: int, *, rate_pct: Decimal, hsn: str) ->
 def build_invoices(corpus: Corpus, plan: list[tuple[str, int]] | None = None, scale: int = 1,
                    extras: bool = True) -> None:
     rng = corpus.rng
-    variants = plan or [
+    variants = plan if plan is not None else [
         ("cgst_sgst", 29),
         ("igst", 15),
         ("many_items", 12),
@@ -1545,7 +1545,7 @@ def _write_json(corpus: Corpus, relative: str, payload: dict | str) -> None:
 def build_gst(corpus: Corpus, plan: list[tuple[str, int]] | None = None, scale: int = 1,
               large: bool = True) -> None:
     rng = corpus.rng
-    variants = plan or [
+    variants = plan if plan is not None else [
         ("2b_valid", 12),
         ("2b_empty", 3),
         ("2b_malformed", 3),
@@ -1823,7 +1823,7 @@ def _zoho_rows(rng: random.Random, rows: int, *, purchases: bool) -> tuple[list[
 def build_books(corpus: Corpus, plan: list[tuple[str, int]] | None = None, scale: int = 1,
                 large: bool = True) -> None:
     rng = corpus.rng
-    variants = plan or [
+    variants = plan if plan is not None else [
         ("tally_xml", 10),
         ("tally_zip", 5),
         ("zoho_csv", 8),
