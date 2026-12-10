@@ -14,6 +14,7 @@ import os
 import platform
 import re
 import sys
+import threading
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -36,6 +37,12 @@ CACHE_FILENAME = "update_cache.json"
 UPDATE_DIR_NAME = "updates"
 INSTALLER_TEMPLATE = "CAUnpacker-Setup-{version}.exe"
 
+# The account panel used to sit on "Checking for updates…" for ever when the
+# network was blocked: httpx bounds connect and read, but a stalled DNS lookup
+# in the Windows resolver happens outside those bounds. The check now walks
+# away from a request that has not answered within this many seconds.
+CHECK_TIMEOUT_SECONDS = 20.0
+
 APPROVED_HOSTS = (
     "github.com",
     "objects.githubusercontent.com",
@@ -46,7 +53,16 @@ STATUSES = frozenset(
     {"idle", "checking", "available", "downloading", "ready", "installing", "error"}
 )
 
-_TRANSIENT_MESSAGE = "Could not check for updates. Check your internet connection."
+_TRANSIENT_MESSAGE = (
+    "Could not check for updates. CA Unpacker keeps working offline and your "
+    "files are not affected. Try again when you have an internet connection."
+)
+_TIMEOUT_MESSAGE = (
+    "The update check did not answer in time. CA Unpacker keeps working "
+    "offline and your files are not affected. Try again when you have an "
+    "internet connection."
+)
+_FAILED_TITLE = "Could not check for updates"
 _CANCELLED_MESSAGE = "Update download cancelled."
 _VERSION_RE = re.compile(r"^[0-9]+\.[0-9]+\.[0-9]+$")
 _SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
@@ -93,6 +109,10 @@ class UpdateState:
     downloaded_path: str | None = None
     installer_sha256: str = ""
     installer_size: int = 0
+    # When this state was produced. A failed check keeps its own timestamp so
+    # the panel can say the attempt happened and a retry starts from a known
+    # point instead of the last successful lookup.
+    checked_at: str = ""
 
     @property
     def available(self) -> bool:
@@ -405,28 +425,83 @@ def _state_from_manifest(manifest: ReleaseManifest) -> UpdateState:
 
 
 def _state_from_cache(cache: dict) -> UpdateState:
+    checked_at = cache.get("checked_at") if isinstance(cache, dict) else None
     manifest = _manifest_from_cache(cache)
-    if manifest is None:
-        return UpdateState()
-    return _state_from_manifest(manifest)
+    state = UpdateState() if manifest is None else _state_from_manifest(manifest)
+    if isinstance(checked_at, str):
+        # The cache also remembers a check that found nothing newer, which is
+        # still an attempt worth dating.
+        state.checked_at = checked_at.strip()
+    return state
 
 
-def _fallback_state(cache: dict, error: str) -> UpdateState:
+def _fallback_state(cache: dict, error: str, checked_at: str = "") -> UpdateState:
     state = _state_from_cache(cache)
     if state.status == "available":
         return state
     state.status = "idle"
     state.error = error
+    state.checked_at = checked_at
     return state
+
+
+def _unreachable_state(cache: dict, message: str, checked_at: str) -> UpdateState:
+    """The check did not happen; say so instead of claiming there is no update.
+
+    ``idle`` is how this module reports "nothing newer is offered", which
+    reads as "you are up to date" once the panel renders it. A request that
+    timed out cannot promise that, so the state is a failure with a title, a
+    plain-English reason and the time of the attempt — and a known newer
+    release still wins, because losing an offer would be worse than the
+    timeout itself.
+    """
+    state = _state_from_cache(cache)
+    if state.status == "available":
+        return state
+    return UpdateState(
+        status="error",
+        title=_FAILED_TITLE,
+        error=message,
+        checked_at=checked_at,
+    )
+
+
+def _request_release(body: dict[str, Any], timeout: float) -> dict:
+    """Ask the release function, but never wait longer than ``timeout``.
+
+    httpx's own timeouts cover connect and read only; a resolver that never
+    answers sits outside them, which is how the account panel could say
+    "Checking for updates…" for ever. The request therefore runs on a daemon
+    thread the caller can walk away from. An abandoned request holds nothing
+    but its own socket and dies with the app.
+    """
+    outcome: dict[str, Any] = {}
+
+    def run() -> None:
+        try:
+            outcome["payload"] = _latest_release_call("latest-release", body)
+        except Exception as exc:  # noqa: BLE001 - re-raised in the caller
+            outcome["error"] = exc
+
+    worker = threading.Thread(target=run, name="update-check-request", daemon=True)
+    worker.start()
+    worker.join(timeout)
+    if worker.is_alive():
+        raise TimeoutError("The update check did not answer in time.")
+    error = outcome.get("error")
+    if error is not None:
+        raise error
+    return outcome.get("payload")
 
 
 def check_for_update(force: bool = False) -> UpdateState:
     """Ask the release endpoint whether a newer build exists.
 
     A fresh cache (5 minutes) is used unless ``force`` is set. Authentication
-    errors propagate so the shell can prompt the user to sign in; transient
-    network failures fall back to the last known newer release and never invent
-    an update.
+    errors propagate so the shell can prompt the user to sign in. A failed
+    check always returns within ``CHECK_TIMEOUT_SECONDS``: a known newer
+    release is kept, and otherwise the state says the check could not run
+    rather than leaving the caller waiting or pretending all is current.
     """
     import httpx
 
@@ -434,24 +509,28 @@ def check_for_update(force: bool = False) -> UpdateState:
     if not force and _cache_is_fresh(cache):
         return _state_from_cache(cache)
 
+    checked_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
     body = {
         "current_version": APP_VERSION,
         "platform": APP_PLATFORM,
         "arch": _current_arch(),
     }
     try:
-        payload = _latest_release_call("latest-release", body)
+        payload = _request_release(body, CHECK_TIMEOUT_SECONDS)
+    except TimeoutError:
+        return _unreachable_state(cache, _TIMEOUT_MESSAGE, checked_at)
     except ValueError:
         raise
+    except httpx.TimeoutException:
+        return _unreachable_state(cache, _TIMEOUT_MESSAGE, checked_at)
     except httpx.HTTPError:
-        return _fallback_state(cache, _TRANSIENT_MESSAGE)
+        return _fallback_state(cache, _TRANSIENT_MESSAGE, checked_at)
 
     try:
         manifest = parse_latest_release(payload)
     except ValueError:
-        return _fallback_state(cache, _TRANSIENT_MESSAGE)
+        return _fallback_state(cache, _TRANSIENT_MESSAGE, checked_at)
 
-    checked_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
     save_update_cache(
         {
             "checked_at": checked_at,
@@ -459,9 +538,9 @@ def check_for_update(force: bool = False) -> UpdateState:
             "manifest": _manifest_entry(manifest) if manifest else None,
         }
     )
-    if manifest is None:
-        return UpdateState()
-    return _state_from_manifest(manifest)
+    state = UpdateState() if manifest is None else _state_from_manifest(manifest)
+    state.checked_at = checked_at
+    return state
 
 
 def mandatory_update_required() -> bool:

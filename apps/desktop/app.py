@@ -370,6 +370,27 @@ def _copy_update_state(state: updates.UpdateState) -> updates.UpdateState:
         downloaded_path=state.downloaded_path,
         installer_sha256=state.installer_sha256,
         installer_size=int(state.installer_size),
+        checked_at=state.checked_at,
+    )
+
+
+def _present_check_state(state: updates.UpdateState) -> updates.UpdateState:
+    """A check that failed must not reach the panel looking like "up to date".
+
+    The engine reports a transient network failure as ``idle`` carrying a
+    reason, because its other callers only read ``available``. The panel has no
+    such field: an idle update state hides the card, so the only honest thing
+    to show is a failure the person can retry. Only the reason and the attempt
+    time survive: an older cached release title would read as this check's
+    answer.
+    """
+    if state.status != "idle" or not state.error:
+        return state
+    return updates.UpdateState(
+        status="error",
+        title="Could not check for updates",
+        error=state.error,
+        checked_at=state.checked_at,
     )
 
 
@@ -465,6 +486,7 @@ class UpdateController:
         except Exception:
             state = updates.UpdateState(status="error", error=_CHECK_FAILED_MESSAGE)
             manifest = None
+        state = _present_check_state(state)
         with self._lock:
             self._state = _copy_update_state(state)
             self._manifest = manifest
@@ -3078,6 +3100,102 @@ def _release_library_for_shutdown() -> None:
         _log.warning("Could not release the library lock on exit: %s", exc)
 
 
+DEFAULT_WINDOW_WIDTH = 1120
+DEFAULT_WINDOW_HEIGHT = 760
+MIN_WINDOW_WIDTH = 880
+MIN_WINDOW_HEIGHT = 580
+
+
+def _fit_frame_to_work_area(
+    x: int,
+    y: int,
+    width: int,
+    height: int,
+    work_area_rect: tuple[int, int, int, int],
+    *,
+    min_width: int = MIN_WINDOW_WIDTH,
+    min_height: int = MIN_WINDOW_HEIGHT,
+) -> tuple[int, int, int, int]:
+    """Clamp a window frame into the usable part of a monitor.
+
+    ``work_area_rect`` is ``(left, top, width, height)`` in the same logical
+    pixels the frame uses. Windows keeps the taskbar inside the monitor but
+    outside the work area, so a frame sized to the full monitor hides its
+    bottom edge (at 1080p and 150% DPI the last row of a client page sat under
+    the taskbar and could not be clicked). The frame is only ever shrunk to
+    fit, and never below the shell's minimum unless the work area itself is
+    smaller than that minimum.
+    """
+    left, top, area_width, area_height = (int(value) for value in work_area_rect)
+    x, y, width, height = int(x), int(y), int(width), int(height)
+    if area_width <= 0 or area_height <= 0:
+        # A screen that reports no usable area tells us nothing; leave the
+        # frame alone rather than clamping it to a rectangle we cannot trust.
+        return x, y, width, height
+
+    floor_width = min(int(min_width), area_width)
+    floor_height = min(int(min_height), area_height)
+    width = max(floor_width, min(width, area_width))
+    height = max(floor_height, min(height, area_height))
+
+    x = max(left, min(x, left + area_width - width))
+    y = max(top, min(y, top + area_height - height))
+    return x, y, width, height
+
+
+def _work_area_rect(screen) -> tuple[int, int, int, int]:
+    """The usable rectangle of one monitor: bounds minus taskbars and app bars.
+
+    ``webview.screens`` carries the WinForms working-area rectangle on
+    ``frame``; older pywebview builds only exposed full bounds, which is how
+    the taskbar ended up covering the bottom of the window. Everything here is
+    in logical pixels, the same space ``create_window`` reads.
+    """
+    bounds = (
+        int(getattr(screen, "x", 0)),
+        int(getattr(screen, "y", 0)),
+        int(getattr(screen, "width", 0)),
+        int(getattr(screen, "height", 0)),
+    )
+    frame = getattr(screen, "frame", None)
+    values = tuple(getattr(frame, name, None) for name in ("X", "Y", "Width", "Height"))
+    if all(isinstance(value, (int, float)) for value in values):
+        rect = tuple(int(value) for value in values)
+    elif isinstance(frame, (tuple, list)) and len(frame) == 4:
+        rect = tuple(int(value) for value in frame)
+    else:
+        rect = bounds
+
+    scale = float(getattr(screen, "scale", 1.0) or 1.0)
+    if scale > 0 and (rect[2] > bounds[2] or rect[3] > bounds[3]):
+        # Some builds hand back physical pixels while bounds are logical; a
+        # work area larger than its own monitor would make the clamp grow the
+        # window instead of fitting it.
+        rect = tuple(int(round(value / scale)) for value in rect)
+    if rect[2] <= 0 or rect[3] <= 0:
+        rect = bounds
+    return rect
+
+
+def _main_window_frame() -> tuple[int, int, int, int] | None:
+    """The frame to open the main window with, centred in its work area.
+
+    Returns ``None`` when pywebview cannot report screens, so the caller falls
+    back to pywebview's own centring rather than guessing.
+    """
+    try:
+        primary = webview.screens[0]
+    except Exception:
+        return None
+    work_area = _work_area_rect(primary)
+    left, top, area_width, area_height = work_area
+    x = left + max(0, (area_width - DEFAULT_WINDOW_WIDTH) // 2)
+    y = top + max(0, (area_height - DEFAULT_WINDOW_HEIGHT) // 2)
+    return _fit_frame_to_work_area(
+        x, y, DEFAULT_WINDOW_WIDTH, DEFAULT_WINDOW_HEIGHT, work_area
+    )
+
+
 def main() -> None:
     claim_taskbar_identity()
     _enable_fault_handler()
@@ -3138,18 +3256,16 @@ def main() -> None:
         threading.Thread(target=_startup_auth_sync, daemon=True).start()
         global _WINDOW
         api = DesktopApi()
-        # Keep the window usable on any screen: never taller than ~90% of the
-        # work area and always placed inside it (150% DPI made it overflow).
-        width, height = 1120, 760
-        x = y = None
-        try:
-            primary = webview.screens[0]
-            width = min(width, max(primary.width - 20, 700))
-            height = min(height, max(primary.height - 16, 480))
-            x = max(0, (primary.width - width) // 2)
-            y = max(0, (primary.height - height) // 2)
-        except Exception:
-            pass
+        # Open inside the monitor's work area (screen minus taskbar), centred:
+        # sizing against the full monitor height used to tuck the bottom of the
+        # page behind the taskbar at 150% DPI, where nothing there could be
+        # clicked until the window was resized.
+        frame = _main_window_frame()
+        if frame is None:
+            x = y = None
+            width, height = DEFAULT_WINDOW_WIDTH, DEFAULT_WINDOW_HEIGHT
+        else:
+            x, y, width, height = frame
         _WINDOW = webview.create_window(
             "CA Unpacker",
             ui_index(),
@@ -3158,7 +3274,7 @@ def main() -> None:
             height=height,
             x=x,
             y=y,
-            min_size=(880, 580),
+            min_size=(MIN_WINDOW_WIDTH, MIN_WINDOW_HEIGHT),
             background_color="#2C3330",
         )
         _WINDOW.events.shown += lambda: _on_window_shown(api)
