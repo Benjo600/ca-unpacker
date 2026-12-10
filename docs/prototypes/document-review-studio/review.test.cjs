@@ -1,0 +1,57 @@
+const assert = require('node:assert/strict');
+const {test} = require('node:test');
+const {readFileSync} = require('node:fs');
+const {join} = require('node:path');
+const {runInNewContext} = require('node:vm');
+const load = name => readFileSync(join(__dirname,name),'utf8');
+function demo() {
+  const html = load('index.html');
+  function node(){
+    const classes = new Set(), attributes = new Map();
+    return {children:[], rows:[], dataset:{}, handlers:{}, hidden:false,
+      append(n){this.children.push(n)}, insertRow(){const row=node();this.rows.push(row);return row},
+      insertCell(){const cell=node();this.append(cell);return cell},
+      setAttribute(key,value){attributes.set(key,value)},getAttribute(key){return attributes.get(key)},
+      querySelector(){return this.children[0].children[0]},classList:{toggle:(key,on)=>on?classes.add(key):classes.delete(key)},
+      addEventListener(kind,handler){this.handlers[kind]=handler}};
+  }
+  const all = Object.fromEntries(Array.from(html.matchAll(/\bid="([^"]+)"/g), ([,id])=>[id,node()]));
+  runInNewContext(load('review.js'),{document:{getElementById:id=>all[id],createElement:node}});
+  return all;
+}
+test('extract and source mismatch show both distinct amounts and actual page',()=>{
+  const all=demo();
+  assert.equal(all.rows.rows.length,4);
+  assert.match(all.finding.textContent,/45,000\.00 vs\. source ₹42,500\.00/);
+  assert.equal(all['page-mark'].textContent,'Page 2');
+  assert.equal(all.rows.rows[0].querySelector().getAttribute('aria-pressed'),'true');
+});
+test('native button handlers render unreadable detail without assuming an amount',()=>{
+  const all=demo(),row=all.rows.rows[1],btn=row.querySelector();
+  assert.equal(btn.type,'button');
+  btn.handlers.click();
+  assert.equal(btn.getAttribute('aria-pressed'),'true');
+  assert.equal(all.rows.rows[0].querySelector().getAttribute('aria-pressed'),'false');
+  assert.equal(row.children[1].getAttribute('aria-label'),'Amount not available');
+  assert.match(all['paper-total'].textContent,/not legible/);
+  assert.match(all['review-announcement'].textContent,/Unreadable/);
+});
+test('attention filter finds the two exceptions and switches an out-of-view selection',()=>{
+  const all=demo();
+  all.rows.rows[2].querySelector().handlers.click();
+  assert.match(all.finding.textContent,/Matched/);
+  all.attention.handlers.change({currentTarget:{checked:true}});
+  assert.deepEqual(all.rows.rows.map(row=>row.hidden),[false,false,true,true]);
+  assert.match(all.finding.textContent,/Mismatch/);
+  all.attention.handlers.change({currentTarget:{checked:false}});
+  assert.ok(all.rows.rows.every(row=>!row.hidden));
+});
+test('preview sources are offline and accessibility settings are present',()=>{
+  const html=load('index.html'),css=load('studio.css');
+  assert.doesNotMatch(html,/https?:/);
+  assert.match(html,/<script src="\.\/review\.js" defer>/);
+  assert.match(html,/role="status"/);
+  assert.match(css,/prefers-reduced-motion:reduce/);
+  assert.match(css,/forced-colors:active/);
+  assert.match(css,/:focus-visible\{outline:2px/);
+});

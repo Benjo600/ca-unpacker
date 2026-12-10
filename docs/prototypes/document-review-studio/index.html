@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Document Review Studio · CA Unpacker design pilot</title>
+<link rel="stylesheet" href="./studio.css"><script src="./review.js" defer></script>
+</head>
+<body>
+<aside class="rail" aria-label="Workspace context">
+  <div class="brand"><span aria-hidden="true">▣</span> CA UNPACKER</div>
+  <div class="rail-body"><p class="eyebrow">WORKSPACE</p><p class="rail-selected">Document review</p><p class="rail-note">Aster &amp; Finch · Demo client</p></div>
+  <p class="rail-footer">DESIGN PILOT<br><small>Fictional data · local preview</small></p>
+</aside>
+<main>
+  <header class="mast"><p class="eyebrow">DOCUMENT WORKSPACE <span>/</span> DEC 2026</p><div class="mast-row"><div><h1>Document review</h1><p class="subtitle">Compare extracted amounts with source documents before you export.</p></div><span class="demo">DEMO RECORDS</span></div></header>
+  <div class="summary"><p><strong>4</strong> documents</p><p><strong>2</strong> need attention</p></div>
+  <div class="workspace">
+    <section class="ledger" aria-labelledby="queue-title">
+      <header class="section-head"><div><p class="eyebrow">01 / REVIEW QUEUE</p><h2 id="queue-title">Extracted records</h2></div>
+      <label class="filter"><input type="checkbox" id="attention"> Needs attention only</label></header>
+      <table><caption class="sr-only">Fictional records. Select a document to compare it with its source.</caption><thead><tr><th scope="col">Document</th><th scope="col" class="money">Amount (₹)</th><th scope="col">Status</th></tr></thead><tbody id="rows"></tbody></table>
+      <p class="queue-note">Tab to a document, then press Enter to select it.</p>
+      <p id="review-announcement" class="sr-only" role="status"></p>
+    </section>
+    <section class="source" aria-labelledby="source-title">
+      <header class="section-head"><div><p class="eyebrow">02 / SOURCE PREVIEW</p><h2 id="source-title">Source document</h2></div><span id="page-mark" class="tag"></span></header>
+      <p id="finding" class="finding"></p>
+      <div class="paper-bed"><article class="paper" aria-labelledby="paper-title">
+        <p class="eyebrow">SIMULATED SOURCE · NOT A REAL DOCUMENT</p>
+        <h3 id="paper-title"></h3>
+        <p id="paper-ref" class="paper-ref"></p>
+        <div class="rule"></div><p id="paper-line"></p><p id="paper-total" class="paper-total"></p>
+      </article></div>
+    </section>
+  </div>
+</main>
+</body>
+</html>
