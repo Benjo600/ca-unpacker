@@ -39,6 +39,8 @@ Evidence updated during the **December 10 sprint, extended to 6 p.m. IST**. Base
 
 | [`review/intake-atomic-receipts` · `e273780`](https://github.com/Benjo600/ca-unpacker/commit/e273780a6bf29fc17c3cd50aaf16f6bad27461a3) | Stores the file registration and a stable billing receipt together in a single SQLite transaction. Stacked on `88dea31`; not wired to app or billing sender. | 33 tests passed, including real process exits before and after commit, duplicate replay, scope and migration. Production resume stays open. |
 
+| [`fix/bank-and-grid-source-evidence` · `467bc36`](https://github.com/Benjo600/ca-unpacker/commit/467bc3697f91d2be0a0297751086566ce4a71eef) | Traces accepted/pending bank rows and actual Books/2B matching inputs, including splits and credit notes; marks inferred rows and unconfirmed bank hints. Stacked on period workbook evidence. | 117 focused tests + 7 subtests, including live local SQLite fixture intake and opening the generated workbooks. Broader lineage remains open. |
+
 Related reminder evidence remains on two separate branches: [delivery-status UI · `a3d939f`](https://github.com/Benjo600/ca-unpacker/commit/a3d939f469c621f1c944904aff959aac8a2b1c41) (22 desktop JS tests passed) and [restart and cancellation regression · `14a8168`](https://github.com/Benjo600/ca-unpacker/commit/14a8168af72df34afe942b052a2fe2d3682dd562) (12 focused tests passed; dummy relay only). Neither is needed to reproduce the separate main-branch composition check below.
 
 ## Integrated local check
