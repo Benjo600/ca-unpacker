@@ -238,17 +238,31 @@
       "source": "apps/engine/parsers/bank/parser.py"
     },
     {
-      "id": "bank-not-supported",
-      "title": "Statements that are not read",
-      "tags": ["credit card", "loan", "fd", "demat", "mutual fund", "forex", "not supported"],
+      "id": "credit-card-statements",
+      "title": "Credit card statements",
+      "tags": ["credit card", "credit-card", "card statement", "card transactions", "card purchases"],
       "questions": [
         "can it read a credit card statement",
+        "can I import my HDFC credit card PDF",
+        "does it support card statements",
+        "can it extract credit card purchases and payments"
+      ],
+      "answer": "CA Unpacker can read transaction rows from some credit card statement layouts, including a tested HDFC-style PDF. Import it with your bank documents and review the extracted purchases, payments and refunds against the original. A credit card statement may not have a running balance, so the app does not invent one. Other layouts and low-quality scans are not guaranteed to read correctly.",
+      "steps": [],
+      "related": ["bank-statements", "extraction-review", "unclassified-file"],
+      "source": "apps/engine/tests/test_credit_card_statement.py"
+    },
+    {
+      "id": "bank-not-supported",
+      "title": "Other statement limitations",
+      "tags": ["loan", "fd", "demat", "mutual fund", "forex", "not supported"],
+      "questions": [
         "does it read loan statements",
         "fixed deposit statement",
         "demat statement",
         "mutual fund statement"
       ],
-      "answer": "Credit card, loan, FD/RD, demat and mutual fund statements are not read yet; they usually land as unclassified. A payment gateway or UPI settlement report reads as a bank statement only when it has date, amount and balance columns. Forex statements are detected as multi-currency but are not converted. Being honest here is deliberate: the app does not invent rows for a document type it does not understand.",
+      "answer": "Demat and mutual fund statements are not supported. Loan and FD/RD layouts should be checked against the original rather than assumed to work: a loan statement may be read as a ledger, but PDFs that print EMI and interest separately can double-count amounts. A payment gateway or UPI settlement report reads as a bank statement only when it has date, amount and balance columns. Forex statements are detected as multi-currency but are not converted. Being honest here is deliberate: the app does not invent rows for a document type it does not understand.",
       "steps": [],
       "related": ["bank-statements", "unclassified-file"],
       "source": "docs/COVERAGE-MATRIX.md"
