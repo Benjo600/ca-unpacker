@@ -156,7 +156,7 @@
         "evidence": "11_REPORTS/regrade-shard-0007xx-lowres-after.csv; apps/engine/tests/test_chain_reread.py",
         "before": "five low-res statements: 19 rows vs 18, both totals high by the bridge amount",
         "after": "all five re-graded through the real pipeline: 18/18 rows, exact truth totals, no bridge, one recorded correction each",
-        "note": "the archived shard CSVs still hold the old failures until those five shards are re-graded; that re-grade is the next step"
+        "note": "the five affected shards were re-graded and folded, as recorded in session_state.first_task_done"
       }
     ],
     "open_design_questions": [
