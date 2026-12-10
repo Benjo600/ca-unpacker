@@ -635,6 +635,10 @@ def download_update(
 
     if final.exists():
         if _file_matches(final, size, checksum):
+            # Checking a large cached file can take long enough for Cancel.
+            if _cancelled(cancel_event):
+                _unlink_quiet(partial)
+                raise UpdateCancelled(_CANCELLED_MESSAGE)
             _report(progress_callback, 1.0)
             return final
         _unlink_quiet(final)
@@ -649,22 +653,25 @@ def download_update(
         follow_redirects=False,
     )
     try:
-        _stream_to_partial(
-            active,
-            url,
-            partial,
-            size,
-            checksum,
-            progress_callback,
-            cancel_event,
-        )
+        try:
+            _stream_to_partial(
+                active,
+                url,
+                partial,
+                size,
+                checksum,
+                progress_callback,
+                cancel_event,
+            )
+        finally:
+            if owns_client:
+                active.close()
+        if _cancelled(cancel_event):
+            raise UpdateCancelled(_CANCELLED_MESSAGE)
+        # A file lock or another filesystem error can occur at promotion too.
+        os.replace(partial, final)
     except BaseException:
         _unlink_quiet(partial)
         raise
-    finally:
-        if owns_client:
-            active.close()
-
-    os.replace(partial, final)
     _report(progress_callback, 1.0)
     return final

@@ -762,6 +762,90 @@ class DownloadUpdateTests(_TempLocalAppData):
         self.assertFalse(final.exists())
         self.assertFalse(partial.exists())
 
+    def _synthetic_library(self) -> dict[Path, bytes]:
+        root = self.updates.get_library_path()
+        artifacts = {
+            root / "app.db": b"synthetic workspace database sentinel",
+            root / "settings.json": b'{"output_root":"synthetic-export"}',
+            root / "files" / "dummy" / "statement.pdf": b"synthetic source data",
+            root / "packs" / "dummy" / "result.xlsx": b"synthetic generated workbook",
+        }
+        for path, content in artifacts.items():
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(content)
+        return artifacts
+
+    def test_connection_loss_cleanly_retries_without_writing_client_data(self) -> None:
+        artifacts = self._synthetic_library()
+        payload = b"synthetic installer fixture" * 5000
+        manifest = self.manifest(payload)
+
+        def interrupted(request):
+            def chunks():
+                yield payload[:70_000]
+                raise httpx.ReadError("synthetic interrupted transfer", request=request)
+            return httpx.Response(200, content=chunks())
+
+        progress = []
+        with self.assertRaises(httpx.ReadError):
+            self.updates.download_update(
+                manifest, client=self.client(interrupted), progress_callback=progress.append,
+            )
+        self.assertTrue(any(0 < p < 1 for p in progress))
+        final, partial = self.expected_paths()
+        self.assertFalse(final.exists())
+        self.assertFalse(partial.exists())
+
+        # An abruptly closed process may have left staging bytes behind.
+        partial.write_bytes(b"stale synthetic previous attempt")
+        recovered = self.updates.download_update(
+            manifest, client=self.client(lambda request: httpx.Response(200, content=payload)),
+        )
+        self.assertEqual(recovered.read_bytes(), payload)
+        self.assertFalse(partial.exists())
+        self.assertEqual({p: p.read_bytes() for p in artifacts}, artifacts)
+
+    def test_failed_atomic_promotion_cleans_partial_and_leaves_update_retryable(self) -> None:
+        artifacts = self._synthetic_library()
+        payload = b"synthetic verified installer"
+        manifest = self.manifest(payload)
+        final, partial = self.expected_paths()
+        client = self.client(lambda request: httpx.Response(200, content=payload))
+        with mock.patch.object(self.updates.os, "replace", side_effect=PermissionError("temporary file lock")):
+            with self.assertRaises(PermissionError):
+                self.updates.download_update(manifest, client=client)
+        self.assertFalse(final.exists())
+        self.assertFalse(partial.exists())
+        self.assertEqual(self.updates.download_update(manifest, client=client).read_bytes(), payload)
+        self.assertEqual({p: p.read_bytes() for p in artifacts}, artifacts)
+
+    def test_cancellation_during_cached_checksum_does_not_continue_to_ready(self) -> None:
+        payload = b"cached synthetic verified installer"
+        manifest = self.manifest(payload)
+        final, partial = self.expected_paths()
+        final.parent.mkdir(parents=True, exist_ok=True)
+        final.write_bytes(payload)
+        partial.write_bytes(b"stale staging bytes")
+        cancelled = threading.Event()
+        original_check = self.updates._file_matches
+
+        def verify_and_cancel(*args):
+            result = original_check(*args)
+            cancelled.set()
+            return result
+
+        def no_request(request):
+            raise AssertionError("the verified cached installer needs no network request")
+
+        with mock.patch.object(self.updates, "_file_matches", side_effect=verify_and_cancel):
+            with self.assertRaises(self.updates.UpdateCancelled):
+                self.updates.download_update(
+                    manifest, cancel_event=cancelled, client=self.client(no_request),
+                )
+        self.assertFalse(partial.exists())
+        self.assertEqual(final.read_bytes(), payload)
+        self.assertEqual(self.updates.download_update(manifest, client=self.client(no_request)), final)
+
     def test_existing_verified_file_is_reused_without_a_request(self) -> None:
         content = b"reused-installer" * 10
         final, _partial = self.expected_paths()
