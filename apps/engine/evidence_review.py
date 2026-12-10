@@ -9,6 +9,7 @@ import hashlib
 import json
 import re
 
+from apps.engine.profiles import resolve_profile
 from apps.engine.row_approvals import is_inferred
 
 VERSION = "1"
@@ -298,11 +299,16 @@ def build_review(*, files=(), bank_files=(), books_rows=(), recon_rows=(), amoun
             "truncated": sum(counts.values()) > len(findings), "findings": findings}
 
 
-def profile_signature(client, period):
+def profile_signature(client, period, *, resolved=None):
     facts = [getattr(client, field, None) for field in (
         "profession_key", "profession_label", "entity_type", "gst_registered",
         "gstin", "profile_json", "tolerance_amount", "tolerance_days",
     )]
+    # Only inheriting clients depend on the practice default. Their older
+    # snapshots did not record it and cannot safely be labelled current.
+    if client is not None and not (facts[0] or facts[1]):
+        profile = resolved if resolved is not None else resolve_profile(client)
+        facts.append(profile["profession_key"])
     facts += [getattr(period, field, None) for field in (
         "label", "tolerance_amount_override", "tolerance_days_override",
     )]

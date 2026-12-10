@@ -765,7 +765,7 @@ function fillProfileForm(client) {
 
 function renderTreatment(pack) {
   if (!treatmentBlock) return;
-  const treatment = pack && pack.treatment;
+  const treatment = pack && !pack.profile_review_stale && pack.treatment;
   if (!treatment) {
     treatmentBlock.classList.add("hidden");
     return;
@@ -835,7 +835,7 @@ function renderTreatment(pack) {
 
 function renderFileReview(pack) {
   if (!fileReviewBlock) return;
-  const review = pack && pack.file_review;
+  const review = pack && !pack.profile_review_stale && pack.file_review;
   if (!review) {
     fileReviewBlock.classList.add("hidden");
     return;
@@ -937,10 +937,10 @@ function renderFileReview(pack) {
 function renderFileReviewHint(client, pack) {
   if (!fileReviewBlock) return;
   if (!pack || !pack.exists) return;
-  if (pack.file_review) return;
-  if (!client || !client.profile_is_set) return;
+  if (pack.file_review && !pack.profile_review_stale) return;
+  if (!client || (!client.profile_is_set && !pack.profile_review_stale)) return;
   fileReviewBlock.classList.remove("hidden");
-  fileReviewMetaEl.textContent = client.profile_summary || "Profile set";
+  fileReviewMetaEl.textContent = client.profile_summary || "No profile set";
   fileReviewCountEl.textContent = "Not generated";
   fileReviewCountEl.className = "pill mute";
   fileReviewListEl.innerHTML = "";
@@ -955,8 +955,8 @@ function renderFileReviewHint(client, pack) {
 function renderTreatmentHint(client, pack) {
   if (!treatmentBlock) return;
   if (!pack || !pack.exists) return;
-  if (pack.treatment) return;
-  if (!client || !client.profile_is_set) return;
+  if (pack.treatment && !pack.profile_review_stale) return;
+  if (!client || (!client.profile_is_set && !pack.profile_review_stale)) return;
   treatmentBlock.classList.remove("hidden");
   treatmentMetaEl.textContent = client.profile_summary || "Profile set";
   treatmentCountEl.textContent = "Not generated";
@@ -5747,7 +5747,7 @@ profileForm.addEventListener("submit", async (event) => {
   renderClients(result.clients || []);
   if (profileNoteEl) {
     profileNoteEl.textContent =
-      "Saved. Open a period and re-parse it to refresh that period's treatment notes.";
+      "Saved. Open a period and re-parse it to refresh its document checks and treatment notes.";
   }
 });
 
