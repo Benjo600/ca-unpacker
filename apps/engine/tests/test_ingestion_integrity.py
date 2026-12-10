@@ -251,6 +251,75 @@ class DuplicateContentTests(unittest.TestCase):
         self.assertEqual([item["name"] for item in skipped], ["statement.pdf"])
         self.assertEqual(report.get("intake_accepted_count"), 0)
 
+    def test_a_readme_is_named_in_the_import_outcome_not_dropped(self) -> None:
+        from apps.engine.dump import get_job, ingest_paths, list_period_files, start_job
+
+        period = self._period()
+        folder = Path(self._tmp.name) / "client-folder"
+        folder.mkdir()
+        (folder / "statement.pdf").write_bytes(
+            pdf_with_text(
+                [
+                    "HDFC Bank Statement",
+                    "Account Number 50100123456789",
+                    "IFSC HDFC0001234",
+                    "Opening Balance 1,000.00",
+                    "01/07/2026 UPI 100.00 1,100.00",
+                    "Closing Balance 1,100.00",
+                ]
+            )
+        )
+        (folder / "readme.txt").write_text("Notes for the CA\n", encoding="utf-8")
+
+        first = start_job(period["id"])
+        ingest_paths(first["id"], [str(folder)])
+        # A second drop of the same folder is the case the CA saw: everything
+        # else is "already in this period", and the readme used to disappear.
+        second = start_job(period["id"])
+        ingest_paths(second["id"], [str(folder)])
+
+        files = list_period_files(period["id"])
+        self.assertEqual([row["original_name"] for row in files], ["statement.pdf"])
+
+        report = get_job(second["id"]) or {}
+        # A readme is not a document, so it is never stored and never counted...
+        self.assertEqual(report["intake_accepted_count"], 0)
+        # ...but it is named with a reason, and it is not called a duplicate.
+        self.assertEqual(
+            [item["name"] for item in report["skipped_duplicates"]], ["statement.pdf"]
+        )
+        self.assertEqual(
+            report["skipped_non_documents"],
+            [{"name": "readme.txt", "reason": "this is a readme note, not an accounting document"}],
+        )
+        warnings = " ".join(report["warnings"])
+        self.assertIn("readme.txt", warnings)
+        self.assertIn("not an accounting document", warnings)
+        self.assertIn("not imported", warnings)
+
+    def test_preflight_names_the_files_it_will_not_import(self) -> None:
+        from apps.engine.dump import preflight_paths
+
+        folder = Path(self._tmp.name) / "mixed"
+        folder.mkdir()
+        (folder / "statement.pdf").write_bytes(pdf_with_text(["Opening Balance 1,000.00"]))
+        (folder / "readme.md").write_text("# notes\n", encoding="utf-8")
+        (folder / "Thumbs.db").write_bytes(b"cache")
+
+        result = preflight_paths([str(folder)])
+
+        self.assertEqual([path.name for path in result.paths], ["statement.pdf"])
+        # Directory order is not guaranteed, so compare without relying on it.
+        self.assertEqual(
+            sorted(item["name"] for item in result.skipped), ["Thumbs.db", "readme.md"]
+        )
+        self.assertEqual(
+            {item["name"]: item["reason"] for item in result.skipped}["readme.md"],
+            "this is a readme note, not an accounting document",
+        )
+        # The banner counts stay true: nothing skipped is claimed as accepted.
+        self.assertEqual(result.accepted_count, 1)
+
     def test_different_content_is_not_flagged(self) -> None:
         from apps.engine.dump import ingest_paths, list_period_files, start_job
 

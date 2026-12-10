@@ -12,7 +12,7 @@ from sqlalchemy.engine import Connection, Engine
 from sqlalchemy.sql.schema import MetaData
 
 BASELINE_SCHEMA_VERSION = 1
-LATEST_SCHEMA_VERSION = 10
+LATEST_SCHEMA_VERSION = 11
 
 _log = logging.getLogger(__name__)
 
@@ -241,6 +241,33 @@ def _migrate_v9_to_v10(connection: Connection) -> None:
     )
 
 
+def _migrate_v10_to_v11(connection: Connection) -> None:
+    """Name the files intake sees but does not import.
+
+    A folder holding a readme used to lose it without a word: the summary said
+    only that the other files were already in the period. The names and the
+    one-line reason are kept here so the import outcome can say what happened
+    (additive, default empty; existing jobs keep their empty list).
+    """
+    existing = {
+        row[0]
+        for row in connection.exec_driver_sql(
+            "SELECT name FROM sqlite_master WHERE type = 'table'"
+        )
+    }
+    if "jobs" not in existing:
+        return
+    present = {
+        row[1] for row in connection.exec_driver_sql("PRAGMA table_info(jobs)")
+    }
+    if "intake_skipped_names_json" in present:
+        return
+    connection.exec_driver_sql(
+        "ALTER TABLE jobs ADD COLUMN intake_skipped_names_json VARCHAR "
+        "NOT NULL DEFAULT '[]'"
+    )
+
+
 MIGRATION_STEPS: Mapping[int, Migration] = {
     2: _migrate_v1_to_v2,
     3: _migrate_v2_to_v3,
@@ -251,6 +278,7 @@ MIGRATION_STEPS: Mapping[int, Migration] = {
     8: _migrate_v7_to_v8,
     9: _migrate_v8_to_v9,
     10: _migrate_v9_to_v10,
+    11: _migrate_v10_to_v11,
 }
 
 

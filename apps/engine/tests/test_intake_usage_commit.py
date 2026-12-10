@@ -202,7 +202,11 @@ def test_v9_database_migrates_without_backfilling_usage(candidate):
         connection.execute("UPDATE schema_version SET version = 9")
         connection.commit()
     assert receipts.pending(scope) == []
-    assert path.with_name("app.db.v9-to-v10.backup").is_file()
+    # The upgrade runs from v9 to whatever this build writes, so the backup is
+    # named for that target rather than a fixed version.
+    from apps.engine.migrations import LATEST_SCHEMA_VERSION
+
+    assert path.with_name(f"app.db.v9-to-v{LATEST_SCHEMA_VERSION}.backup").is_file()
     with get_session() as session:
         assert session.query(IntakeReceipt).count() == 0
         row = session.get(StoredFile, item)

@@ -271,6 +271,96 @@ class PackFolderNamingTests(unittest.TestCase):
         self.assertEqual(dest.name, f"Jul 2026 ({period.id})")
         self.assertTrue((plain / "my-own-notes.txt").is_file())
 
+    def _legacy_numbered_folder(self, period, *, pack: bool = False):
+        """A period stored under the old unconditional "Jul 2026 (8)" name."""
+        from apps.engine.db import get_session
+        from apps.engine.settings import set_output_root
+
+        root = Path(self._tmp) / "out"
+        set_output_root(str(root))
+        numbered = root / "Mehta Trading Co" / f"Jul 2026 ({period.id})"
+        numbered.mkdir(parents=True)
+        if pack:
+            (numbered / "Bank_Statement_Cleaned.xlsx").write_bytes(b"previous pack")
+            (numbered / "pack_summary.json").write_text(
+                json.dumps({"period_id": period.id, "generation": "2026-07-31T10:00:00"}),
+                encoding="utf-8",
+            )
+        # What an older build wrote into the period row.
+        period.output_dir = f"Mehta Trading Co/Jul 2026 ({period.id})"
+        get_session().commit()
+        return root, numbered
+
+    def test_a_legacy_numbered_period_takes_the_clean_name_on_the_next_pack(self) -> None:
+        from apps.engine.settings import isolated_period_output_dir
+
+        period = self._period()
+        root, numbered = self._legacy_numbered_folder(period, pack=True)
+
+        dest = isolated_period_output_dir(period, create=True)
+
+        self.assertEqual(dest.name, "Jul 2026")
+        self.assertEqual(dest.parent.name, "Mehta Trading Co")
+        # The old folder and its workbook came with the period instead of being
+        # left behind, so one client still owns exactly one July folder.
+        self.assertFalse(numbered.exists())
+        self.assertTrue((dest / "Bank_Statement_Cleaned.xlsx").is_file())
+        self.assertEqual(period.output_dir, "Mehta Trading Co/Jul 2026")
+        self.assertEqual(isolated_period_output_dir(period), dest)
+
+    def test_a_renamed_folder_is_recognised_when_the_note_was_not_saved(self) -> None:
+        """A half-finished rename must not recreate the numbered folder."""
+        from apps.engine.db import get_session
+        from apps.engine.settings import isolated_period_output_dir
+
+        period = self._period()
+        _root, numbered = self._legacy_numbered_folder(period, pack=True)
+        dest = isolated_period_output_dir(period, create=True)
+        self.assertEqual(dest.name, "Jul 2026")
+        # The folder moved but the row still carries the old name.
+        period.output_dir = f"Mehta Trading Co/Jul 2026 ({period.id})"
+        get_session().commit()
+
+        again = isolated_period_output_dir(period, create=True)
+
+        self.assertEqual(again, dest)
+        self.assertFalse(numbered.exists())
+        self.assertEqual(period.output_dir, "Mehta Trading Co/Jul 2026")
+
+    def test_a_numbered_period_keeps_its_name_when_another_period_owns_the_plain_one(self) -> None:
+        from apps.engine.db import Period, get_session
+        from apps.engine.settings import isolated_period_output_dir
+
+        period = self._period()
+        root, numbered = self._legacy_numbered_folder(period, pack=True)
+        # A second client whose name collapses to the same folder name, as
+        # "A/B Traders" and "A B Traders" do: both want "Jul 2026".
+        other_id = self._period("Mehta Trading Co.").id
+        session = get_session()
+        session.get(Period, other_id).output_dir = "Mehta Trading Co/Jul 2026"
+        session.commit()
+
+        dest = isolated_period_output_dir(period, create=True)
+
+        self.assertEqual(dest, numbered)
+        self.assertEqual(period.output_dir, f"Mehta Trading Co/Jul 2026 ({period.id})")
+
+    def test_a_numbered_period_keeps_its_name_when_the_plain_folder_holds_a_user_file(self) -> None:
+        from apps.engine.settings import isolated_period_output_dir
+
+        period = self._period()
+        root, numbered = self._legacy_numbered_folder(period, pack=True)
+        plain = root / "Mehta Trading Co" / "Jul 2026"
+        plain.mkdir(parents=True)
+        (plain / "my-own-notes.txt").write_text("not the app's", encoding="utf-8")
+
+        dest = isolated_period_output_dir(period, create=True)
+
+        self.assertEqual(dest, numbered)
+        self.assertEqual(period.output_dir, f"Mehta Trading Co/Jul 2026 ({period.id})")
+        self.assertTrue((plain / "my-own-notes.txt").is_file())
+        self.assertTrue((numbered / "Bank_Statement_Cleaned.xlsx").is_file())
+
     def test_the_chosen_folder_is_remembered_and_survives_a_rename(self) -> None:
         from apps.engine.clients import update_client_identity
         from apps.engine.settings import isolated_period_output_dir, set_output_root

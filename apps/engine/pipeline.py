@@ -1950,6 +1950,32 @@ def _sample_review_rows(rows: list[dict], limit: int) -> tuple[list[dict], int, 
     )
 
 
+def _preview_display_names(groups: list[dict]) -> list[dict]:
+    """Give every preview section a heading a person can tell apart.
+
+    One period can hold two documents with the same name and different content
+    (intake keeps both), so the section header repeated the raw name twice and
+    only the row count differed. Repeated names are numbered in file order; a
+    name that appears once is returned exactly as it is.
+    """
+    totals: dict[str, int] = {}
+    for group in groups:
+        key = group["filename"].casefold()
+        totals[key] = totals.get(key, 0) + 1
+    seen: dict[str, int] = {}
+    for group in groups:
+        name = group["filename"]
+        key = name.casefold()
+        # Windows compares names without case, so "DAYBOOK.XML" and
+        # "daybook.xml" are two copies of one name to the person reading.
+        if totals.get(key, 0) < 2:
+            group["display_name"] = name
+            continue
+        seen[key] = seen.get(key, 0) + 1
+        group["display_name"] = f"{name} ({seen[key]} of {totals[key]})"
+    return groups
+
+
 def get_period_preview(period_id: int, limit: int = 8) -> dict:
     lock = _pack_lock(period_id)
     if not lock.acquire(blocking=False):
@@ -2030,7 +2056,10 @@ def _get_period_preview_locked(period_id: int, limit: int = 8) -> dict:
                     "preview": preview,
                 }
             )
-        return {"files": files, "pack_generation": summary["generation"]}
+        # File order, not first-row order: the numbering below is only stable
+        # if the sections are in the same order on every rebuild.
+        files.sort(key=lambda group: (group["file_id"], group["kind"]))
+        return {"files": _preview_display_names(files), "pack_generation": summary["generation"]}
     finally:
         session.close()
 

@@ -343,16 +343,59 @@ def _plain_period_folder_is_free(period, plain: Path, root: Path) -> bool:
     instead of producing ``Jul 2026 (8)`` on the second attempt.
     """
     folder = root / plain
-    if not folder.exists():
-        return True
-    owner = _period_folder_owner(folder)
-    if owner is not None:
-        return owner == int(period.id)
+    if folder.exists():
+        owner = _period_folder_owner(folder)
+        if owner is not None:
+            return owner == int(period.id)
+    # Checked before the folder exists on disk: another period may already
+    # record this name as its own without having written the folder yet, and
+    # two clients must never share one pack folder.
     if _period_folder_claimed_elsewhere(period, plain):
         return False
+    if not folder.exists():
+        return True
     from apps.engine.pack.names import holds_only_pack_outputs
 
     return holds_only_pack_outputs(folder)
+
+
+def _reclaim_plain_period_folder(
+    period, relative: Path, client_name: str, period_label: str, root: Path
+) -> Path | None:
+    """The clean folder a period stored under the old `` (<id>)`` name may move to.
+
+    The ``(period id)`` suffix used to be unconditional, and a remembered
+    ``output_dir`` is never revisited, so a period that got ``Jul 2026 (8)`` once
+    kept that name for good - every CA who saw it read it as the eighth copy of
+    July. The plain name is taken back only when it is demonstrably available and
+    the numbered folder holds nothing but this app's own outputs. A folder that
+    holds another period's pack or a file the CA put there is never moved, and in
+    that case the period keeps the name it already has.
+    """
+    client_part = safe_folder_name(client_name) if client_name else f"Client {period.client_id}"
+    period_part = safe_folder_name(period_label) if period_label else "Period"
+    numbered = Path(client_part) / f"{period_part} ({period.id})"
+    if relative != numbered:
+        return None
+    plain = Path(client_part) / period_part
+    if not _plain_period_folder_is_free(period, plain, root):
+        return None
+    plain_folder = root / plain
+    if plain_folder.exists():
+        # Already this period's own folder (a rename whose note was not saved,
+        # or an older build's interrupted run): adopt it, move nothing.
+        if _period_folder_owner(plain_folder) == int(period.id):
+            return plain
+        # Two of this app's own packs cannot be merged without choosing which
+        # workbook is current, so nothing is touched.
+        return None
+    numbered_folder = root / numbered
+    if numbered_folder.exists():
+        from apps.engine.pack.names import holds_only_pack_outputs
+
+        if not holds_only_pack_outputs(numbered_folder):
+            return None
+    return plain
 
 
 def _period_folder_claimed_elsewhere(period, plain: Path) -> bool:
@@ -446,8 +489,11 @@ def isolated_period_output_dir(period, *, create: bool = False) -> Path:
     """Address a pack by library, client and immutable period identity.
 
     A period keeps the folder it was first given. New periods get a readable
-    ``<client>/<period> (<id>)`` path; anything written before that change keeps
-    resolving through the old opaque path, so no existing pack moves.
+    ``<client>/<period>`` path; anything written before that change keeps
+    resolving through the old opaque path, so no existing pack moves. A period
+    still stored under the old ``<client>/<period> (<id>)`` name reclaims the
+    clean name when it is next written (``create``), and only when that folder
+    is free or holds nothing but this app's own files.
     """
     if period is None or not period.client_id or not period.id or period.created_at is None:
         raise OSError("That client period could not be found.")
@@ -475,6 +521,24 @@ def isolated_period_output_dir(period, *, create: bool = False) -> Path:
                     _remember_period_dir(period, relative)
             else:
                 relative = legacy
+    elif create:
+        reclaimed = _reclaim_plain_period_folder(
+            period, relative, _period_client_name(period), period.label, root
+        )
+        if reclaimed is not None:
+            numbered_folder, plain_folder = root / relative, root / reclaimed
+            moved = True
+            if not plain_folder.exists() and numbered_folder.exists():
+                try:
+                    # Move the folder itself: the pack and any Reconciliation
+                    # workbook travel with it, and deleting the client still
+                    # removes this period's client data from disk.
+                    numbered_folder.rename(plain_folder)
+                except OSError:
+                    moved = False  # it stays where it is; the note still matches
+            if moved:
+                relative = reclaimed
+                _remember_period_dir(period, relative)
     folder = root
     for part in relative.parts:
         folder = folder / part

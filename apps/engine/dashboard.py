@@ -11,6 +11,10 @@ from apps.engine.recon_workflows import latest_reconciliation_summary
 
 _ATTENTION_OUTCOMES = {"needs_review", "failed", "unclassified"}
 _RECENT_LIMIT = 8
+# Recent activity is scanned deeper than it is shown: a run that processed
+# nothing is noise (a re-dropped folder, a refused batch), and skipping those
+# must not leave the panel short when real runs exist further back.
+_RECENT_SCAN = _RECENT_LIMIT * 4
 
 
 def _outcome_counts(files: list[StoredFile]) -> dict[str, int]:
@@ -95,7 +99,7 @@ def get_dashboard() -> dict:
             .join(Period, Job.period_id == Period.id)
             .join(Client, Job.client_id == Client.id)
             .order_by(Job.created_at.desc(), Job.id.desc())
-            .limit(_RECENT_LIMIT)
+            .limit(_RECENT_SCAN)
             .all()
         )
         job_files: dict[int, dict[str, int]] = {}
@@ -179,6 +183,12 @@ def get_dashboard() -> dict:
                     "unclassified": 0,
                 },
             )
+            # A run that left no document behind did no work: "Completed with
+            # warnings · 0 files · 0 / 0 Processed" fills the panel with rows
+            # that cannot be acted on. A *failed* run that did store files is
+            # kept, because its files are exactly what the CA has to look at.
+            if not sum(counts.values()):
+                continue
             activity.append(
                 {
                     "job_id": job.id,
@@ -196,6 +206,8 @@ def get_dashboard() -> dict:
                     "error_message": job.error_message or "",
                 }
             )
+            if len(activity) >= _RECENT_LIMIT:
+                break
 
         files_by_period = {}
         for row in files:

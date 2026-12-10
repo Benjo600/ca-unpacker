@@ -108,6 +108,20 @@ def test_gst_review_and_unverified_inputs_never_claim_compliance():
     assert report["kind"] == "advisory"
     assert report["finding_counts"] == {"needs_evidence": 1, "review": 1}
     assert rule(report, "gst_purchase_support")[0]["sources"] == ["invoice.pdf#p4"]
+    unverified = rule(report, "document_unverified")[0]
+    # The collapsed row has to say which document it is about, or ten findings
+    # read as ten copies of one sentence.
+    assert unverified["title"] == "tax.pdf — a source was not verified"
+    assert unverified["state"] == "needs_evidence"
+    assert unverified["detail"] == "Unread"
+
+
+def test_unverified_source_without_a_name_still_reads_as_a_sentence():
+    f = SimpleNamespace(parse_outcome="unclassified", original_name="", parse_reason_message="")
+    report = build_review(files=[f])
+    (finding,) = rule(report, "document_unverified")
+    assert finding["title"] == "A source was not verified"
+    assert finding["detail"] == "This document has no verified extracted data."
 
 
 def test_snapshot_is_not_current_when_a_source_is_removed_or_replaced():

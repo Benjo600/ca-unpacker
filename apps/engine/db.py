@@ -102,6 +102,12 @@ class Job(Base):
     intake_duplicate_names_json: Mapped[str] = mapped_column(
         String, default="[]", server_default=text("'[]'")
     )
+    #: Files intake never imports because they are not documents (a readme, a
+    #: Windows cache file), stored as a JSON list of ``{"name", "reason"}`` so
+    #: the import summary can name them instead of dropping them silently.
+    intake_skipped_names_json: Mapped[str] = mapped_column(
+        String, default="[]", server_default=text("'[]'")
+    )
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 

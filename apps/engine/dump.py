@@ -49,6 +49,14 @@ INTERRUPTED_MESSAGE = (
 )
 STALE_JOB_MINUTES = 30
 _SKIP_NAMES = {"readme.md", "readme.txt", "thumbs.db", "desktop.ini"}
+# A name on this list is never imported. Saying why, in the import outcome, is
+# the difference between "where did my readme go?" and a run the CA trusts.
+_SKIP_REASONS = {
+    "readme.md": "this is a readme note, not an accounting document",
+    "readme.txt": "this is a readme note, not an accounting document",
+    "thumbs.db": "this is a Windows thumbnail cache, not a document",
+    "desktop.ini": "this is a Windows folder setting, not a document",
+}
 _ACTIVE_JOB_STATUSES = ("queued", "routing", "parsing", "cancel_requested")
 _FILE_OUTCOMES = ("processed", "needs_review", "failed", "unclassified")
 _CANCEL_MESSAGE = "Processing was cancelled. Files already read were kept."
@@ -84,6 +92,10 @@ class IntakePreflight:
     # One entry per archive that was opened: name, files inside, and every member
     # that was deliberately not taken (hidden, nested, oversized, encrypted).
     archives: list[dict] = field(default_factory=list)
+    # Files intake recognises as "not a document" (a readme, a Windows cache
+    # file) and never imports: name plus a one-line reason, so the import
+    # summary can name them instead of leaving the CA to wonder.
+    skipped: list[dict] = field(default_factory=list)
 
 
 def _file_dict(row: StoredFile) -> dict:
@@ -229,6 +241,24 @@ def get_job(job_id: int) -> dict | None:
             skipped_duplicates = []
         if not isinstance(skipped_duplicates, list):
             skipped_duplicates = []
+        # Separate from the duplicates on purpose: these files were never in
+        # the period, they were recognised as "not a document" and left out.
+        # Telling the CA which ones, and why, is what keeps the count honest.
+        try:
+            skipped_non_documents = json.loads(
+                getattr(job, "intake_skipped_names_json", "[]") or "[]"
+            )
+        except (TypeError, ValueError):
+            skipped_non_documents = []
+        if not isinstance(skipped_non_documents, list):
+            skipped_non_documents = []
+        skipped_non_documents = [
+            item for item in skipped_non_documents if isinstance(item, dict) and item.get("name")
+        ]
+        extra.extend(
+            f"{item['name']}: {item.get('reason') or 'this is not a document'}, so it was not imported."
+            for item in skipped_non_documents
+        )
         report = load_report(job.period_id)
         return {
             "api_version": 1,
@@ -248,6 +278,7 @@ def get_job(job_id: int) -> dict | None:
                 file.processed_at.replace(tzinfo=None) >= job.created_at.replace(tzinfo=None)
             ),
             "skipped_duplicates": skipped_duplicates,
+            "skipped_non_documents": skipped_non_documents,
             "outcome_counts": _outcome_counts(files),
             "files": file_dicts,
             "warnings": _warnings_from_files(file_dicts, extra),
@@ -262,7 +293,16 @@ class IntakeScanLimit(ValueError):
     pass
 
 
-def _intake_candidates(raw_paths, *, allow_missing=False, check_cancel=None):
+def _note_ignored(name: str, skipped: list[dict] | None) -> None:
+    """Record a file that intake deliberately does not treat as a document."""
+    if skipped is None:
+        return
+    entry = {"name": name, "reason": _SKIP_REASONS.get(name.lower(), "this is not a document")}
+    if entry not in skipped:
+        skipped.append(entry)
+
+
+def _intake_candidates(raw_paths, *, allow_missing=False, check_cancel=None, skipped=None):
     """Walk directory entries lazily, with bounded work even in mostly empty trees."""
     visited = 0
 
@@ -282,6 +322,8 @@ def _intake_candidates(raw_paths, *, allow_missing=False, check_cancel=None):
                 for entry in entries:
                     tick()
                     if entry.name.startswith(".") or entry.name.lower() in _SKIP_NAMES | {"__macosx"}:
+                        if entry.name.lower() in _SKIP_NAMES:
+                            _note_ignored(entry.name, skipped)
                         continue
                     try:
                         # Never follow directory links or Windows junctions.
@@ -317,6 +359,8 @@ def _intake_candidates(raw_paths, *, allow_missing=False, check_cancel=None):
         tick()
         path = Path(raw)
         if path.name.startswith(".") or path.name.lower() in _SKIP_NAMES:
+            if path.name.lower() in _SKIP_NAMES:
+                _note_ignored(path.name, skipped)
             continue
         if any(part.lower() == "__macosx" for part in path.parts):
             continue
@@ -370,7 +414,10 @@ def preflight_paths(
     collected: list[Path] = []
     seen: set[str] = set()
     discovered_count = 0
-    for path in _intake_candidates(raw_paths, allow_missing=allow_missing, check_cancel=check_cancel):
+    skipped: list[dict] = []
+    for path in _intake_candidates(
+        raw_paths, allow_missing=allow_missing, check_cancel=check_cancel, skipped=skipped
+    ):
         discovered_count += 1
         key = _intake_key(path)
         if key in seen:
@@ -397,6 +444,7 @@ def preflight_paths(
         discovered_count=max(discovered_count, len(collected)),
         accepted_count=len(collected),
         archives=archive_reports,
+        skipped=skipped,
     )
 
 
@@ -889,6 +937,7 @@ def _ingest_paths_claimed(job_id: int, paths: list[str]) -> dict:
         job.intake_discovered_count = preflight.discovered_count
         job.intake_accepted_count = accepted_count
         job.intake_duplicate_names_json = json.dumps(already_present[:50])
+        job.intake_skipped_names_json = json.dumps(preflight.skipped[:50])
         manifest = []
         for source, digest in to_copy:
             mime, _ = mimetypes.guess_type(source.name)

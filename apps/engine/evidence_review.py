@@ -108,7 +108,13 @@ def build_review(*, files=(), bank_files=(), books_rows=(), recon_rows=(), amoun
 
     for f in files:
         if f.parse_outcome in _ABSENT:
-            add("document_unverified", "needs_evidence", "A source was not verified",
+            # The review list shows titles only until a row is opened. Ten
+            # identical "A source was not verified" rows told the CA nothing
+            # about which document needed attention, so the file it concerns is
+            # named here. The detail and the question below stay unchanged.
+            name = _text(f.original_name, 120)
+            add("document_unverified", "needs_evidence",
+                f"{name} — a source was not verified" if name else "A source was not verified",
                 _text(f.parse_reason_message) or "This document has no verified extracted data.",
                 "Can you supply a readable copy or confirm what this file is?", (f.original_name,))
 
