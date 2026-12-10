@@ -1,5 +1,6 @@
 import hashlib
 import json
+import os
 import tempfile
 import unittest
 from pathlib import Path
@@ -188,6 +189,78 @@ class GstrEvidencePackTests(unittest.TestCase):
             safety.seal_pack_publish(live, stage, {"pack_summary.json"})
             safety.recover_interrupted_publish(live, "test-A")
             self.assertEqual({item.name for item in live.iterdir()}, {"pack_summary.json"})
+
+
+    def test_real_tally_intake_preserves_only_contributing_original_file_references(self):
+        from openpyxl import load_workbook
+
+        from apps.engine.clients import create_client
+        from apps.engine.db import StoredFile, get_session, reset_engine
+        from apps.engine.dump import ingest_paths, start_job
+        from apps.engine.firm import save_firm
+        from apps.engine.periods import create_period
+        from apps.engine.pipeline import get_period_pack
+        from apps.engine.tests.test_gstr_json import CLIENT_GSTIN, TALLY_PACK_XML
+
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, {"LOCALAPPDATA": tmp}):
+            reset_engine()
+            try:
+                source_a = Path(tmp) / "Tally_Sales_A.xml"
+                source_b = Path(tmp) / "Tally_Sales_B.xml"
+                source_a.write_text(TALLY_PACK_XML, encoding="utf-8")
+                source_b.write_text(
+                    TALLY_PACK_XML.replace("SAL-CLEAN", "SAL-SECOND").replace("SAL-NO-RATE", "SAL-FLAG-SECOND"),
+                    encoding="utf-8",
+                )
+                expected_digests = {hashlib.sha256(p.read_bytes()).hexdigest() for p in (source_a, source_b)}
+                save_firm("Synthetic evidence test")
+                client = create_client("Synthetic client", gstin=CLIENT_GSTIN)
+                period = create_period(client["id"], "Jul 2026")
+                job = start_job(period["id"])
+                ingest_paths(job["id"], [str(source_a), str(source_b)])
+
+                pack = get_period_pack(period["id"])
+                outputs = {out["key"]: Path(out["path"]) for out in pack["outputs"]}
+                evidence_text = outputs["gstr_export_evidence"].read_text(encoding="utf-8")
+                self.assertNotIn("Tally_Sales_A.xml", evidence_text)
+                self.assertNotIn("SAL-NO-RATE", evidence_text)
+                exports = {item["format"]: item for item in json.loads(evidence_text)["exports"]}
+                with get_session() as session:
+                    stored = {
+                        row.id: row.content_sha256
+                        for row in session.query(StoredFile).filter_by(period_id=period["id"])
+                    }
+                self.assertEqual(set(stored.values()), expected_digests)
+                for key, item in exports.items():
+                    self.assertEqual(item["payload_sha256"], hashlib.sha256(outputs[key].read_bytes()).hexdigest())
+                    refs = item["source_records"]
+                    self.assertEqual(len(refs), 2)
+                    self.assertEqual({ref["source_content_sha256"] for ref in refs.values()}, expected_digests)
+                    for ref in refs.values():
+                        self.assertEqual(ref["extracted_row_ordinal"], 1)
+                        self.assertEqual(stored[ref["workspace_file_id"]], ref["source_content_sha256"])
+                summary_export = exports["gstr_3b_json"]
+                self.assertCountEqual(
+                    summary_export["payload_pointers"]["/sup_details/osup_det"],
+                    [int(index) for index in summary_export["source_records"]],
+                )
+                gstr1 = json.loads(outputs["gstr_1_json"].read_text(encoding="utf-8"))
+                self.assertEqual(
+                    {invoice["inum"] for group in gstr1["b2b"] for invoice in group["inv"]},
+                    {"SAL-CLEAN", "SAL-SECOND"},
+                )
+                gstr3b = json.loads(outputs["gstr_3b_json"].read_text(encoding="utf-8"))
+                self.assertEqual(gstr3b["sup_details"]["osup_det"]["iamt"], 360)
+                summary = json.loads((Path(pack["path"]) / "pack_summary.json").read_text(encoding="utf-8"))
+                self.assertEqual(summary["gstr_json"]["evidence_file"], EVIDENCE_NAME)
+                self.assertEqual(summary["gstr_json"]["counts"]["excluded"], 2)
+                workbook = load_workbook(outputs["gstr_cannot_include"], read_only=True)
+                try:
+                    self.assertIn("Cannot include", workbook.sheetnames)
+                finally:
+                    workbook.close()
+            finally:
+                reset_engine()
 
 
 if __name__ == "__main__":
