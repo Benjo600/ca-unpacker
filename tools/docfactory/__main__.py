@@ -283,12 +283,14 @@ def cmd_grade(args: argparse.Namespace) -> int:
     for record in records:
         directory = root / record["path"]
         destination = results / f"{record['shard']}.csv"
+        field_destination = results / f"{record['shard']}.field-accuracy.json"
         marker = directory / MARKER_NAME
         if (
             not args.force
             and destination.exists()
             and marker.exists()
             and report_is_current(destination, marker)
+            and report_is_current(field_destination, marker)
         ):
             # A finished report is as good as a finished shard: re-grading a
             # long batch must pick up where it stopped, not start over.
@@ -318,6 +320,9 @@ def cmd_grade(args: argparse.Namespace) -> int:
         report = directory / "corpus_report.csv"
         if report.exists():
             shutil.move(str(report), destination)
+        field_report = directory / "corpus_field_accuracy.json"
+        if field_report.exists():
+            shutil.move(str(field_report), field_destination)
         # corpus_run also writes an HTML gallery into the folder it graded; the
         # shard folder should hold documents and truth, nothing else.
         (directory / "corpus_report.html").unlink(missing_ok=True)

@@ -118,6 +118,24 @@ Reasons:
    process; a module lookup answers in ~2 ms and a broken engine now fails
    loudly at OCR time instead of downgrading a batch to "not asserted".
 
+## Transaction field accuracy
+
+The corpus runner writes `corpus_field_accuracy.json` in addition to the
+existing file-level pass/fail report. Factory grading keeps a per-shard JSON
+copy, and `factory_report.py` rolls fresh and archived measurement CSVs into
+one table by document family and truth origin.
+
+Each field is shown as correct values divided by all annotated expected values
+on measured documents. Missing or ambiguous rows stay in the denominator;
+extra and inferred rows are shown separately. Exact rows align once each, and
+a non-exact row aligns only if two trusted fields identify a unique counterpart
+on both sides. An unavailable OCR engine excludes that document explicitly.
+Synthetic bank scans with amounts-only annotations do not claim narration
+accuracy. Unsupported or older manifests without row facts report no measurement.
+
+These are synthetic regression scores for annotated bank and vendor statements,
+not production accuracy or evidence from independently anonymized documents.
+
 ## Defects found by the first batch1. **Vendor statements were reported as "unclassified".** `outcomes._PARSERS`
    had no `vendor_statement` entry, so a successfully parsed statement carried
    the unclassified outcome. Fixed; regression test in `test_outcomes.py`.

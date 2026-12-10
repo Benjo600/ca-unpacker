@@ -24,6 +24,8 @@ from collections import Counter
 from datetime import datetime, timezone
 from pathlib import Path
 
+from tools.docfactory.field_accuracy import FIELDS, summarize_fields
+
 try:
     from tools.docfactory.config import default_root
 except ImportError:  # run from the repo root without the package importable
@@ -118,6 +120,19 @@ def failure_reasons(rows: list[dict]) -> list[dict]:
     return [{"reason": reason, "count": count} for reason, count in reasons.most_common(20)]
 
 
+def _row_measurements(rows):
+    for row in rows:
+        try:
+            measurement = json.loads(row.get("field_accuracy") or "null")
+        except (TypeError, ValueError):
+            measurement = None
+        yield measurement or {
+            "family": row.get("family") or "unknown",
+            "truth_origin": "unlabelled",
+            "status": "not_annotated",
+        }
+
+
 def build_snapshot(rows: list[dict]) -> dict:
     counts = Counter(row["result"] for row in rows)
     asserted = len(rows) - counts.get(SKIP, 0)
@@ -131,6 +146,7 @@ def build_snapshot(rows: list[dict]) -> dict:
         "accuracy": round(counts.get(PASS, 0) / asserted, 6) if asserted else None,
         "by_family": summarise(rows, "family"),
         "by_kind": summarise(rows, "expected_kind"),
+        "field_accuracy": summarize_fields(_row_measurements(rows)),
         "failure_reasons": failure_reasons(rows),
     }
 
@@ -157,6 +173,30 @@ def _table(rows: list[dict], key: str) -> str:
     return "\n".join((head, rule, body)) if body else "(no graded documents yet)"
 
 
+def _field_table(report: dict) -> str:
+    lines = [
+        "| Family | Truth origin | Documents graded / total | Date | Narration | Amount | Missing rows | Extra rows | Ambiguous truth rows | No OCR |",
+        "|---|---|---:|---:|---:|---:|---:|---:|---:|---:|",
+    ]
+    for row in report.get("families", []):
+        fields = []
+        for field in FIELDS:
+            score = row["fields"][field]
+            expected = score["expected"]
+            fields.append(
+                f"{score['correct']:,}/{expected:,} ({_fmt(score['accuracy'])})"
+                if expected else "not measured"
+            )
+        cells = (
+            str(row["family"]).replace("|", "\\|"), str(row["truth_origin"]).replace("|", "\\|"),
+            f"{row['measured_documents']:,}/{row['documents']:,}", *fields,
+            f"{row['missing_rows']:,}", f"{row['extra_rows']:,}",
+            f"{row['ambiguous_truth_rows']:,}", f"{row['ocr_unavailable_documents']:,}",
+        )
+        lines.append("| " + " | ".join(cells) + " |")
+    return "\n".join(lines)
+
+
 def write_report(root: Path, snapshot: dict, previous: dict | None) -> Path:
     lines = [
         "# Factory grade report",
@@ -181,6 +221,17 @@ def write_report(root: Path, snapshot: dict, previous: dict | None) -> Path:
         _table(snapshot["by_kind"], "expected_kind"),
         "",
     ]
+    field_report = snapshot.get("field_accuracy") or {}
+    if field_report.get("families"):
+        lines += [
+            "## Field accuracy against row truth",
+            "",
+            field_report["denominator"],
+            field_report["caveat"],
+            "",
+            _field_table(field_report),
+            "",
+        ]
     if snapshot["failure_reasons"]:
         lines += ["## Top failure reasons", "", "| occurrences | reason |", "|---:|---|"]
         lines += [f"| {item['count']} | {item['reason']} |" for item in snapshot["failure_reasons"]]

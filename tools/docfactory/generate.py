@@ -87,6 +87,7 @@ def build_vendor_statements(corpus, plan: list[tuple[str, int]]) -> None:
             records: list[list] = [
                 ["Invoice No", "Invoice Date", "Party Name", "Debit", "Credit", "Balance", "Particulars"]
             ]
+            facts = []
             unicode_row = rng.randrange(rows) if kind == "csv_unicode" else None
             for position in range(rows):
                 day = 1 + (position * 4 + index) % 28
@@ -110,6 +111,7 @@ def build_vendor_statements(corpus, plan: list[tuple[str, int]]) -> None:
                 records.append(
                     [invoice, date, party, plain(debit), plain(credit), plain(balance), particulars]
                 )
+                facts.append([date, particulars, plain(debit), plain(credit)])
             if kind == "xlsx_text":
                 records = [
                     [str(cell) if isinstance(cell, (int, float, Decimal)) else cell for cell in record]
@@ -138,6 +140,7 @@ def build_vendor_statements(corpus, plan: list[tuple[str, int]]) -> None:
                     kind="vendor_statement",
                     rows=rows,
                     totals={"debit": float(debit_total), "credit": float(credit_total)},
+                    facts=facts,
                     notes=note,
                 ),
             )

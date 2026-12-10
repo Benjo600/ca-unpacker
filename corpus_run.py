@@ -34,6 +34,8 @@ import traceback
 from datetime import datetime
 from pathlib import Path
 
+from tools.docfactory.field_accuracy import measure_fields, summarize_fields
+
 ROOT = Path(__file__).resolve().parent
 CANONICAL_LABEL = "Jul 2026"
 SANDBOX_PREFIX = "ca-corpus-"
@@ -246,6 +248,7 @@ def grade(entry: dict, actual: dict | None, skipped_names: set[str], ocr_availab
         "actual_balance": "",
         "actual_flags": "",
         "approx_ms": "",
+        "field_accuracy": json.dumps(measure_fields(entry, actual, ocr_available), sort_keys=True),
         "result": FAIL,
         "detail": "",
     }
@@ -604,6 +607,11 @@ def write_reports(root: Path, profile: str, graded: list[dict], crashes: list[di
         writer.writeheader()
         for row in graded:
             writer.writerow(row)
+
+    accuracy = summarize_fields(json.loads(row["field_accuracy"]) for row in graded if row.get("field_accuracy"))
+    (root / "corpus_field_accuracy.json").write_text(
+        json.dumps(accuracy, indent=2, sort_keys=True) + "\n", encoding="utf-8"
+    )
 
     counts: dict[str, int] = {}
     for row in graded:
