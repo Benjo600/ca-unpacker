@@ -76,6 +76,22 @@
       height: 2px;
       background: #c45a2a;
     }
+    /* The shell is readable in its static state. Motion is decorative,
+       opt-in through system preference, and finishes in under three seconds. */
+    @media (prefers-reduced-motion: no-preference) {
+      #boot-shell:not([hidden]) .boot-shell-rule {
+        animation: boot-shell-ready-accent 900ms ease-in-out 3;
+      }
+    }
+    @keyframes boot-shell-ready-accent {
+      0%, 100% { transform: scaleX(1); }
+      50% { transform: scaleX(1.75); }
+    }
+    @media (forced-colors: active) {
+      #boot-shell .boot-shell-rule {
+        background: CanvasText;
+      }
+    }
     #boot-shell .boot-shell-line {
       margin: 0;
       font-size: 13px;

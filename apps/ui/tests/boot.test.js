@@ -87,6 +87,22 @@ assert.ok(
   "the shell paints before the sign-in gate can appear"
 );
 
+assert.match(
+  html,
+  /@media \(prefers-reduced-motion: no-preference\)\s*\{\s*#boot-shell:not\(\[hidden\]\) \.boot-shell-rule\s*\{\s*animation: boot-shell-ready-accent 900ms ease-in-out 3;/,
+  "only the visible, decorative accent animates, and the motion stops on its own",
+);
+assert.equal(
+  (html.match(/animation:\s*boot-shell-ready-accent/g) || []).length,
+  1,
+  "there is no unconditional animation outside the system motion preference",
+);
+assert.match(
+  html,
+  /<span class="boot-shell-rule" aria-hidden="true"><\/span>/,
+  "the accent is excluded from the accessibility tree",
+);
+
 const manifestMatch = html.match(/<template id="deferred-modules"[\s\S]*?<\/template>/);
 assert.ok(manifestMatch, "index.html carries the deferred module manifest");
 const manifest = manifestMatch[0];
