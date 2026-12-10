@@ -1,6 +1,6 @@
 # Tandem sprint handoff: CA Unpacker
 
-Evidence cutoff: **2026-12-10, 08:15 UTC checkpoint**. Baseline: [`main` at `4e2141a`](https://github.com/Benjo600/ca-unpacker/commit/4e2141ae72e518a939add1bb2c145a93d9fc8701). The refs below are review branches, not statements that changes are merged, deployed, or ready for real client data. Test results are local unless noted.
+Evidence updated during the **December 10 sprint, extended to 6 p.m. IST**. Baseline: [`main` at `4e2141a`](https://github.com/Benjo600/ca-unpacker/commit/4e2141ae72e518a939add1bb2c145a93d9fc8701). The refs below are review branches, not statements that changes are merged, deployed, or ready for real client data. Test results are local unless noted.
 
 ## Branch evidence
 
@@ -28,7 +28,9 @@ Evidence cutoff: **2026-12-10, 08:15 UTC checkpoint**. Baseline: [`main` at `4e2
 
 | [`review/desktop-logo-assets` · `28fbd81`](https://github.com/Benjo600/ca-unpacker/commit/28fbd81f9e146520c9ee4eae90a01cf2e7582b20) | Aligns desktop favicon and Windows installer icon with the existing ledger mark. No rebrand or website change. | Two Node checks passed; all eight icon sizes decoded. Windows installation not tested. |
 
-| [`fix/gst-portal-export-evidence` · `a4e7148`](https://github.com/Benjo600/ca-unpacker/commit/a4e71480d2f878639cfab122f1725c7cb2b8dfe4) | Adds a separate atomic evidence manifest with a unique ID and hash per portal export and references to their actual contributors. Upload JSON remains byte-identical. | 58 tests passed. Real synthetic intake, SQLite, both JSON files, a workbook and the pack manifest reopened. No portal submission or packaged Windows check. |
+| [`fix/gst-portal-export-evidence` · `a4e7148`](https://github.com/Benjo600/ca-unpacker/commit/a4e71480d2f878639cfab122f1725c7cb2b8dfe4) | Adds a separate atomic evidence manifest with a unique ID and hash per portal export and references to their actual contributors. Upload JSON remains byte-identical. | 68 focused tests passed. Real synthetic intake, SQLite, both JSON files, a workbook and the pack manifest reopened. No portal submission or packaged Windows check. |
+
+| [`fix/intake-verified-copy-candidates` · `91b2278`](https://github.com/Benjo600/ca-unpacker/commit/91b2278d90d2e2adb64ef920e11270dc1fb201c4) | Adds a durable record and read-only check for verified copies left before the file catalog commit. Recovery candidates are not attached or billed automatically. | 84 focused tests and 16 subtests, including real process exits around the rename, deleted original, tampered copy and retry. Production automatic resume, hosted billing and Windows remain open. |
 
 Related reminder evidence remains on two separate branches: [delivery-status UI · `a3d939f`](https://github.com/Benjo600/ca-unpacker/commit/a3d939f469c621f1c944904aff959aac8a2b1c41) (22 desktop JS tests passed) and [restart and cancellation regression · `14a8168`](https://github.com/Benjo600/ca-unpacker/commit/14a8168af72df34afe942b052a2fe2d3682dd562) (12 focused tests passed; dummy relay only). Neither is needed to reproduce the separate main-branch composition check below.
 
