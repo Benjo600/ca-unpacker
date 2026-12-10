@@ -109,10 +109,12 @@ def _parse_xml(raw: bytes, source: str) -> list[dict]:
         party_name = _child(voucher, "PARTYLEDGERNAME") or _child(voucher, "PARTYNAME")
         gstin = _child(voucher, "PARTYGSTIN") or _child(voucher, "GSTIN")
         date = _pretty_date(_child(voucher, "DATE"))
-        amount = _amount(_child(voucher, "AMOUNT") or _deep(voucher, "AMOUNT"))
-        amount_signed = _amount_signed(
-            _child(voucher, "AMOUNT") or _deep(voucher, "AMOUNT")
-        )
+        register = _register(vtype)
+        if register in {"purchase", "sales"}:
+            amount_signed = _invoice_voucher_total(voucher, party_name)
+        else:
+            amount_signed = _amount_signed(_child(voucher, "AMOUNT") or _deep(voucher, "AMOUNT"))
+        amount = abs(amount_signed) if amount_signed is not None else None
         hsn = _child(voucher, "HSNCODE") or _child(voucher, "HSN") or _deep(voucher, "HSNCODE")
         taxable = _amount(
             _child(voucher, "TAXABLEVALUE")
@@ -125,6 +127,8 @@ def _parse_xml(raw: bytes, source: str) -> list[dict]:
             or _deep(voucher, "TAXAMOUNT")
         )
         flags = gstin_flags(gstin) if gstin else []
+        if register in {"purchase", "sales"} and amount_signed is None:
+            flags.append("voucher_total_unverified")
         # Advisory only: a rate that does not match the code's usual rate.
         flags.extend(hsn_rate_flags(hsn, taxable=taxable, tax=tax))
         split = _tax_split(voucher)
@@ -136,7 +140,7 @@ def _parse_xml(raw: bytes, source: str) -> list[dict]:
         cash_signal = _review_cash_deposit(voucher, vtype)
         rows.append(
             {
-                "register": _register(vtype),
+                "register": register,
                 **({"review_cash_deposit": cash_signal, "review_source": f"{source}#voucher{voucher_index}"} if cash_signal else {}),
                 "supplier_name": party_name,
                 "party_name": party_name,
@@ -167,6 +171,29 @@ def _parse_xml(raw: bytes, source: str) -> list[dict]:
             }
         )
     return rows
+
+
+def _invoice_voucher_total(voucher: Element, party_name: str | None) -> float | None:
+    """Read the gross from the voucher itself or its one verified party ledger."""
+    total = _amount_signed(_child(voucher, "AMOUNT"))
+    if total is not None and isfinite(total):
+        return total
+
+    party = " ".join((party_name or "").split()).casefold()
+    totals = []
+    for entry in voucher:
+        if entry.tag.split("}")[-1].upper() not in _LEDGER_TAGS:
+            continue
+        name = " ".join((_child(entry, "LEDGERNAME") or "").split()).casefold()
+        marker = (_child(entry, "ISPARTYLEDGER") or "").casefold()
+        indicated_party = marker in {"yes", "true", "1"}
+        named_party = party and name == party and marker not in {"no", "false", "0"}
+        if indicated_party or named_party:
+            totals.append(_amount_signed(_child(entry, "AMOUNT")))
+    if len(totals) == 1 and totals[0] is not None and isfinite(totals[0]):
+        return totals[0]
+    # Expense, inventory and tax ledger entries do not prove the gross.
+    return None
 
 
 def _review_cash_deposit(voucher: Element, voucher_type: str | None) -> dict | None:
