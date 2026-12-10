@@ -16,6 +16,7 @@ from dataclasses import dataclass
 from typing import Any, Mapping, Sequence
 
 from apps.engine.pack.formatting import plural
+from apps.engine.pack.gstr_export_evidence import source_reference
 from apps.engine.profiles import RULES_AS_OF, RULES_DISCLAIMER, resolve_profile
 from apps.engine.treatment import (
     CHECK,
@@ -380,7 +381,7 @@ def _inventory(files: Sequence[Any]) -> dict[str, dict]:
         kind = str(getattr(stored, "override_kind", None) or getattr(stored, "detected_kind", "unknown"))
         bucket = inventory.setdefault(
             kind,
-            {"processed": [], "stuck": [], "names": []},
+            {"processed": [], "stuck": [], "names": [], "files": []},
         )
         name = str(getattr(stored, "original_name", "") or "")
         outcome = str(getattr(stored, "parse_outcome", "") or "")
@@ -389,6 +390,7 @@ def _inventory(files: Sequence[Any]) -> dict[str, dict]:
         else:
             bucket["stuck"].append(stored)
         bucket["names"].append(name)
+        bucket["files"].append(stored)
     return inventory
 
 
@@ -479,6 +481,58 @@ def _checklist_item(
         "evidence": evidence,
         "action": action,
     }
+
+
+def _checklist_sources(
+    need: DocNeed,
+    status: str,
+    inventory: Mapping[str, Mapping],
+    files_by_id: Mapping[int, Any],
+    source_ids_by_token: Mapping[str, set[int]],
+) -> list[tuple[str, dict | None]]:
+    """Evidence of the exact attachment/classification decision, not a guess by display name."""
+    if status == MISSING:
+        return [("No matching source in this period", None)]
+
+    attached = [
+        stored for kind in need.read_kinds
+        for stored in (inventory.get(kind) or {}).get("stuck", ())
+    ]
+    pairs: list[tuple[str, Any]]
+    if status == VERIFIED:
+        ids = set().union(*(source_ids_by_token.get(token, set()) for token in need.row_tokens))
+        pairs = [("Contributed parsed rows", files_by_id[file_id]) for file_id in sorted(ids) if file_id in files_by_id]
+        pairs.extend(
+            ("Read as a matching document type", stored)
+            for kind in need.read_kinds
+            for stored in (inventory.get(kind) or {}).get("processed", ())
+            if getattr(stored, "id", None) not in ids
+        )
+    elif attached:
+        pairs = [("Attached, not read", stored) for stored in attached]
+    else:
+        pairs = [
+            ("Filename hint only — not read", stored)
+            for bucket in inventory.values()
+            for stored in bucket.get("files", ())
+            if _status_words_match(need.name_words, str(getattr(stored, "original_name", "") or ""))
+        ]
+
+    result = []
+    seen: set[int] = set()
+    unavailable = False
+    for relationship, stored in pairs:
+        file_id = getattr(stored, "id", None)
+        if type(file_id) is not int or file_id <= 0:
+            unavailable = True
+            continue
+        if file_id in seen:
+            continue
+        seen.add(file_id)
+        result.append((relationship, source_reference(file_id, getattr(stored, "content_sha256", None), None)))
+    if unavailable or not result:
+        result.append(("Unresolved — exact catalog reference was not recorded", None))
+    return result
 
 
 def _escalation(
@@ -975,6 +1029,8 @@ def evaluate_file_review(
     gstr_3b_rows: Sequence[Mapping] = (),
     recon_rows: Sequence[Mapping] | None = None,
     treatment_flags: Sequence[Mapping] = (),
+    checklist_sources: list[list[tuple[str, dict | None]]] | None = None,
+    source_ids_by_token: Mapping[str, set[int]] | None = None,
 ) -> dict:
     """Build the completeness checklist and the cross-document checks."""
     rules = profile.get("rules") or {}
@@ -997,9 +1053,19 @@ def evaluate_file_review(
     }
 
     checklist = []
+    if checklist_sources is not None:
+        files_by_id = {
+            stored.id: stored for stored in files
+            if type(getattr(stored, "id", None)) is int and stored.id > 0
+        }
     for need in needs:
         escalated = _escalation(need, treatment_flags, sources)
-        checklist.append(_checklist_item(need, inventory, sources, escalated))
+        item = _checklist_item(need, inventory, sources, escalated)
+        checklist.append(item)
+        if checklist_sources is not None:
+            checklist_sources.append(_checklist_sources(
+                need, item["status"], inventory, files_by_id, source_ids_by_token or {},
+            ))
 
     flags: list[dict] = []
     flags.extend(_check_purchases_vs_2b(purchase_rows, gstr_2b_rows, recon_rows))

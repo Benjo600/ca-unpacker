@@ -6,6 +6,7 @@ from openpyxl import Workbook
 from openpyxl.utils import get_column_letter
 
 from apps.engine.private_workbook import save_workbook
+from apps.engine.pack.source_evidence_xlsx import EVIDENCE_DESCRIPTION, EVIDENCE_SHEET, write_evidence_sheet
 from apps.engine.pack.formatting import (
     guard_sheet_capacity,
     money_format,
@@ -197,6 +198,8 @@ def write_cannot_include(
     rows: list[dict],
     meta: dict | None = None,
     identity: dict | None = None,
+    *,
+    excluded_sources: list[dict | None] | None = None,
 ) -> Path:
     """The rows the GSTR upload JSON had to leave out, with the reason for each.
 
@@ -252,11 +255,22 @@ def write_cannot_include(
         title="Rows the upload file could not carry",
         identity=identity,
     )
-    _write_cannot_include_cover(cover, rows, identity)
+    _write_cannot_include_cover(cover, rows, identity, with_evidence=excluded_sources is not None)
+    if excluded_sources is not None:
+        def entries():
+            for index, _row in enumerate(rows):
+                source = excluded_sources[index] if index < len(excluded_sources) else None
+                status = ("Source row left out of the upload" if source is not None
+                          else "Unresolved — exact catalog reference was not recorded")
+                yield CANNOT_INCLUDE_SHEET, index + 2, status, source
+
+        write_evidence_sheet(book, entries())
     return _save(book, path)
 
 
-def _write_cannot_include_cover(sheet, rows: list[dict], identity: dict) -> None:
+def _write_cannot_include_cover(
+    sheet, rows: list[dict], identity: dict, *, with_evidence: bool = False,
+) -> None:
     facts = [
         identity.get("client") or "",
         identity.get("period") or "",
@@ -274,7 +288,7 @@ def _write_cannot_include_cover(sheet, rows: list[dict], identity: dict) -> None
                 "Rows the GSTR upload JSON had to leave out, with the reason for each.",
                 len(rows),
             )
-        ],
+        ] + ([(EVIDENCE_SHEET, EVIDENCE_DESCRIPTION, None)] if with_evidence else []),
         notes=[
             "These rows are in the pack and in the portal download; they are only "
             "missing from the JSON that would be uploaded."

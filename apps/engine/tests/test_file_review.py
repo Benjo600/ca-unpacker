@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import os
 import tempfile
 import unittest
@@ -169,6 +170,30 @@ class ChecklistOutcomeTests(unittest.TestCase):
         item = next(x for x in review["checklist"] if x["key"] == "tds_certificates")
         self.assertEqual(item["status"], ATTACHED)
         self.assertIn("file name only", item["evidence"])
+
+    def test_checklist_catalog_refs_distinguish_filename_hints_from_parsed_sources(self) -> None:
+        hint = _file(name="Form16A_Jul2026.pdf", kind="unknown", outcome="unclassified")
+        hint.id, hint.content_sha256 = 33, "a" * 64
+        sales = _file(name="Daybook.xml", kind="tally", outcome="processed")
+        sales.id, sales.content_sha256 = 45, "b" * 64
+        references = []
+        review = evaluate_file_review(
+            profile=_profile(),
+            files=[hint, sales],
+            sales_rows=[{"invoice_value": 9000}],
+            checklist_sources=references,
+            source_ids_by_token={"sales": {45}},
+        )
+        indexed = {item["key"]: refs for item, refs in zip(review["checklist"], references)}
+        self.assertEqual(indexed["tds_certificates"], [
+            ("Filename hint only — not read", {
+                "workspace_file_id": 33, "source_content_sha256": "a" * 64, "extracted_row_ordinal": None,
+            }),
+        ])
+        self.assertEqual(indexed["sales_record"][0][0], "Contributed parsed rows")
+        self.assertEqual(indexed["sales_record"][0][1]["workspace_file_id"], 45)
+        self.assertEqual(indexed["bank_statement"], [("No matching source in this period", None)])
+        self.assertNotIn("checklist_sources", review)
 
     def test_sales_rows_verify_the_sales_record(self) -> None:
         review = evaluate_file_review(
@@ -413,7 +438,8 @@ class EndToEndFileReviewTests(unittest.TestCase):
         )
         period = create_period(client["id"], "Jul 2026")
         job = start_job(period["id"])
-        ingest_paths(job["id"], [str(self._write_statement())])
+        statement = self._write_statement()
+        ingest_paths(job["id"], [str(statement)])
 
         pack = get_period_pack(period["id"])
         self.assertIsNotNone(pack)
@@ -429,7 +455,22 @@ class EndToEndFileReviewTests(unittest.TestCase):
         workbook_path = Path(outputs["file_review"]["path"])
         self.assertTrue(workbook_path.is_file(), workbook_path)
         book = load_workbook(workbook_path)
-        self.assertEqual(set(book.sheetnames), {"Contents", "Checklist", "Cross-checks"})
+        try:
+            self.assertEqual(book.sheetnames[:4], ["Contents", "Checklist", "Cross-checks", "Evidence Sources"])
+            from apps.engine.db import StoredFile, get_session
+
+            with get_session() as session:
+                catalogued = session.query(StoredFile).filter_by(period_id=period["id"]).one()
+                expected = (catalogued.id, hashlib.sha256(statement.read_bytes()).hexdigest())
+            row = next(cells for cells in book["Evidence Sources"].iter_rows(min_row=2)
+                       if cells[1].value == "Contributed parsed rows")
+            self.assertEqual((row[2].value, row[3].value), expected)
+            self.assertIsNone(row[4].value)
+            self.assertTrue(row[0].hyperlink.location.startswith("'Checklist'!A"))
+            self.assertIsNone(row[0].hyperlink.target)
+            self.assertNotIn(str(statement), str(list(book["Evidence Sources"].values)))
+        finally:
+            book.close()
 
     def test_no_file_review_without_a_profile(self) -> None:
         client = create_client("Acme")

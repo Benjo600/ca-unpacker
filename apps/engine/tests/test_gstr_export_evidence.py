@@ -260,9 +260,20 @@ class GstrEvidencePackTests(unittest.TestCase):
                 )
                 self.assertEqual(summary["total_rows"], expected_data_rows)
                 self.assertEqual(pack["row_count"], expected_data_rows)
-                workbook = load_workbook(outputs["gstr_cannot_include"], read_only=True)
+                workbook = load_workbook(outputs["gstr_cannot_include"], read_only=False)
                 try:
                     self.assertIn("Cannot include", workbook.sheetnames)
+                    evidence_sheet = workbook["Evidence Sources"]
+                    findings = list(evidence_sheet.iter_rows(min_row=2))
+                    self.assertEqual(len(findings), 2)
+                    self.assertEqual({row[3].value for row in findings}, expected_digests)
+                    self.assertEqual({row[4].value for row in findings}, {2})
+                    self.assertEqual({row[0].hyperlink.location for row in findings}, {
+                        "'Cannot include'!A2", "'Cannot include'!A3",
+                    })
+                    self.assertTrue(all(row[0].hyperlink.target is None for row in findings))
+                    for row in findings:
+                        self.assertEqual(stored[row[2].value], row[3].value)
                 finally:
                     workbook.close()
             finally:

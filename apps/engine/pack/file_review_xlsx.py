@@ -10,6 +10,7 @@ from openpyxl.utils import get_column_letter
 
 from apps.engine.private_workbook import save_workbook
 from apps.engine.pack.formatting import plural
+from apps.engine.pack.source_evidence_xlsx import EVIDENCE_DESCRIPTION, EVIDENCE_SHEET, write_evidence_sheet
 from apps.engine.pack.style import (
     append_row,
     cover_identity,
@@ -220,7 +221,7 @@ def _footer(identity: dict, sheet_name: str) -> list[str]:
     ]
 
 
-def _write_summary(sheet, review: Mapping, identity: dict) -> None:
+def _write_summary(sheet, review: Mapping, identity: dict, *, with_evidence: bool = False) -> None:
     """The summary is this workbook's cover: what the file holds, and the index."""
     sheet.title = "Contents"
     readiness_text = {
@@ -261,7 +262,7 @@ def _write_summary(sheet, review: Mapping, identity: dict) -> None:
         entries=[
             ("Checklist", "Every document this client's file should hold.", len(checklist)),
             ("Cross-checks", "Where two documents disagree with each other.", len(checks)),
-        ],
+        ] + ([(EVIDENCE_SHEET, EVIDENCE_DESCRIPTION, None)] if with_evidence else []),
         blocks=[("Where this file stands", rows)],
         notes=[],
         legend=LEGEND,
@@ -275,15 +276,31 @@ def _write_summary(sheet, review: Mapping, identity: dict) -> None:
 
 
 def write_file_review_workbook(
-    path: Path, review: Mapping, identity: dict | None = None
+    path: Path,
+    review: Mapping,
+    identity: dict | None = None,
+    *,
+    checklist_sources: list[list[tuple[str, dict | None]]] | None = None,
 ) -> Path:
     path.parent.mkdir(parents=True, exist_ok=True)
     book = Workbook()
     identity = cover_identity(
         identity or {}, review or {}, review.get("profile") or {}, folder_identity(path)
     )
-    _write_summary(book.active, review, identity)
-    _write_checklist(book.create_sheet("Checklist"), review.get("checklist") or [], identity)
-    _write_checks(book.create_sheet("Cross-checks"), review.get("checks") or [], identity)
+    _write_summary(book.active, review, identity, with_evidence=checklist_sources is not None)
+    checklist = review.get("checklist") or []
+    checks = review.get("checks") or []
+    _write_checklist(book.create_sheet("Checklist"), checklist, identity)
+    _write_checks(book.create_sheet("Cross-checks"), checks, identity)
+    if checklist_sources is not None:
+        def entries():
+            for index, _item in enumerate(checklist):
+                refs = checklist_sources[index] if index < len(checklist_sources) else []
+                for status, source in refs or [("Unresolved — exact catalog reference was not recorded", None)]:
+                    yield "Checklist", index + 2, status, source
+            for index, _check in enumerate(checks):
+                yield "Cross-checks", index + 2, "Unresolved — exact contributing file links were not recorded", None
+
+        write_evidence_sheet(book, entries())
     save_workbook(book, path)
     return path

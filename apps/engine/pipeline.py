@@ -386,6 +386,9 @@ def _parse_period_locked(period_id: int, job_id: int | None = None) -> dict | No
         line_item_rows: list[dict] = []
         sales_rows: list[dict] = []
         sales_source_refs: list[dict] = []
+        review_source_ids: dict[str, set[int]] = {
+            token: set() for token in ("bank", "purchase", "sales", "books", "gstr_1", "gstr_2b", "gstr_3b")
+        }
         books_rows: list[dict] = []
         sap_rows: list[dict] = []
         gstr_1: list[dict] = []
@@ -647,22 +650,33 @@ def _parse_period_locked(period_id: int, job_id: int | None = None) -> dict | No
             elif kind == "invoice":
                 if rows:
                     purchase_rows.extend(rows)
+                    review_source_ids["purchase"].add(stored.id)
             elif kind == "gstr_1":
                 gstr_1.extend(rows)
+                if rows:
+                    review_source_ids["gstr_1"].add(stored.id)
             elif kind == "gstr_2a":
                 gstr_2a.extend(rows)
             elif kind == "gstr_2b":
                 gstr_2b.extend(rows)
+                if rows:
+                    review_source_ids["gstr_2b"].add(stored.id)
             elif kind == "gstr_3b":
                 gstr_3b.extend(rows)
+                if rows:
+                    review_source_ids["gstr_3b"].add(stored.id)
             elif kind in {"tally", "zoho"}:
                 books_rows.extend(rows)
+                if rows:
+                    review_source_ids["books"].add(stored.id)
                 for parsed_row, row in enumerate(rows, start=1):
                     register = _books_register(row, kind)
                     if register == "purchase":
                         purchase_rows.append(_as_register_row(row))
+                        review_source_ids["purchase"].add(stored.id)
                     elif register == "sales":
                         sales_rows.append(_as_register_row(row))
+                        review_source_ids["sales"].add(stored.id)
                         sales_source_refs.append(
                             gstr_source_reference(stored.id, getattr(stored, "content_sha256", None), parsed_row)
                         )
@@ -677,6 +691,7 @@ def _parse_period_locked(period_id: int, job_id: int | None = None) -> dict | No
         approvals = decisions_for(period_id)
         apply_decisions(period_id, bank_files, decisions=approvals)
         bank_files = bank_export_view(bank_files)
+        review_source_ids["bank"] = {item["file_id"] for item in bank_files if item.get("rows")}
 
         period = session.get(Period, period_id)
         client = session.get(Client, period.client_id) if period else None
@@ -963,6 +978,7 @@ def _parse_period_locked(period_id: int, job_id: int | None = None) -> dict | No
                             _simple_out("treatment", dest.name, dest, len(treatment["flags"]))
                         )
 
+                    checklist_sources: list[list[tuple[str, dict | None]]] = []
                     file_review = evaluate_file_review(
                         profile=resolved,
                         files=files,
@@ -975,12 +991,16 @@ def _parse_period_locked(period_id: int, job_id: int | None = None) -> dict | No
                         gstr_3b_rows=gstr_3b,
                         recon_rows=(recon_result or {}).get("rows") if recon_result else None,
                         treatment_flags=treatment["flags"],
+                        checklist_sources=checklist_sources,
+                        source_ids_by_token=review_source_ids,
                     )
                     # The review is always kept: its checklist names the
                     # documents the month still needs, so the workbook carries
                     # rows even when the cross-checks found nothing.
                     dest = dest_dir / "File_Review.xlsx"
-                    write_file_review_workbook(dest, file_review, identity=pack_identity)
+                    write_file_review_workbook(
+                        dest, file_review, identity=pack_identity, checklist_sources=checklist_sources,
+                    )
                     outputs.append(
                         _simple_out("file_review", dest.name, dest, len(file_review["checks"]))
                     )
@@ -1243,7 +1263,8 @@ def _write_gstr_upload_files(
             "reason": "No outward supply rows (sales register) in this pack, so no GSTR upload file was written.",
         }
 
-    report = build_gstr_report(sales_rows, meta)
+    excluded_source_indices: list[int] = []
+    report = build_gstr_report(sales_rows, meta, excluded_source_indices=excluded_source_indices)
     counts = report.get("counts") or {}
     block: dict = {
         "gstin": report.get("gstin"),
@@ -1290,7 +1311,14 @@ def _write_gstr_upload_files(
     excluded = report.get("excluded") or []
     if excluded:
         dest = Path(dest_dir) / "GSTR_Upload_Cannot_Include.xlsx"
-        write_cannot_include(dest, excluded, meta)
+        refs = source_refs or []
+        write_cannot_include(
+            dest, excluded, meta,
+            excluded_sources=[
+                refs[index] if 0 <= index < len(refs) else None
+                for index in excluded_source_indices
+            ],
+        )
         outputs.append(_simple_out("gstr_cannot_include", dest.name, dest, len(excluded)))
         block["files"]["cannot_include"] = {
             "status": "written",

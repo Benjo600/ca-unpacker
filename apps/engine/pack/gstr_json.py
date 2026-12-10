@@ -172,11 +172,15 @@ def build_gstr3b_json(
     }
 
 
-def build_gstr_report(rows: list[dict], meta: dict | None = None) -> dict:
+def build_gstr_report(
+    rows: list[dict], meta: dict | None = None, *, excluded_source_indices: list[int] | None = None,
+) -> dict:
     """Companion structure: what went in, what was derived, what had to be left out."""
     decisions = _classify_all(rows, meta)
     included = [item for item in decisions if item["status"] != "exclude"]
     excluded = [item for item in decisions if item["status"] == "exclude"]
+    if excluded_source_indices is not None:
+        excluded_source_indices.extend(item["index"] for item in excluded)
     derived_split = [item for item in included if item["split"] == SPLIT_DERIVED]
     derived_rate = [item for item in included if item["rate_source"] == "derived"]
     meta = meta or {}

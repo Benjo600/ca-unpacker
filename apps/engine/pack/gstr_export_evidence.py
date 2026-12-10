@@ -12,7 +12,7 @@ EVIDENCE_NAME = "GSTR_Export_Evidence.json"
 _SHA256 = re.compile(r"[a-fA-F0-9]{64}")
 
 
-def source_reference(file_id: int, fingerprint: str | None, parsed_row: int) -> dict:
+def source_reference(file_id: int, fingerprint: str | None, parsed_row: int | None) -> dict:
     """Use a workspace file ID and, where available, its portable intake digest."""
     digest = (
         fingerprint.lower()
