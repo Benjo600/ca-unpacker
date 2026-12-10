@@ -38,6 +38,11 @@ from apps.engine.row_approvals import (
     apply_decisions, approval_version, bank_export_view, decisions_for, exportable_bank_row,
     is_inferred, row_key,
 )
+from apps.engine.pack.gstr_export_evidence import (
+    EVIDENCE_NAME as GSTR_EVIDENCE_NAME,
+    source_reference as gstr_source_reference,
+    write_evidence as write_gstr_evidence,
+)
 from apps.engine.pack.gstr_json import (
     build_gstr1_json,
     build_gstr3b_json,
@@ -380,6 +385,7 @@ def _parse_period_locked(period_id: int, job_id: int | None = None) -> dict | No
         purchase_rows: list[dict] = []
         line_item_rows: list[dict] = []
         sales_rows: list[dict] = []
+        sales_source_refs: list[dict] = []
         books_rows: list[dict] = []
         sap_rows: list[dict] = []
         gstr_1: list[dict] = []
@@ -651,12 +657,15 @@ def _parse_period_locked(period_id: int, job_id: int | None = None) -> dict | No
                 gstr_3b.extend(rows)
             elif kind in {"tally", "zoho"}:
                 books_rows.extend(rows)
-                for row in rows:
+                for parsed_row, row in enumerate(rows, start=1):
                     register = _books_register(row, kind)
                     if register == "purchase":
                         purchase_rows.append(_as_register_row(row))
                     elif register == "sales":
                         sales_rows.append(_as_register_row(row))
+                        sales_source_refs.append(
+                            gstr_source_reference(stored.id, getattr(stored, "content_sha256", None), parsed_row)
+                        )
             elif kind in {"sap", "vendor_statement"}:
                 # A vendor statement is a ledger extract: its rows are real
                 # financial rows, so they must count as usable material. They
@@ -882,7 +891,9 @@ def _parse_period_locked(period_id: int, job_id: int | None = None) -> dict | No
                 outputs.append(_simple_out("gstr_3b", dest.name, dest, len(gstr_3b)))
 
             try:
-                gstr_json_summary = _write_gstr_upload_files(dest_dir, outputs, sales_rows, gstr_meta)
+                gstr_json_summary = _write_gstr_upload_files(
+                    dest_dir, outputs, sales_rows, gstr_meta, source_refs=sales_source_refs,
+                )
             except Exception:
                 # The Excels are the primary product; never lose the pack over the upload files.
                 gstr_json_summary = {
@@ -1213,6 +1224,8 @@ def _write_gstr_upload_files(
     outputs: list[dict],
     sales_rows: list[dict],
     meta: dict,
+    *,
+    source_refs: list[dict] | None = None,
 ) -> dict:
     """Write GSTR-1 / GSTR-3B upload JSON when the data supports it.
 
@@ -1240,17 +1253,31 @@ def _write_gstr_upload_files(
         "excluded": report.get("excluded") or [],
     }
     rows_in_file = int(counts.get("included") or 0)
+    prepared: list[tuple[str, Path, dict[str, list[int]]]] = []
     for key, filename, builder in (
         ("gstr_1_json", "GSTR_1_Upload.json", build_gstr1_json),
         ("gstr_3b_json", "GSTR_3B_Upload.json", build_gstr3b_json),
     ):
+        trace: dict[str, list[int]] = {}
         try:
-            payload = builder(sales_rows, meta)
+            payload = builder(sales_rows, meta, trace=trace)
         except ValueError as exc:
             block["files"][key] = {"status": "skipped", "reason": str(exc)}
             continue
         dest = Path(dest_dir) / filename
         dest.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+        prepared.append((key, dest, trace))
+
+    if prepared:
+        # Register only after all payloads and the sidecar are on disk. If the
+        # sidecar fails, the existing publication seal drops all unlisted files
+        # from this staging directory without touching earlier packs.
+        evidence = Path(dest_dir) / GSTR_EVIDENCE_NAME
+        write_gstr_evidence(evidence, prepared, source_refs or [])
+        outputs.append(_simple_out("gstr_export_evidence", evidence.name, evidence, len(prepared)))
+        block["evidence_file"] = evidence.name
+
+    for key, dest, _trace in prepared:
         outputs.append(_simple_out(key, dest.name, dest, rows_in_file))
         block["files"][key] = {
             "status": "written",
@@ -1870,6 +1897,7 @@ _PACK_OUTPUT_NAMES = {
     "file_review": "File_Review.xlsx",
     "gstr_1_json": "GSTR_1_Upload.json",
     "gstr_3b_json": "GSTR_3B_Upload.json",
+    "gstr_export_evidence": GSTR_EVIDENCE_NAME,
     "gstr_cannot_include": "GSTR_Upload_Cannot_Include.xlsx",
 }
 

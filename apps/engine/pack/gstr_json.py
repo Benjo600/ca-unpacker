@@ -96,8 +96,15 @@ _MONTH_NAMES = {
 _MONTH_LABEL = re.compile(r"^([a-z]{3,9})[\s,/-]*(\d{4})$")
 
 
-def build_gstr1_json(rows: list[dict], meta: dict | None = None) -> dict:
-    """Build the GSTR-1 upload payload. Raises ValueError when it cannot be filed."""
+def _trace_rows(trace: dict[str, list[int]] | None, pointer: str, rows: list[dict]) -> None:
+    if trace is not None:
+        trace[pointer] = [item["index"] for item in rows]
+
+
+def build_gstr1_json(
+    rows: list[dict], meta: dict | None = None, *, trace: dict[str, list[int]] | None = None,
+) -> dict:
+    """Build the GSTR-1 payload, optionally mapping JSON pointers to input indices."""
     root = _root_fields(meta)
     included = _included(_classify_all(rows, meta))
     if not included:
@@ -112,23 +119,27 @@ def build_gstr1_json(rows: list[dict], meta: dict | None = None) -> dict:
         "hash": ROOT_HASH,
     }
     for key, table in (
-        ("b2b", _b2b_table(included)),
-        ("b2cs", _b2cs_table(included, root["supplier_state"])),
-        ("b2cl", _b2cl_table(included)),
-        ("cdnr", _cdnr_table(included)),
-        ("cdnur", _cdnur_table(included)),
-        ("hsn", _hsn_table(included)),
+        ("b2b", _b2b_table(included, trace)),
+        ("b2cs", _b2cs_table(included, root["supplier_state"], trace)),
+        ("b2cl", _b2cl_table(included, trace)),
+        ("cdnr", _cdnr_table(included, trace)),
+        ("cdnur", _cdnur_table(included, trace)),
+        ("hsn", _hsn_table(included, trace)),
     ):
         if table:
             payload[key] = table
     turnover = _money(sum(item["value"] or 0.0 for item in included))
     payload["gt"] = turnover
     payload["cur_gt"] = turnover
+    _trace_rows(trace, "/gt", included)
+    _trace_rows(trace, "/cur_gt", included)
     return payload
 
 
-def build_gstr3b_json(rows: list[dict], meta: dict | None = None) -> dict:
-    """Build the GSTR-3B summary payload. Raises ValueError when it cannot be filed."""
+def build_gstr3b_json(
+    rows: list[dict], meta: dict | None = None, *, trace: dict[str, list[int]] | None = None,
+) -> dict:
+    """Build GSTR-3B, optionally mapping its aggregate to all contributing indices."""
     root = _root_fields(meta)
     included = _included(_classify_all(rows, meta))
     if not included:
@@ -143,6 +154,7 @@ def build_gstr3b_json(rows: list[dict], meta: dict | None = None) -> dict:
         totals["samt"] += sign * (item["sgst"] or 0.0)
         totals["csamt"] += sign * (item["cess"] or 0.0)
 
+    _trace_rows(trace, "/sup_details/osup_det", included)
     return {
         "gstin": root["gstin"],
         "ret_period": root["fp"],
@@ -399,7 +411,7 @@ def _note_sign(item: dict) -> float:
 # --------------------------------------------------------------------------- #
 
 
-def _b2b_table(included: list[dict]) -> list[dict]:
+def _b2b_table(included: list[dict], trace: dict[str, list[int]] | None = None) -> list[dict]:
     parties: dict[str, dict] = {}
     for item in included:
         if item["bucket"] != "b2b":
@@ -424,13 +436,15 @@ def _b2b_table(included: list[dict]) -> list[dict]:
     for party in parties.values():
         invoices = []
         for invoice in party["invoices"]:
+            pointer = f"/b2b/{len(table)}/inv/{len(invoices)}"
+            _trace_rows(trace, pointer, invoice["lines"])
             entry = {
                 "inum": invoice["inum"],
                 "idt": invoice["idt"],
                 "val": _document_value(invoice["lines"]),
                 "rchrg": invoice["rchrg"],
                 "inv_typ": invoice["inv_typ"],
-                "itms": _item_list(invoice["lines"]),
+                "itms": _item_list(invoice["lines"], trace, f"{pointer}/itms"),
             }
             if invoice["pos"]:
                 entry["pos"] = invoice["pos"]
@@ -439,8 +453,11 @@ def _b2b_table(included: list[dict]) -> list[dict]:
     return table
 
 
-def _b2cs_table(included: list[dict], supplier_state: str | None) -> list[dict]:
+def _b2cs_table(
+    included: list[dict], supplier_state: str | None, trace: dict[str, list[int]] | None = None,
+) -> list[dict]:
     buckets: dict[tuple, dict] = {}
+    contributors: dict[tuple, list[dict]] = {}
     for item in included:
         if item["bucket"] != "b2cs":
             continue
@@ -461,10 +478,14 @@ def _b2cs_table(included: list[dict], supplier_state: str | None) -> list[dict]:
             },
         )
         _add_taxes(row, item, 1.0)
+        if trace is not None:
+            contributors.setdefault(key, []).append(item)
+    for index, rows in enumerate(contributors.values()):
+        _trace_rows(trace, f"/b2cs/{index}", rows)
     return list(buckets.values())
 
 
-def _b2cl_table(included: list[dict]) -> list[dict]:
+def _b2cl_table(included: list[dict], trace: dict[str, list[int]] | None = None) -> list[dict]:
     groups: dict[str, dict] = {}
     for item in included:
         if item["bucket"] != "b2cl":
@@ -479,20 +500,21 @@ def _b2cl_table(included: list[dict]) -> list[dict]:
         invoice["lines"].append(item)
     table = []
     for group in groups.values():
-        invoices = [
-            {
+        invoices = []
+        for invoice in group["inv"]:
+            pointer = f"/b2cl/{len(table)}/inv/{len(invoices)}"
+            _trace_rows(trace, pointer, invoice["lines"])
+            invoices.append({
                 "inum": invoice["inum"],
                 "idt": invoice["idt"],
                 "val": _document_value(invoice["lines"]),
-                "itms": _item_list(invoice["lines"]),
-            }
-            for invoice in group["inv"]
-        ]
+                "itms": _item_list(invoice["lines"], trace, f"{pointer}/itms"),
+            })
         table.append({"pos": group["pos"], "inv": invoices})
     return table
 
 
-def _cdnr_table(included: list[dict]) -> list[dict]:
+def _cdnr_table(included: list[dict], trace: dict[str, list[int]] | None = None) -> list[dict]:
     parties: dict[str, dict] = {}
     for item in included:
         if item["bucket"] != "cdnr":
@@ -517,6 +539,8 @@ def _cdnr_table(included: list[dict]) -> list[dict]:
     for party in parties.values():
         notes = []
         for note in party["notes"]:
+            pointer = f"/cdnr/{len(table)}/nt/{len(notes)}"
+            _trace_rows(trace, pointer, note["lines"])
             entry = {
                 "ntty": note["ntty"],
                 "nt_num": note["nt_num"],
@@ -524,7 +548,7 @@ def _cdnr_table(included: list[dict]) -> list[dict]:
                 "val": _document_value(note["lines"]),
                 "rchrg": note["rchrg"],
                 "inv_typ": note["inv_typ"],
-                "itms": _item_list(note["lines"]),
+                "itms": _item_list(note["lines"], trace, f"{pointer}/itms"),
             }
             if note["pos"]:
                 entry["pos"] = note["pos"]
@@ -533,8 +557,9 @@ def _cdnr_table(included: list[dict]) -> list[dict]:
     return table
 
 
-def _cdnur_table(included: list[dict]) -> list[dict]:
+def _cdnur_table(included: list[dict], trace: dict[str, list[int]] | None = None) -> list[dict]:
     buckets: dict[tuple, dict] = {}
+    contributors: dict[tuple, list[dict]] = {}
     for item in included:
         if item["bucket"] != "cdnur":
             continue
@@ -554,11 +579,16 @@ def _cdnur_table(included: list[dict]) -> list[dict]:
         )
         sign = -1.0 if item["note_type"] == "C" else 1.0
         _add_taxes(row, item, sign)
+        if trace is not None:
+            contributors.setdefault(key, []).append(item)
+    for index, rows in enumerate(contributors.values()):
+        _trace_rows(trace, f"/cdnur/{index}", rows)
     return list(buckets.values())
 
 
-def _hsn_table(included: list[dict]) -> dict | None:
+def _hsn_table(included: list[dict], trace: dict[str, list[int]] | None = None) -> dict | None:
     buckets: dict[tuple, dict] = {}
+    contributors: dict[tuple, list[dict]] = {}
     for item in included:
         hsn = _text(item.get("hsn"))
         if not hsn:
@@ -580,14 +610,21 @@ def _hsn_table(included: list[dict]) -> dict | None:
             },
         )
         _add_taxes(row, item, _note_sign(item))
+        if trace is not None:
+            contributors.setdefault(key, []).append(item)
+    for index, rows in enumerate(contributors.values()):
+        _trace_rows(trace, f"/hsn/data/{index}", rows)
     if not buckets:
         return None
     return {"data": list(buckets.values())}
 
 
-def _item_list(lines: list[dict]) -> list[dict]:
+def _item_list(
+    lines: list[dict], trace: dict[str, list[int]] | None = None, pointer: str = "",
+) -> list[dict]:
     """Line detail inside one document, merged per (HSN, rate)."""
     merged: dict[tuple, dict] = {}
+    contributors: dict[tuple, list[dict]] = {}
     for line in lines:
         hsn = _text(line.get("hsn"))
         key = (hsn, line["rate"])
@@ -596,6 +633,10 @@ def _item_list(lines: list[dict]) -> list[dict]:
             {"txval": 0.0, "iamt": 0.0, "camt": 0.0, "samt": 0.0, "csamt": 0.0},
         )
         _add_taxes(entry, line, 1.0)
+        if trace is not None:
+            contributors.setdefault(key, []).append(line)
+    for index, rows in enumerate(contributors.values()):
+        _trace_rows(trace, f"{pointer}/{index}", rows)
     return [
         {
             "num": position,
