@@ -12,7 +12,7 @@ from sqlalchemy.engine import Connection, Engine
 from sqlalchemy.sql.schema import MetaData
 
 BASELINE_SCHEMA_VERSION = 1
-LATEST_SCHEMA_VERSION = 9
+LATEST_SCHEMA_VERSION = 10
 
 _log = logging.getLogger(__name__)
 
@@ -23,6 +23,7 @@ APP_TABLES = frozenset(
         "periods",
         "jobs",
         "files",
+        "intake_receipts",
         "extracted_rows",
         "data_packs",
         "recon_decisions",
@@ -212,6 +213,34 @@ def _migrate_v8_to_v9(connection: Connection) -> None:
         connection.exec_driver_sql("ALTER TABLE files ADD COLUMN pending_copy_sha256 VARCHAR(64)")
 
 
+def _migrate_v9_to_v10(connection: Connection) -> None:
+    """Create an empty receipt table. Never infer historical charges."""
+    connection.exec_driver_sql(
+        """
+        CREATE TABLE IF NOT EXISTS intake_receipts (
+            operation_id VARCHAR(36) NOT NULL PRIMARY KEY,
+            owner_id VARCHAR(36) NOT NULL,
+            organization_id VARCHAR(36) NOT NULL,
+            usage_month VARCHAR(7) NOT NULL,
+            client_id INTEGER NOT NULL,
+            period_id INTEGER NOT NULL,
+            file_id INTEGER NOT NULL,
+            job_id INTEGER NOT NULL,
+            storage_key VARCHAR(500) NOT NULL,
+            content_sha256 VARCHAR(64) NOT NULL,
+            size INTEGER NOT NULL,
+            activated_at DATETIME,
+            acknowledged_at DATETIME,
+            CONSTRAINT uq_intake_receipt_period_digest UNIQUE (period_id, content_sha256)
+        )
+        """
+    )
+    connection.exec_driver_sql(
+        "CREATE INDEX IF NOT EXISTS ix_intake_receipt_scope "
+        "ON intake_receipts (owner_id, organization_id, usage_month, client_id, period_id)"
+    )
+
+
 MIGRATION_STEPS: Mapping[int, Migration] = {
     2: _migrate_v1_to_v2,
     3: _migrate_v2_to_v3,
@@ -221,6 +250,7 @@ MIGRATION_STEPS: Mapping[int, Migration] = {
     7: _migrate_v6_to_v7,
     8: _migrate_v7_to_v8,
     9: _migrate_v8_to_v9,
+    10: _migrate_v9_to_v10,
 }
 
 
