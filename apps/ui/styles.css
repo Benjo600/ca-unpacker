@@ -221,13 +221,15 @@ html, body {
   left: 248px;
   bottom: 96px;
   width: 260px;
-  /* A fixed layer is clipped by the window, so a tall docket lost its header,
-     email and plan behind the top edge. It is now capped to the visible height
-     and scrolls inside itself. */
-  max-height: calc(100vh - 24px);
+  /* The docket is anchored 96px above the window floor, so the height it may
+     use is what is left above that anchor. Capping it at 100vh - 24px let it
+     grow past the top edge and paint over the page; this keeps it a docket -
+     fully on screen, with its own scrollbar when the plan text is long - and
+     never wider than the content column's left margin. */
+  max-height: min(560px, calc(100vh - 132px));
   overflow-y: auto;
   overscroll-behavior: contain;
-  z-index: 40;
+  z-index: 60;
   padding: 18px 18px 16px;
   background: var(--paper);
   border-top: 5px solid var(--tab);

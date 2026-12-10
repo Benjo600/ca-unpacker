@@ -93,7 +93,13 @@
       Math.max(gutter, railRight + gutter),
       Math.max(gutter, viewportWidth - panelWidth - gutter)
     );
-    const maxHeight = Math.max(minimum, viewportHeight - bottom - gutter);
+    // A docket, not a wall: the panel never needs the whole window, and a
+    // taller one hides the page it belongs to. Small screens still get their
+    // available height, and the panel scrolls inside itself.
+    const maxHeight = Math.min(
+      560,
+      Math.max(minimum, viewportHeight - bottom - gutter)
+    );
     return {
       left: Math.round(left),
       bottom: Math.round(bottom),
