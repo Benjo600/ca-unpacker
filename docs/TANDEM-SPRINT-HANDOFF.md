@@ -23,6 +23,9 @@ Evidence cutoff: **2026-12-10, 08:15 UTC checkpoint**. Baseline: [`main` at `4e2
 | [`docs/first-ca-firm-pilot-profile` · `316b33c`](https://github.com/Benjo600/ca-unpacker/commit/316b33c49b66e4dbf7e4b67326a5d1c81533d93f) | Pilot profile and paid-pilot criteria. | No outreach or paid pilot. |
 | [`docs/tandem-privacy-verification` · `7c5e41e`](https://github.com/Benjo600/ca-unpacker/commit/7c5e41e6ee7654e7d0a73d1d8efacf8b5938f5f4) | Technical privacy verification checklist; policies are unchanged. | Business approval and signed staging checks remain open. |
 
+| [`review/desktop-boot-animation` · `0216449`](https://github.com/Benjo600/ca-unpacker/commit/0216449cbc87b71f0a4e8e158a88195d6804e2c8) | Adds a short, decorative startup animation that respects reduced motion and preserves readable status. | Local Chromium and focused Node behavior passed. Packaged Windows not verified. |
+| [`fix/period-recon-export-evidence` · `4078631`](https://github.com/Benjo600/ca-unpacker/commit/4078631e5118b0953b407a6d017944d08444388d) | Exceptions Only and Reconciliation Summary retain source references, carry a unique ID and no longer overwrite previously exported files. | 45 tests passed, including reopen checks for both generated workbooks. Broader export-evidence task remains open. |
+
 Related reminder evidence remains on two separate branches: [delivery-status UI · `a3d939f`](https://github.com/Benjo600/ca-unpacker/commit/a3d939f469c621f1c944904aff959aac8a2b1c41) (22 desktop JS tests passed) and [restart and cancellation regression · `14a8168`](https://github.com/Benjo600/ca-unpacker/commit/14a8168af72df34afe942b052a2fe2d3682dd562) (12 focused tests passed; dummy relay only). Neither is needed to reproduce the separate main-branch composition check below.
 
 ## Integrated local check
@@ -42,7 +45,7 @@ The current profession compatibility fix, invoice/credit-note fix, scan preview 
 
 - **Real Windows:** on a clean checkout or packaged install, start with the [checkout-only review fix](https://github.com/Benjo600/ca-unpacker/tree/fix/windows-checkout-stray-gitlink). The [baseline Windows job](https://github.com/Benjo600/ca-unpacker/actions/runs/48077288754) stopped before tests or packaging. Verify package launch, sign-in, document import, scan review with source preview, and opening the generated workbook. Recheck on the exact candidate commit rather than carrying over Linux test results.
 - **Isolated staging:** verify the candidate migrations and account/licensing behavior in a non-production environment. Use a dummy mail relay for reminder checks; relay acceptance does not confirm inbox delivery. Keep real client files out of these checks.
-- **Still open:** production large-folder resume, actual Windows large-folder benchmarks, independent anonymized field-accuracy fixtures, website-to-desktop sign-in, and the real-account release checks. The tracker snapshot is **52 of 111 done (32 newly verified), 59 open**. Do not mark broader or acceptance tasks complete on the strength of focused tests.
+- **Still open:** production large-folder resume, actual Windows large-folder benchmarks, independent anonymized field-accuracy fixtures, website-to-desktop sign-in, and the real-account release checks. The tracker snapshot is **53 of 111 done (33 newly verified), 58 open**. Do not mark broader or acceptance tasks complete on the strength of focused tests.
 
 ## Attaching evidence to the next patch
 
