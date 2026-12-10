@@ -92,9 +92,17 @@ def reconcile(
     index = _ReconIndex(books, twob, days)
     book_facts = index.books
     portal_facts = index.portal
+    # A repeated books invoice is evidence for at most one direct match, not
+    # several distinct bills that can make up a different invoice's total.
+    duplicate_groups = _books_duplicate_groups(book_facts)
+    book_duplicate_by_pos = {
+        pos: group[0] for group in duplicate_groups for pos in group
+    }
+    used_duplicate_groups: set[int] = set()
 
     used_books: set[int] = set()
     used_2b: set[int] = set()
+    unavailable_book_allocations = set(book_duplicate_by_pos)
     pairs: list[tuple[str, list[int], list[int], str, int, str]] = []
 
     def _claim(
@@ -107,13 +115,15 @@ def reconcile(
     ) -> None:
         for bi in books_idx:
             used_books.add(bi)
+            unavailable_book_allocations.add(bi)
         for gi in portal_idx:
             used_2b.add(gi)
         pairs.append((status, list(books_idx), list(portal_idx), side, size, note))
 
     # 1. Same supplier and invoice, date within the allowed days.
     for bi, book in enumerate(book_facts):
-        if bi in used_books:
+        duplicate_group = book_duplicate_by_pos.get(bi)
+        if bi in used_books or duplicate_group in used_duplicate_groups:
             continue
         for gi in index.portal_lines(book.gstin, book.invoice):
             if gi in used_2b:
@@ -125,13 +135,15 @@ def reconcile(
                 continue
             status = "tax_mismatch" if _tax_gaps(books[bi], twob[gi], tolerance) else "matched"
             _claim(status, [bi], [gi])
+            if duplicate_group is not None:
+                used_duplicate_groups.add(duplicate_group)
             break
 
     # 2. One invoice split across several portal lines, or several bills
     #    merged into one portal line. This runs before the amount check so a
     #    two-line split is not mistaken for a single line with a wrong total.
     for bi in range(len(book_facts)):
-        if bi in used_books:
+        if bi in unavailable_book_allocations:
             continue
         group = _split_portal_group(index, bi, used_2b, tolerance)
         if group:
@@ -139,7 +151,7 @@ def reconcile(
     for gi in range(len(portal_facts)):
         if gi in used_2b:
             continue
-        group = _split_books_group(index, gi, used_books, tolerance)
+        group = _split_books_group(index, gi, unavailable_book_allocations, tolerance)
         if group:
             _claim("split_merged", group, [gi], "books")
 
@@ -147,7 +159,7 @@ def reconcile(
     #    carries several lines for the same invoice; those are split or
     #    repeated lines, not a single wrong total.
     for bi, book in enumerate(book_facts):
-        if bi in used_books:
+        if bi in unavailable_book_allocations:
             continue
         if index.unclaimed_portal_lines(book, used_2b) >= 2:
             continue
@@ -164,7 +176,7 @@ def reconcile(
 
     # 4. Everything lines up except the invoice number itself.
     for bi, book in enumerate(book_facts):
-        if bi in used_books:
+        if bi in unavailable_book_allocations:
             continue
         if not book.gstin or book.date is None or book.amount is None:
             continue
@@ -175,14 +187,14 @@ def reconcile(
                 _claim("likely", [bi], [gi])
                 break
 
-    # 5. The same invoice repeated on one side, with the same amount each time.
-    for index_pos, side, size in _duplicate_items(
-        books, twob, used_books, used_2b, tolerance
-    ):
-        if side == "books":
-            _claim("duplicate", [index_pos], [], "books", size)
-        else:
-            _claim("duplicate", [], [index_pos], "portal", size)
+    # 5. Keep every reserved or leftover copy on the review grid.
+    for group in duplicate_groups:
+        for position in group:
+            if position not in used_books:
+                _claim("duplicate", [position], [], "books", len(group))
+    for position, size in _portal_duplicates(portal_facts, used_2b, tolerance):
+        _claim("duplicate", [], [position], "portal", size)
+
 
     # 5b. The same bill recorded twice in the books — once in the accounting
     #     ledger, once from the supplier's invoice PDF. When one copy is already
@@ -770,44 +782,36 @@ def _same_bill_twin(
     return None
 
 
-def _duplicate_items(
-    books: list[dict],
-    twob: list[dict],
-    used_books: set[int],
-    used_2b: set[int],
-    tolerance: Decimal,
-) -> list[tuple[int, str, int]]:
-    """Unmatched rows that are extra copies of the same invoice on one side.
+def _books_duplicate_groups(
+    books: list[_RowFacts],
+) -> list[list[int]]:
+    """Identical book invoice identities, not merely nearby money values."""
+    groups: dict[tuple[str, str, date | None, Decimal], list[int]] = {}
+    for pos, row in enumerate(books):
+        if row.gstin and row.invoice and row.amount is not None:
+            groups.setdefault((row.gstin, row.invoice, row.date, row.amount), []).append(pos)
+    return [group for group in groups.values() if len(group) > 1]
 
-    A real duplicate carries the same invoice number and the same amount. When
-    the amounts differ the rows are partial lines (a split that does not add
-    up), so they are left to the ordinary one-sided groups instead.
-    """
-    found: list[tuple[int, str, int]] = []
-    for side, rows, used in (("books", books, used_books), ("portal", twob, used_2b)):
-        groups: dict[tuple[str, str], list[int]] = {}
-        for index, row in enumerate(rows):
-            gstin = _books_gstin(row) if side == "books" else _gstr_gstin(row)
-            inv = _books_invoice(row) if side == "books" else _gstr_invoice(row)
-            if not gstin or not inv:
-                continue
-            groups.setdefault((gstin, inv), []).append(index)
-        for indices in groups.values():
-            if len(indices) < 2:
-                continue
-            amounts = [
-                _books_amount(rows[i]) if side == "books" else _gstr_amount(rows[i])
-                for i in indices
-            ]
-            if any(value is None for value in amounts):
-                continue
-            first = amounts[0]
-            if any((value - first).copy_abs() > tolerance for value in amounts[1:]):
-                continue
-            for index in indices:
-                if index in used:
-                    continue
-                found.append((index, side, len(indices)))
+
+def _portal_duplicates(
+    portal: list[_RowFacts], used_2b: set[int], tolerance: Decimal
+) -> list[tuple[int, int]]:
+    """Existing portal duplicate review, after documented split allocations."""
+    groups: dict[tuple[str, str], list[int]] = {}
+    for pos, row in enumerate(portal):
+        if row.gstin and row.invoice:
+            groups.setdefault((row.gstin, row.invoice), []).append(pos)
+    found = []
+    for positions in groups.values():
+        if len(positions) < 2:
+            continue
+        first = portal[positions[0]].amount
+        if first is None or any(
+            not _amounts_close(first, portal[pos].amount, tolerance)
+            for pos in positions[1:]
+        ):
+            continue
+        found.extend((pos, len(positions)) for pos in positions if pos not in used_2b)
     return found
 
 
