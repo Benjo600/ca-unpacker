@@ -1297,7 +1297,9 @@ def _exception_categories_for(
 # ---------------------------------------------------------------------------
 
 
-def _duplicate_groups(records: Sequence[EngineRecord]) -> dict[int, list[EngineRecord]]:
+def _duplicate_groups(
+    records: Sequence[EngineRecord], *, separate_credit_notes: bool = False
+) -> dict[int, list[EngineRecord]]:
     """Return duplicate groups keyed by the first record's index.
 
     A duplicate is an identical reference for the same GSTIN/party on the same
@@ -1305,22 +1307,22 @@ def _duplicate_groups(records: Sequence[EngineRecord]) -> dict[int, list[EngineR
     reference exists.  The engine never pairs duplicates automatically.
     """
 
-    by_reference: dict[tuple[str, str], list[EngineRecord]] = {}
-    by_fingerprint: dict[tuple[str, str, str, str], list[EngineRecord]] = {}
+    by_reference: dict[tuple[str, str, bool], list[EngineRecord]] = {}
+    by_fingerprint: dict[tuple[str, str, str, str, bool], list[EngineRecord]] = {}
     for record in records:
+        credit_note = separate_credit_notes and _is_credit_note(record)
         if record.reference and len(record.reference) >= 3:
-            key = (record.gstin, record.reference)
-            if not record.gstin:
-                if not record.party:
-                    continue
-                key = (normalize_text(record.party).upper(), record.reference)
-            by_reference.setdefault(key, []).append(record)
+            party_key = record.gstin or normalize_text(record.party).upper()
+            if not party_key:
+                continue
+            by_reference.setdefault((party_key, record.reference, credit_note), []).append(record)
         elif record.amount is not None and record.date is not None:
             key = (
                 record.date.isoformat(),
                 str(record.amount),
                 record.direction,
                 normalize_text(record.party).upper(),
+                credit_note,
             )
             if key[2] or key[3]:
                 by_fingerprint.setdefault(key, []).append(record)
@@ -1456,10 +1458,12 @@ def _unpresented_hint(record: EngineRecord, side: str) -> str:
 # ---------------------------------------------------------------------------
 
 
-def _group_key(record: EngineRecord) -> tuple[str, str] | None:
+def _group_key(record: EngineRecord) -> tuple[str, str, bool] | None:
     if not record.reference:
         return None
-    return (record.gstin, record.reference)
+    # Invoice and credit-note numbers may overlap. Reversals are considered
+    # later; they must never be candidates for ordinary invoice allocation.
+    return (record.gstin, record.reference, _is_credit_note(record))
 
 
 def _candidate_index(records: Sequence[EngineRecord]) -> dict[str, dict[str, list[int]]]:
@@ -1525,7 +1529,7 @@ def match_records(
 
     if rules["detect_duplicates"]:
         for side, records, used in (("left", left, used_left), ("right", right, used_right)):
-            for group in _duplicate_groups(records).values():
+            for group in _duplicate_groups(records, separate_credit_notes=True).values():
                 for record in group:
                     used.add(record.index)
                     proposals.append(
@@ -1557,8 +1561,8 @@ def match_records(
     left_by_index = {record.index: record for record in left_pool}
     right_by_index = {record.index: record for record in right_pool}
 
-    left_groups: dict[tuple[str, str], list[EngineRecord]] = {}
-    right_groups: dict[tuple[str, str], list[EngineRecord]] = {}
+    left_groups: dict[tuple[str, str, bool], list[EngineRecord]] = {}
+    right_groups: dict[tuple[str, str, bool], list[EngineRecord]] = {}
     for record in left_pool:
         key = _group_key(record)
         if key:
@@ -1588,10 +1592,6 @@ def match_records(
         evaluations: dict[tuple[int, int], MatchProposal] = {}
         for lrec in pending_left:
             for rrec in pending_right:
-                # A credit note is never auto-paired with an invoice.  It
-                # remains available for reversal-candidate detection later.
-                if _is_credit_note(lrec) != _is_credit_note(rrec):
-                    continue
                 evaluations[(lrec.index, rrec.index)] = _evaluate_pair(
                     lrec, rrec, rules, partial_allowed=partial_allowed
                 )
@@ -1627,18 +1627,24 @@ def match_records(
                 claim(proposal)
         remaining_left = [r for r in pending_left if r.index not in used_left]
         remaining_right = [r for r in pending_right if r.index not in used_right]
-        for lrec in remaining_left:
-            candidates = [
-                rrec
-                for rrec in remaining_right
-                if rrec.index not in used_right
-                and evaluations[(lrec.index, rrec.index)].confidence >= rules["review_threshold"]
+        candidates_by_left = {
+            lrec.index: [
+                rrec for rrec in remaining_right
+                if evaluations[(lrec.index, rrec.index)].confidence >= rules["review_threshold"]
             ]
-            if len(candidates) == 1:
+            for lrec in remaining_left
+        }
+        right_usage: dict[int, int] = {}
+        for candidates in candidates_by_left.values():
+            for rrec in candidates:
+                right_usage[rrec.index] = right_usage.get(rrec.index, 0) + 1
+        for lrec in remaining_left:
+            candidates = candidates_by_left[lrec.index]
+            if len(candidates) == 1 and right_usage[candidates[0].index] == 1:
                 proposal = evaluations[(lrec.index, candidates[0].index)]
                 if proposal.reason_code != "no_supporting_reference":
                     claim(proposal)
-            elif len(candidates) > 1:
+            elif candidates:
                 used_left.add(lrec.index)
                 proposals.append(
                     MatchProposal(
@@ -1656,7 +1662,7 @@ def match_records(
                         requires_review=True,
                         reason_code="multiple_candidates",
                         explanation=(
-                            f"{len(candidates)} records share this reference/identifier. "
+                            "Several records compete for this reference/identifier. "
                             "No record was allocated; choose the correct match manually."
                         ),
                         differences=_base_differences(lrec, None),

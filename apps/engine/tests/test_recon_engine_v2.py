@@ -274,6 +274,32 @@ class InvoiceMatchingTests(unittest.TestCase):
         self.assertEqual(len(review[0]["candidates"]), 2)
         self.assertFalse(any(row["status"] == "matched" for row in result["rows"]))
 
+    def test_invoice_and_credit_note_using_same_number_are_not_duplicates(self) -> None:
+        from apps.engine.recon_engine import match_records
+
+        result = match_records(
+            [invoice()],
+            [register(), register(document_type="Credit Note", amount=-1180)],
+        )
+        self.assertEqual(result["counts"]["matched"], 1)
+        self.assertEqual(result["counts"]["duplicate"], 0)
+        self.assertEqual(result["counts"]["unmatched"], 1)
+
+    def test_two_invoices_cannot_claim_one_equally_plausible_exact_match(self) -> None:
+        from apps.engine.recon_engine import match_records
+
+        for names in (("invoice-a.pdf", "invoice-b.pdf"), ("invoice-b.pdf", "invoice-a.pdf")):
+            with self.subTest(names=names):
+                result = match_records(
+                    [invoice(source=name) for name in names],
+                    [register()],
+                    {"detect_duplicates": False},
+                )
+                self.assertEqual(result["counts"]["matched"], 0)
+                proposed = [row for row in result["rows"] if row["reason_code"] == "multiple_candidates"]
+                self.assertEqual({row["left"][0]["source"] for row in proposed}, set(names))
+                self.assertTrue(all(row["requires_review"] for row in proposed))
+
     def test_reversal_candidate_requires_supporting_evidence(self) -> None:
         from apps.engine.recon_engine import match_records
 
