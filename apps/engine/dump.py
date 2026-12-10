@@ -655,7 +655,32 @@ class InterruptedCopyCandidate:
     sha256: str
 
 
-def verified_interrupted_copy_candidates(job_id: int) -> list[InterruptedCopyCandidate]:
+def latest_interrupted_copy_job(period_id: int) -> int | None:
+    """Find the latest pending copy intent in one period without reading files."""
+    with get_session() as session:
+        job = (
+            session.query(Job.id)
+            .join(Period, Period.id == Job.period_id)
+            .join(StoredFile, StoredFile.job_id == Job.id)
+            .filter(
+                Job.period_id == period_id,
+                Job.client_id == Period.client_id,
+                Job.status == "failed",
+                Job.error_message == INTERRUPTED_MESSAGE,
+                StoredFile.period_id == period_id,
+                StoredFile.storage_key == "",
+                StoredFile.pending_copy_key.is_not(None),
+                StoredFile.pending_copy_sha256.is_not(None),
+            )
+            .order_by(Job.id.desc())
+            .first()
+        )
+        return job[0] if job else None
+
+
+def verified_interrupted_copy_candidates(
+    job_id: int, *, newest_only: bool = False
+) -> list[InterruptedCopyCandidate]:
     """Identify verified bytes after restart without adopting or charging them.
 
     The key is local and workspace-relative. Never infer ownership from a
@@ -672,12 +697,19 @@ def verified_interrupted_copy_candidates(job_id: int) -> list[InterruptedCopyCan
         if period is None or period.client_id != job.client_id:
             return []
         prefix = f"{period.client_id}/{period.id}/"
-        rows = session.query(StoredFile).filter(
+        rows_query = session.query(StoredFile).filter(
             StoredFile.job_id == job.id,
             StoredFile.period_id == period.id,
             StoredFile.storage_key == "",
             StoredFile.pending_copy_key.is_not(None),
-        ).order_by(StoredFile.id).limit(MAX_FOLDER_FILES).all()
+        )
+        # The UI checks only the latest candidate, so one explicit click never
+        # has to hash every document from an interrupted batch.
+        rows = (
+            rows_query.order_by(StoredFile.id.desc()).limit(1).all()
+            if newest_only else
+            rows_query.order_by(StoredFile.id).limit(MAX_FOLDER_FILES).all()
+        )
         candidates = []
         for row in rows:
             key, digest = row.pending_copy_key, row.pending_copy_sha256

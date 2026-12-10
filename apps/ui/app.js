@@ -2020,6 +2020,7 @@ async function refreshAuthState() {
   showError(document.getElementById("workspace-error"), workspaceMessage);
   if (switchWorkspaceAccount) switchWorkspaceAccount.hidden = !workspaceMessage;
   if (prevSigned && !workspaceWasAllowed) {
+    renderInterruptedImport(null, false);
     window.location.reload();
     return authState;
   }
@@ -2135,6 +2136,45 @@ async function openClient(clientId) {
   syncGuide();
 }
 
+function renderInterruptedImport(periodId, available) {
+  const notice = document.getElementById("interrupted-import");
+  const button = document.getElementById("check-interrupted-copy");
+  const status = document.getElementById("interrupted-copy-result");
+  if (!notice || !button || !status) return;
+  const bridge = window.pywebview?.api;
+  const enabled = available === true && typeof bridge?.check_interrupted_import === "function";
+  notice.hidden = !enabled;
+  status.textContent = "";
+  button.disabled = false;
+  const check = async () => {
+    if (!viewingPeriod(periodId) || button.disabled) return;
+    if (periodBusy(periodId)) {
+      status.textContent = "Wait for the current import to finish before checking.";
+      return;
+    }
+    button.disabled = true;
+    status.textContent = "Checking the local copy…";
+    let result;
+    try {
+      result = await bridge.check_interrupted_import(periodId);
+    } catch {
+      result = null;
+    }
+    if (button.onclick !== check) return;
+    button.disabled = false;
+    if (!viewingPeriod(periodId)) return;
+    if (!result?.ok) {
+      status.textContent = "The local copy could not be checked. Nothing was changed.";
+      return;
+    }
+    const outcome = result.verified_local_copy === true
+      ? "A verified local copy is still on this PC. This check has not added it to the period."
+      : "No verified local copy was found for the latest interrupted file.";
+    status.textContent = `${outcome} Check the file list first, then re-add any missing originals you still have.`;
+  };
+  button.onclick = enabled ? check : null;
+}
+
 async function openPeriod(periodId, { onlyIfViewing = false } = {}) {
   if (onlyIfViewing && !viewingPeriod(periodId)) return;
   const request = onlyIfViewing ? periodRequest : ++periodRequest;
@@ -2162,6 +2202,7 @@ async function openPeriod(periodId, { onlyIfViewing = false } = {}) {
   currencyOptions = result.currencies || [];
   dumpTitleEl.textContent = result.period.label;
   dumpEyebrowEl.textContent = result.client ? result.client.name : "Document Workspace";
+  renderInterruptedImport(result.period.id, result.interrupted_copy_check_available);
   renderFiles(result.files || []);
   renderPack(result.pack);
   renderFileReviewHint(result.client, result.pack);
@@ -6599,6 +6640,7 @@ function resetWorkspaceState() {
   periodRequest += 1;
   currentClient = null;
   currentPeriod = null;
+  renderInterruptedImport(null, false);
   kindOptions = [];
   lastFiles = [];
   lastPreviewFiles = [];

@@ -1817,6 +1817,8 @@ class DesktopApi:
         }
 
     def get_period_desk(self, period_id: int) -> dict:
+        from apps.engine.dump import latest_interrupted_copy_job
+
         period = get_period(int(period_id))
         if period is None:
             return {"ok": False, "error": "Period was not found."}
@@ -1836,7 +1838,25 @@ class DesktopApi:
             "pack": get_period_pack(period["id"]),
             "pack_versions": versions,
             "preview": get_period_preview(period["id"], 10),
+            "interrupted_copy_check_available": latest_interrupted_copy_job(period["id"]) is not None,
         }
+
+    def check_interrupted_import(self, period_id: int) -> dict:
+        """Return a status only, never an artifact location or a file handle."""
+        from apps.engine.dump import latest_interrupted_copy_job, verified_interrupted_copy_candidates
+
+        try:
+            opened = int(period_id)
+        except (TypeError, ValueError):
+            return {"ok": False, "error": "Open the period before checking its interrupted import."}
+        if opened != self._current_period_id:
+            return {"ok": False, "error": "Open the period before checking its interrupted import."}
+        try:
+            job_id = latest_interrupted_copy_job(opened)
+            found = bool(job_id is not None and verified_interrupted_copy_candidates(job_id, newest_only=True))
+        except Exception:
+            return {"ok": False, "error": "The local copy could not be checked. Nothing was changed."}
+        return {"ok": True, "verified_local_copy": found}
 
     def client_reminder_view(self, period_id: int) -> dict:
         from apps.engine import client_reminders
