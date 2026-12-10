@@ -28,7 +28,7 @@ Evidence updated during the **December 10 sprint, extended to 6 p.m. IST**. Base
 
 | [`review/desktop-logo-assets` · `28fbd81`](https://github.com/Benjo600/ca-unpacker/commit/28fbd81f9e146520c9ee4eae90a01cf2e7582b20) | Aligns desktop favicon and Windows installer icon with the existing ledger mark. No rebrand or website change. | Two Node checks passed; all eight icon sizes decoded. Windows installation not tested. |
 
-| [`fix/gst-portal-export-evidence` · `a4e7148`](https://github.com/Benjo600/ca-unpacker/commit/a4e71480d2f878639cfab122f1725c7cb2b8dfe4) | Adds a separate atomic evidence manifest with a unique ID and hash per portal export and references to their actual contributors. Upload JSON remains byte-identical. | 68 focused tests passed. Real synthetic intake, SQLite, both JSON files, a workbook and the pack manifest reopened. No portal submission or packaged Windows check. |
+| [`fix/gst-portal-export-evidence` · `0a28d7a`](https://github.com/Benjo600/ca-unpacker/commit/0a28d7a285499f410e8539e495dc9e35fab4cd30) | Adds a separate atomic evidence manifest with a unique ID and hash per portal export and references to their actual contributors. Upload JSON remains byte-identical; evidence metadata does not inflate data row totals. | 68 focused tests passed. Real synthetic intake, SQLite, both JSON files, a workbook and the pack manifest reopened. No portal submission or packaged Windows check. |
 
 | [`fix/intake-verified-copy-candidates` · `91b2278`](https://github.com/Benjo600/ca-unpacker/commit/91b2278d90d2e2adb64ef920e11270dc1fb201c4) | Adds a durable record and read-only check for verified copies left before the file catalog commit. Recovery candidates are not attached or billed automatically. | 84 focused tests and 16 subtests, including real process exits around the rename, deleted original, tampered copy and retry. Production automatic resume, hosted billing and Windows remain open. |
 
@@ -53,7 +53,7 @@ The current profession compatibility fix, invoice/credit-note fix, scan preview 
 - **Isolated staging:** verify the candidate migrations and account/licensing behavior in a non-production environment. Use a dummy mail relay for reminder checks; relay acceptance does not confirm inbox delivery. Keep real client files out of these checks.
 - **Still open:** production large-folder resume, actual Windows large-folder benchmarks, independent anonymized field-accuracy fixtures, website-to-desktop sign-in, and the real-account release checks. The tracker snapshot is **54 of 111 done (34 newly verified), 57 open**. Do not mark broader or acceptance tasks complete on the strength of focused tests.
 
-The portal JSON provenance gap is addressed on its separate review branch without changing the portal payloads. The broader all-export item stays open until the other traceability branches are verified together against the user-facing export inventory.
+The portal JSON provenance gap is addressed on its separate review branch without changing the portal payloads. The latest GST branch and the client pack IDs, reconciliation IDs and period reconciliation evidence patches passed 101 focused checks together locally. Both pipeline imports had to be kept when resolving one shared-line conflict; no combined branch was pushed. The broader item stays open: standalone reconciliation PDF source references and distinct XLSX/PDF IDs are not yet covered, and period workbooks do not all have clickable or portable source lineage.
 
 ## Attaching evidence to the next patch
 
