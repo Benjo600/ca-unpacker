@@ -3,6 +3,7 @@ from __future__ import annotations
 import base64
 import json
 import stat
+from contextlib import ExitStack
 from threading import RLock
 from pathlib import Path
 
@@ -38,6 +39,7 @@ from apps.engine.row_approvals import (
     apply_decisions, approval_version, bank_export_view, decisions_for, exportable_bank_row,
     is_inferred, row_key,
 )
+from apps.engine.pack.export_identity import workbook_export_scope
 from apps.engine.pack.gstr_json import (
     build_gstr1_json,
     build_gstr3b_json,
@@ -720,10 +722,12 @@ def _parse_period_locked(period_id: int, job_id: int | None = None) -> dict | No
             ) from exc
 
         committing = False
+        export_context = ExitStack()
         try:
             generated = utcnow()
             generation = _generation(generated)
             dest_dir = safety.begin_pack_publish(live_dir, generation)
+            export_scope = export_context.enter_context(workbook_export_scope(dest_dir))
             outputs: list[dict] = []
             # openpyxl lives behind these writers and costs about a second of
             # import time. They are imported the first time a month is packed,
@@ -978,11 +982,15 @@ def _parse_period_locked(period_id: int, job_id: int | None = None) -> dict | No
             _prune_unwritten_workbooks(dest_dir, outputs)
 
             for item in outputs:
-                item["path"] = str(live_dir / Path(item["path"]).name)
+                filename = Path(item["path"]).name
+                item["path"] = str(live_dir / filename)
+                if filename in export_scope.emitted:
+                    item["export_id"] = export_scope.emitted[filename]
             summary = {
                 "period_id": period_id,
                 "client_id": period.client_id,
                 "generation": generation,
+                "pack_export_id": export_scope.pack_id.hex,
                 "bank_approval_version": approval_version(approvals),
                 "outputs": outputs,
                 "total_rows": total_rows,
@@ -1063,6 +1071,8 @@ def _parse_period_locked(period_id: int, job_id: int | None = None) -> dict | No
             if not committing:
                 raise RuntimeError("Packing stopped before it finished. The earlier pack was left unchanged.") from exc
             raise RuntimeError("Packing could not finish. Earlier copies were kept. Close open exports and retry.") from exc
+        finally:
+            export_context.close()
 
     finally:
         session.close()
@@ -1611,6 +1621,7 @@ def _get_period_pack_locked(period_id: int) -> dict | None:
                 "balance_status": None,
                 "historical": historical,
                 "pack_generation": (summary or {}).get("generation"),
+                "pack_export_id": (summary or {}).get("pack_export_id"),
             }
             if historical:
                 # Never pair a historical workbook with current DB summaries,
@@ -1789,6 +1800,7 @@ def pack_dict(pack: DataPack, path: Path, summary: dict | None = None) -> dict:
         "bank_xlsx_key": pack.bank_xlsx_key,
         "balance_status": pack.balance_status,
         "pack_generation": (summary or {}).get("generation"),
+        "pack_export_id": (summary or {}).get("pack_export_id"),
         "row_count": pack.row_count,
         "path": str(path.parent if path.suffix == ".json" else path),
         "exists": bool(outputs) or path.exists(),
