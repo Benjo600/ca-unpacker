@@ -42,6 +42,7 @@ from apps.engine.pack.style import (
     style_header,
 )
 from apps.engine.recon_engine import EXCEPTION_LABELS
+from apps.engine.row_approvals import APPROVED, decisions_for, is_inferred, row_key
 from apps.engine.settings import isolated_period_output_dir
 
 
@@ -213,18 +214,42 @@ def _source_rows(records: Iterable[Mapping]) -> list[list[Any]]:
     return rows
 
 
+def _require_current_bank_approvals(period_id: int, matches: Sequence[ReconMatch]) -> None:
+    """Keep stale approvals out of reports, including summary and audit totals."""
+    inferred_keys = set()
+    for match in matches:
+        for snapshot in (match.left_records_json, match.right_records_json):
+            records = _json_load(snapshot, [])
+            for record in records if isinstance(records, list) else []:
+                if not isinstance(record, dict) or record.get("kind") != "bank":
+                    continue
+                raw = record.get("raw")
+                if isinstance(raw, dict) and is_inferred(raw):
+                    inferred_keys.add(row_key(record.get("file_id"), "bank", raw))
+    if inferred_keys:
+        decisions = decisions_for(period_id)
+        if any(decisions.get(key) != APPROVED for key in inferred_keys):
+            raise ValueError(
+                "Bank row approvals changed after this run. Rerun reconciliation before exporting."
+            )
+
+
 def export_reconciliation(run_id: int) -> dict:
     session = get_session()
     try:
         run = session.get(ReconRun, int(run_id))
         if run is None:
             raise ValueError("That reconciliation run was not found.")
-        matches = (
+        all_matches = (
             session.query(ReconMatch)
-            .filter(ReconMatch.run_id == run.id, ReconMatch.is_superseded == 0)
+            .filter(ReconMatch.run_id == run.id)
             .order_by(ReconMatch.ordinal.asc(), ReconMatch.id.asc())
             .all()
         )
+        # History and exceptions may still reference previous match versions.
+        # Check them too, before allocating either export file.
+        _require_current_bank_approvals(run.period_id, all_matches)
+        matches = [match for match in all_matches if not match.is_superseded]
         exceptions = (
             session.query(ReconException)
             .filter(ReconException.run_id == run.id)

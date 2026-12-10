@@ -52,7 +52,7 @@ class RowKeyTests(unittest.TestCase):
         self.assertLessEqual(len(row_key(1, "bank", row)), 320)
 
 
-class ApprovedRowsLeaveTheApprovalSheetTests(unittest.TestCase):
+class BankWorkbookApprovalTests(unittest.TestCase):
     def _files(self, row: dict) -> list[dict]:
         return [
             {
@@ -73,13 +73,16 @@ class ApprovedRowsLeaveTheApprovalSheetTests(unittest.TestCase):
             }
         ]
 
-    def test_approved_row_is_not_reported_as_pending(self) -> None:
-        from apps.engine.pack.bank_xlsx import _pending_approval_rows
+    def test_approved_row_is_exportable_and_no_longer_pending(self) -> None:
+        from apps.engine.row_approvals import bank_export_view
 
         row = _inferred_row()
-        self.assertEqual(len(_pending_approval_rows([row])), 1)
-        row["approval"] = "approved"
-        self.assertEqual(_pending_approval_rows([row]), [])
+        pending = bank_export_view(self._files(row))[0]
+        self.assertEqual(pending["rows"], [])
+        self.assertEqual(pending["approval_review_rows"], [row])
+        approved = bank_export_view(self._files(dict(row, approval="approved")))[0]
+        self.assertEqual(len(approved["rows"]), 1)
+        self.assertEqual(approved["approval_review_rows"], [])
 
     def test_pack_has_no_approval_sheet_once_approved(self) -> None:
         from apps.engine.pack.bank_xlsx import write_bank_workbook

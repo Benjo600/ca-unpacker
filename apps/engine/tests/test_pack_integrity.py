@@ -51,6 +51,15 @@ def _transaction_details(path: str) -> tuple[list, list[str]]:
             workbook.close()
 
 
+def _workbook_values(path: str) -> list:
+    with Path(path).open("rb") as handle:
+        workbook = load_workbook(handle, read_only=True, data_only=True)
+        try:
+            return [value for sheet in workbook.worksheets for row in sheet.values for value in row]
+        finally:
+            workbook.close()
+
+
 def test_colliding_client_names_have_separate_packs_and_no_cross_restore(workspace):
     export, source = workspace
     legacy = period_output_dir("A/B Traders", "Jul 2026")
@@ -97,7 +106,8 @@ def test_pending_rejected_and_approved_rows_flow_to_all_bank_outputs(workspace, 
     path = open_pack_path(pid, "bank")
     details, sheets = _transaction_details(path)
     assert "Inferred adjustment" not in details
-    assert any(name.startswith("Approve ") for name in sheets)
+    assert not any(name.startswith("Approve ") for name in sheets)
+    assert "Inferred adjustment" not in _workbook_values(path)
     bank = get_period_pack(pid)["files"][0]
     assert bank["row_count"] == 2
     assert bank["computed_closing"] == 80
@@ -110,9 +120,11 @@ def test_pending_rejected_and_approved_rows_flow_to_all_bank_outputs(workspace, 
     with pytest.raises(ValueError, match="Rebuild"):
         open_pack_path(pid, "bank")
     parse_period(pid)
-    details, sheets = _transaction_details(open_pack_path(pid, "bank"))
+    path = open_pack_path(pid, "bank")
+    details, sheets = _transaction_details(path)
     assert "Inferred adjustment" not in details
     assert not any(name.startswith("Approve ") for name in sheets)
+    assert "Inferred adjustment" not in _workbook_values(path)
 
     review = next(row for group in get_period_preview(pid)["files"] for row in group["preview"] if row.get("needs_approval"))
     assert decide_row(review["row_id"], "approved")["ok"]
