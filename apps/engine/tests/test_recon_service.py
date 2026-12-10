@@ -542,6 +542,59 @@ class WorkflowCoverageTests(ReconServiceTestBase):
 
 
 class RulesHistoryExportTests(ReconServiceTestBase):
+    def test_bank_export_refuses_to_publish_a_run_with_a_revoked_source_row(self) -> None:
+        from apps.engine.recon_report import export_reconciliation
+        from apps.engine.row_approvals import decide_row
+
+        bank_file = self.add_file("bank.pdf", "bank")
+        self.add_row(bank_file, "bank", {
+            "date": "2026-07-12", "description": "Ordinary bank row", "debit": 100,
+        })
+        row_id = self.add_row(bank_file, "bank", {
+            "date": "2026-07-13", "description": "Approved then rejected marker", "debit": 321.98,
+            "needs_approval": True, "flags": ["inferred_from_balance"], "approval": "pending",
+        })
+        tally_file = self.add_file("Tally.xml", "tally")
+        self.add_row(tally_file, "tally", self.register_row(voucher_type="Payment"))
+        self.assertTrue(decide_row(row_id, "approved")["ok"])
+        run = self.run_workflow("bank_accounting")
+        self.assertTrue(run["available"])
+        output = export_reconciliation(run["id"])
+        from pypdf import PdfReader
+        self.assertTrue(PdfReader(output["pdf"]).pages)
+        old_files = {
+            path: Path(output[path]).read_bytes() for path in ("xlsx", "pdf")
+        }
+        book = load_workbook(output["xlsx"], read_only=True)
+        try:
+            self.assertTrue(any(
+                value == 321.98
+                for sheet in book.worksheets for row in sheet.values for value in row
+            ))
+        finally:
+            book.close()
+
+        for new_decision in ("pending", "rejected"):
+            with self.subTest(new_decision=new_decision):
+                self.assertTrue(decide_row(row_id, new_decision)["ok"])
+                with self.assertRaisesRegex(ValueError, "Rerun reconciliation"):
+                    export_reconciliation(run["id"])
+
+        for path, old_bytes in old_files.items():
+            self.assertEqual(Path(output[path]).read_bytes(), old_bytes)
+
+        fresh = self.run_workflow("bank_accounting")
+        output = export_reconciliation(fresh["id"])
+        book = load_workbook(output["xlsx"], read_only=True)
+        try:
+            export_values = [value for sheet in book.worksheets for row in sheet.values for value in row]
+            self.assertNotIn("Approved then rejected marker", export_values)
+            self.assertNotIn(321.98, export_values)
+            pdf_text = " ".join(page.extract_text() for page in PdfReader(output["pdf"]).pages)
+            self.assertNotIn("321.98", pdf_text)
+        finally:
+            book.close()
+
     def test_rule_versions_are_snapshotted_per_run(self) -> None:
         self.seed_gst_match(register_overrides={"amount": 1200})
         from apps.engine.recon_service import save_rule_set, get_ruleset

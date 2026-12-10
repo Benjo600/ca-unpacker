@@ -88,7 +88,7 @@ def apply_decisions(period_id: int, files: list[dict], *, decisions: dict | None
     """Stamp each row in ``files`` with the decision already made for it.
 
     Mutates the row dicts in place and returns how many approved rows were
-    found, so the pack writer knows what may leave the approval sheet.
+    found, so the pack writer knows what may leave the in-app review queue.
     """
     if decisions is None:
         decisions = decisions_for(period_id)

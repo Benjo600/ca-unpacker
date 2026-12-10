@@ -8,7 +8,7 @@ from openpyxl import Workbook
 from openpyxl.utils import get_column_letter
 
 from apps.engine.private_workbook import save_workbook
-from apps.engine.row_approvals import bank_export_view, is_inferred
+from apps.engine.row_approvals import bank_export_view
 from apps.engine.currency import (
     currency_label,
     excel_neutral_number_format,
@@ -19,7 +19,6 @@ from apps.engine.pack.style import (
     COVER_META_FONT,
     COVER_TITLE_FONT,
     DATE_FORMAT,
-    MUTED_FONT,
     SECTION_FONT,
     append_row,
     cover_identity,
@@ -101,37 +100,6 @@ def write_bank_pack(path: Path, rows: list[dict], check: dict, meta: dict) -> Pa
     )
 
 
-def _pending_approval_rows(rows: list[dict]) -> list[dict]:
-    """Rows invented from a balance gap, which a CA has to approve by hand."""
-    return [
-        row for row in rows or []
-        if is_inferred(row) and str(row.get("approval") or "").lower() not in {"approved", "rejected"}
-    ]
-
-
-def _write_pending_sheet(sheet, rows: list[dict], currency: dict, identity: dict) -> None:
-    put(sheet, 1, 1, "Rows to check before you approve", COVER_TITLE_FONT)
-    put(
-        sheet,
-        2,
-        1,
-        f"{plural(len(rows), 'row')} below need a person to check them before this pack is used. "
-        "A row flagged amount_unreadable is printed in the statement but its amount could not be "
-        "read: nothing has been filled in, so read the amount from the source page. A row flagged "
-        "inferred_from_balance is not printed in the statement: it exists only because the running "
-        "balance jumped. Check each one on its source page, then approve or leave it out in the "
-        "app and rebuild the pack.",
-        MUTED_FONT,
-    )
-    _write_rows(sheet, rows, currency, header_row=4)
-    print_setup(
-        sheet,
-        len(HEADERS),
-        header_row=4,
-        footer_parts=_footer_parts(identity, sheet.title),
-    )
-
-
 def write_bank_workbook(
     path: Path, files: list[dict], identity: dict | None = None
 ) -> Path:
@@ -156,7 +124,6 @@ def write_bank_workbook(
             names.append(title)
 
     identity = _identity(files, path, identity)
-    pending_sheets: list[tuple[str, int]] = []
 
     for item, title in zip(files, names):
         currency = item.get("currency") or _currency_from_rows(item["rows"])
@@ -168,14 +135,8 @@ def write_bank_workbook(
             header_row=1,
             footer_parts=_footer_parts(identity, title),
         )
-        pending = item["approval_review_rows"]
-        if pending:
-            approval_sheet = book.create_sheet(_sheet_name(f"Approve {title}", used))
-            used.add(approval_sheet.title)
-            _write_pending_sheet(approval_sheet, pending, currency, identity)
-            pending_sheets.append((approval_sheet.title, len(pending)))
 
-    _cover_multi(cover, files, names, identity, pending_sheets)
+    _cover_multi(cover, files, names, identity)
     save_workbook(book, path)
     return path
 
@@ -293,7 +254,6 @@ def _cover_multi(
     files: list[dict],
     names: list[str],
     identity: dict,
-    pending_sheets: list[tuple[str, int]],
 ) -> None:
     """The summary sheet.
 
@@ -383,12 +343,11 @@ def _cover_multi(
 
     row = last_data + 2
     notes = []
-    pending_total = sum(count for _name, count in pending_sheets)
+    pending_total = sum(len(item.get("approval_review_rows") or []) for item in files)
     if pending_total:
         notes.append(
-            f"{plural(pending_total, 'row')} were inferred from a gap in the balance and are "
-            "not in the statement. This workbook leaves them out of Transactions. "
-            "Review them in the app, then rebuild."
+            f"Excluded {plural(pending_total, 'pending row')} from this workbook. "
+            "Review them in the app, then rebuild the pack."
         )
     row = cover_notes(sheet, row, notes)
     row = cover_legend(sheet, row, LEGEND)
@@ -396,10 +355,6 @@ def _cover_multi(
         (title, f"Transactions from {item['meta'].get('filename') or 'the statement'}.", len(item.get("rows") or []))
         for item, title in zip(files, names)
     ]
-    entries.extend(
-        (name, "Rows inferred from a balance gap, waiting for approval.", count)
-        for name, count in pending_sheets
-    )
     row = cover_index(sheet, row, entries)
     cover_sign_off(sheet, row)
 
