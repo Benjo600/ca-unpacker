@@ -181,3 +181,37 @@ def test_other_image_failures_are_not_mislabelled_as_low_quality(code):
     outcome = image_review_outcome(code)
     assert outcome and outcome.outcome is FileOutcome.NEEDS_REVIEW
     assert "low-quality" not in outcome.reason_message.lower()
+
+
+def test_corrupt_scan_is_flagged_and_absent_from_export(period, tmp_path, monkeypatch):
+    from openpyxl import load_workbook
+
+    from apps.engine.tests.test_stage3_bank import write_hdfc
+
+    clean = write_hdfc(tmp_path)
+    broken = tmp_path / "HDFC_Statement_corrupt_scan.png"
+    # Valid image signature, deliberately incomplete image content.
+    broken.write_bytes(b"\x89PNG\r\n\x1a\n")
+    # Ensure this checks the inability to open the image, even on a machine
+    # without an OCR engine. Pillow still opens the actual fixture.
+    monkeypatch.setattr("apps.engine.ocr.ocr_available", lambda: True)
+
+    result = ingest_paths(start_job(period)["id"], [str(broken), str(clean)])
+    assert result["status"] == "done_with_warnings"
+    files = {file["original_name"]: file for file in list_period_files(period)}
+    assert files[broken.name]["parse_outcome"] == "needs_review"
+    assert files[broken.name]["parse_reason_code"] == "image_unreadable"
+    assert files[broken.name]["parse_row_count"] == 0
+    assert files[clean.name]["parse_outcome"] == "processed"
+
+    pack = get_period_pack(period)
+    assert [file["filename"] for file in pack["files"]] == [clean.name]
+    bank_path = next(file["path"] for file in pack["outputs"] if file["key"] == "bank")
+    workbook = load_workbook(bank_path, read_only=True, data_only=True)
+    try:
+        header, *rows = workbook["Transactions"].values
+        assert len(rows) == 3
+        assert sum(row[header.index("Debit")] or 0 for row in rows) == 3500
+        assert sum(row[header.index("Credit")] or 0 for row in rows) == 18000
+    finally:
+        workbook.close()
