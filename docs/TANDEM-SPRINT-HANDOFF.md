@@ -43,6 +43,8 @@ Evidence updated during the **December 10 sprint, extended to 6 p.m. IST**. Base
 
 | [`docs/usage-staging-verification` · `f6f80f4`](https://github.com/Benjo600/ca-unpacker/commit/f6f80f4e599797b469f7f626d1b0934f2ed81130) | Gives exact staging steps for UTC rollover, two-device convergence and admin-adjusted expiry; repairs the rollback-only test for the current database function. | 18 mocked desktop checks and both SQL fixtures passed against exact migrations in memory. No hosted staging or Windows sign-off. |
 
+| [`fix/file-review-comparison-evidence` · `f7ec695`](https://github.com/Benjo600/ca-unpacker/commit/f7ec695dacf005acc71269156f4ebd14cd7baf1a) | File Review calculations identify actually summed, selected, matched, or boundary source rows. Known file IDs and recorded digests only; unresolved rows stay explicit. Stacked on bank/grid evidence. | 120 tests + 7 subtests; includes synthetic purchase PDF and 2B intake through SQLite and workbook reopen. Existing calculation values and persisted summary JSON are unchanged. |
+
 Related reminder evidence remains on two separate branches: [delivery-status UI · `a3d939f`](https://github.com/Benjo600/ca-unpacker/commit/a3d939f469c621f1c944904aff959aac8a2b1c41) (22 desktop JS tests passed) and [restart and cancellation regression · `14a8168`](https://github.com/Benjo600/ca-unpacker/commit/14a8168af72df34afe942b052a2fe2d3682dd562) (12 focused tests passed; dummy relay only). Neither is needed to reproduce the separate main-branch composition check below.
 
 ## Integrated local check
