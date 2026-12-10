@@ -326,7 +326,7 @@ class MigrationTests(unittest.TestCase):
         from sqlalchemy import create_engine
 
         from apps.engine.db import Base
-        from apps.engine.migrations import ensure_schema
+        from apps.engine.migrations import MIGRATION_STEPS, ensure_schema
 
         create_legacy_database(self.db_path)
         engine = create_engine(f"sqlite:///{self.db_path}")
@@ -339,15 +339,7 @@ class MigrationTests(unittest.TestCase):
             ensure_schema(
                 engine,
                 Base.metadata,
-                migration_steps={
-                    2: failing_migration,
-                    3: lambda connection: None,
-                    4: lambda connection: None,
-                    5: lambda connection: None,
-                    6: lambda connection: None,
-                    7: lambda connection: None,
-                    8: lambda connection: None,
-                },
+                migration_steps={**MIGRATION_STEPS, 2: failing_migration},
             )
 
         engine.dispose()

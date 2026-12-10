@@ -648,6 +648,60 @@ def _sha256_of(path: Path) -> str:
     return digest.hexdigest()
 
 
+@dataclass(frozen=True)
+class InterruptedCopyCandidate:
+    file_id: int
+    artifact_key: str
+    sha256: str
+
+
+def verified_interrupted_copy_candidates(job_id: int) -> list[InterruptedCopyCandidate]:
+    """Identify verified bytes after restart without adopting or charging them.
+
+    The key is local and workspace-relative. Never infer ownership from a
+    directory scan, an unverified temporary file or a different period's job.
+    A separate resume operation must handle usage and cataloging atomically.
+    """
+    with _JOB_ADMISSION, get_session() as session:
+        if job_id in _RUNNING_JOBS:
+            return []
+        job = session.get(Job, job_id)
+        if job is None or job.status != "failed" or job.error_message != INTERRUPTED_MESSAGE:
+            return []
+        period = session.get(Period, job.period_id)
+        if period is None or period.client_id != job.client_id:
+            return []
+        prefix = f"{period.client_id}/{period.id}/"
+        rows = session.query(StoredFile).filter(
+            StoredFile.job_id == job.id,
+            StoredFile.period_id == period.id,
+            StoredFile.storage_key == "",
+            StoredFile.pending_copy_key.is_not(None),
+        ).order_by(StoredFile.id).limit(MAX_FOLDER_FILES).all()
+        candidates = []
+        for row in rows:
+            key, digest = row.pending_copy_key, row.pending_copy_sha256
+            if not key or not key.startswith(prefix) or not re.fullmatch(
+                r"[0-9a-f]{8}_[A-Za-z0-9_.-]{1,120}", key[len(prefix):]
+            ):
+                continue
+            if not digest or not re.fullmatch(r"[0-9a-f]{64}", digest):
+                continue
+            if not 0 <= row.size <= MAX_FILE_BYTES:
+                continue
+            present = []
+            for artifact_key in (key, key + ".incoming"):
+                try:
+                    artifact = resolve_storage_key(artifact_key)
+                    if artifact.stat().st_size == row.size and _sha256_of(artifact) == digest:
+                        present.append(artifact_key)
+                except (OSError, ValueError):
+                    continue
+            if len(present) == 1:
+                candidates.append(InterruptedCopyCandidate(row.id, present[0], digest))
+        return candidates
+
+
 def _split_already_present(session, period_id: int, sources, check_cancel):
     """Hash at most one batch; fetch only those matching hashes from SQLite."""
     candidates = []
@@ -863,16 +917,34 @@ def _ingest_paths_claimed(job_id: int, paths: list[str]) -> dict:
             dest = dest_root / key_name
             partial = dest.with_suffix(dest.suffix + ".incoming")
             sha256, copy_error = copy_verified(source, partial)
+            key = f"{period.client_id}/{period.id}/{key_name}"
             if not copy_error and sha256 is not None:
                 try:
-                    partial.replace(dest)
+                    copied_size = partial.stat().st_size
                 except OSError:
-                    copy_error = "Could not publish the verified library copy."
+                    copy_error = "Could not access the verified library copy."
+                else:
+                    if sha256 in verified_present:
+                        # Source bytes can change after preflight. Discard only
+                        # this attempt's temporary copy, not the prior managed file.
+                        partial.unlink(missing_ok=True)
+                        record_duplicate(row, verified_present[sha256])
+                        continue
+                    row.size = copied_size
+                    row.pending_copy_key = key
+                    row.pending_copy_sha256 = sha256
+                    session.commit()
+                    try:
+                        partial.replace(dest)
+                    except OSError:
+                        copy_error = "Could not publish the verified library copy."
             if copy_error or sha256 is None:
                 try:
                     partial.unlink(missing_ok=True)
                 except OSError:
                     pass
+                row.pending_copy_key = None
+                row.pending_copy_sha256 = None
                 row.classify_reason = copy_error or "could not copy file into the library"
                 persist_file_outcome(
                     row,
@@ -880,14 +952,10 @@ def _ingest_paths_claimed(job_id: int, paths: list[str]) -> dict:
                 )
                 session.commit()
                 continue
-            row.storage_key = f"{period.client_id}/{period.id}/{key_name}"
-            if sha256 in verified_present:
-                # The source may have changed since preflight. Only remove the
-                # exact new duplicate which this job just verified and owns.
-                dest.unlink()
-                record_duplicate(row, verified_present[sha256])
-                continue
+            row.storage_key = key
             row.content_sha256 = sha256
+            row.pending_copy_key = None
+            row.pending_copy_sha256 = None
             verified_present[sha256] = row.original_name
             # The bytes are already published in the library, so record the row
             # now. If the user cancels during classification, the files copied

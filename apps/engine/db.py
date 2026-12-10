@@ -144,6 +144,9 @@ class StoredFile(Base):
     currency_status: Mapped[str | None] = mapped_column(String(20), nullable=True)
     currency_override: Mapped[str | None] = mapped_column(String(3), nullable=True)
     content_sha256: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    # A verified copy in flight. Not a managed source until storage_key commits.
+    pending_copy_key: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    pending_copy_sha256: Mapped[str | None] = mapped_column(String(64), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 

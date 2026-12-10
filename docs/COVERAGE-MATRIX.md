@@ -228,7 +228,7 @@ sample of that shape exists.
 | 30 | Tally-compatible export | Not implemented | Tally is read, not written |
 | 31 | SAP-compatible export | Not implemented | SAP reports are read, not written |
 | 32 | Zoho-compatible export | Not implemented | Zoho is read, not written |
-| 33 | Batch processing | Tested | Folder import, 400 files, per-file outcomes |
+| 33 | Batch processing | Tested | Folder import, 400 files, per-file outcomes. Synthetic process-exit tests identify a verified copy interrupted before the final catalog commit (before or after rename); automatic resume and usage replay are not implemented by this check (`test_interrupted_intake_candidate.py`). |
 | 34 | Multi-document processing | Tested | One period holds many documents of many types |
 | 35 | Audit trails | Partial | `decisions.py`, `row_approvals.py`, `evidence.py` record what a person decided; no single exportable audit log |
 | 36 | Processing history | Tested | `Job` rows, run history, pack history |

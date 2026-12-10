@@ -12,7 +12,7 @@ from sqlalchemy.engine import Connection, Engine
 from sqlalchemy.sql.schema import MetaData
 
 BASELINE_SCHEMA_VERSION = 1
-LATEST_SCHEMA_VERSION = 8
+LATEST_SCHEMA_VERSION = 9
 
 _log = logging.getLogger(__name__)
 
@@ -199,6 +199,19 @@ def _migrate_v7_to_v8(connection: Connection) -> None:
     connection.exec_driver_sql("ALTER TABLE periods ADD COLUMN output_dir VARCHAR(400)")
 
 
+def _migrate_v8_to_v9(connection: Connection) -> None:
+    """Keep verified-copy identities through an interrupted publish."""
+    present = {
+        row[1] for row in connection.exec_driver_sql("PRAGMA table_info(files)")
+    }
+    if not present:
+        return
+    if "pending_copy_key" not in present:
+        connection.exec_driver_sql("ALTER TABLE files ADD COLUMN pending_copy_key VARCHAR(500)")
+    if "pending_copy_sha256" not in present:
+        connection.exec_driver_sql("ALTER TABLE files ADD COLUMN pending_copy_sha256 VARCHAR(64)")
+
+
 MIGRATION_STEPS: Mapping[int, Migration] = {
     2: _migrate_v1_to_v2,
     3: _migrate_v2_to_v3,
@@ -207,6 +220,7 @@ MIGRATION_STEPS: Mapping[int, Migration] = {
     6: _migrate_v5_to_v6,
     7: _migrate_v6_to_v7,
     8: _migrate_v7_to_v8,
+    9: _migrate_v8_to_v9,
 }
 
 
