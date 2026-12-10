@@ -35,8 +35,33 @@ build_installer.bat
 
 The script produces **`dist\CAUnpacker-Setup.exe`**, an unsigned test candidate, and **`dist\CAUnpacker-Windows.zip`**, a convenience archive containing that same installer. Neither is approved for customer distribution.
 
-## Development and release status
+## Capability and release evidence (reviewed 2026-12-10)
 
-- The [development stage-gate guide](STAGES.md) records all ten stages as complete on fixtures, including reconciliation, licensing and firm-ready workflows. Passing fixtures is not Windows release sign-off.
-- The [Windows installer workflow](.github/workflows/build-installer.yml) tests and builds unsigned candidates. It does not upload installers or publish releases. At the reviewed source baseline (`c5cc31b`), GitHub showed no Windows workflow run for that exact commit. Check the exact revision being shipped; don't assume another commit's result applies.
-- Before distributing an installer, follow the [Windows signing and release gate](docs/verified-installer-release.md): verify the signed candidate and install/update behavior on clean Windows, and record the exact approved version, commit and post-signing checksum. The [customer download and desktop update workflow](docs/PUBLISHED-RELEASE-CONNECTION.md) uses that approved release.
+**Reference:** `main` at [`4e2141ae72e518a939add1bb2c145a93d9fc8701`](https://github.com/Benjo600/ca-unpacker/commit/4e2141ae72e518a939add1bb2c145a93d9fc8701). Every source claim below is scoped to that revision. **Build: none verified for this revision.** The [exact-commit Windows run](https://github.com/Benjo600/ca-unpacker/actions/runs/48077288754) failed at checkout. Dependency installation, Python and UI tests, and the installer build were skipped. This is not evidence of an app crash or a passing Windows build.
+
+### Confirmed in source, not in a packaged Windows app
+
+| Area | What the reviewed source provides | Evidence |
+|---|---|---|
+| Bank and document processing | Local bank statement, invoice, GST and books workflows; scan/OCR and source-review paths are part of the workflow. A supported path is not proof of accuracy on every statement layout or scan. | [Stage gates](STAGES.md), [Windows fixture and real-machine checks](docs/WINDOWS-RELEASE-READINESS.md) |
+| Client file review | A default-profession selector and a per-period checklist for profiled clients; distinguishes verified, attached and missing evidence. File presence alone is not a completed review. | [Settings selector](apps/ui/default-profession.js), [file review](docs/FILE-REVIEW.md) |
+| Reconciliation | One client period at a time: GSTR-2B vs invoices or register, invoices vs register, and bank vs Tally vouchers with the required inputs. Does not write to source records. | [Supported comparisons](docs/RECONCILIATION.md) |
+| Account, plans and usage | Direct desktop sign-in and account usage reporting; admin-set paid-through date drives expiry notices in the portal and desktop. Expiry notices do not renew, charge or suspend accounts. | [Customer dashboard](apps/web/src/pages/Dashboard.tsx), [expiry behavior](docs/admin-plan-expiry-notices.md) |
+| Missing-document email | A CA approves a checklist email; a conditional follow-up needs the signed-in desktop to be open and online and a configured firm SMTP relay. | [Reminder workflow and setup](docs/client-email-reminders.md) |
+| Admin and release connection | Admin manages firm plans and one current approved release; older desktop copies and the signed-in portal use the approved release feed. Portal downloads are off by default; no silent installation or automatic publication on push. | [Admin controls](docs/ADMIN-FIRM-OPERATIONS.md), [release connection](docs/PUBLISHED-RELEASE-CONNECTION.md) |
+
+### Reported results, not release proof
+
+- [Stage gates](STAGES.md) record fixture completion for the ten development stages. That is a historical report, not a test execution on this revision.
+- The [synthetic factory checkpoint](ANTARDOC_TESTING_CHECKPOINT.json) reports the `darshan-branch` grading programme; its named source commit and the later low-resolution fix are recorded separately there. Those generated/graded figures are not independent field-verification counts or signed-installer results. Do not transfer those results to `main` or a packaged build.
+
+### Remaining gaps and owners
+
+| Owner | What still needs a recorded result |
+|---|---|
+| Darshan | Prove exact-commit Windows checkout, tests and installer build. Record the artifact version, SHA-256 **after signing**, signer validation and clean Windows first launch, sign-in, import/export and upgrade with the existing test library. Use the [release gate](docs/verified-installer-release.md) and [Windows checks](docs/WINDOWS-RELEASE-READINESS.md). |
+| Darshan | Measure large-folder and resume behavior on Windows and field-level accuracy for independent noisy/mixed documents. Retain separate generated, graded and field-verified counts. |
+| Benny | Verify hosted staging with synthetic firms: desktop/portal usage agreement after reconnect and rollover, changes to paid-through dates, reminder approval, relay acceptance vs delivery and cancellation when files arrive. |
+| Benny and Darshan | Verify staging offers the same signed update on the portal and an older desktop; test withdrawal and recovery before approving any release. Freeze legal publication and customer installer downloads until their separate reviews are complete. |
+
+For the next review, update the reference, the exact run/artifact evidence and the open gaps together. A green build, fixture count or GitHub branch alone must not be described as signed-Windows or hosted-staging validation.
