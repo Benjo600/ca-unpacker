@@ -1,6 +1,6 @@
 # Tandem sprint handoff: CA Unpacker
 
-Evidence cutoff: **2026-12-10, 07:01 UTC**. Baseline: [`main` at `4e2141a`](https://github.com/Benjo600/ca-unpacker/commit/4e2141ae72e518a939add1bb2c145a93d9fc8701). The refs below are review branches, not statements that changes are merged, deployed, or ready for real client data. Test results are local unless noted.
+Evidence cutoff: **2026-12-10, 08:15 UTC checkpoint**. Baseline: [`main` at `4e2141a`](https://github.com/Benjo600/ca-unpacker/commit/4e2141ae72e518a939add1bb2c145a93d9fc8701). The refs below are review branches, not statements that changes are merged, deployed, or ready for real client data. Test results are local unless noted.
 
 ## Branch evidence
 
@@ -8,11 +8,26 @@ Evidence cutoff: **2026-12-10, 07:01 UTC**. Baseline: [`main` at `4e2141a`](http
 | --- | --- | --- |
 | [`docs/current-capability-evidence` · `cc78b3c`](https://github.com/Benjo600/ca-unpacker/commit/cc78b3c85ddbeeb3f0ae741a9370c3ecc61ddfc7) | README map of implemented, limited, and unverified capabilities | 12 source refs checked. Windows checkout failed before tests; not a Windows pass. |
 | [`test/unreadable-scan-export` · `d0b4354`](https://github.com/Benjo600/ca-unpacker/commit/d0b435438d7c55072a67c440b7c6f310d2a9f1c3) | Unreadable scan flagged for review and kept out of workbook transactions | 14 existing OCR tests on main plus one new end-to-end regression. |
-| [`fix/profession-review-freshness` · `e961c4f`](https://github.com/Benjo600/ca-unpacker/commit/e961c4fc161d4695c90c21e5dbf5e35939638f7e) | Old profession-based checks hidden until rebuild after the profession changes | 9 Python tests and the Node settings check passed. |
+| [`fix/profession-review-freshness` · `85752f9`](https://github.com/Benjo600/ca-unpacker/commit/85752f95f355ba38d0bca326000e548d6ebd8032) | Keeps archived reviews retrievable while requiring current checks to rerun after a profession change. | 12 Python tests and Node settings/syntax checks passed; use this revision, not `e961c4f`. |
 | [`fix/invoice-credit-note-matching` · `3737287`](https://github.com/Benjo600/ca-unpacker/commit/373728772ee41d0b5ffad8fb38616fdc8f464fe1) | Separate credit-note identities; ambiguous matches need review | 183 tests passed, 108 subtests passed, 1 skipped. |
 | [`fix/scan-review-source-preview` · `6066837`](https://github.com/Benjo600/ca-unpacker/commit/60668370eaf4b55ba69778c51890f2008ea3d9dc) | Reviewers can still see available source evidence for a flagged scan | 23 tests passed. |
 
+| [`fix/tally-voucher-amount-evidence` · `7b0e278`](https://github.com/Benjo600/ca-unpacker/commit/7b0e2788af5c74a7b5c1de953c1761834049bc0d) | Uses the verified voucher/party amount; flags ambiguity instead of guessing. | 110 focused tests plus 8 import/workbook checks passed, covering synthetic Tally and GST. |
+| [`fix/updater-interrupted-retry` · `fb80d66`](https://github.com/Benjo600/ca-unpacker/commit/fb80d6613292acf3c37fbd88b44bc4850aad9b7d) | Canceled verification never marks an update Ready; failed promotion cleans partial staging. | 99 tests and 18 subtests passed, 1 skipped. Mock transport only; signed Windows update not verified. |
+| [`review/document-review-studio-pilot` · `6b3b014`](https://github.com/Benjo600/ca-unpacker/commit/6b3b014ee08d51c74c2109597d52a39c34dc0de9) | Standalone review UI shows the rendered original beside the selected row, with contrast and keyboard checks. | Six Node/Chromium checks passed with fictional evidence, not native Windows or production integration. |
+| [`feat/factory-field-accuracy` · `407d222`](https://github.com/Benjo600/ca-unpacker/commit/407d222d125e7ca5d7fd03b948f5afffb59e27fd) | Adds field-level grading for dates, narration and amounts, including missing and ambiguous values. | 63 tests. Small synthetic dataset; independent validation is open. |
+| [`fix/factory-small-shard-quotas` · `f2d8ba5`](https://github.com/Benjo600/ca-unpacker/commit/f2d8ba535231522761e0d10e50010bf7cf9d119b) | Keeps generation within planned quotas on resume; refuses a changed target. | 49 tests, including resuming to exactly 10; no large benchmark. |
+| [`docs/resumable-large-folder-design` · `e8d3f52`](https://github.com/Benjo600/ca-unpacker/commit/e8d3f529af1e0b05e7bb03b46bc41ed3ca934fdd) | Designs bounded import and recovery; current limits are unchanged. | Design only. |
+| [`test/managed-intake-resume-proof` · `2612b75`](https://github.com/Benjo600/ca-unpacker/commit/2612b75fddb672f4c3d1e49ffe06e836c06cb6e0) | Proves retention after a forced exit after the managed-file commit, re-drop dedupe and simulated usage retry once. | 10 tests and 8 subtests; no production resume or live billing proof. |
+| [`docs/tandem-bank-demo` · `012f531`](https://github.com/Benjo600/ca-unpacker/commit/012f531742bad8613df8fe7fdad58045b5da4090) | Synthetic SBI PDF-to-Excel demo with 25 rows; missing independent closing balance is left unverified. | Demo only, not pilot/customer evidence. |
+| [`docs/first-ca-firm-pilot-profile` · `316b33c`](https://github.com/Benjo600/ca-unpacker/commit/316b33c49b66e4dbf7e4b67326a5d1c81533d93f) | Pilot profile and paid-pilot criteria. | No outreach or paid pilot. |
+| [`docs/tandem-privacy-verification` · `7c5e41e`](https://github.com/Benjo600/ca-unpacker/commit/7c5e41e6ee7654e7d0a73d1d8efacf8b5938f5f4) | Technical privacy verification checklist; policies are unchanged. | Business approval and signed staging checks remain open. |
+
 Related reminder evidence remains on two separate branches: [delivery-status UI · `a3d939f`](https://github.com/Benjo600/ca-unpacker/commit/a3d939f469c621f1c944904aff959aac8a2b1c41) (22 desktop JS tests passed) and [restart and cancellation regression · `14a8168`](https://github.com/Benjo600/ca-unpacker/commit/14a8168af72df34afe942b052a2fe2d3682dd562) (12 focused tests passed; dummy relay only). Neither is needed to reproduce the separate main-branch composition check below.
+
+## Integrated local check
+
+The current profession compatibility fix, invoice/credit-note fix, scan preview fix and Tally voucher fix applied together in a disposable checkout. Exact branch blobs matched; **46 focused Python tests, 2 subtests and 18 UI suites passed**. A path-case test failed identically on baseline Linux and the combined checkout; the broad Linux run was interrupted. No combined branch was published and no signed Windows or hosted check is implied.
 
 ## Checks on main without a new patch
 
@@ -25,9 +40,9 @@ Related reminder evidence remains on two separate branches: [delivery-status UI 
 
 ## Before pilot or release
 
-- **Real Windows:** on a clean checkout or packaged install, resolve checkout blockers first. Verify package launch, sign-in, document import, scan review with source preview, and opening the generated workbook. Recheck on the exact candidate commit rather than carrying over Linux test results.
+- **Real Windows:** on a clean checkout or packaged install, start with the [checkout-only review fix](https://github.com/Benjo600/ca-unpacker/tree/fix/windows-checkout-stray-gitlink). The [baseline Windows job](https://github.com/Benjo600/ca-unpacker/actions/runs/48077288754) stopped before tests or packaging. Verify package launch, sign-in, document import, scan review with source preview, and opening the generated workbook. Recheck on the exact candidate commit rather than carrying over Linux test results.
 - **Isolated staging:** verify the candidate migrations and account/licensing behavior in a non-production environment. Use a dummy mail relay for reminder checks; relay acceptance does not confirm inbox delivery. Keep real client files out of these checks.
-- **Still in progress at cutoff:** Tally/GST input review, PDF coverage, pilot runbook, and large-folder design. This handoff does not award those items a pass.
+- **Still open:** production large-folder resume, actual Windows large-folder benchmarks, independent anonymized field-accuracy fixtures, website-to-desktop sign-in, and the real-account release checks. The tracker snapshot is **52 of 111 done (32 newly verified), 59 open**. Do not mark broader or acceptance tasks complete on the strength of focused tests.
 
 ## Attaching evidence to the next patch
 
