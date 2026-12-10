@@ -15,7 +15,8 @@ python -m tools.docfactory export
 
 The default root is `%LOCALAPPDATA%\CAUnpackerTestFactory` (override with
 `--root` or `CA_FACTORY_ROOT`). Generated documents are never written into the
-repository and are never committed.
+repository and are never committed. To resume a run, keep its target, shard size
+and seed unchanged. Use a new root for a different plan.
 
 ## Shard layout
 

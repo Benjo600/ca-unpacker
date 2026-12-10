@@ -31,7 +31,7 @@ from .config import (
     PLANNED_TOTAL,
     default_root,
 )
-from .generate import NotEnoughSpace, generate_shard, pool_result_action, verify_shard, worker_job
+from .generate import NotEnoughSpace, generate_shard, marker_matches_spec, pool_result_action, verify_shard, worker_job
 from .plan import describe, plan, shard_dir
 from .state import (
     DOCUMENTS_INDEX,
@@ -82,7 +82,14 @@ def cmd_plan(args: argparse.Namespace) -> int:
 
 def _pending(root: Path, target: int, shard_size: int, seed: int) -> list:
     specs = plan(target, shard_size=shard_size, seed=seed)
-    return [spec for spec in specs if shard_marker(shard_dir(root, spec)) is None]
+    pending = []
+    for spec in specs:
+        marker = shard_marker(shard_dir(root, spec))
+        if marker is None:
+            pending.append(spec)
+        elif not marker_matches_spec(marker, spec):
+            raise ValueError(f"{spec.name} already exists with different plan settings; use a new factory root.")
+    return pending
 
 
 def cmd_generate(args: argparse.Namespace) -> int:
@@ -90,33 +97,37 @@ def cmd_generate(args: argparse.Namespace) -> int:
     root.mkdir(parents=True, exist_ok=True)
     min_free = int(args.min_free_gb * 1024**3)
 
-    state = load_state(root)
-    if state is None:
-        state = initial_state(seed=args.seed, shard_size=args.shard_size, target=args.target, root=root)
-    else:
-        if state.get("seed") != args.seed or state.get("shard_size") != args.shard_size:
-            print(
-                f"{root} holds a run with seed {state.get('seed')} and shard size "
-                f"{state.get('shard_size')}; use the same values or --new-run.",
-                file=sys.stderr,
-            )
-            return 2
-        if args.new_run:
-            print(f"--new-run ignored: {root} already holds {state.get('documents', 0):,} documents")
-            return 2
-
-    pending = _pending(root, args.target, args.shard_size, args.seed)
-    if args.limit:
-        pending = pending[: args.limit]
-    if not pending:
-        print(f"Nothing to do: all planned shards in {root} are complete.")
-        _print_totals(state)
-        return 0
-
-    started = time.perf_counter()
-    done = 0
-    failed = 0
     with FactoryLock(root):
+        state = load_state(root)
+        if state is None:
+            state = initial_state(seed=args.seed, shard_size=args.shard_size, target=args.target, root=root)
+        else:
+            if any(state.get(key) != getattr(args, key) for key in ("seed", "shard_size", "target")):
+                print(
+                    f"{root} holds a run with seed {state.get('seed')}, shard size "
+                    f"{state.get('shard_size')} and target {state.get('target')}; use those values or a new --root.",
+                    file=sys.stderr,
+                )
+                return 2
+            if args.new_run:
+                print(f"--new-run ignored: {root} already holds {state.get('documents', 0):,} documents")
+                return 2
+
+        try:
+            pending = _pending(root, args.target, args.shard_size, args.seed)
+        except ValueError as error:
+            print(str(error), file=sys.stderr)
+            return 2
+        if args.limit:
+            pending = pending[: args.limit]
+        if not pending:
+            print(f"Nothing to do: all planned shards in {root} are complete.")
+            _print_totals(state)
+            return 0
+
+        started = time.perf_counter()
+        done = 0
+        failed = 0
         if args.workers > 1:
             jobs = [(str(root), spec, min_free) for spec in pending]
             context = multiprocessing.get_context("spawn")
