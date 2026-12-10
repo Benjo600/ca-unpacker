@@ -18,6 +18,9 @@ test('local review pilot renders and responds to pointer, keyboard and preferenc
     await publisher.click();
     assert.match(await get(),/Matched.*4,790\.00/);
     assert.equal(await publisher.getAttribute('aria-pressed'),'true');
+    assert.equal(await page.locator('#pdf-preview').isVisible(),true);
+    assert.equal(await page.locator('object[type="application/pdf"]').getAttribute('data'),'./fixtures/office-supplies-invoice.pdf#page=1');
+    assert.equal(await page.locator('#facsimile-preview').isVisible(),false);
     const filter = page.getByRole('checkbox',{name:'Needs attention only'});
     await filter.focus();
     await page.keyboard.press('Space');

@@ -2,7 +2,7 @@
 const fixtures = [
   {name:'Professional services invoice', ref:'INV-DEMO-1042', extracted:45000, source:42500, state:'mismatch', page:2, line:'Bookkeeping and month-end reconciliation'},
   {name:'Courier receipt photo', ref:'REC-DEMO-1190', extracted:null, source:null, state:'unreadable', page:1, line:'The amount in this sample is deliberately not shown.'},
-  {name:'Office supplies invoice', ref:'INV-DEMO-1045', extracted:4790, source:4790, state:'match', page:1, line:'Printer paper and office stationery'},
+  {name:'Office supplies invoice', ref:'INV-DEMO-1045', extracted:4790, source:4790, state:'match', page:1, pdf:'./fixtures/office-supplies-invoice.pdf', line:'Printer paper and office stationery'},
   {name:'Utility bill', ref:'BILL-DEMO-2011', extracted:6820, source:6820, state:'match', page:1, line:'Workplace electricity and meter charges'}
 ];
 const format = new Intl.NumberFormat('en-IN',{minimumFractionDigits:2,maximumFractionDigits:2});
@@ -41,6 +41,24 @@ function select(ref, announce = false) {
     row.querySelector('button').setAttribute('aria-pressed',String(row.dataset.ref===ref));
   }
   el('page-mark').textContent = 'Page '+entry.page;
+  const source = el('pdf-preview');
+  const embed = el('pdf-embed');
+  source.hidden = !entry.pdf;
+  el('facsimile-preview').hidden = Boolean(entry.pdf);
+  embed.replaceChildren();
+  if (entry.pdf) {
+    const url = entry.pdf+'#page='+entry.page;
+    el('pdf-open').setAttribute('href',url);
+    const view = document.createElement('object');
+    view.className = 'source-pdf';
+    view.setAttribute('type','application/pdf');
+    view.setAttribute('aria-label','Fictional source PDF: '+entry.name+', page '+entry.page);
+    view.setAttribute('data',url);
+    const fallback = document.createElement('p');
+    fallback.textContent = 'Inline PDF preview is unavailable in this browser. Use Open source PDF above.';
+    view.append(fallback);
+    embed.append(view);
+  }
   el('paper-title').textContent = entry.name;
   el('paper-ref').textContent = entry.ref+' · Aster & Finch';
   el('paper-line').textContent = entry.line;

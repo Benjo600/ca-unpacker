@@ -9,7 +9,7 @@ function demo() {
   function node(){
     const classes = new Set(), attributes = new Map();
     return {children:[], rows:[], dataset:{}, handlers:{}, hidden:false,
-      append(n){this.children.push(n)}, insertRow(){const row=node();this.rows.push(row);return row},
+      replaceChildren(){this.children=[]},append(n){this.children.push(n)}, insertRow(){const row=node();this.rows.push(row);return row},
       insertCell(){const cell=node();this.append(cell);return cell},
       setAttribute(key,value){attributes.set(key,value)},getAttribute(key){return attributes.get(key)},
       querySelector(){return this.children[0].children[0]},classList:{toggle:(key,on)=>on?classes.add(key):classes.delete(key)},
@@ -54,4 +54,23 @@ test('preview sources are offline and accessibility settings are present',()=>{
   assert.match(css,/prefers-reduced-motion:reduce/);
   assert.match(css,/forced-colors:active/);
   assert.match(css,/:focus-visible\{outline:2px/);
+});
+
+test('office supplies row opens its original fixture PDF on page 1; other rows remain facsimiles',()=>{
+  const all=demo();
+  assert.equal(all['pdf-preview'].hidden,true);
+  assert.equal(all['facsimile-preview'].hidden,false);
+  all.rows.rows[2].querySelector().handlers.click();
+  assert.equal(all['pdf-preview'].hidden,false);
+  assert.equal(all['facsimile-preview'].hidden,true);
+  const object=all['pdf-embed'].children[0];
+  assert.equal(object.getAttribute('type'),'application/pdf');
+  assert.equal(object.getAttribute('data'),'./fixtures/office-supplies-invoice.pdf#page=1');
+  assert.equal(all['pdf-open'].getAttribute('href'),object.getAttribute('data'));
+  assert.match(all.finding.textContent,/4,790\.00/);
+  assert.match(load('fixtures/office-supplies-invoice.pdf'),/^%PDF-/);
+  all.rows.rows[1].querySelector().handlers.click();
+  assert.equal(all['pdf-embed'].children.length,0);
+  assert.equal(all['pdf-preview'].hidden,true);
+  assert.equal(all['facsimile-preview'].hidden,false);
 });

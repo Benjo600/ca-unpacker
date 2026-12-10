@@ -1,5 +1,5 @@
 # Document review workspace · design pilot
-Open `index.html` from this directory in a browser. All four example records and the source facsimiles are fictional. There is no engine, network request, real PDF, client data, approval, export, production integration, or deployment.
+Open `index.html` from this directory in a browser. All four example records and source facsimiles are fictional. The office supplies row includes a synthetic original PDF on page 1; other rows explicitly use a facsimile. If the browser cannot embed the PDF, the Open source PDF link remains available. There is no engine, network request, client data, approval, export, production integration, or deployment.
 
 - Desktop: left workspace context, a compact right-aligned amount table, source preview beside the queue at wide sizes; at narrow widths the preview follows the queue.
 - Select a row by clicking its document name or using Tab and Enter. The preview shows the corresponding source amount and page; a mismatch shows both amounts. An unreadable document never displays a guessed number.
