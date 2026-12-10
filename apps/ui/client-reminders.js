@@ -31,11 +31,15 @@
     return button;
   }
 
-  async function run(node, fn, verify, onSuccess) {
+  const followUpAvailability =
+    "Follow-ups run only while the desktop app is open, signed in, and online. " +
+    "If it’s closed or offline when a follow-up is due, the next signed-in, online session will check whether the items are still missing.";
+
+  async function run(node, fn, verify, onSuccess, pending = "") {
     const buttons = Array.from(node.querySelectorAll("button"));
     buttons.forEach((b) => { b.disabled = true; });
     const status = node.querySelector("[data-reminder-status]");
-    if (status) status.textContent = "";
+    if (status) status.textContent = pending;
     try {
       const data = await fn();
       if (!verify()) return;
@@ -65,15 +69,28 @@
 
     const verify = () => active === ctx;
     const text = {
-      waiting: "Checklist accepted for sending. One follow-up is due after 3 days for items still missing.",
-      followed_up: "Follow-up accepted for sending. No further automatic emails are scheduled.",
-      delivery_unknown: "Delivery not confirmed. Check your mail provider before sending again.",
+      waiting: "Checklist accepted by the mail relay. Inbox delivery is not confirmed. One follow-up is pending for items still missing.",
+      followed_up: "Follow-up accepted by the mail relay. Inbox delivery is not confirmed. No further automatic emails are scheduled.",
+      delivery_unknown: "Mail relay acceptance is unconfirmed. No automatic retry is scheduled. Check your mail provider before sending again.",
       sender_changed: "The configured sender changed. Automatic follow-up was cancelled.",
       closed: "Reminder closed. No further emails will be sent.",
       received: "All requested items marked received or no longer flagged. No more emails are scheduled.",
     };
     if (task) node.append(create("p", text[task.status] || "Review the reminder before sending.", "mute-note"));
     if (working) {
+      if (task.status === "waiting") {
+        const next = Number(task.next_at);
+        if (Number.isFinite(next) && next > 0) {
+          const when = new Date(next * 1000);
+          if (!Number.isNaN(when.valueOf())) {
+            node.append(create("p", "Next eligible check (local time): " + when.toLocaleString(), "mute-note"));
+          }
+        }
+        node.append(create("p", followUpAvailability, "mute-note"));
+        if (!configured) node.append(create("p", "Follow-up paused until reminder email is configured.", "mute-note"));
+      }
+      node.append(control("Refresh status", () => run(node, () => bridge().client_reminder_view(ctx.period), verify,
+        (data) => draw(ctx, data))));
       const selected = checks(node, task.items || [], "received-item");
       node.append(create("p", "Recipient: " + task.recipient, "mute-note"));
       if (task.items?.length) {
@@ -108,11 +125,11 @@
         const preview = create("pre", `From: ${draft.from}\nTo: ${draft.to}\nSubject: ${draft.subject}\n\n${draft.text}`);
         preview.style.whiteSpace = "pre-wrap";
         node.replaceChildren(status, preview);
-        node.append(create("p", "Send this checklist now and allow one automatic follow-up after 3 days if items are still missing. The desktop app must be open and signed in.", "mute-note"));
+        node.append(create("p", "Send this checklist now and allow one automatic follow-up after 3 days if items are still missing. " + followUpAvailability, "mute-note"));
         node.append(control("Back", () => draw(ctx, result)),
           control("Approve and send", () => run(node,
             () => bridge().client_reminder_send(draft.token, true), verify,
-            (data) => draw(ctx, data))));
+            (data) => draw(ctx, data), "Sending to the mail relay. Acceptance is pending.")));
       })));
   }
 

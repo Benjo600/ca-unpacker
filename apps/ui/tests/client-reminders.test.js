@@ -21,6 +21,8 @@ function node(tag = "") {
 
 test("shows the exact draft and sends only after a second explicit click", async () => {
   const section = node(), content = node(), calls = [];
+  let completeSend;
+  const sending = new Promise(resolve => { completeSend = resolve; });
   const api = {
     client_reminder_view: async () => ({ ok: true, configured: true }),
     client_reminder_preview: async (period, recipient, items) => {
@@ -29,7 +31,7 @@ test("shows the exact draft and sends only after a second explicit click", async
     },
     client_reminder_send: async (token, confirmed) => {
       calls.push(["send", token, confirmed]);
-      return { ok: true, configured: true, task: { status: "waiting", recipient: "client@example.com", items: ["Bank statement"] } };
+      return await sending;
     },
   };
   const window = { pywebview: { api }, addEventListener() {} };
@@ -44,7 +46,39 @@ test("shows the exact draft and sends only after a second explicit click", async
   await content.all().find(n => n.textContent === "Preview email").click();
   assert.deepEqual(calls, [["preview", 7, "client@example.com", "Bank statement"]]);
   assert.match(content.all().find(n => n.tag === "pre").textContent, /To: client@example.com/);
-  await content.all().find(n => n.textContent === "Approve and send").click();
+  assert(content.all().some(n => /next signed-in, online session/.test(n.textContent)));
+  const click = content.all().find(n => n.textContent === "Approve and send").click();
   assert.deepEqual(calls[1], ["send", "test", true]);
-  assert(content.all().some(n => /One follow-up/.test(n.textContent)));
+  assert.match(content.querySelector().textContent, /Acceptance is pending/);
+  completeSend({ ok: true, configured: true, task: {
+    status: "waiting", recipient: "client@example.com", items: ["Bank statement"], next_at: 1800000000,
+  } });
+  await click;
+  assert(content.all().some(n => /accepted by the mail relay.*Inbox delivery is not confirmed.*follow-up is pending/.test(n.textContent)));
+  assert(content.all().some(n => /Next eligible check \(local time\)/.test(n.textContent)));
+});
+
+
+test("refresh is read-only and an ambiguous send never looks delivered or queued for retry", async () => {
+  const section = node(), content = node();
+  let status = "delivery_unknown";
+  let reads = 0;
+  const api = {
+    client_reminder_view: async () => {
+      reads += 1;
+      return { ok: true, configured: true, task: { status, recipient: "client@example.com", items: [] } };
+    },
+    client_reminder_send: () => assert.fail("refresh must not send an email"),
+  };
+  const window = { pywebview: { api }, addEventListener() {} };
+  runInNewContext(source, { window, document: {
+    createElement: node, createTextNode: (textContent) => ({ textContent }),
+    getElementById: (id) => id === "client-reminder-block" ? section : content,
+  }});
+  await window.CAClientReminders.open(7, ["Bank statement"]);
+  assert(content.all().some(n => /acceptance is unconfirmed.*No automatic retry/.test(n.textContent)));
+  status = "followed_up";
+  await content.all().find(n => n.textContent === "Refresh status").click();
+  assert.equal(reads, 2);
+  assert(content.all().some(n => /Follow-up accepted.*Inbox delivery is not confirmed.*No further automatic emails/.test(n.textContent)));
 });
