@@ -47,6 +47,8 @@ The current profession compatibility fix, invoice/credit-note fix, scan preview 
 - **Isolated staging:** verify the candidate migrations and account/licensing behavior in a non-production environment. Use a dummy mail relay for reminder checks; relay acceptance does not confirm inbox delivery. Keep real client files out of these checks.
 - **Still open:** production large-folder resume, actual Windows large-folder benchmarks, independent anonymized field-accuracy fixtures, website-to-desktop sign-in, and the real-account release checks. The tracker snapshot is **53 of 111 done (33 newly verified), 58 open**. Do not mark broader or acceptance tasks complete on the strength of focused tests.
 
+The two portal-upload JSON files (`GSTR_1_Upload.json`, `GSTR_3B_Upload.json`) still do not carry document-level IDs and source mappings. Preserve the portal schema: a future evidence manifest beside the files can hold per-export IDs and source references rather than modifying the upload payloads. The all-export evidence tracker item stays open.
+
 ## Attaching evidence to the next patch
 
 Record the task name, branch, immutable commit link, base SHA, test command, outcome (including skips/failures), and environment on the relevant branch or task. Link the exact regression, and link any sanitized output or run log instead of copying it across docs. For a no-change check, link the commit actually tested. Keep Windows, staging, or release acceptance explicitly open until verified on the candidate.
