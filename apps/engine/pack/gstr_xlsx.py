@@ -6,7 +6,9 @@ from openpyxl import Workbook
 from openpyxl.utils import get_column_letter
 
 from apps.engine.private_workbook import save_workbook
-from apps.engine.pack.source_evidence_xlsx import EVIDENCE_DESCRIPTION, EVIDENCE_SHEET, write_evidence_sheet
+from apps.engine.pack.source_evidence_xlsx import (
+    EVIDENCE_DESCRIPTION, EVIDENCE_SHEET, register_evidence_entries, write_evidence_sheet,
+)
 from apps.engine.pack.formatting import (
     guard_sheet_capacity,
     money_format,
@@ -98,6 +100,17 @@ LEGEND = (
 )
 
 
+def _gstr_evidence(book, views, source_refs: list[dict | None]) -> None:
+    write_evidence_sheet(book, (
+        entry for title, positions in views
+        for entry in register_evidence_entries(
+            title, len(positions),
+            (source_refs[i] if i < len(source_refs) else None for i in positions),
+            role="GST source report parser row",
+        )
+    ))
+
+
 def write_gstr_2b(
     path: Path,
     rows: list[dict],
@@ -105,11 +118,16 @@ def write_gstr_2b(
     identity: dict | None = None,
     title: str = "GSTR-2B pack",
     note: str | None = None,
+    *,
+    source_refs: list[dict | None] | None = None,
 ) -> Path:
     identity = cover_identity(identity or {}, meta or {}, folder_identity(path))
-    b2b = [row for row in rows if not _is_cdn(row)]
-    cdn = [row for row in rows if _is_cdn(row)]
-    flagged = [row for row in rows if _is_flagged(row)]
+    b2b_positions = [i for i, row in enumerate(rows) if not _is_cdn(row)]
+    cdn_positions = [i for i, row in enumerate(rows) if _is_cdn(row)]
+    flagged_positions = [i for i, row in enumerate(rows) if _is_flagged(row)]
+    b2b = [rows[i] for i in b2b_positions]
+    cdn = [rows[i] for i in cdn_positions]
+    flagged = [rows[i] for i in flagged_positions]
     book = _new_book("Cover")
     entries = [
         ("B2B", "Every purchase invoice the portal reports.", len(b2b)),
@@ -117,6 +135,8 @@ def write_gstr_2b(
     if cdn:
         entries.append(("CDN", "Credit and debit notes, kept apart from invoices.", len(cdn)))
     entries.append(("Flags", "Only the rows that carry a flag.", len(flagged)))
+    if source_refs is not None:
+        entries.append((EVIDENCE_SHEET, EVIDENCE_DESCRIPTION, None))
     _write_cover(
         book.active,
         title,
@@ -137,6 +157,11 @@ def write_gstr_2b(
     if cdn:
         _write_b2b_sheet(book.create_sheet("CDN"), cdn, default_type="CDN", identity=identity)
     _write_flags_sheet(book.create_sheet("Flags"), flagged, identity=identity)
+    if source_refs is not None:
+        views = [("B2B", b2b_positions), ("Flags", flagged_positions)]
+        if cdn:
+            views.insert(1, ("CDN", cdn_positions))
+        _gstr_evidence(book, views, source_refs)
     return _save(book, path)
 
 
@@ -145,11 +170,16 @@ def write_gstr_1(
     rows: list[dict],
     meta: dict | None = None,
     identity: dict | None = None,
+    *,
+    source_refs: list[dict | None] | None = None,
 ) -> Path:
     identity = cover_identity(identity or {}, meta or {}, folder_identity(path))
-    b2b = [row for row in rows if not _is_hsn(row)]
-    hsn = [row for row in rows if _is_hsn(row)]
-    flagged = [row for row in rows if _is_flagged(row)]
+    b2b_positions = [i for i, row in enumerate(rows) if not _is_hsn(row)]
+    hsn_positions = [i for i, row in enumerate(rows) if _is_hsn(row)]
+    flagged_positions = [i for i, row in enumerate(rows) if _is_flagged(row)]
+    b2b = [rows[i] for i in b2b_positions]
+    hsn = [rows[i] for i in hsn_positions]
+    flagged = [rows[i] for i in flagged_positions]
     book = _new_book("Cover")
     counts = [
         ("B2B rows", len(b2b)),
@@ -161,12 +191,19 @@ def write_gstr_1(
     if hsn:
         entries.append(("HSN", "The HSN summary lines.", len(hsn)))
     entries.append(("Flags", "Only the rows that carry a flag.", len(flagged)))
+    if source_refs is not None:
+        entries.append((EVIDENCE_SHEET, EVIDENCE_DESCRIPTION, None))
     _write_cover(book.active, "GSTR-1 pack", rows, meta, counts,
                  note=MATCH_NOTE, entries=entries, path=path, identity=identity)
     _write_b2b_sheet(book.create_sheet("B2B"), b2b, default_type="B2B", identity=identity)
     if hsn:
         _write_hsn_sheet(book.create_sheet("HSN"), hsn, identity=identity)
     _write_flags_sheet(book.create_sheet("Flags"), flagged, identity=identity)
+    if source_refs is not None:
+        views = [("B2B", b2b_positions), ("Flags", flagged_positions)]
+        if hsn:
+            views.insert(1, ("HSN", hsn_positions))
+        _gstr_evidence(book, views, source_refs)
     return _save(book, path)
 
 
@@ -175,9 +212,14 @@ def write_gstr_3b(
     rows: list[dict],
     meta: dict | None = None,
     identity: dict | None = None,
+    *,
+    source_refs: list[dict | None] | None = None,
 ) -> Path:
     identity = cover_identity(identity or {}, meta or {}, folder_identity(path))
     book = _new_book("Cover")
+    entries = [("Summary", "The section totals filed for this period.", len(rows))]
+    if source_refs is not None:
+        entries.append((EVIDENCE_SHEET, EVIDENCE_DESCRIPTION, None))
     _write_cover(
         book.active,
         "GSTR-3B pack",
@@ -185,11 +227,13 @@ def write_gstr_3b(
         meta,
         [("Summary rows", len(rows))],
         note=None,
-        entries=[("Summary", "The section totals filed for this period.", len(rows))],
+        entries=entries,
         path=path,
         identity=identity,
     )
     _write_summary_sheet(book.create_sheet("Summary"), rows, identity=identity)
+    if source_refs is not None:
+        _gstr_evidence(book, [("Summary", range(len(rows)))], source_refs)
     return _save(book, path)
 
 

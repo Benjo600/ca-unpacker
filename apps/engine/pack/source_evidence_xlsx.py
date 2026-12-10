@@ -87,3 +87,39 @@ def write_evidence_sheet(
         link.font = LINK_FONT
     sheet.auto_filter.ref = f"A1:E{sheet.max_row}"
     return first_title
+
+
+def register_evidence_entries(
+    sheet_name: str,
+    row_count: int,
+    row_sources: Iterable[Mapping | None],
+    *,
+    role: str = "Parser row",
+):
+    """Map data-sheet rows to exact parser rows, compacting contiguous one-to-one ranges."""
+    references = iter(row_sources)
+    run = None
+    for workbook_row in range(2, row_count + 2):
+        ref = next(references, None)
+        file_id = ref.get("workspace_file_id") if ref else None
+        ordinal = ref.get("extracted_row_ordinal") if ref else None
+        if type(file_id) is not int or file_id <= 0 or type(ordinal) is not int or ordinal <= 0:
+            if run:
+                yield run
+                run = None
+            yield sheet_name, workbook_row, "Unresolved — exact parser row not recorded", None
+            continue
+
+        digest = ref.get("source_content_sha256")
+        if (run and run[3]["workspace_file_id"] == file_id and run[3]["source_content_sha256"] == digest
+                and ordinal == run[3]["extracted_row_ordinal_end"] + 1):
+            run[3]["workbook_row_end"] = workbook_row
+            run[3]["extracted_row_ordinal_end"] = ordinal
+            continue
+        if run:
+            yield run
+        source = source_reference(file_id, digest, ordinal)
+        source.update(workbook_row_end=workbook_row, extracted_row_ordinal_end=ordinal)
+        run = (sheet_name, workbook_row, role, source)
+    if run:
+        yield run

@@ -299,6 +299,11 @@ def _stored_currency(stored: StoredFile) -> dict:
     return data
 
 
+def _catalog_row_refs(stored: StoredFile, count: int) -> list[dict]:
+    fingerprint = getattr(stored, "content_sha256", None)
+    return [gstr_source_reference(stored.id, fingerprint, ordinal) for ordinal in range(1, count + 1)]
+
+
 def _bank_source_ref(item: dict, position: int) -> dict | None:
     catalog = item.get("source_catalog")
     ordinals = item.get("source_row_ordinals") or ()
@@ -427,6 +432,11 @@ def _parse_period_locked(period_id: int, job_id: int | None = None) -> dict | No
         purchase_source_refs: list[dict] = []
         gstr_2b_source_refs: list[dict] = []
         gstr_1_source_refs: list[dict] = []
+        gstr_2a_source_refs: list[dict] = []
+        gstr_3b_source_refs: list[dict] = []
+        line_item_source_refs: list[dict] = []
+        books_source_refs: list[dict] = []
+        sap_source_refs: list[dict] = []
         review_source_ids: dict[str, set[int]] = {
             token: set() for token in ("bank", "purchase", "sales", "books", "gstr_1", "gstr_2b", "gstr_3b")
         }
@@ -611,6 +621,7 @@ def _parse_period_locked(period_id: int, job_id: int | None = None) -> dict | No
                     items = []
                 else:
                     line_item_rows.extend(items)
+                    line_item_source_refs.extend(_catalog_row_refs(stored, len(items)))
                     for item in items:
                         pending_extracted.append(
                             {
@@ -692,35 +703,29 @@ def _parse_period_locked(period_id: int, job_id: int | None = None) -> dict | No
             elif kind == "invoice":
                 if rows:
                     purchase_rows.extend(rows)
-                    purchase_source_refs.extend(
-                        gstr_source_reference(stored.id, getattr(stored, "content_sha256", None), ordinal)
-                        for ordinal in range(1, len(rows) + 1)
-                    )
+                    purchase_source_refs.extend(_catalog_row_refs(stored, len(rows)))
                     review_source_ids["purchase"].add(stored.id)
             elif kind == "gstr_1":
                 gstr_1.extend(rows)
-                gstr_1_source_refs.extend(
-                    gstr_source_reference(stored.id, getattr(stored, "content_sha256", None), ordinal)
-                    for ordinal in range(1, len(rows) + 1)
-                )
+                gstr_1_source_refs.extend(_catalog_row_refs(stored, len(rows)))
                 if rows:
                     review_source_ids["gstr_1"].add(stored.id)
             elif kind == "gstr_2a":
                 gstr_2a.extend(rows)
+                gstr_2a_source_refs.extend(_catalog_row_refs(stored, len(rows)))
             elif kind == "gstr_2b":
                 gstr_2b.extend(rows)
-                gstr_2b_source_refs.extend(
-                    gstr_source_reference(stored.id, getattr(stored, "content_sha256", None), ordinal)
-                    for ordinal in range(1, len(rows) + 1)
-                )
+                gstr_2b_source_refs.extend(_catalog_row_refs(stored, len(rows)))
                 if rows:
                     review_source_ids["gstr_2b"].add(stored.id)
             elif kind == "gstr_3b":
                 gstr_3b.extend(rows)
+                gstr_3b_source_refs.extend(_catalog_row_refs(stored, len(rows)))
                 if rows:
                     review_source_ids["gstr_3b"].add(stored.id)
             elif kind in {"tally", "zoho"}:
                 books_rows.extend(rows)
+                books_source_refs.extend(_catalog_row_refs(stored, len(rows)))
                 if rows:
                     review_source_ids["books"].add(stored.id)
                 for parsed_row, row in enumerate(rows, start=1):
@@ -743,6 +748,7 @@ def _parse_period_locked(period_id: int, job_id: int | None = None) -> dict | No
                 # were parsed and then dropped, which blocked the whole pack
                 # with "no usable rows" and left nothing for reconciliation.
                 sap_rows.extend(rows)
+                sap_source_refs.extend(_catalog_row_refs(stored, len(rows)))
             session.commit()
 
         approvals = decisions_for(period_id)
@@ -897,14 +903,15 @@ def _parse_period_locked(period_id: int, job_id: int | None = None) -> dict | No
                 dest = dest_dir / "Purchase_Register_Extracted.xlsx"
                 write_purchase_workbook(
                     dest, purchase_rows, line_item_rows, PURCHASE_COLS, LINE_COLS,
-                    identity=pack_identity,
+                    identity=pack_identity, invoice_sources=purchase_source_refs,
+                    line_item_sources=line_item_source_refs,
                 )
                 outputs.append(_simple_out("purchase", dest.name, dest, len(purchase_rows)))
             elif purchase_rows:
                 dest = dest_dir / "Purchase_Register_Extracted.xlsx"
                 write_table(
                     dest, "Purchase register", purchase_rows, PURCHASE_COLS,
-                    identity=pack_identity,
+                    identity=pack_identity, source_refs=purchase_source_refs,
                 )
                 outputs.append(_simple_out("purchase", dest.name, dest, len(purchase_rows)))
 
@@ -921,7 +928,7 @@ def _parse_period_locked(period_id: int, job_id: int | None = None) -> dict | No
                 dest = dest_dir / "Sales_Register_Extracted.xlsx"
                 write_table(
                     dest, "Sales register", sales_rows, SALES_COLS,
-                    identity=pack_identity,
+                    identity=pack_identity, source_refs=sales_source_refs,
                 )
                 outputs.append(_simple_out("sales", dest.name, dest, len(sales_rows)))
 
@@ -933,7 +940,7 @@ def _parse_period_locked(period_id: int, job_id: int | None = None) -> dict | No
             }
             if gstr_2b:
                 dest = dest_dir / "GSTR_2B_Formatted.xlsx"
-                write_gstr_2b(dest, gstr_2b, gstr_meta, identity=pack_identity)
+                write_gstr_2b(dest, gstr_2b, gstr_meta, identity=pack_identity, source_refs=gstr_2b_source_refs)
                 outputs.append(_simple_out("gstr_2b", dest.name, dest, len(gstr_2b)))
 
             if gstr_2a:
@@ -947,6 +954,7 @@ def _parse_period_locked(period_id: int, job_id: int | None = None) -> dict | No
                     gstr_meta,
                     identity=pack_identity,
                     title="GSTR-2A pack (provisional)",
+                    source_refs=gstr_2a_source_refs,
                     note=(
                         "GSTR-2A is provisional: a supplier can still change or "
                         "withdraw these lines. Reconcile against GSTR-2B once it "
@@ -957,12 +965,12 @@ def _parse_period_locked(period_id: int, job_id: int | None = None) -> dict | No
 
             if gstr_1:
                 dest = dest_dir / "GSTR_1_Formatted.xlsx"
-                write_gstr_1(dest, gstr_1, gstr_meta, identity=pack_identity)
+                write_gstr_1(dest, gstr_1, gstr_meta, identity=pack_identity, source_refs=gstr_1_source_refs)
                 outputs.append(_simple_out("gstr_1", dest.name, dest, len(gstr_1)))
 
             if gstr_3b:
                 dest = dest_dir / "GSTR_3B_Formatted.xlsx"
-                write_gstr_3b(dest, gstr_3b, gstr_meta, identity=pack_identity)
+                write_gstr_3b(dest, gstr_3b, gstr_meta, identity=pack_identity, source_refs=gstr_3b_source_refs)
                 outputs.append(_simple_out("gstr_3b", dest.name, dest, len(gstr_3b)))
 
             try:
@@ -980,7 +988,7 @@ def _parse_period_locked(period_id: int, job_id: int | None = None) -> dict | No
                 dest = dest_dir / "Books_Register_Extracted.xlsx"
                 write_table(
                     dest, "Books", books_rows, BOOKS_COLS,
-                    identity=pack_identity,
+                    identity=pack_identity, source_refs=books_source_refs,
                 )
                 outputs.append(_simple_out("books", dest.name, dest, len(books_rows)))
 
@@ -988,7 +996,7 @@ def _parse_period_locked(period_id: int, job_id: int | None = None) -> dict | No
                 dest = dest_dir / "SAP_Reports_Extracted.xlsx"
                 write_table(
                     dest, "SAP reports", sap_rows, SAP_COLS,
-                    identity=pack_identity,
+                    identity=pack_identity, source_refs=sap_source_refs,
                 )
                 outputs.append(_simple_out("sap", dest.name, dest, len(sap_rows)))
 

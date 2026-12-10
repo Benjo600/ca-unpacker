@@ -6,6 +6,7 @@ from openpyxl import Workbook
 from openpyxl.utils import get_column_letter
 
 from apps.engine.private_workbook import save_workbook
+from apps.engine.pack.source_evidence_xlsx import EVIDENCE_DESCRIPTION, register_evidence_entries, write_evidence_sheet
 from apps.engine.pack.formatting import (
     DATE_KEYS,
     guard_sheet_capacity,
@@ -108,6 +109,8 @@ def write_table(
     rows: list[dict],
     columns: list[tuple[str, str]],
     identity: dict | None = None,
+    *,
+    source_refs: list[dict | None] | None = None,
 ) -> Path:
     path.parent.mkdir(parents=True, exist_ok=True)
     book = Workbook()
@@ -115,10 +118,14 @@ def write_table(
     cover.title = "Contents"
     data_sheet = book.create_sheet(sheet_name[:31])
     _fill_sheet(data_sheet, sheet_name, rows, columns)
+    entries = [(data_sheet.title, SHEET_BLURBS.get(sheet_name, DEFAULT_BLURB), len(rows))]
+    if source_refs is not None:
+        evidence = write_evidence_sheet(book, register_evidence_entries(data_sheet.title, len(rows), source_refs))
+        entries.append((evidence, EVIDENCE_DESCRIPTION, None))
     _cover(
         cover,
         title=sheet_name,
-        entries=[(data_sheet.title, SHEET_BLURBS.get(sheet_name, DEFAULT_BLURB), len(rows))],
+        entries=entries,
         columns=len(columns),
         row_count=len(rows),
         identity=cover_identity(identity or {}, folder_identity(path)),
@@ -136,6 +143,9 @@ def write_purchase_workbook(
     invoice_cols: list[tuple[str, str]],
     line_cols: list[tuple[str, str]],
     identity: dict | None = None,
+    *,
+    invoice_sources: list[dict | None] | None = None,
+    line_item_sources: list[dict | None] | None = None,
 ) -> Path:
     path.parent.mkdir(parents=True, exist_ok=True)
     book = Workbook()
@@ -145,13 +155,23 @@ def write_purchase_workbook(
     _fill_sheet(invoices_sheet, "Invoices", invoices, invoice_cols)
     items_sheet = book.create_sheet("Line items")
     _fill_sheet(items_sheet, "Line items", line_items, line_cols)
+    entries = [
+        ("Invoices", SHEET_BLURBS["Invoices"], len(invoices)),
+        ("Line items", SHEET_BLURBS["Line items"], len(line_items)),
+    ]
+    if invoice_sources is not None or line_item_sources is not None:
+        def source_entries():
+            yield from register_evidence_entries("Invoices", len(invoices), invoice_sources or (),
+                                                 role="Invoice header parser row")
+            yield from register_evidence_entries("Line items", len(line_items), line_item_sources or (),
+                                                 role="Invoice line-item parser row")
+
+        evidence = write_evidence_sheet(book, source_entries())
+        entries.append((evidence, EVIDENCE_DESCRIPTION, None))
     _cover(
         cover,
         title="Purchase register",
-        entries=[
-            ("Invoices", SHEET_BLURBS["Invoices"], len(invoices)),
-            ("Line items", SHEET_BLURBS["Line items"], len(line_items)),
-        ],
+        entries=entries,
         columns=max(len(invoice_cols), len(line_cols)),
         row_count=len(invoices) + len(line_items),
         identity=cover_identity(identity or {}, folder_identity(path)),
