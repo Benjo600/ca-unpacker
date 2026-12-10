@@ -9,6 +9,7 @@ from openpyxl import __version__
 from openpyxl.worksheet._writer import WorksheetWriter
 from openpyxl.writer.excel import ExcelWriter
 
+from apps.engine.pack.export_identity import active_workbook_export
 from apps.engine.private_staging import TemporaryDirectory
 
 # WorksheetWriter.out and ExcelWriter.write_worksheet are private upstream
@@ -46,7 +47,20 @@ class _PrivateExcelWriter(ExcelWriter):
 def save_workbook(workbook, destination: Path) -> None:
     if __version__ != _SUPPORTED_OPENPYXL or workbook.write_only:
         raise RuntimeError("This workbook writer configuration is not supported.")
+    scope = active_workbook_export(destination)
+    if scope is not None:
+        filename = Path(destination).name
+        export_id = scope.workbook_id(filename)
+        # Append rather than prepend: existing opening tabs and source
+        # references must keep the same sheet names and cell positions.
+        details = workbook.create_sheet("Export Details")
+        details.append(["Workbook Export ID", export_id])
+        details.append(["Pack Export ID", scope.pack_id.hex])
+        details.column_dimensions["A"].width = 25
+        details.column_dimensions["B"].width = 38
     workbook.properties.modified = datetime.now(timezone.utc).replace(tzinfo=None)
     with TemporaryDirectory("workbook") as raw:
         with ZipFile(destination, "w", ZIP_DEFLATED, allowZip64=True) as archive:
             _PrivateExcelWriter(workbook, archive, Path(raw)).write_data()
+    if scope is not None:
+        scope.emitted[filename] = export_id
