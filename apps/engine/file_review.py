@@ -13,7 +13,7 @@ from __future__ import annotations
 import datetime
 import re
 from dataclasses import dataclass
-from typing import Any, Mapping, Sequence
+from typing import Any, Callable, Mapping, Sequence
 
 from apps.engine.pack.formatting import plural
 from apps.engine.pack.gstr_export_evidence import source_reference
@@ -610,7 +610,23 @@ def _finding(
     }
 
 
-def _total(rows: Sequence[Mapping], *keys: str) -> float:
+_SourceGroups = tuple[tuple[str, Sequence[Mapping]], ...]
+_Recorder = Callable[[dict, _SourceGroups], None]
+
+
+def _record_sources(
+    recorder: _Recorder | None,
+    finding: dict,
+    *groups: tuple[str, Sequence[Mapping]],
+) -> dict:
+    if recorder is not None:
+        recorder(finding, groups)
+    return finding
+
+
+def _total(
+    rows: Sequence[Mapping], *keys: str, contributing: list[Mapping] | None = None,
+) -> float:
     total = 0.0
     count = 0
     for row in rows:
@@ -619,6 +635,8 @@ def _total(rows: Sequence[Mapping], *keys: str) -> float:
             if value is not None:
                 total += value
                 count += 1
+                if contributing is not None:
+                    contributing.append(row)
                 break
     return round(total, 2) + 0.0 * count
 
@@ -627,11 +645,15 @@ def _check_purchases_vs_2b(
     purchase_rows: Sequence[Mapping],
     gstr_2b_rows: Sequence[Mapping],
     recon_rows: Sequence[Mapping] | None,
+    *,
+    recorder: _Recorder | None = None,
 ) -> list[dict]:
     if not purchase_rows or not gstr_2b_rows:
         return []
-    purchase_total = _total(purchase_rows, "invoice_value", "taxable_value")
-    portal_total = _total(gstr_2b_rows, "invoice_value", "taxable")
+    purchases = [] if recorder is not None else None
+    portal = [] if recorder is not None else None
+    purchase_total = _total(purchase_rows, "invoice_value", "taxable_value", contributing=purchases)
+    portal_total = _total(gstr_2b_rows, "invoice_value", "taxable", contributing=portal)
     if purchase_total <= 0 and portal_total <= 0:
         return []
     larger = max(purchase_total, portal_total, 1.0)
@@ -649,45 +671,48 @@ def _check_purchases_vs_2b(
             if str(row.get("status") or "") in {"books_only", "portal_only", "amount_mismatch"}
         ]
         samples = unmatched
-    return [
-        _finding(
-            code="review_purchases_vs_2b",
-            area="Purchases vs 2B",
-            severity=severity,
-            title="Purchase bills and GSTR-2B do not agree",
-            detail=(
-                f"The purchase register shows {_money(purchase_total)} across "
-                f"{plural(len(purchase_rows), 'line')}; "
-                f"GSTR-2B shows {_money(portal_total)} across "
-                f"{plural(len(gstr_2b_rows), 'line')}. "
-                f"The register is {_money(abs(difference))} {direction} the portal ({ratio:.0%})."
-            ),
-            action=(
-                "Open Master_Reconciliation_Grid.xlsx, work the unmatched rows first and "
-                "decide which figure stands."
-            ),
-            basis="Bill totals from the purchase register against the GSTR-2B download.",
-            observed={
-                "purchase_total": purchase_total,
-                "portal_total": portal_total,
-                "difference": difference,
-                "purchase_lines": len(purchase_rows),
-                "portal_lines": len(gstr_2b_rows),
-            },
-            threshold={"tolerance": "0.5% of the larger side", "as_of": RULES_AS_OF},
-            samples=samples,
-        )
-    ]
+    finding = _finding(
+        code="review_purchases_vs_2b",
+        area="Purchases vs 2B",
+        severity=severity,
+        title="Purchase bills and GSTR-2B do not agree",
+        detail=(
+            f"The purchase register shows {_money(purchase_total)} across "
+            f"{plural(len(purchase_rows), 'line')}; "
+            f"GSTR-2B shows {_money(portal_total)} across "
+            f"{plural(len(gstr_2b_rows), 'line')}. "
+            f"The register is {_money(abs(difference))} {direction} the portal ({ratio:.0%})."
+        ),
+        action=(
+            "Open Master_Reconciliation_Grid.xlsx, work the unmatched rows first and "
+            "decide which figure stands."
+        ),
+        basis="Bill totals from the purchase register against the GSTR-2B download.",
+        observed={
+            "purchase_total": purchase_total,
+            "portal_total": portal_total,
+            "difference": difference,
+            "purchase_lines": len(purchase_rows),
+            "portal_lines": len(gstr_2b_rows),
+        },
+        threshold={"tolerance": "0.5% of the larger side", "as_of": RULES_AS_OF},
+        samples=samples,
+    )
+    return [_record_sources(recorder, finding, ("Purchase amount used", purchases or ()), ("GSTR-2B amount used", portal or ()))]
 
 
 def _check_sales_vs_gstr1(
     sales_rows: Sequence[Mapping],
     gstr_1_rows: Sequence[Mapping],
+    *,
+    recorder: _Recorder | None = None,
 ) -> list[dict]:
     if not sales_rows or not gstr_1_rows:
         return []
-    books_total = _total(sales_rows, "invoice_value", "taxable_value")
-    portal_total = _total(gstr_1_rows, "invoice_value", "taxable")
+    sales = [] if recorder is not None else None
+    portal = [] if recorder is not None else None
+    books_total = _total(sales_rows, "invoice_value", "taxable_value", contributing=sales)
+    portal_total = _total(gstr_1_rows, "invoice_value", "taxable", contributing=portal)
     if books_total <= 0 and portal_total <= 0:
         return []
     larger = max(books_total, portal_total, 1.0)
@@ -698,48 +723,53 @@ def _check_sales_vs_gstr1(
 
     severity = REVIEW if ratio > 0.1 or abs(difference) > 100000 else CHECK
     direction = "more than" if difference > 0 else "less than"
-    return [
-        _finding(
-            code="review_sales_vs_gstr1",
-            area="Sales vs GSTR-1",
-            severity=severity,
-            title="Books sales and GSTR-1 do not agree",
-            detail=(
-                f"The sales register shows {_money(books_total)} across "
-                f"{plural(len(sales_rows), 'line')}; "
-                f"GSTR-1 shows {_money(portal_total)} across "
-                f"{plural(len(gstr_1_rows), 'line')}. "
-                f"The register is {_money(abs(difference))} {direction} the return ({ratio:.0%})."
-            ),
-            action=(
-                "Recheck the sales register against the outward return: look for bills "
-                "raised but not filed, credit notes and timing differences."
-            ),
-            basis="Sales register totals against the GSTR-1 download.",
-            observed={
-                "books_total": books_total,
-                "portal_total": portal_total,
-                "difference": difference,
-                "books_lines": len(sales_rows),
-                "portal_lines": len(gstr_1_rows),
-            },
-            threshold={"tolerance": "0.5% of the larger side", "as_of": RULES_AS_OF},
-        )
-    ]
+    finding = _finding(
+        code="review_sales_vs_gstr1",
+        area="Sales vs GSTR-1",
+        severity=severity,
+        title="Books sales and GSTR-1 do not agree",
+        detail=(
+            f"The sales register shows {_money(books_total)} across "
+            f"{plural(len(sales_rows), 'line')}; "
+            f"GSTR-1 shows {_money(portal_total)} across "
+            f"{plural(len(gstr_1_rows), 'line')}. "
+            f"The register is {_money(abs(difference))} {direction} the return ({ratio:.0%})."
+        ),
+        action=(
+            "Recheck the sales register against the outward return: look for bills "
+            "raised but not filed, credit notes and timing differences."
+        ),
+        basis="Sales register totals against the GSTR-1 download.",
+        observed={
+            "books_total": books_total,
+            "portal_total": portal_total,
+            "difference": difference,
+            "books_lines": len(sales_rows),
+            "portal_lines": len(gstr_1_rows),
+        },
+        threshold={"tolerance": "0.5% of the larger side", "as_of": RULES_AS_OF},
+    )
+    return [_record_sources(recorder, finding, ("Sales amount used", sales or ()), ("GSTR-1 amount used", portal or ()))]
 
 
 def _check_sales_vs_bank(
     sales_rows: Sequence[Mapping],
     bank_rows: Sequence[Mapping],
+    *,
+    recorder: _Recorder | None = None,
 ) -> list[dict]:
     if not sales_rows or not bank_rows:
         return []
-    sales_total = _total(sales_rows, "invoice_value", "taxable_value")
+    sales = [] if recorder is not None else None
+    bank_credits: list[Mapping] = []
+    sales_total = _total(sales_rows, "invoice_value", "taxable_value", contributing=sales)
     credits = 0.0
     for row in bank_rows:
         value = _amount(row.get("credit"))
         if value and value > 0:
             credits += value
+            if recorder is not None:
+                bank_credits.append(row)
     if sales_total <= 0 or credits <= 0:
         return []
     ratio = credits / max(sales_total, 1.0)
@@ -750,21 +780,20 @@ def _check_sales_vs_bank(
         f"are {_money(sales_total)}. Bank money includes loans, capital and personal "
         "deposits, so this is a prompt to explain the difference — not a finding."
     )
-    return [
-        _finding(
-            code="check_sales_vs_bank",
-            area="Sales vs bank",
-            severity=CHECK,
-            title="Bank receipts do not sit near booked sales",
-            detail=detail,
-            action=(
-                "Walk the large bank credits and label each one: sale, loan, capital "
-                "introduced or something else. Keep the labelling in the working notes."
-            ),
-            basis="Bank statement credits against the sales register, as a prompt only.",
-            observed={"bank_credits": round(credits, 2), "sales_total": sales_total},
-        )
-    ]
+    finding = _finding(
+        code="check_sales_vs_bank",
+        area="Sales vs bank",
+        severity=CHECK,
+        title="Bank receipts do not sit near booked sales",
+        detail=detail,
+        action=(
+            "Walk the large bank credits and label each one: sale, loan, capital "
+            "introduced or something else. Keep the labelling in the working notes."
+        ),
+        basis="Bank statement credits against the sales register, as a prompt only.",
+        observed={"bank_credits": round(credits, 2), "sales_total": sales_total},
+    )
+    return [_record_sources(recorder, finding, ("Sales amount used", sales or ()), ("Positive bank credit used", bank_credits))]
 
 
 def _normalise_name(value: Any) -> str:
@@ -778,9 +807,13 @@ def _normalise_gstin(value: Any) -> str:
 def _check_supplier_gstin_conflicts(
     purchase_rows: Sequence[Mapping],
     gstr_2b_rows: Sequence[Mapping],
+    *,
+    recorder: _Recorder | None = None,
 ) -> list[dict]:
     by_name: dict[str, dict[str, str]] = {}
     by_gstin: dict[str, set[str]] = {}
+    name_sources: dict[str, list[Mapping]] = {}
+    gstin_sources: dict[str, list[Mapping]] = {}
     for row in list(purchase_rows) + list(gstr_2b_rows):
         name = _normalise_name(
             next((row.get(key) for key in ("supplier_name", "trade_name", "party_name") if row.get(key)), "")
@@ -793,6 +826,9 @@ def _check_supplier_gstin_conflicts(
         known = by_name.setdefault(name, {})
         known.setdefault(gstin, "")
         by_gstin.setdefault(gstin, set()).add(name)
+        if recorder is not None:
+            name_sources.setdefault(name, []).append(row)
+            gstin_sources.setdefault(gstin, []).append(row)
         if len(known) > 1:
             by_name[name][gstin] = by_name[name].get(gstin) or "seen again"
 
@@ -825,6 +861,8 @@ def _check_supplier_gstin_conflicts(
                 samples=samples,
             )
         )
+        if recorder is not None:
+            recorder(findings[-1], (("Supplier-name identity row", name_sources[name]),))
     for gstin, names in by_gstin.items():
         if len(names) < 2:
             continue
@@ -844,12 +882,16 @@ def _check_supplier_gstin_conflicts(
                 observed={"gstin": gstin, "name_count": len(names)},
             )
         )
+        if recorder is not None:
+            recorder(findings[-1], (("GSTIN identity row", gstin_sources[gstin]),))
     return findings
 
 
 def _check_duplicate_invoices(
     purchase_rows: Sequence[Mapping],
     gstr_2b_rows: Sequence[Mapping],
+    *,
+    recorder: _Recorder | None = None,
 ) -> list[dict]:
     findings: list[dict] = []
 
@@ -886,13 +928,17 @@ def _check_duplicate_invoices(
                     samples=hits,
                 )
             )
+            if recorder is not None:
+                recorder(findings[-1], ((f"Repeated invoice row in {label}", hits),))
 
     within(purchase_rows, "the purchase register", REVIEW)
     within(gstr_2b_rows, "GSTR-2B", CHECK)
     return findings
 
 
-def _check_statement_coverage(bank_rows: Sequence[Mapping]) -> list[dict]:
+def _check_statement_coverage(
+    bank_rows: Sequence[Mapping], *, recorder: _Recorder | None = None,
+) -> list[dict]:
     """Statement files whose date ranges leave a hole between them."""
     dates: list[str] = []
     for row in bank_rows:
@@ -918,25 +964,32 @@ def _check_statement_coverage(bank_rows: Sequence[Mapping]) -> list[dict]:
             gap_end = ordered[index]
     if longest_gap < 25:
         return []
-    return [
-        _finding(
-            code="check_statement_gap",
-            area="Coverage",
-            severity=CHECK,
-            title=f"{longest_gap}-day hole in the bank rows",
-            detail=(
-                f"The bank rows jump from {gap_start} to {gap_end}. That usually means a "
-                "statement month is missing, not that no transactions happened."
-            ),
-            action=(
-                "Collect the statement for the missing stretch, or record why nothing "
-                "was transacted (e.g. a dormant business month)."
-            ),
-            basis="Sorted transaction dates read from the bank statement rows.",
-            observed={"missing_days": longest_gap, "after": gap_start, "before": gap_end},
-            threshold={"gap_days": 25, "as_of": RULES_AS_OF},
-        )
-    ]
+    before, after = [], []
+    if recorder is not None:
+        for row in bank_rows:
+            value = _row_date(row)
+            if value == gap_start:
+                before.append(row)
+            elif value == gap_end:
+                after.append(row)
+    finding = _finding(
+        code="check_statement_gap",
+        area="Coverage",
+        severity=CHECK,
+        title=f"{longest_gap}-day hole in the bank rows",
+        detail=(
+            f"The bank rows jump from {gap_start} to {gap_end}. That usually means a "
+            "statement month is missing, not that no transactions happened."
+        ),
+        action=(
+            "Collect the statement for the missing stretch, or record why nothing "
+            "was transacted (e.g. a dormant business month)."
+        ),
+        basis="Sorted transaction dates read from the bank statement rows.",
+        observed={"missing_days": longest_gap, "after": gap_start, "before": gap_end},
+        threshold={"gap_days": 25, "as_of": RULES_AS_OF},
+    )
+    return [_record_sources(recorder, finding, ("Transaction before uncovered dates", before), ("Transaction after uncovered dates", after))]
 
 
 _DATE_RE = re.compile(r"(\d{4})-(\d{2})-(\d{2})")
@@ -954,6 +1007,8 @@ def _date_value(text: str):
 
 def _check_cash(
     bank_rows: Sequence[Mapping],
+    *,
+    recorder: _Recorder | None = None,
 ) -> list[dict]:
     payments: list[Mapping] = []
     receipts: list[Mapping] = []
@@ -993,6 +1048,8 @@ def _check_cash(
                 samples=payments,
             )
         )
+        if recorder is not None:
+            recorder(findings[-1], (("Cash payment row used", payments),))
     if receipts:
         findings.append(
             _finding(
@@ -1013,7 +1070,46 @@ def _check_cash(
                 samples=receipts,
             )
         )
+        if recorder is not None:
+            recorder(findings[-1], (("Cash receipt row used", receipts),))
     return findings
+
+
+def _comparison_refs(
+    groups: _SourceGroups, resolve: Callable[[Mapping], dict | None],
+) -> list[tuple[str, dict | None]]:
+    """Compact only contiguous original parser ordinals from the exact computation."""
+    result = []
+    for role, rows in groups:
+        by_source: dict[tuple[int, str | None], set[int]] = {}
+        unresolved = 0
+        for row in rows:
+            ref = resolve(row)
+            file_id = ref.get("workspace_file_id") if ref else None
+            ordinal = ref.get("extracted_row_ordinal") if ref else None
+            if type(file_id) is not int or file_id <= 0 or type(ordinal) is not int or ordinal <= 0:
+                unresolved += 1
+                continue
+            by_source.setdefault((file_id, ref.get("source_content_sha256")), set()).add(ordinal)
+
+        for (file_id, digest), ordinals in by_source.items():
+            start = end = None
+            # A sentinel flushes the last contiguous range without duplicating
+            # or implying that a skipped row was an input to the check.
+            for ordinal in (*sorted(ordinals), None):
+                if start is None:
+                    start = end = ordinal
+                elif ordinal is not None and ordinal == end + 1:
+                    end = ordinal
+                else:
+                    ref = source_reference(file_id, digest, start)
+                    if end != start:
+                        ref.update(extracted_row_ordinal_end=end, comparison_range=True)
+                    result.append((role, ref))
+                    start = end = ordinal
+        if unresolved:
+            result.append((f"{role} — {unresolved} exact row reference(s) unresolved", None))
+    return result
 
 
 def evaluate_file_review(
@@ -1031,6 +1127,8 @@ def evaluate_file_review(
     treatment_flags: Sequence[Mapping] = (),
     checklist_sources: list[list[tuple[str, dict | None]]] | None = None,
     source_ids_by_token: Mapping[str, set[int]] | None = None,
+    comparison_sources: list[list[tuple[str, dict | None]]] | None = None,
+    resolve_source_row: Callable[[Mapping], dict | None] | None = None,
 ) -> dict:
     """Build the completeness checklist and the cross-document checks."""
     rules = profile.get("rules") or {}
@@ -1067,15 +1165,24 @@ def evaluate_file_review(
                 need, item["status"], inventory, files_by_id, source_ids_by_token or {},
             ))
 
+    evidence_by_finding: dict[int, list[tuple[str, dict | None]]] = {}
+
+    def record(finding: dict, groups: _SourceGroups) -> None:
+        if resolve_source_row is not None:
+            evidence_by_finding[id(finding)] = _comparison_refs(groups, resolve_source_row)
+
+    recorder = record if comparison_sources is not None and resolve_source_row is not None else None
     flags: list[dict] = []
-    flags.extend(_check_purchases_vs_2b(purchase_rows, gstr_2b_rows, recon_rows))
-    flags.extend(_check_sales_vs_gstr1(sales_rows, gstr_1_rows))
-    flags.extend(_check_sales_vs_bank(sales_rows, bank_rows))
-    flags.extend(_check_supplier_gstin_conflicts(purchase_rows, gstr_2b_rows))
-    flags.extend(_check_duplicate_invoices(purchase_rows, gstr_2b_rows))
-    flags.extend(_check_statement_coverage(bank_rows))
-    flags.extend(_check_cash(bank_rows))
+    flags.extend(_check_purchases_vs_2b(purchase_rows, gstr_2b_rows, recon_rows, recorder=recorder))
+    flags.extend(_check_sales_vs_gstr1(sales_rows, gstr_1_rows, recorder=recorder))
+    flags.extend(_check_sales_vs_bank(sales_rows, bank_rows, recorder=recorder))
+    flags.extend(_check_supplier_gstin_conflicts(purchase_rows, gstr_2b_rows, recorder=recorder))
+    flags.extend(_check_duplicate_invoices(purchase_rows, gstr_2b_rows, recorder=recorder))
+    flags.extend(_check_statement_coverage(bank_rows, recorder=recorder))
+    flags.extend(_check_cash(bank_rows, recorder=recorder))
     flags.sort(key=lambda item: (_SEVERITY_ORDER.get(item["severity"], 9), item["area"], item["code"]))
+    if comparison_sources is not None:
+        comparison_sources.extend(evidence_by_finding.get(id(finding), []) for finding in flags)
 
     counts = {
         "essential_missing": sum(

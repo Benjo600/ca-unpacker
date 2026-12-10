@@ -299,6 +299,14 @@ def _stored_currency(stored: StoredFile) -> dict:
     return data
 
 
+def _bank_source_ref(item: dict, position: int) -> dict | None:
+    catalog = item.get("source_catalog")
+    ordinals = item.get("source_row_ordinals") or ()
+    if catalog and 0 <= position < len(ordinals):
+        return {**catalog, "extracted_row_ordinal": ordinals[position]}
+    return None
+
+
 def _recon_bank_rows(
     bank_files: list[dict], *, source_refs: list[dict | None] | None = None,
 ) -> list[dict]:
@@ -317,12 +325,7 @@ def _recon_bank_rows(
                 continue
             rows.append(row)
             if source_refs is not None:
-                catalog = item.get("source_catalog")
-                ordinals = item.get("source_row_ordinals") or ()
-                source_refs.append(
-                    {**catalog, "extracted_row_ordinal": ordinals[position]}
-                    if catalog and position < len(ordinals) else None
-                )
+                source_refs.append(_bank_source_ref(item, position))
     return rows
 
 
@@ -423,6 +426,7 @@ def _parse_period_locked(period_id: int, job_id: int | None = None) -> dict | No
         sales_source_refs: list[dict] = []
         purchase_source_refs: list[dict] = []
         gstr_2b_source_refs: list[dict] = []
+        gstr_1_source_refs: list[dict] = []
         review_source_ids: dict[str, set[int]] = {
             token: set() for token in ("bank", "purchase", "sales", "books", "gstr_1", "gstr_2b", "gstr_3b")
         }
@@ -695,6 +699,10 @@ def _parse_period_locked(period_id: int, job_id: int | None = None) -> dict | No
                     review_source_ids["purchase"].add(stored.id)
             elif kind == "gstr_1":
                 gstr_1.extend(rows)
+                gstr_1_source_refs.extend(
+                    gstr_source_reference(stored.id, getattr(stored, "content_sha256", None), ordinal)
+                    for ordinal in range(1, len(rows) + 1)
+                )
                 if rows:
                     review_source_ids["gstr_1"].add(stored.id)
             elif kind == "gstr_2a":
@@ -1014,8 +1022,11 @@ def _parse_period_locked(period_id: int, job_id: int | None = None) -> dict | No
                 resolved = resolve_profile(client)
                 if resolved.get("is_set"):
                     bank_rows_all: list[dict] = []
+                    bank_sources_all: list[dict | None] = []
                     for item in bank_files:
-                        bank_rows_all.extend(item.get("rows") or [])
+                        for position, row in enumerate(item.get("rows") or []):
+                            bank_rows_all.append(row)
+                            bank_sources_all.append(_bank_source_ref(item, position))
                     treatment = evaluate_treatment(
                         profile=resolved,
                         bank_rows=bank_rows_all,
@@ -1037,6 +1048,20 @@ def _parse_period_locked(period_id: int, job_id: int | None = None) -> dict | No
                         )
 
                     checklist_sources: list[list[tuple[str, dict | None]]] = []
+                    comparison_sources: list[list[tuple[str, dict | None]]] = []
+                    # Resolve the actual row objects passed to the checks. A
+                    # matching filename, value or invoice number is not proof.
+                    review_row_refs = {
+                        id(row): ref
+                        for rows, refs in (
+                            (bank_rows_all, bank_sources_all),
+                            (purchase_rows, purchase_source_refs),
+                            (sales_rows, sales_source_refs),
+                            (gstr_1, gstr_1_source_refs),
+                            (gstr_2b, gstr_2b_source_refs),
+                        )
+                        for row, ref in zip(rows, refs)
+                    }
                     file_review = evaluate_file_review(
                         profile=resolved,
                         files=files,
@@ -1051,6 +1076,8 @@ def _parse_period_locked(period_id: int, job_id: int | None = None) -> dict | No
                         treatment_flags=treatment["flags"],
                         checklist_sources=checklist_sources,
                         source_ids_by_token=review_source_ids,
+                        comparison_sources=comparison_sources,
+                        resolve_source_row=lambda row: review_row_refs.get(id(row)),
                     )
                     # The review is always kept: its checklist names the
                     # documents the month still needs, so the workbook carries
@@ -1058,6 +1085,7 @@ def _parse_period_locked(period_id: int, job_id: int | None = None) -> dict | No
                     dest = dest_dir / "File_Review.xlsx"
                     write_file_review_workbook(
                         dest, file_review, identity=pack_identity, checklist_sources=checklist_sources,
+                        comparison_sources=comparison_sources,
                     )
                     outputs.append(
                         _simple_out("file_review", dest.name, dest, len(file_review["checks"]))

@@ -281,25 +281,32 @@ def write_file_review_workbook(
     identity: dict | None = None,
     *,
     checklist_sources: list[list[tuple[str, dict | None]]] | None = None,
+    comparison_sources: list[list[tuple[str, dict | None]]] | None = None,
 ) -> Path:
     path.parent.mkdir(parents=True, exist_ok=True)
     book = Workbook()
     identity = cover_identity(
         identity or {}, review or {}, review.get("profile") or {}, folder_identity(path)
     )
-    _write_summary(book.active, review, identity, with_evidence=checklist_sources is not None)
+    has_evidence = checklist_sources is not None or comparison_sources is not None
+    _write_summary(book.active, review, identity, with_evidence=has_evidence)
     checklist = review.get("checklist") or []
     checks = review.get("checks") or []
     _write_checklist(book.create_sheet("Checklist"), checklist, identity)
     _write_checks(book.create_sheet("Cross-checks"), checks, identity)
-    if checklist_sources is not None:
+    if has_evidence:
+        checklist_refs = checklist_sources or []
+        comparison_refs = comparison_sources or []
+
         def entries():
             for index, _item in enumerate(checklist):
-                refs = checklist_sources[index] if index < len(checklist_sources) else []
+                refs = checklist_refs[index] if index < len(checklist_refs) else []
                 for status, source in refs or [("Unresolved — exact catalog reference was not recorded", None)]:
                     yield "Checklist", index + 2, status, source
             for index, _check in enumerate(checks):
-                yield "Cross-checks", index + 2, "Unresolved — exact contributing file links were not recorded", None
+                refs = comparison_refs[index] if index < len(comparison_refs) else []
+                for status, source in refs or [("Unresolved — exact contributing file links were not recorded", None)]:
+                    yield "Cross-checks", index + 2, status, source
 
         write_evidence_sheet(book, entries())
     save_workbook(book, path)

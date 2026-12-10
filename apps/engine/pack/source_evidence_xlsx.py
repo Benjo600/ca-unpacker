@@ -10,7 +10,7 @@ from apps.engine.pack.gstr_export_evidence import source_reference
 from apps.engine.pack.style import LINK_FONT, append_row, set_widths, style_header
 
 EVIDENCE_SHEET = "Evidence Sources"
-EVIDENCE_DESCRIPTION = "Local file IDs and source digests for the supported workbook rows."
+EVIDENCE_DESCRIPTION = "Local IDs, intake digests and parser row positions (not spreadsheet line numbers)."
 HEADERS = ("Workbook row", "Evidence status", "Workspace file ID", "Source SHA-256", "Extracted row ordinal")
 
 
@@ -59,6 +59,10 @@ def write_evidence_sheet(
                 if (type(end) is int and end > workbook_row and type(ordinal_end) is int
                         and source_ordinal is not None and end - workbook_row == ordinal_end - source_ordinal):
                     workbook_end = end
+                    source_ordinal = f"{source_ordinal}–{ordinal_end}"
+                elif (source.get("comparison_range") is True and type(ordinal_end) is int
+                      and type(source_ordinal) is int and ordinal_end > source_ordinal):
+                    # Several source rows can support one aggregate finding.
                     source_ordinal = f"{source_ordinal}–{ordinal_end}"
         if source is not None and known is None:
             status += " — file reference unavailable"
