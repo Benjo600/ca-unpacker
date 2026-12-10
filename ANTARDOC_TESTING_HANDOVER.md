@@ -1,7 +1,6 @@
 # ANTARDOC testing programme — handover
 
-**Last update:** 2026-12-08 11:55 IST — the low-resolution defect is fixed, verified
-and pushed; grading resumed at shard 000871.
+**Last update:** 2026-12-08 11:55 IST — low-resolution defect fix verified and pushed.
 **Branch:** `darshan-branch` (never main). Latest verified commit: `4d8d924`.
 **Machine checkpoint:** `ANTARDOC_TESTING_CHECKPOINT.json` in the repository root is
 the authoritative number set. The live factory root is
@@ -26,33 +25,36 @@ the running note.
   with **zero** changes against their archives.
 * **Pushed:** `4d8d924`, confirmed against GitHub.
 * **The five affected shards were re-graded and folded** (`shard-000721`, `000740`,
-  `000756`, `000798`, `000813`): 500 documents, 0 failures. The cumulative
-  baseline is now **90,427 graded, 90,427 passed, 0 failed**, so the stale
-  failure rows are gone — replaced by results from the fixed code, not edited.
+  `000756`, `000798`, `000813`): 500 documents, 0 failures. The stale failure rows were replaced by results
+  from the fixed code, not edited. See the generated snapshot for recorded totals.
 
-## Where the programme stands (verified 01:25 IST)
+## Recorded grading snapshot
 
-| Measure | Value | Source |
-|---|---:|---|
-| Shards complete on disk | 12,134 (`shard-000000`..`shard-012133`) | completion markers |
-| Documents generated | 1,213,400 | 12,134 × 100 |
-| Documents graded through the app | 90,427 | `08_REGRESSION/baseline.json` |
-| Passed / failed | 90,427 / **0** | same |
-| Accuracy on what was graded | 100.00% | same |
-| Shards graded | 883 (`shard-000000`..`shard-000882`) | archived result CSVs |
-| Pending shards | 11,251 | 12,134 − 883 |
-| Pending documents | 1,125,100 | 11,251 × 100 |
-| Coverage | 7.28% of shards | 883 ÷ 12,134 |
-| **Next batch to resume** | **`shard-000883`** | first shard with no result |
-| Workers alive at shutdown | 0 | process check |
-| Schedules active | 0 (six paused) | automation list |
+Run `python sync_testing_handover.py --check` to check this table against the
+tracked checkpoint, or `python sync_testing_handover.py --write` to refresh it.
+This is a repository snapshot, not a live worker or schedule check. The backlog
+uses aggregate truth; a pass is not independent verification of each extracted
+field. Pilot grades are included in the grade totals, not in shard coverage.
 
-**Partial batch, handled honestly:** the batch running at shutdown had finished
-`shard-000863`..`shard-000870` (folded, counted above). `shard-000871` and
-`shard-000872` were in flight and wrote **no** result file, so they are ungraded
-and will be graded from scratch — no duplicated results.
+<!-- checkpoint-snapshot:start -->
+| Measure | Recorded value |
+|---|---:|
+| Grade baseline recorded at | 2026-12-08T06:54:47+00:00 |
+| Complete corpus shards | 12,134 |
+| Documents generated | 1,213,400 |
+| Documents graded (includes pilot) | 90,427 |
+| Passed / failed | 90,427 / 0 |
+| Accuracy under the recorded grading checks | 100.00% |
+| Corpus shards graded | 883 |
+| Pending corpus shards | 11,251 |
+| Pending corpus documents | 1,125,100 |
+| Corpus shard coverage | 7.28% |
+| Next corpus shard | `shard-000883` |
+| Documents independently field-verified | Not recorded in this checkpoint |
+<!-- checkpoint-snapshot:end -->
 
-## The five open failures (all one class, preserved)
+## Historical failures (fixed; signatures preserved)
+
 
 | Document | Shard | Signature |
 |---|---|---|
@@ -64,7 +66,7 @@ and will be graded from scratch — no duplicated results.
 
 Evidence: the shard result CSVs above in `08_REGRESSION`, the documents
 themselves in `02_GENERATED_DOCUMENTS\shard-*\docs\banks\`, and the register
-entry in `docs/IMPROVEMENTS.md` (2026-12-07, OPEN). Ground truth and manifests
+entry in `docs/IMPROVEMENTS.md` (2026-12-07, original report). Ground truth and manifests
 are untouched.
 
 **Diagnosis, established:** one printed amount is read too high by X; the row no
@@ -74,43 +76,12 @@ pins it exactly: the balance needs a debit of ₹1,157.25 and the row read
 ₹2,292.50, a difference of ₹1,135.25 — the same figure as the bridge. The token
 came back confident, which is why the existing below-0.95 re-read missed it.
 
-## First task tomorrow (do not start it before then)
+## Reporting schedule
 
-Chain-checked 4× row-strip OCR re-read:
-
-1. Reproduce all five fixtures; dump the OCR words around the suspect row.
-2. When a printed row does not tie but its own printed balance is readable,
-   re-read **that row's amount** from its row strip at the existing 4× upscale.
-3. Accept a new reading **only** when it makes the printed balance arithmetic
-   tie exactly; otherwise leave the row pending for human approval.
-4. Never invent an amount. Keep genuine missing-transaction bridging.
-5. Tests: the five fixtures plus synthetic cases (chain ties / does not tie /
-   ambiguous), and the approve-reject-resubmit workflow.
-6. Run the bank, OCR, balance and full suites (they were 1,314 passed, 5 skipped
-   at commit `71bc0d2`).
-7. Re-grade the five failures and a representative sample; compare row counts
-   and totals against the archive.
-8. Commit and push only after all of that is green.
-
-## Reporting schedule for the next session
-
-The six schedules were paused at shutdown and **no** schedule is active. The new
-session must create and verify its own six, each running
-`& "C:\Ca unpacker main\.venv\Scripts\python.exe" "C:\Ca unpacker main\scheduled_report.py" --slot <slot>`
-as a shell action (it needs no chat session, no model and no network):
-
-| Slot | Time (Asia/Kolkata) | Cron |
-|---|---|---|
-| morning | 10:45 | `45 10 * * *` |
-| midday | 12:30 | `30 12 * * *` |
-| afternoon | 14:15 | `15 14 * * *` |
-| late | 15:45 | `45 15 * * *` |
-| evening | 21:00 | `0 21 * * *` |
-| final | 01:00 | `0 1 * * *` |
-
-The command must start with `&`; without it PowerShell reads the quoted path as
-text and the run fails with a parse error — that defect cost one report on
-2026-12-07 and is why the form above is pinned.
+Check the live scheduler before creating or replacing report jobs; this tracked
+snapshot does not establish which jobs are active now. Use the recorded slots
+in the checkpoint when applicable. PowerShell needs its call operator (`&`)
+before a quoted Python executable path.
 
 ## Resuming safely
 
