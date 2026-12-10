@@ -74,6 +74,13 @@ The portal JSON provenance gap is addressed on its separate review branch withou
 
 Exact inputs were baseline `4e2141a`, client-pack IDs `700b8d4`, standalone recon PDF/Excel `2b423af`, period recon workbooks `4078631`, and register/GST stack `b42aae3`. Both imports were retained for the only conflict, in `apps/engine/pipeline.py`. **153 Python tests, 7 subtests and the reconciliation UI suite passed.** Separate synthetic packs had 17 distinct workbook IDs, unchanged business cell values and pack row totals, and byte-identical GSTR-1/3B upload payloads against main. Bank Balance Check gained the expected evidence navigation row. This was a disposable checkout, not a combined remote branch, Windows build, hosted test or portal submission.
 
+## What to review first
+
+1. **Windows checkout:** review the stray-gitlink fix first; run CI on the exact candidate, then a clean signed install and upgrade using dummy data. The checkout patch is not proof the installer runs.
+2. **Exports:** the top of the GST/workbook stack is `b42aae3`; do not apply its intermediate branches a second time. Review it with `700b8d4`, `2b423af` (which includes `b5e99ac`) and `4078631`. A shared import anchor in `pipeline.py` requires keeping both imports. The disposable integration was not pushed.
+3. **Interrupted import:** `e273780` includes the verified-copy checkpoint and read-only desktop prompt. The latest receipt primitive is only a proof: it has no app caller or billing sender. Do not review it as production resume.
+4. **Hosted usage:** use `f6f80f4` in an isolated non-production project after an explicit staging setup. The rollback-only tests do not verify the hosted account, two-device state or hosted plan dates.
+
 ## Attaching evidence to the next patch
 
 Record the task name, branch, immutable commit link, base SHA, test command, outcome (including skips/failures), and environment on the relevant branch or task. Link the exact regression, and link any sanitized output or run log instead of copying it across docs. For a no-change check, link the commit actually tested. Keep Windows, staging, or release acceptance explicitly open until verified on the candidate.
