@@ -569,6 +569,12 @@
       </section>
       <p id="dump-error" class="error" hidden></p>
       <p id="dump-skipped" class="notice" hidden></p>
+      <section id="interrupted-import" class="notice" hidden aria-labelledby="interrupted-import-title">
+        <strong id="interrupted-import-title">Previous import was interrupted</strong>
+        <p>Check the latest local copy from that import. This does not resume the import or change usage.</p>
+        <button id="check-interrupted-copy" type="button" class="ghost-btn">Check local copy</button>
+        <p id="interrupted-copy-result" role="status"></p>
+      </section>
 
       <section id="evidence-review-block" class="treatment hidden">
         <div class="treatment-head">

@@ -7,6 +7,7 @@ from sqlalchemy import (
     Float,
     ForeignKey,
     Integer,
+    Index,
     String,
     UniqueConstraint,
     create_engine,
@@ -105,6 +106,29 @@ class Job(Base):
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
+class IntakeReceipt(Base):
+    """Local metadata survives file removal until receipt reconciliation."""
+
+    __tablename__ = "intake_receipts"
+    __table_args__ = (
+        UniqueConstraint("period_id", "content_sha256", name="uq_intake_receipt_period_digest"),
+        Index("ix_intake_receipt_scope", "owner_id", "organization_id", "usage_month", "client_id", "period_id"),
+    )
+    operation_id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    owner_id: Mapped[str] = mapped_column(String(36))
+    organization_id: Mapped[str] = mapped_column(String(36))
+    usage_month: Mapped[str] = mapped_column(String(7))
+    client_id: Mapped[int] = mapped_column(Integer)
+    period_id: Mapped[int] = mapped_column(Integer)
+    file_id: Mapped[int] = mapped_column(Integer)
+    job_id: Mapped[int] = mapped_column(Integer)
+    storage_key: Mapped[str] = mapped_column(String(500))
+    content_sha256: Mapped[str] = mapped_column(String(64))
+    size: Mapped[int] = mapped_column(Integer)
+    activated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    acknowledged_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
 class StoredFile(Base):
     __tablename__ = "files"
 
@@ -144,6 +168,9 @@ class StoredFile(Base):
     currency_status: Mapped[str | None] = mapped_column(String(20), nullable=True)
     currency_override: Mapped[str | None] = mapped_column(String(3), nullable=True)
     content_sha256: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    # A verified copy in flight. Not a managed source until storage_key commits.
+    pending_copy_key: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    pending_copy_sha256: Mapped[str | None] = mapped_column(String(64), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
