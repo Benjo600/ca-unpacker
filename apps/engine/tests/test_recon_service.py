@@ -659,14 +659,117 @@ class RulesHistoryExportTests(ReconServiceTestBase):
         ):
             self.assertIn(name, book.sheetnames)
         self.assertEqual(book["Executive Summary"]["A1"].value, "Reconciliation Executive Summary")
+        summary = {
+            key: value
+            for key, value in book["Executive Summary"].iter_rows(max_col=2, values_only=True)
+            if key in {"Run ID", "Export ID", "Bundle ID"}
+        }
+        for key in ("bundle_id", "xlsx_export_id", "pdf_export_id"):
+            self.assertRegex(exported[key], r"^[0-9a-f]{32}$")
+        self.assertEqual(exported["export_id"], exported["bundle_id"])
+        self.assertEqual(len({exported[key] for key in ("bundle_id", "xlsx_export_id", "pdf_export_id")}), 3)
+        self.assertEqual(summary, {
+            "Run ID": exported["run_uuid"],
+            "Export ID": exported["xlsx_export_id"],
+            "Bundle ID": exported["bundle_id"],
+        })
+        self.assertIn(exported["xlsx_export_id"], xlsx.name)
+        self.assertIn(exported["pdf_export_id"], pdf.name)
         self.assertEqual(pdf.read_bytes()[:4], b"%PDF")
         from pypdf import PdfReader
 
         reader = PdfReader(str(pdf))
         self.assertGreaterEqual(len(reader.pages), 1)
-        self.assertIn("Reconciliation Executive Summary", reader.pages[0].extract_text())
+        pdf_text = "\n".join(page.extract_text() for page in reader.pages)
+        self.assertIn("Reconciliation Executive Summary", pdf_text)
+        self.assertIn(f"Export ID: {exported['pdf_export_id']}", pdf_text)
+        self.assertIn(f"Bundle ID: {exported['bundle_id']}", pdf_text)
+        self.assertNotIn(exported["xlsx_export_id"], pdf_text)
+        self.assertIn("Source evidence appendix", pdf_text)
+        self.assertIn("File: GSTR-2B_July.json", pdf_text)
+        self.assertIn("File: Tally.xml", pdf_text)
         self.assertGreater(xlsx.stat().st_size, 4000)
         self.assertIn("TOTAL", [cell.value for cell in book["Matched"][book["Matched"].max_row]])
+        book.close()
+
+    def test_repeated_exports_of_same_run_within_the_same_second_remain_distinct(self) -> None:
+        from datetime import datetime, timezone
+        from unittest.mock import patch
+
+        from apps.engine.recon_report import export_reconciliation
+
+        self.seed_gst_match()
+        result = self.run_workflow("gst_2b_purchase_register")
+        fixed = datetime(2026, 12, 10, 12, 34, 56, tzinfo=timezone.utc)
+        with patch("apps.engine.recon_report.datetime", wraps=datetime) as clock:
+            clock.now.return_value = fixed
+            first = export_reconciliation(result["id"])
+            second = export_reconciliation(result["id"])
+
+        self.assertEqual(first["run_uuid"], second["run_uuid"])
+        self.assertNotEqual(first["export_id"], second["export_id"])
+        self.assertNotEqual(first["xlsx"], second["xlsx"])
+        self.assertNotEqual(first["pdf"], second["pdf"])
+        self.assertEqual(
+            len({exported[key] for exported in (first, second) for key in ("xlsx_export_id", "pdf_export_id")}),
+            4,
+        )
+        source_references = []
+        for exported in (first, second):
+            self.assertTrue(Path(exported["pdf"]).is_file())
+            book = load_workbook(exported["xlsx"], read_only=True)
+            try:
+                for key, value in book["Executive Summary"].iter_rows(max_col=2, values_only=True):
+                    if key == "Export ID":
+                        self.assertEqual(value, exported["xlsx_export_id"])
+                        break
+                else:
+                    self.fail("The workbook does not show its export ID.")
+                source_references.append(list(book["Source References"].values))
+            finally:
+                book.close()
+        self.assertEqual(source_references[0], source_references[1])
+
+    def test_pdf_portable_locators_use_only_persisted_records_through_desktop_bridge(self) -> None:
+        from apps.desktop.app import DesktopApi
+        from apps.engine.db import ReconMatch, get_session
+        from pypdf import PdfReader
+
+        left_file = self.add_file("GSTR-2B_July.json", "gstr_2b")
+        left_row = self.add_row(left_file, "gstr_2b", self.gstr_row(), page=3)
+        right_file = self.add_file("Tally.xml", "tally")
+        right_row = self.add_row(right_file, "tally", self.register_row(), page=8)
+        run = self.run_workflow("gst_2b_purchase_register")
+        session = get_session()
+        try:
+            match = session.query(ReconMatch).filter_by(run_id=run["id"]).one()
+            match_id = match.id
+            right = json.loads(match.right_records_json)
+            right[0].update({
+                "file_name": "C:\\private-root\\secret-contract.xml",
+                "source": "/private-root/secret-contract.xml",
+                "reference": "DO-NOT-COPY-FREE-FORM",
+            })
+            right.append({"file_id": "/secret/id", "source": "/secret/no-locator"})
+            match.right_records_json = json.dumps(right)
+            session.commit()
+        finally:
+            session.close()
+
+        response = DesktopApi().export_recon_run(run["id"])
+        self.assertTrue(response["ok"], response)
+        exported = response["export"]
+        workbook = Path(exported["xlsx"])
+        pdf = Path(exported["pdf"])
+        self.assertEqual(Path(exported["folder"]), pdf.parent)
+        self.assertEqual(workbook.parent, pdf.parent)
+        pdf_text = "\n".join(page.extract_text() for page in PdfReader(str(pdf)).pages)
+        self.assertIn(f"Match {match_id} / Source A  |  file ID {left_file}  |  row ID {left_row}  |  page 3", pdf_text)
+        self.assertIn(f"Match {match_id} / Source B  |  file ID {right_file}  |  row ID {right_row}  |  page 8", pdf_text)
+        self.assertIn("No portable source locator stored", pdf_text)
+        self.assertIn("File: GSTR-2B_July.json", pdf_text)
+        for value in ("private-root", "secret-contract", "DO-NOT-COPY-FREE-FORM", "/secret"):
+            self.assertNotIn(value, pdf_text)
 
     def test_filter_options_use_real_data(self) -> None:
         self.seed_gst_match()

@@ -11,7 +11,9 @@ from __future__ import annotations
 import json
 from datetime import datetime, timezone
 from pathlib import Path
+from textwrap import wrap
 from typing import Any, Iterable, Mapping, Sequence
+from uuid import uuid4
 
 from openpyxl import Workbook
 from openpyxl.styles import Alignment
@@ -274,11 +276,13 @@ def export_reconciliation(run_id: int) -> dict:
         if folder.is_symlink() or getattr(folder, "is_junction", lambda: False)():
             raise ValueError("The reconciliation export folder cannot be linked.")
         folder.mkdir(parents=True, exist_ok=True)
-        stamp = datetime.now(timezone.utc).astimezone().strftime("%Y%m%d_%H%M%S")
-        stem = f"Reconciliation_{run.workflow_id}_{run.run_uuid[:8]}_{stamp}"
-        xlsx_path = folder / f"{stem}.xlsx"
-        pdf_path = folder / f"{stem}_summary.pdf"
         generated = datetime.now(timezone.utc).astimezone()
+        stamp = generated.strftime("%Y%m%d_%H%M%S")
+        bundle_id = uuid4().hex
+        xlsx_export_id = uuid4().hex
+        pdf_export_id = uuid4().hex
+        xlsx_path = folder / f"Reconciliation_{stamp}_{xlsx_export_id}.xlsx"
+        pdf_path = folder / f"Reconciliation_{stamp}_{pdf_export_id}_summary.pdf"
         # The firm name is the one masthead line the run record does not hold.
         try:
             firm_name = str((get_firm() or {}).get("name") or "").strip()
@@ -289,7 +293,7 @@ def export_reconciliation(run_id: int) -> dict:
         summary.title = "Executive Summary"
         _write_summary(
             summary, run, counts, totals, checks, rules, source_files, generated,
-            firm=firm_name,
+            firm=firm_name, export_id=xlsx_export_id, bundle_id=bundle_id,
         )
         _write_match_sheet(
             workbook,
@@ -333,11 +337,17 @@ def export_reconciliation(run_id: int) -> dict:
         _write_sources_sheet(workbook, matches, run)
         save_workbook(workbook, xlsx_path)
         _write_pdf_summary(
-            pdf_path, run, counts, totals, checks, exceptions, generated
+            pdf_path, run, counts, totals, checks, exceptions, generated,
+            export_id=pdf_export_id, bundle_id=bundle_id, matches=matches,
         )
         return {
             "run_id": run.id,
             "run_uuid": run.run_uuid,
+            # Kept as the legacy bundle identifier for the pair of files.
+            "export_id": bundle_id,
+            "bundle_id": bundle_id,
+            "xlsx_export_id": xlsx_export_id,
+            "pdf_export_id": pdf_export_id,
             "folder": str(folder),
             "xlsx": str(xlsx_path),
             "pdf": str(pdf_path),
@@ -357,6 +367,9 @@ def _write_summary(
     source_files: Sequence[Mapping],
     generated: datetime,
     firm: str = "",
+    *,
+    export_id: str,
+    bundle_id: str,
 ) -> None:
     row = _write_title(
         sheet,
@@ -370,6 +383,8 @@ def _write_summary(
         ("Period", run.period_label),
         ("Reconciliation type", run.workflow_label),
         ("Run ID", run.run_uuid),
+        ("Export ID", export_id),
+        ("Bundle ID", bundle_id),
         ("Run timestamp", run.created_at.strftime("%d-%b-%Y %H:%M") if run.created_at else ""),
         ("Generated", generated.strftime("%d-%b-%Y %H:%M")),
         ("Rules version", f"{rules.get('ruleset', {}).get('name', 'Default')} v{rules.get('ruleset', {}).get('version', 1)}"),
@@ -956,6 +971,51 @@ def _write_simple_pdf(path: Path, lines: Sequence[tuple[str, float, bool, bool]]
     path.write_bytes(bytes(buffer))
 
 
+def _positive_source_id(value: Any) -> str:
+    # These locators are persisted integer database IDs/page numbers, never
+    # strings copied from an invoice or an original path.
+    return str(value) if type(value) is int and value > 0 else ""
+
+
+def _pdf_source_appendix(matches: Sequence[ReconMatch]) -> Iterable[str]:
+    for match in matches:
+        for side, field in (("A", "left_records_json"), ("B", "right_records_json")):
+            records = _json_load(getattr(match, field), [])
+            if not isinstance(records, list):
+                continue
+            for record in records:
+                if not isinstance(record, Mapping):
+                    continue
+                file_id = _positive_source_id(record.get("file_id"))
+                row_id = _positive_source_id(record.get("row_id"))
+                page = _positive_source_id(record.get("source_page"))
+                # Do not infer a path/reference from the parser's free-form
+                # source, raw payload, invoice reference, or match summary.
+                locations = [
+                    f"{label} {value}"
+                    for label, value in (("file ID", file_id), ("row ID", row_id), ("page", page))
+                    if value
+                ]
+                # Include a bare, printable source filename when present.
+                # A path-like or non-representable label is omitted, not
+                # normalised into a different name. IDs still locate it.
+                name = record.get("file_name")
+                if not (
+                    isinstance(name, str) and name not in {"", ".", ".."}
+                    and name.isascii() and name.isprintable()
+                    and not any(ch in name for ch in "/\\:")
+                ):
+                    name = ""
+                position = f"Match {match.id} / Source {side}"
+                if not (locations or name):
+                    yield f"{position}  |  No portable source locator stored"
+                    continue
+                yield from wrap("  |  ".join([position, *locations]), width=64)
+                if name:
+                    for part in wrap(f"File: {name}", width=64, replace_whitespace=False):
+                        yield f"  {part}"
+
+
 def _write_pdf_summary(
     path: Path,
     run: ReconRun,
@@ -964,6 +1024,10 @@ def _write_pdf_summary(
     checks: Sequence[Mapping],
     exceptions: Sequence[ReconException],
     generated: datetime,
+    *,
+    export_id: str,
+    bundle_id: str,
+    matches: Sequence[ReconMatch],
 ) -> None:
     lines: list[tuple[str, float, bool, bool]] = []
 
@@ -973,6 +1037,8 @@ def _write_pdf_summary(
     line("Reconciliation Executive Summary", 18, bold=True)
     line(f"{run.client_name}  |  {run.period_label}  |  {run.workflow_label}", 10)
     line(f"Run ID {run.run_uuid}   Generated {generated.strftime('%d-%b-%Y %H:%M')}", 8.5)
+    line(f"Export ID: {export_id}", 8.5)
+    line(f"Bundle ID: {bundle_id}", 8.5)
     line("", 4, rule=True)
     def total_text(key: str) -> str:
         if totals.get("mixed_currencies"):
@@ -1030,4 +1096,13 @@ def _write_pdf_summary(
         "This summary reports persisted reconciliation evidence only. It does not conclude on ITC eligibility or alter source accounting records.",
         8,
     )
+    line("", 4, rule=True)
+    line("Source evidence appendix", 11, bold=True)
+    line("Match, file and row IDs refer to stored workspace records, not spreadsheet row numbers.", 8)
+    has_source_lines = False
+    for entry in _pdf_source_appendix(matches):
+        has_source_lines = True
+        line(entry, 8)
+    if not has_source_lines:
+        line("No source records were stored for this run.", 8.5)
     _write_simple_pdf(path, lines)
