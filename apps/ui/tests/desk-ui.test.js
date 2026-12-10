@@ -20,6 +20,7 @@ const {
   wireDialog,
   makeActivatable,
   previewGroupLabel,
+  defaultReconScope,
 } = require("../desk-ui.js");
 
 const UI_DIR = path.join(__dirname, "..");
@@ -342,6 +343,124 @@ assert.ok(html.includes('src="desk-ui.js" defer'), "desk-ui.js is loaded");
 assert.ok(
   html.indexOf('src="desk-ui.js"') < html.indexOf('src="app.js"'),
   "desk-ui.js loads before app.js uses it"
+);
+/* ------------------------------------------------------------------ */
+/* Reconciliation lands on where the user was                          */
+/* ------------------------------------------------------------------ */
+
+// The workspace lists periods newest first. Dec 2026 is the newest but holds no
+// documents; Jul 2026 is the newest one that actually does.
+const periods = [
+  { id: 9, client_id: 3, label: "Dec 2026", file_count: 0 },
+  { id: 7, client_id: 2, label: "Jul 2026", file_count: 4 },
+  { id: 5, client_id: 2, label: "Jun 2026", file_count: 2 },
+];
+
+// A stored run on the empty month, the way a test client's older run used to
+// decide the landing scope.
+const staleRuns = [
+  { id: 11, period_id: 9, client_name: "ZZ Stress Test Co", period_label: "Dec 2026" },
+];
+
+// 1. The client and month the user was just in win.
+const fromContext = defaultReconScope({
+  context: { clientId: 2, periodId: 7 },
+  periods,
+  runs: staleRuns,
+});
+assert.deepEqual(fromContext, {
+  client_id: "2",
+  period_id: "7",
+  source: "context",
+});
+
+// The month knows its own client, even when the context only carries a period
+// (a deep link from the dashboard), and string/number ids are interchangeable.
+assert.deepEqual(
+  defaultReconScope({ context: { periodId: "7" }, periods }),
+  { client_id: "2", period_id: "7", source: "context" }
+);
+assert.equal(
+  defaultReconScope({ context: { clientId: 2, periodId: "7" }, periods }).source,
+  "context"
+);
+
+// 2. No context: the newest period that actually holds documents, never the
+// newest period overall (which may be an empty one).
+assert.deepEqual(defaultReconScope({ periods }), {
+  client_id: "2",
+  period_id: "7",
+  source: "newest-with-documents",
+});
+assert.equal(defaultReconScope({ periods: [periods[0]] }).source, "none");
+
+// 3. A stored run never overrides either rule: it is history, and its month may
+// not even hold documents any more.
+const staleOnly = defaultReconScope({ periods, runs: staleRuns });
+assert.equal(staleOnly.period_id, "7", "the stale run's month does not win");
+assert.equal(staleOnly.source, "newest-with-documents");
+assert.equal(
+  defaultReconScope({ context: { clientId: 2, periodId: 7 }, periods, runs: staleRuns })
+    .period_id,
+  "7",
+  "the stale run cannot outrank a live context"
+);
+// With documents everywhere gone, the scope stays empty rather than opening on
+// a run's dead month.
+assert.deepEqual(
+  defaultReconScope({ periods: [{ id: 9, client_id: 3, file_count: 0 }], runs: staleRuns }),
+  { client_id: "", period_id: "", source: "none" }
+);
+
+// A client with no month scopes the client and leaves the month open: guessing
+// a month would invent context the user never gave.
+assert.deepEqual(defaultReconScope({ context: { clientId: 3 }, periods }), {
+  client_id: "3",
+  period_id: "",
+  source: "context-client",
+});
+
+// A context month that is no longer offered falls back to the client, not to an
+// id the period select cannot show.
+assert.deepEqual(defaultReconScope({ context: { clientId: 3, periodId: 999 }, periods }), {
+  client_id: "3",
+  period_id: "",
+  source: "context-client",
+});
+
+// Degenerate inputs are harmless.
+assert.deepEqual(defaultReconScope(), { client_id: "", period_id: "", source: "none" });
+assert.deepEqual(defaultReconScope({ periods: null, context: null }), {
+  client_id: "",
+  period_id: "",
+  source: "none",
+});
+
+// ---- wiring: the desk passes the context, the module asks the helper ------
+
+const reconSource = fs.readFileSync(path.join(UI_DIR, "recon-centre.js"), "utf8");
+assert.ok(
+  reconSource.includes("defaultReconScope("),
+  "recon-centre.js asks the shared helper where to land"
+);
+assert.equal(
+  /scopeToLatestPeriod/.test(reconSource),
+  false,
+  "the run-based default is gone"
+);
+assert.match(
+  reconSource,
+  /context:\s*reconDeskContext\(\)|context:\s*config\.context|config\.context/,
+  "recon-centre.js consumes the desk context"
+);
+assert.ok(
+  appSource.includes("context: reconDeskContext()"),
+  "app.js hands Reconciliation the client and month it was last in"
+);
+assert.match(
+  appSource,
+  /function reconDeskContext\(\)[\s\S]{0,600}sameClient/,
+  "a month from another client is not passed as the month the user was in"
 );
 
 console.log("desk-ui behavior tests passed");

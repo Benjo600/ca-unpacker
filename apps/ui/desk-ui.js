@@ -204,6 +204,78 @@
     return "";
   }
 
+  /* ------------------------------------------------------------------ */
+  /* Reconciliation landing scope                                        */
+  /* ------------------------------------------------------------------ */
+
+  function idText(value) {
+    if (value === null || value === undefined) return "";
+    const text = String(value).trim();
+    return text === "0" ? "" : text;
+  }
+
+  // Where Reconciliation lands when it opens.
+  //
+  // `context` is the client and month the user was just working in, as the desk
+  // knows it. That context decides the scope: a period left in the filters by
+  // an earlier visit used to outrank it, so a CA who had been in Sharma
+  // Textiles / Jul 2026 opened Reconciliation on another client's old month and
+  // had to re-pick their own client every time.
+  //
+  // With no context the landing view is the newest period that actually holds
+  // documents, so the figures are one client's month rather than a lifetime
+  // aggregate across every client and year.
+  //
+  // Stored runs are deliberately not consulted. A run is history: it may name a
+  // month whose documents have since gone, and it must never outrank either the
+  // context or a period that is live now. Callers still pass `runs` in the
+  // input; ignoring it is the point.
+  //
+  // `periods` keeps the order the caller gives it (the workspace lists newest
+  // first). Ids come back as strings so they can be written straight into the
+  // filter selects.
+  function defaultReconScope(input) {
+    const source = input || {};
+    const context = source.context || {};
+    const periods = (source.periods || [])
+      .filter((period) => period && idText(period.id))
+      .map((period) => ({
+        id: idText(period.id),
+        client_id: idText(period.client_id),
+        file_count: Number(period.file_count) || 0,
+      }));
+
+    const contextPeriodId = idText(context.periodId);
+    const contextClientId = idText(context.clientId);
+
+    if (contextPeriodId) {
+      const match = periods.find((period) => period.id === contextPeriodId);
+      if (match) {
+        // The month knows its own client; that is more trustworthy than a
+        // client id that may have moved on since the month was opened.
+        return {
+          client_id: match.client_id || contextClientId,
+          period_id: match.id,
+          source: "context",
+        };
+      }
+    }
+    if (contextClientId) {
+      // A client with no month: scope the client, leave the month open. Guessing
+      // a month here would be inventing context the user did not give.
+      return { client_id: contextClientId, period_id: "", source: "context-client" };
+    }
+    const withDocuments = periods.find((period) => period.file_count > 0);
+    if (withDocuments) {
+      return {
+        client_id: withDocuments.client_id,
+        period_id: withDocuments.id,
+        source: "newest-with-documents",
+      };
+    }
+    return { client_id: "", period_id: "", source: "none" };
+  }
+
   return {
     RAIL_PAGES,
     railPageForPane,
@@ -217,5 +289,6 @@
     ACTIVATION_KEYS,
     makeActivatable,
     previewGroupLabel,
+    defaultReconScope,
   };
 });

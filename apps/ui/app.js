@@ -3132,6 +3132,22 @@ function renderDashboardRecon(latest) {
 /* Reconciliation page                                                */
 /* ------------------------------------------------------------------ */
 
+// The client and month the desk was left in, for Reconciliation to land on.
+// `currentPeriod` can lag behind a newly opened client (opening another client's
+// months does not clear it), so a month is only trusted when it belongs to the
+// client that is open now.
+function reconDeskContext() {
+  const client = currentClient || null;
+  const period = currentPeriod || null;
+  const clientId = client && client.id != null ? String(client.id) : "";
+  const periodClientId = period && period.client_id != null ? String(period.client_id) : "";
+  const sameClient = !clientId || !periodClientId || clientId === periodClientId;
+  return {
+    clientId: clientId || periodClientId,
+    periodId: sameClient && period && period.id != null ? String(period.id) : "",
+  };
+}
+
 async function showReconciliation(options = {}) {
   showPane("recon");
   if (options.record !== false) {
@@ -3151,6 +3167,9 @@ async function showReconciliation(options = {}) {
       runId: options.runId,
       periodId: options.periodId,
       tab: options.tab,
+      // So the filters open on the client and month the user just left instead
+      // of a period a previous reconciliation left behind.
+      context: reconDeskContext(),
     });
     return;
   }

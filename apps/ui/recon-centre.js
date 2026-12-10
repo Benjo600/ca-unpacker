@@ -488,9 +488,9 @@
   // Scope line
   // ---------------------------------------------------------------------
 
-  // The landing view defaults to the newest period that has a run. That choice
-  // is deliberate, but it used to be invisible: the header said only "Practice
-  // / Reconciliation" while every figure belonged to one client's one month.
+  // The scope strip is what makes the landing choice visible: without it the
+  // header said only "Practice / Reconciliation" while every figure belonged to
+  // one client's one month.
   function scopePart(key, value, name) {
     return node(
       "span",
@@ -573,12 +573,11 @@
       return;
     }
     state.tab = config.tab || state.tab || "control";
-    if (config.periodId) state.controlFilters.period_id = String(config.periodId);
     renderTabs();
     updateScope();
     await Promise.all([loadControl(false), loadWorkspace()]);
     if (state.tab === "control") {
-      if (await scopeToLatestPeriod()) {
+      if (await applyLandingScope(config)) {
         renderTabs();
       }
       renderControl();
@@ -624,15 +623,39 @@
   }
 
   // A lifetime aggregate across every client and year is not a useful or fair
-  // first impression ("0.0% match rate", every rupee ever unresolved). Scope the
-  // landing view to the newest period that has a run; "All clients / all years"
-  // stays one click away in the filters.
-  async function scopeToLatestPeriod() {
-    if (filtersActive() || !state.control) return false;
-    const runs = state.control.runs || state.control.recent_runs || [];
-    const latest = runs.find((run) => run && run.period_id);
-    if (!latest) return false;
-    state.controlFilters.period_id = String(latest.period_id);
+  // first impression ("0.0% match rate", every rupee ever unresolved). Every
+  // visit therefore lands on a real month: the client and period the user was
+  // just working in, or — with no such context — the newest period that holds
+  // documents. "All clients / all years" stays one click away in the filters.
+  //
+  // A specific period passed in (a deep link from the dashboard or the back
+  // button) beats the desk context; the desk context beats whatever period a
+  // previous visit left in the filters, which is what used to send a CA to
+  // someone else's month.
+  async function applyLandingScope(config) {
+    if (!window.CADeskUI) return false;
+    const context = config.context || {};
+    // The workspace is re-read on every visit, so it is the freshest list of
+    // periods. The control payload's copy is a fallback for a failed workspace
+    // call, so a live month is not lost just because one call failed.
+    const workspacePeriods = (state.workspace && state.workspace.periods) || [];
+    const controlPeriods = (state.control && state.control.filters && state.control.filters.periods) || [];
+    const scope = window.CADeskUI.defaultReconScope({
+      context: {
+        clientId: context.clientId,
+        periodId: config.periodId == null || config.periodId === ""
+          ? context.periodId
+          : config.periodId,
+      },
+      periods: workspacePeriods.length ? workspacePeriods : controlPeriods,
+    });
+    const before = `${state.controlFilters.client_id}:${state.controlFilters.period_id}`;
+    const after = `${scope.client_id}:${scope.period_id}`;
+    if (before === after) return false;
+    state.controlFilters.client_id = scope.client_id;
+    state.controlFilters.period_id = scope.period_id;
+    // A year filter left from another month would silently empty this one.
+    if (scope.period_id) state.controlFilters.financial_year = "";
     await loadControl(true);
     return true;
   }
