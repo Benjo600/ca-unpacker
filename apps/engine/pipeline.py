@@ -924,8 +924,8 @@ def _parse_period_locked(period_id: int, job_id: int | None = None) -> dict | No
 
             treatment = None
             file_review = None
+            resolved = resolve_profile(client) if client is not None else {}
             if client is not None and outputs:
-                resolved = resolve_profile(client)
                 if resolved.get("is_set"):
                     bank_rows_all: list[dict] = []
                     for item in bank_files:
@@ -983,6 +983,7 @@ def _parse_period_locked(period_id: int, job_id: int | None = None) -> dict | No
                 "period_id": period_id,
                 "client_id": period.client_id,
                 "generation": generation,
+                "profile_rule_context": _profile_rule_context(resolved),
                 "bank_approval_version": approval_version(approvals),
                 "outputs": outputs,
                 "total_rows": total_rows,
@@ -1030,7 +1031,7 @@ def _parse_period_locked(period_id: int, job_id: int | None = None) -> dict | No
                 amount_tolerance=amount_tolerance,
             )
             evidence_review["source_signature"] = source_signature(files)
-            evidence_review["profile_signature"] = profile_signature(client, period)
+            evidence_review["profile_signature"] = profile_signature(client, period, resolved=resolved)
             checklist = (file_review or {}).get("checklist") or []
             evidence_review["expected_missing"] = [
                 str(item.get("label") or "")[:120] for item in checklist
@@ -1555,6 +1556,32 @@ def _owned_summary(period, path: Path | None) -> dict | None:
     return summary
 
 
+_PROFILE_REVIEW_OUTPUTS = {"file_review", "treatment"}
+
+
+def _profile_rule_context(profile: dict) -> dict:
+    # Match the non-sensitive fields already present in File Review metadata.
+    return {
+        key: profile.get(key)
+        for key in ("profession_key", "profession_label", "entity_type_label", "gst_registered", "summary")
+    }
+
+
+def _profile_review_is_stale(summary: dict | None, client) -> bool:
+    if not summary or client is None:
+        return False
+    current = _profile_rule_context(resolve_profile(client))
+    saved = summary.get("profile_rule_context")
+    if isinstance(saved, dict):
+        return saved != current
+    # Older packs already carried these fields inside File Review. If only
+    # treatment metadata exists, it lacks a stable profession key.
+    file_review = summary.get("file_review")
+    if isinstance(file_review, dict) and isinstance(file_review.get("profile"), dict):
+        return _profile_rule_context(file_review["profile"]) != current
+    return bool(summary.get("treatment"))
+
+
 def get_period_pack(period_id: int) -> dict | None:
     lock = _pack_lock(period_id)
     if not lock.acquire(blocking=False):
@@ -1621,9 +1648,17 @@ def _get_period_pack_locked(period_id: int) -> dict | None:
                 return _attach_preflight(payload, summary, None)
             return _attach_preflight(payload, summary, report)
         payload = pack_dict(pack, summary_path, summary)
-        if not (report and report.blocked):
+        client = session.get(Client, period.client_id)
+        if _profile_review_is_stale(summary, client):
+            payload.pop("file_review", None)
+            payload.pop("treatment", None)
+            payload["outputs"] = [
+                item for item in payload["outputs"] if item["key"] not in _PROFILE_REVIEW_OUTPUTS
+            ]
+            payload["profile_review_stale"] = True
+            payload["evidence_review"] = None
+        elif not (report and report.blocked):
             files = session.query(StoredFile).filter_by(period_id=period_id).all()
-            client = session.get(Client, period.client_id)
             payload["evidence_review"] = read_review(
                 pack.review_evidence_json, files, client=client, period=period
             )

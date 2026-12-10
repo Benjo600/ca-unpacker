@@ -938,9 +938,9 @@ function renderFileReviewHint(client, pack) {
   if (!fileReviewBlock) return;
   if (!pack || !pack.exists) return;
   if (pack.file_review) return;
-  if (!client || !client.profile_is_set) return;
+  if (!client || (!client.profile_is_set && !pack.profile_review_stale)) return;
   fileReviewBlock.classList.remove("hidden");
-  fileReviewMetaEl.textContent = client.profile_summary || "Profile set";
+  fileReviewMetaEl.textContent = client.profile_summary || "No profile set";
   fileReviewCountEl.textContent = "Not generated";
   fileReviewCountEl.className = "pill mute";
   fileReviewListEl.innerHTML = "";
@@ -5714,7 +5714,7 @@ profileForm.addEventListener("submit", async (event) => {
   renderClients(result.clients || []);
   if (profileNoteEl) {
     profileNoteEl.textContent =
-      "Saved. Open a period and re-parse it to refresh that period's treatment notes.";
+      "Saved. Open a period and re-parse it to refresh its document checks and treatment notes.";
   }
 });
 
