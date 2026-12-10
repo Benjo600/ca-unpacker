@@ -606,14 +606,60 @@ class RulesHistoryExportTests(ReconServiceTestBase):
         ):
             self.assertIn(name, book.sheetnames)
         self.assertEqual(book["Executive Summary"]["A1"].value, "Reconciliation Executive Summary")
+        summary = {
+            key: value
+            for key, value in book["Executive Summary"].iter_rows(max_col=2, values_only=True)
+            if key in {"Run ID", "Export ID"}
+        }
+        export_id = exported["export_id"]
+        self.assertRegex(export_id, r"^[0-9a-f]{32}$")
+        self.assertEqual(summary, {"Run ID": exported["run_uuid"], "Export ID": export_id})
+        self.assertIn(export_id, xlsx.name)
+        self.assertIn(export_id, pdf.name)
         self.assertEqual(pdf.read_bytes()[:4], b"%PDF")
         from pypdf import PdfReader
 
         reader = PdfReader(str(pdf))
         self.assertGreaterEqual(len(reader.pages), 1)
         self.assertIn("Reconciliation Executive Summary", reader.pages[0].extract_text())
+        self.assertIn(f"Export ID: {export_id}", reader.pages[0].extract_text())
         self.assertGreater(xlsx.stat().st_size, 4000)
         self.assertIn("TOTAL", [cell.value for cell in book["Matched"][book["Matched"].max_row]])
+        book.close()
+
+    def test_repeated_exports_of_same_run_within_the_same_second_remain_distinct(self) -> None:
+        from datetime import datetime, timezone
+        from unittest.mock import patch
+
+        from apps.engine.recon_report import export_reconciliation
+
+        self.seed_gst_match()
+        result = self.run_workflow("gst_2b_purchase_register")
+        fixed = datetime(2026, 12, 10, 12, 34, 56, tzinfo=timezone.utc)
+        with patch("apps.engine.recon_report.datetime", wraps=datetime) as clock:
+            clock.now.return_value = fixed
+            first = export_reconciliation(result["id"])
+            second = export_reconciliation(result["id"])
+
+        self.assertEqual(first["run_uuid"], second["run_uuid"])
+        self.assertNotEqual(first["export_id"], second["export_id"])
+        self.assertNotEqual(first["xlsx"], second["xlsx"])
+        self.assertNotEqual(first["pdf"], second["pdf"])
+        source_references = []
+        for exported in (first, second):
+            self.assertTrue(Path(exported["pdf"]).is_file())
+            book = load_workbook(exported["xlsx"], read_only=True)
+            try:
+                for key, value in book["Executive Summary"].iter_rows(max_col=2, values_only=True):
+                    if key == "Export ID":
+                        self.assertEqual(value, exported["export_id"])
+                        break
+                else:
+                    self.fail("The workbook does not show its export ID.")
+                source_references.append(list(book["Source References"].values))
+            finally:
+                book.close()
+        self.assertEqual(source_references[0], source_references[1])
 
     def test_filter_options_use_real_data(self) -> None:
         self.seed_gst_match()
