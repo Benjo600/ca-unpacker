@@ -8,6 +8,7 @@ nothing leaves the computer.
 from __future__ import annotations
 
 from pathlib import Path
+from uuid import uuid4
 
 from openpyxl import Workbook
 from openpyxl.utils import get_column_letter
@@ -79,6 +80,8 @@ EXCEPTION_HEADERS = [
     "Note",
     "Decided by",
     "Decided on",
+    "2B evidence references",
+    "Books evidence references",
 ]
 EXCEPTION_KEYS = [
     "status",
@@ -97,6 +100,8 @@ EXCEPTION_KEYS = [
     "decision_note",
     "decision_by",
     "decision_at",
+    "source_2b",
+    "source_books",
 ]
 DECISION_HEADERS = [
     "GSTIN",
@@ -108,9 +113,11 @@ DECISION_HEADERS = [
     "Note",
     "Decided by",
     "Decided on",
+    "2B evidence references",
+    "Books evidence references",
 ]
-EXCEPTION_WIDTHS = [16, 44, 26, 18, 18, 18, 12, 12, 14, 14, 12, 12, 22, 34, 18, 20]
-DECISION_WIDTHS = [18, 20, 28, 14, 12, 22, 40, 18, 20]
+EXCEPTION_WIDTHS = [16, 44, 26, 18, 18, 18, 12, 12, 14, 14, 12, 12, 22, 34, 18, 20, 34, 34]
+DECISION_WIDTHS = [18, 20, 28, 14, 12, 22, 40, 18, 20, 34, 34]
 # The two date columns of the exceptions table, as 1-based column numbers.
 EXCEPTION_DATE_COLS = (7, 8)
 
@@ -152,6 +159,13 @@ def _footer(identity: dict, suffix: str) -> list[str]:
     ]
 
 
+def _source_references(row: dict, key: str) -> str:
+    # Preserve the same portable references used by the regular reconciliation
+    # workbook, including every input in a combined row. Do not invent links.
+    refs = row.get(f"{key}_all") or []
+    return "; ".join(str(ref) for ref in refs if ref) or str(row.get(key) or "")
+
+
 def _pack_rows(recon: dict) -> list[dict]:
     return list((recon or {}).get("rows") or [])
 
@@ -191,6 +205,7 @@ def write_exceptions_workbook(
     period_label: str,
     recon: dict,
     firm: str = "",
+    export_id: str | None = None,
 ) -> Path:
     rows = _exception_rows(recon)
     book = Workbook()
@@ -203,7 +218,7 @@ def write_exceptions_workbook(
         sheet,
         firm=identity.get("firm") or "",
         title="Exceptions only",
-        lines=[block["facts"]],
+        lines=[block["facts"], f"Export ID: {export_id or uuid4()}"],
         entries=[],
         blocks=[
             (
@@ -224,7 +239,10 @@ def write_exceptions_workbook(
     style_header(sheet, len(EXCEPTION_HEADERS), row, money_cols=(9, 10, 11))
     body_start = row + 1
     for item in rows:
-        values = [item.get(key) for key in EXCEPTION_KEYS]
+        values = [
+            _source_references(item, key) if key.startswith("source_") else item.get(key)
+            for key in EXCEPTION_KEYS
+        ]
         values[0] = _status_label(item.get("status"))
         for index in EXCEPTION_DATE_COLS:
             values[index - 1] = _date_cell(values[index - 1])
@@ -240,7 +258,7 @@ def write_exceptions_workbook(
         len(EXCEPTION_HEADERS),
         money_cols=(9, 10, 11),
         date_cols=EXCEPTION_DATE_COLS,
-        wrap_cols=(2, 16, 17),
+        wrap_cols=(2, 14, 17, 18),
         row_height=None,
     )
     for excel_row in range(body_start, body_end + 1):
@@ -269,6 +287,7 @@ def write_audit_summary(
     period_label: str,
     recon: dict,
     firm: str = "",
+    export_id: str | None = None,
 ) -> Path:
     rows = _pack_rows(recon)
     exceptions = _exception_rows(recon)
@@ -287,7 +306,7 @@ def write_audit_summary(
         sheet,
         firm=identity.get("firm") or "",
         title="Reconciliation summary",
-        lines=[block["facts"]],
+        lines=[block["facts"], f"Export ID: {export_id or uuid4()}"],
         entries=[],
         blocks=[
             (
@@ -344,6 +363,8 @@ def write_audit_summary(
                 item.get("decision_note"),
                 item.get("decision_by"),
                 item.get("decision_at"),
+                _source_references(item, "source_2b"),
+                _source_references(item, "source_books"),
             ],
         )
     if not decided:
@@ -356,7 +377,7 @@ def write_audit_summary(
         log_end,
         len(DECISION_HEADERS),
         money_cols=(4,),
-        wrap_cols=(3, 6, 7),
+        wrap_cols=(3, 6, 7, 10, 11),
         row_height=None,
     )
     set_widths(sheet, DECISION_WIDTHS)

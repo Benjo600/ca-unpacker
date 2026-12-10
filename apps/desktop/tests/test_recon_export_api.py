@@ -5,6 +5,9 @@ import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
+from uuid import UUID
+
+from openpyxl import load_workbook
 
 
 def _pack(folder: Path) -> dict:
@@ -44,6 +47,8 @@ def _pack(folder: Path) -> dict:
                     "party": "Acme",
                     "gstin": "27AAPFU0939F1ZV",
                     "invoice_books": "INV/1",
+                    "source_2b": "Portal.json#row-2",
+                    "source_books_all": ["Books.xlsx#5", "Books.xlsx#8"],
                     "amount_books": 100.0,
                     "decision": "accepted",
                     "decision_label": "Accepted",
@@ -83,20 +88,39 @@ class ReconExportApiTests(unittest.TestCase):
         else:
             os.environ["LOCALAPPDATA"] = self._original
 
+    def _assert_export(self, result: dict, stem: str, sheet_name: str) -> Path:
+        self.assertTrue(result["ok"], result)
+        destination = Path(result["path"])
+        self.assertEqual(destination.parent, self.folder)
+        export_id = result["export_id"]
+        self.assertEqual(UUID(export_id).version, 4)
+        self.assertEqual(destination.name, f"{stem}_{export_id}.xlsx")
+        book = load_workbook(destination, read_only=True, data_only=True)
+        try:
+            values = {cell for row in book[sheet_name].values for cell in row if cell is not None}
+        finally:
+            book.close()
+        self.assertIn(f"Export ID: {export_id}", values)
+        self.assertIn("Portal.json#row-2", values)
+        self.assertIn("Books.xlsx#5; Books.xlsx#8", values)
+        return destination
+
     def test_exceptions_export_writes_into_the_pack_folder(self) -> None:
         from apps.desktop.app import DesktopApi
 
         with patch("apps.desktop.app.get_period_pack", return_value=_pack(self.folder)), patch(
             "apps.desktop.app._open_path"
         ) as opener:
-            result = DesktopApi().export_recon_exceptions(self.period["id"])
+            api = DesktopApi()
+            result = api.export_recon_exceptions(self.period["id"])
+            path = self._assert_export(result, "Exceptions_Only", "Exceptions")
+            original = path.read_bytes()
+            repeated = api.export_recon_exceptions(self.period["id"])
 
-        self.assertTrue(result["ok"], result)
-        path = Path(result["path"])
-        self.assertTrue(path.is_file(), path)
-        self.assertEqual(path.parent, self.folder)
-        self.assertEqual(path.name, "Exceptions_Only.xlsx")
-        opener.assert_called_once()
+        repeated_path = self._assert_export(repeated, "Exceptions_Only", "Exceptions")
+        self.assertNotEqual(path, repeated_path)
+        self.assertEqual(path.read_bytes(), original)
+        self.assertEqual(opener.call_count, 2)
 
     def test_summary_export_writes_into_the_pack_folder(self) -> None:
         from apps.desktop.app import DesktopApi
@@ -106,9 +130,7 @@ class ReconExportApiTests(unittest.TestCase):
         ):
             result = DesktopApi().export_recon_audit_summary(self.period["id"])
 
-        self.assertTrue(result["ok"], result)
-        self.assertEqual(Path(result["path"]).name, "Reconciliation_Summary.xlsx")
-        self.assertTrue(Path(result["path"]).is_file())
+        self._assert_export(result, "Reconciliation_Summary", "Summary")
 
     def test_export_without_a_reconciliation_is_friendly(self) -> None:
         from apps.desktop.app import DesktopApi
