@@ -691,49 +691,53 @@ def _split_already_present(session, period_id: int, sources, check_cancel):
 
 
 def copy_verified(source: Path, dest: Path) -> tuple[str | None, str | None]:
-    """Copy a file into the library, then verify and hash what was written.
+    """Hash the library copy only if the source stayed observably unchanged."""
 
-    Returns ``(sha256_hex, error_message)``.  The hash and size check read the
-    *destination* bytes, so the recorded hash always describes the copy the
-    library will actually parse — not the source that may be mid-change.
-    ``error_message`` is set on any failure and the partial file is removed.
-    """
+    changed = "The source changed during copying. Add it again once it has finished saving."
+
+    def fail(message: str) -> tuple[None, str]:
+        try:
+            dest.unlink(missing_ok=True)
+        except OSError:
+            pass
+        return None, message
+
     try:
+        before = source.stat()
+        if not stat.S_ISREG(before.st_mode):
+            return None, "The source is not a readable regular file."
+        if before.st_size > MAX_FILE_BYTES:
+            return None, "The source is larger than 100 MB."
         shutil.copy2(source, dest)
-    except OSError as exc:
-        try:
-            dest.unlink(missing_ok=True)
-        except OSError:
-            pass
-        if isinstance(exc, FileNotFoundError):
-            return None, "File moved or became unavailable during copying. Add it again if available."
-        return None, "Could not copy the file into the library. Check access and free disk space."
-    digest = hashlib.sha256()
-    try:
-        with open(dest, "rb") as reader:
-            while True:
-                chunk = reader.read(1024 * 1024)
-                if not chunk:
-                    break
-                digest.update(chunk)
-        expected = source.stat().st_size
-        copied = dest.stat().st_size
+    except FileNotFoundError:
+        return fail("File moved or became unavailable during copying. Add it again if available.")
     except OSError:
-        try:
-            dest.unlink(missing_ok=True)
-        except OSError:
-            pass
-        return None, "could not verify the copied file"
-    if expected is not None and copied != expected:
-        try:
-            dest.unlink(missing_ok=True)
-        except OSError:
-            pass
-        return None, (
-            f"copy verification failed ({copied} of {expected} bytes); the source "
-            "file may be changing on disk"
-        )
-    return digest.hexdigest(), None
+        return fail("Could not copy the file into the library. Check access and free disk space.")
+
+    try:
+        after = source.stat()
+    except FileNotFoundError:
+        return fail("File moved or became unavailable during copying. Add it again if available.")
+    except OSError:
+        return fail("Could not verify the source after copying.")
+
+    # Same-size updates are common with auto-saving exports. Check both identity
+    # and metadata, not just the final destination byte count. This is a
+    # consistency check, not a guarantee against concurrent writers.
+    if (
+        not os.path.samestat(before, after)
+        or before.st_size != after.st_size
+        or before.st_mtime_ns != after.st_mtime_ns
+        or before.st_ctime_ns != after.st_ctime_ns
+    ):
+        return fail(changed)
+
+    try:
+        if dest.stat().st_size != before.st_size:
+            return fail("The library copy was incomplete. Add the source again.")
+        return _sha256_of(dest), None
+    except OSError:
+        return fail("Could not verify the copied file.")
 
 
 

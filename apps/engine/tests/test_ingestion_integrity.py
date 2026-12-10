@@ -106,35 +106,35 @@ class CopyVerificationTests(unittest.TestCase):
 
             self.assertEqual(hashlib.sha256(payload).hexdigest(), sha256)
 
-    def test_copy_verified_detects_shrinking_source(self) -> None:
-        """A source that changes size mid-copy must not produce a partial copy."""
-        import threading
-        import time as time_module
+    def test_copy_verified_rejects_source_changed_after_copy(self) -> None:
+        from shutil import copy2
+        from unittest.mock import patch
         from apps.engine.dump import copy_verified
 
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            source = root / "growing.pdf"
-            source.write_bytes(b"%PDF-1.4" + b"a" * 4096)
-            dest = root / "dest.pdf"
+        for change in ("grew", "same_size_replacement", "moved"):
+            with self.subTest(change=change), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                source = root / "source.pdf"
+                source.write_bytes(b"first version")
+                dest = root / "dest.pdf"
 
-            stop = threading.Event()
+                def copy_then_change(original, target):
+                    copy2(original, target)
+                    if change == "grew":
+                        original.write_bytes(b"longer updated version")
+                    elif change == "same_size_replacement":
+                        replacement = root / "replacement.pdf"
+                        replacement.write_bytes(b"other version")
+                        self.assertEqual(replacement.stat().st_size, original.stat().st_size)
+                        replacement.replace(original)
+                    else:
+                        original.rename(root / "moved.pdf")
 
-            def grow():
-                time_module.sleep(0.01)
-                with open(source, "ab") as handle:
-                    handle.write(b"b" * 4096)
-                    handle.flush()
-                stop.set()
+                with patch("apps.engine.dump.shutil.copy2", side_effect=copy_then_change):
+                    sha256, error = copy_verified(source, dest)
 
-            worker = threading.Thread(target=grow)
-            worker.start()
-            sha256, error = copy_verified(source, dest)
-            worker.join()
-            if error is None:
-                # No race hit this run — the verification still passed.
-                self.assertIsNotNone(sha256)
-            else:
+                self.assertIsNone(sha256)
+                self.assertIn("moved" if change == "moved" else "changed", error or "")
                 self.assertFalse(dest.exists())
 
     def test_copy_verified_removes_partial_output(self) -> None:
