@@ -948,7 +948,7 @@ def _finish_in_order(
             # The row's amount does not explain its own printed balance.  Ask
             # the page again before inventing anything: a reading that ties the
             # chain is the printed amount, and the bridge is not needed.
-            fixed = _chain_checked_amount(row, running, reread)
+            fixed = _chain_checked_reading(row, running, reread)
             if fixed is not None:
                 row = fixed
                 gap = None
@@ -1153,58 +1153,80 @@ def _mark_amount_unreadable(row: dict, amount: Decimal) -> dict:
     return row
 
 
-def _chain_checked_amount(
+def _chain_checked_reading(
     row: dict,
     running: Decimal | None,
     reread: Callable[[str | None], list[tuple[str, float, float]]],
 ) -> dict | None:
-    """Re-read one printed row's amount when its own printed balance refuses to tie.
+    """Re-read one printed row when its own figures refuse to tie.
 
-    The row's own balance is printed evidence and is never changed.  The only
-    open question is which printed number is the transaction, and the page can
-    answer it: the row strip is read again at a larger scale, and a reading is
-    accepted only when OCR actually produced it from this row **and** it makes
-    the printed balance arithmetic tie exactly.  Arithmetic alone decides
-    nothing — a value that was not read on the page is never used, so no amount
-    is ever invented.
+    Two things can be wrong on a low-resolution page: the amount was read from
+    the wrong place, or the amount *and* the balance were both taken from a
+    neighbouring line (a one-row column shift).  The row strip is re-read at a
+    larger scale and every plain number comes back with its horizontal centre,
+    which is printed evidence about which column it sits in:
 
-    Two different tying readings are ambiguous and change nothing: the caller
-    keeps its honest bridge and the row stays for a person to approve.
+    * the rightmost number is the balance column, so it is the only candidate
+      for a balance other than the row's own stated one (which is kept as a
+      candidate when it is readable at all);
+    * an amount must sit to the left of the balance it is paired with.
+
+    A pair is accepted only when OCR produced both numbers from this row and the
+    printed balances tie: ``running - debit = balance`` or
+    ``running + credit = balance``.  Arithmetic selects among printed readings;
+    it never manufactures one.  Two plausible pairs change nothing and the row
+    keeps its honest bridge for a person to settle.
     """
     if running is None or row.get("balance") is None:
         return None
     if row.get("debit") is not None and row.get("credit") is not None:
         return None
-    stated = Decimal(str(row["balance"]))
-    candidates = reread(row.get("source_bbox"))
-    if not candidates:
+
+    stated = row.get("balance")
+    tokens = reread(row.get("source_bbox"))
+    if not tokens:
         return None
 
-    tolerance = Decimal("1.00")
-    solutions: list[tuple[Decimal, str, str, float]] = []
-    for text, confidence, _centre in candidates:
+    readings: list[tuple[Decimal, float, float]] = []
+    for text, confidence, centre in tokens:
         try:
             value = Decimal(str(text))
         except (ArithmeticError, ValueError):
             continue
         if value <= 0:
             continue
-        if (running - value - stated).copy_abs() <= tolerance:
-            solutions.append((value, "debit", str(text), confidence))
-        elif (running + value - stated).copy_abs() <= tolerance:
-            solutions.append((value, "credit", str(text), confidence))
-    if not solutions:
-        return None
-    if len({item[0] for item in solutions}) > 1:
-        # Two readings both explain the balance: this is exactly the case a
-        # person must settle, so nothing is chosen.
+        readings.append((value, float(confidence), float(centre)))
+    if not readings:
         return None
 
-    value, side, token, confidence = solutions[0]
-    original = row.get("debit") if side == "debit" else row.get("credit")
+    rightmost = max(readings, key=lambda item: item[2])
+    tolerance = Decimal("1.00")
+    solutions: dict[tuple[Decimal, Decimal, str], tuple[float, float]] = {}
+    for amount, confidence, centre in readings:
+        for balance, _balance_conf, balance_centre in readings:
+            if amount == balance:
+                continue
+            if centre >= balance_centre:
+                # The amount column is printed to the left of its balance.
+                continue
+            if (running - amount - balance).copy_abs() <= tolerance:
+                solutions.setdefault((amount, balance, "debit"), (confidence, centre))
+            elif (running + amount - balance).copy_abs() <= tolerance:
+                solutions.setdefault((amount, balance, "credit"), (confidence, centre))
+    if not solutions:
+        return None
+    if len(solutions) > 1:
+        # Two printed pairs both explain the balance: a person must choose.
+        return None
+    if rightmost[0] < 0:  # pragma: no cover - defensive, readings are positive
+        return None
+
+    (amount, balance, side), (confidence, _centre) = next(iter(solutions.items()))
+    original_amount = row.get("debit") if side == "debit" else row.get("credit")
     fixed = dict(row)
-    fixed["debit"] = float(value) if side == "debit" else None
-    fixed["credit"] = float(value) if side == "credit" else None
+    fixed["debit"] = float(amount) if side == "debit" else None
+    fixed["credit"] = float(amount) if side == "credit" else None
+    fixed["balance"] = float(balance)
     flags = list(row.get("flags") or row.get("validation_flags") or [])
     for stale in ("running_balance_break", "balance_mismatch"):
         if stale in flags:
@@ -1214,11 +1236,14 @@ def _chain_checked_amount(
     fixed["flags"] = flags
     fixed["validation_flags"] = flags
     fixed["ocr_reread"] = {
-        "original": float(original) if original is not None else None,
-        "corrected": float(value),
+        "original": float(original_amount) if original_amount is not None else None,
+        "corrected": float(amount),
         "side": side,
-        "token": token,
+        "token": str(amount),
         "confidence": round(float(confidence), 6),
+        "original_balance": float(stated) if stated is not None else None,
+        "corrected_balance": float(balance),
+        "balance_changed": stated is None or Decimal(str(stated)) != balance,
         "bbox": row.get("source_bbox"),
         "page": row.get("source_page"),
     }

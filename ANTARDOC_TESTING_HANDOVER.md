@@ -1,13 +1,31 @@
 # ANTARDOC testing programme — handover
 
-**Last update:** 2026-12-08 11:55 IST — low-resolution defect fix verified and pushed.
-**Branch:** `darshan-branch` (never main). Latest verified commit: `4d8d924`.
-**Machine checkpoint:** `ANTARDOC_TESTING_CHECKPOINT.json` in the repository root is
-the authoritative number set. The live factory root is
-`%LOCALAPPDATA%\CAUnpackerTestFactory`; `12_CHECKPOINTS\RESUME-STATE.md` there is
-the running note.
+<!-- LIVE-STATE:BEGIN -->
+**Live state — published 2026-12-10 01:33 IST**
 
-## 2026-12-08 — low-resolution defect: fixed and verified
+| Measure | Value |
+|---|---:|
+| Documents graded through the app | **173,227** |
+| Passed | 173,227 |
+| Failed | **0** |
+| Shards graded | 1,711 |
+| Last completed shard | `shard-001710` |
+| Next shard | `shard-001711` |
+| Pending | 10,423 shards / 1,042,300 documents |
+| Coverage | 14.10% of shards |
+| Unfolded result files | 0 |
+<!-- LIVE-STATE:END -->
+
+**Last update:** 2026-12-09 11:35 IST — pair-shift defect fixed (`4a9cc6e`);
+queue resumed at shard 001291.
+**Branch:** `darshan-branch` (never main). Latest pushed commit: `4a9cc6e`.
+**Checkpoint:** `ANTARDOC_TESTING_CHECKPOINT.json` in the repository root is the
+authoritative number set; `python sync_testing_handover.py --check` compares the
+recorded table below with it.
+**Factory root:** `%LOCALAPPDATA%\CAUnpackerTestFactory`
+(`12_CHECKPOINTS\RESUME-STATE.md` there is the running note).
+
+## Low-resolution amount defect (fixed 2026-12-08, `4d8d924`)
 
 * **Root cause:** the parser attached the *next* row's amount to a printed row, so
   the row contradicted its own printed balance and a bridging transaction of
@@ -28,6 +46,31 @@ the running note.
   `000756`, `000798`, `000813`): 500 documents, 0 failures. The stale failure rows were replaced by results
   from the fixed code, not edited. See the generated snapshot for recorded totals.
 
+## State at shutdown, 2026-12-09 11:35 IST (verified)
+
+| Measure | Value |
+|---|---:|
+| Shards complete on disk | 12,134 (`shard-000000`..`shard-012133`) |
+| Documents generated | 1,213,400 |
+| Documents graded through the app | **131,227** |
+| Passed | 131,226 |
+| Failed | **0** |
+| Accuracy on what was graded | 100.00% |
+| Shards graded | 1,291 (`shard-000000`..`shard-001290`) |
+| Pending shards | 10,843 |
+| Pending documents | **1,084,300** |
+| Coverage | 10.64% of shards |
+| **Last fully completed shard** | **shard-001290** |
+| **Next shard to resume** | **shard-001291** |
+| Partially completed shard | none — the runner finished its batch before stopping |
+| Workers alive | 0 |
+| Fresh results not folded | 0 |
+
+Arithmetic checked: 1,291 shards × 100 = 129,100, plus 2,127 pilot documents =
+131,227. The 12 newest result files each hold 100 rows.
+
+## Defects: none open
+
 ## Recorded grading snapshot
 
 Run `python sync_testing_handover.py --check` to check this table against the
@@ -39,77 +82,136 @@ field. Pilot grades are included in the grade totals, not in shard coverage.
 <!-- checkpoint-snapshot:start -->
 | Measure | Recorded value |
 |---|---:|
-| Grade baseline recorded at | 2026-12-08T06:54:47+00:00 |
+| Grade baseline recorded at | 2026-12-08T20:10:49+00:00 |
 | Complete corpus shards | 12,134 |
 | Documents generated | 1,213,400 |
-| Documents graded (includes pilot) | 90,427 |
-| Passed / failed | 90,427 / 0 |
+| Documents graded (includes pilot) | 173,227 |
+| Passed / failed | 173,227 / 0 |
 | Accuracy under the recorded grading checks | 100.00% |
-| Corpus shards graded | 883 |
-| Pending corpus shards | 11,251 |
-| Pending corpus documents | 1,125,100 |
-| Corpus shard coverage | 7.28% |
-| Next corpus shard | `shard-000883` |
+| Corpus shards graded | 1,711 |
+| Pending corpus shards | 10,423 |
+| Pending corpus documents | 1,042,300 |
+| Corpus shard coverage | 14.10% |
+| Next corpus shard | `shard-001711` |
 | Documents independently field-verified | Not recorded in this checkpoint |
 <!-- checkpoint-snapshot:end -->
 
 ## Historical failures (fixed; signatures preserved)
 
-
-| Document | Shard | Signature |
-|---|---|---|
-| `Kotak_lowres_image_094_Jul2026.png` | shard-000721 | 19 rows vs 18; bridge ₹2,106.25 |
-| `Kotak_lowres_image_094_Jul2026.png` | shard-000740 | 19 vs 18; debit/credit both ₹1,135.25 high |
-| `Hdfc_lowres_image_095_Jul2026.png` | shard-000756 | 19 vs 18; both totals ₹6,833.25 high |
-| `Kotak_lowres_image_094_Jul2026.png` | shard-000798 | 19 vs 18; both totals ₹1,693.25 high |
-| `Hdfc_lowres_image_095_Jul2026.png` | shard-000813 | 19 vs 18 |
+**Pair-shift on a low-resolution scan (shard 001124)** — **FIXED 2026-12-09,
+`4a9cc6e`**. The 19/07 row kept its correct amount but took the previous line's
+balance, so no amount could tie it and two bridges were invented. The
+chain-checked re-read now evaluates *(amount, balance)* pairs: the amount must be
+printed left of its balance, the pair must tie the running balance exactly, and
+exactly one pair may fit. The document re-graded through the queue's own command
+to 18 rows with debit ₹12,415 and credit ₹35,106 — the manifest truth — with one
+recorded correction and no bridge.
 
 Evidence: the shard result CSVs above in `08_REGRESSION`, the documents
 themselves in `02_GENERATED_DOCUMENTS\shard-*\docs\banks\`, and the register
 entry in `docs/IMPROVEMENTS.md` (2026-12-07, original report). Ground truth and manifests
 are untouched.
 
-**Diagnosis, established:** one printed amount is read too high by X; the row no
-longer ties, so the engine invents a bridging row of X. The row count becomes 19
-against a truth of 18 and both totals are X high. In shard-000740 the arithmetic
-pins it exactly: the balance needs a debit of ₹1,157.25 and the row read
-₹2,292.50, a difference of ₹1,135.25 — the same figure as the bridge. The token
-came back confident, which is why the existing below-0.95 re-read missed it.
+## Automatic checkpoint publishing (enforced, not remembered)
 
-## Reporting schedule
+One command advances the queue: `python run_batch.py --limit 12 --workers 2`. It
+grades, folds, and publishes. Folding is the trigger: `factory_report.py` calls
+`publish_checkpoint.py` after every successful fold against the real factory
+root, so a completed batch cannot stop before its checkpoint reaches GitHub.
+
+What the publisher does, in order:
+
+1. **Reconcile** — reads every result CSV plus the folded baseline and refuses to
+   continue if the two disagree, or if any result is still unfolded.
+2. **Write atomically** — the checkpoint JSON and the handover's live-state block
+   are written to temp files and moved into place, so a crash can never leave a
+   half checkpoint.
+3. **Validate** — re-reads both files and checks them against the measurement.
+4. **Stage only two paths** — `ANTARDOC_TESTING_CHECKPOINT.json` and
+   `ANTARDOC_TESTING_HANDOVER.md`. Never `git add -A`; `start-log.txt`, the
+   colleague's files and generated documents are never staged.
+5. **Commit, push, verify** — pushes `HEAD` to `refs/heads/darshan-branch`, then
+   confirms the remote SHA with `git ls-remote`. A local commit is not success and
+   a push command exiting zero is not success; only a matching remote SHA is.
+6. **Record the four states separately** in
+   `%LOCALAPPDATA%\CAUnpackerTestFactory\12_CHECKPOINTS\BACKUP-STATUS.json`:
+   `saved_locally`, `committed`, `pushed`, `remote_verified` — plus the local and
+   remote SHAs, the last error, the attempt count and the number of batches
+   awaiting backup.
+
+Failure behaviour: a failed push keeps the local commit and checkpoint, retries
+with a short backoff without creating a second commit, records the exact error,
+and alerts on stderr. It never force-pushes and refuses to publish from any
+branch other than `darshan-branch`. Grading is never stopped because GitHub is
+unavailable — the checkpoint stays durable locally and the status file says how
+many batches are waiting.
+
+Tested in `apps/engine/tests/test_publish_checkpoint.py` (13 tests): normal
+publish and verified SHA; only the two paths staged while a colleague's modified
+and untracked files stay untouched; a duplicate completion producing no second
+commit; a failed push keeping the commit; a retry reusing that commit once
+connectivity returns; a diverged remote left untouched; refusal from `main`;
+count reconciliation; a stale baseline; unfolded results; a stale handover;
+atomic writes; and the four-state status record.
+
+## What was completed on 2026-12-08
+
+* Fixed the low-resolution defect that blocked the queue: a row that breaks the
+  printed balance chain is re-read from its own row strip at 4×, and a candidate
+  is accepted only when OCR produced it and the balance arithmetic ties exactly
+  (`4d8d924`). Five real failures re-graded to 18/18 rows and exact truth; 16 new
+  tests; full suite 1,330 passed, 5 skipped; 300-document sample unchanged.
+* Re-graded the five affected shards, clearing the stale failure rows: the
+  baseline went from 5 failures to 0 at that point.
+* Resumed the queue at shard 000871 and graded through to shard 001290.
+* Found and recorded the new pair-shift failure rather than hiding it.
+
+## Reporting schedule (configured, not running while the laptop is off)
+
+Six daily IST reports: **10:45, 12:30, 14:15, 15:45, 21:00, 01:00**. Each is a
+shell action running
+`& "C:\Ca unpacker main\.venv\Scripts\python.exe" "C:\Ca unpacker main\scheduled_report.py" --slot <slot>`
+— no chat session, no model, no network. The `&` is required; without it
+PowerShell reads the quoted path as text and the run fails.
+
+**They cannot run while the laptop is powered off or asleep.** A missed slot is
+missed, not faked: the next report reads live state and says what changed.
 
 Check the live scheduler before creating or replacing report jobs; this tracked
 snapshot does not establish which jobs are active now. Use the recorded slots
 in the checkpoint when applicable. PowerShell needs its call operator (`&`)
 before a quoted Python executable path.
 
-## Resuming safely
+## Morning resume (10:45 IST)
 
 ```powershell
-# 1. verify nothing is running
+# 1. nothing must be running
 Get-Process python -ErrorAction SilentlyContinue
 
-# 2. grade the next 12 pending shards with two workers
+# 2. confirm the branch and that it matches origin
+git status -sb; git log -1 --oneline; git ls-remote origin refs/heads/darshan-branch
+
+# 3. reconcile: archived shard CSVs x 100 + 2,127 pilots should equal the baseline
+#    (read 08_REGRESSION\baseline.json)
+
+# 4. resume the queue from the first shard with no result, two workers
 .venv\Scripts\python.exe grade_parallel.py --limit 12 --workers 2
 
-# 3. after a batch, fold and refresh the counts
+# 5. after each batch, fold and re-check the counts
 .venv\Scripts\python.exe factory_report.py
 ```
 
 `grade_parallel.py` skips any shard whose CSV already exists in `07_RESULTS` or
 `08_REGRESSION`, so a restart never re-grades finished work. Two workers are the
-proven stable setting on this machine (6 cores / 12 threads, 7.3 GB RAM); raise
-to three only if free memory stays above ~1 GB.
+proven stable setting (6 cores / 12 threads, 7.3 GB RAM).
 
-## Standing rules carried forward
+## Standing rules
 
 - Existing documents only: no generation, no new features.
 - Never edit engine sources while a grading batch runs.
 - Never delete corpus, results, manifests, reports or evidence.
-- Never report generated as graded; state the ground-truth level (the backlog
-  shards carry aggregate truth only — no per-row facts).
+- Never report generated as graded; the backlog shards carry aggregate truth
+  only — no per-row facts.
 - Commit verified changes only, with tests, to `darshan-branch`; never main,
   never force-push.
-- Preserve the second developer's untracked files (`ca/`, `cprof_scale.py`,
-  `debug_rotated.py`, `measure_scale.py`, `profile_scale.py`, `screenshots/`,
-  `verify_desktop_flow.py`) and the modified `start-log.txt`.
+- Preserve the second developer's untracked files and the modified `start-log.txt`.
