@@ -24,6 +24,35 @@ this document. Baseline: [`main` at `4e2141ae72e518a939add1bb2c145a93d9fc8701`](
   [Parser bounds](parser-budgets.md) are cooperative and cannot interrupt a
   stalled native call.
 
+## Repeat the current 400-file boundary check
+
+From a source checkout with `requirements-dev.txt` installed:
+
+```powershell
+$env:CA_UNPACKER_RUN_BOUNDED_INTAKE = '1'
+python -m pytest -q -s apps/engine/tests/test_bulk_resilience.py
+Remove-Item Env:CA_UNPACKER_RUN_BOUNDED_INTAKE
+```
+
+On Linux or macOS:
+
+```sh
+CA_UNPACKER_RUN_BOUNDED_INTAKE=1 python -m pytest -q -s apps/engine/tests/test_bulk_resilience.py
+```
+
+The opt-in test creates 400 tiny unique synthetic bank statements in nested
+folders and runs the ordinary intake and parser. It checks the reopened job,
+retained bytes, exact file and parser-row counts, and local fixture-only usage,
+then drops the same folder again. The reopened retry must report 400 duplicates,
+keep only 50 sample names, retain exactly the same records, and leave local usage
+at 400. The test prints elapsed time for each drop without a timing threshold.
+It runs in an isolated test workspace without a live sign-in or client files.
+
+The same suite separately checks over-limit admission with a virtual
+half-million-entry iterator: it stops at entry 401 and does not materialize a
+large folder. These checks are source-checkout evidence, not signed Windows
+performance, hosted allowance validation, or proof of crash-resume support.
+
 ## Proposed flow
 
 1. **Before copying:** show the target organization/client/period, file and byte
