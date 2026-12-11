@@ -895,44 +895,51 @@ def _check_duplicate_invoices(
 ) -> list[dict]:
     findings: list[dict] = []
 
-    def within(rows: Sequence[Mapping], label: str, severity: str) -> None:
-        seen: dict[tuple[str, str], list[Mapping]] = {}
+    def within(
+        rows: Sequence[Mapping], label: str, severity: str, *, portal: bool = False,
+    ) -> None:
+        seen: dict[tuple[str, str, str], list[Mapping]] = {}
         for row in rows:
             supplier = _normalise_name(row.get("supplier_name") or row.get("gstin") or row.get("trade_name"))
             number = _normalise_name(row.get("invoice_number") or row.get("voucher_number"))
             if not supplier or not number:
                 continue
-            seen.setdefault((supplier, number), []).append(row)
-        for (supplier, number), hits in seen.items():
+            doc_type = str(row.get("document_type") or "").strip().upper() if portal else ""
+            # The GSTR-2B parser stores both bill and note numbers in invoice_number.
+            # Keep known note families separate while retaining legacy invoice matching.
+            family = (
+                "Debit note" if doc_type == "DN" else
+                "Note" if doc_type.startswith("CDN") else
+                "Bill"
+            )
+            seen.setdefault((supplier, number, family), []).append(row)
+        for (supplier, number, family), hits in seen.items():
             if len(hits) < 2:
                 continue
-            amounts = sorted({_total([hit], "invoice_value", "taxable_value") for hit in hits})
+            amounts = {_total([hit], "invoice_value", "taxable_value") for hit in hits}
             same_amount = len(amounts) == 1
             findings.append(
                 _finding(
                     code="check_duplicate_invoice",
                     area="Bill numbering",
                     severity=severity,
-                    title=f"Bill {number} appears {len(hits)} times",
+                    title=f"{family} {number} appears {len(hits)} times",
                     detail=(
-                        f"Bill {number} from '{supplier.title()}' appears {len(hits)} times in {label}"
-                        + (
-                            " with the same amount, which usually means it was entered twice."
-                            if same_amount
-                            else " with different amounts, which means one of them is wrong."
-                        )
+                        f"{family} {number} from '{supplier.title()}' appears {len(hits)} times in {label}"
+                        + (" with the same amount." if same_amount else " with different amounts.")
                     ),
-                    action="Open both documents and decide which entry is real; delete or flag the other.",
-                    basis=f"Same supplier and bill number repeated within {label}.",
+                    action="Compare the source entries before marking anything as a duplicate.",
+                    basis=f"Same supplier and {family.lower()} number repeated within {label}.",
                     observed={"count": len(hits), "bill": number, "supplier": supplier},
                     samples=hits,
                 )
             )
             if recorder is not None:
-                recorder(findings[-1], ((f"Repeated invoice row in {label}", hits),))
+                row_type = "invoice" if family == "Bill" else family.lower()
+                recorder(findings[-1], ((f"Repeated {row_type} row in {label}", hits),))
 
     within(purchase_rows, "the purchase register", REVIEW)
-    within(gstr_2b_rows, "GSTR-2B", CHECK)
+    within(gstr_2b_rows, "GSTR-2B", CHECK, portal=True)
     return findings
 
 
