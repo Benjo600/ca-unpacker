@@ -40,7 +40,7 @@ function select(ref, announce = false) {
     row.classList.toggle('active',row.dataset.ref===ref);
     row.querySelector('button').setAttribute('aria-pressed',String(row.dataset.ref===ref));
   }
-  el('page-mark').textContent = 'Page '+entry.page;
+  el('page-mark').textContent = (entry.pdf ? 'Page ' : 'Sample page ')+entry.page;
   const source = el('pdf-preview');
   const raster = el('pdf-render');
   source.hidden = !entry.pdf;
@@ -68,6 +68,7 @@ function select(ref, announce = false) {
 }
 el('attention').addEventListener('change', event => {
   const keep = fixtures.filter(item=>!event.currentTarget.checked||item.state!=='match');
+  el('record-count').textContent = event.currentTarget.checked ? keep.length+' of '+fixtures.length+' documents shown' : fixtures.length+' documents';
   for (const row of table.rows) row.hidden = !keep.some(item=>item.ref===row.dataset.ref);
   if (!keep.some(item=>item.ref===selected)) select(keep[0].ref, true);
   else el('review-announcement').textContent = keep.length+' records shown.';
