@@ -367,6 +367,32 @@ class HistoryPoisoningTests(unittest.TestCase):
         self.assertNotIn("[removed", texts)
 
 
+class ClarificationTests(unittest.TestCase):
+    """A weak match asks a sharper question instead of pretending confidence."""
+
+    def _medium_reply(self) -> dict:
+        for question in ("excel file", "scan document", "export results"):
+            reply = answer(question)
+            if reply["confidence"] == "medium":
+                return reply
+        self.skipTest("no query currently lands at medium confidence")
+
+    def test_a_medium_answer_offers_answerable_follow_up_questions(self) -> None:
+        reply = self._medium_reply()
+        self.assertTrue(reply["offer_support"])
+        self.assertTrue(reply["suggestions"], reply)
+        questions = {
+            item["question"] for item in knowledge.suggestions()
+        } | {q for entry in knowledge.load_entries() for q in entry.questions}
+        for suggestion in reply["suggestions"]:
+            self.assertIn(suggestion, questions, suggestion)
+
+    def test_a_confident_answer_does_not_ask_a_clarifying_question(self) -> None:
+        reply = answer("how do I upload documents")
+        self.assertEqual(reply["confidence"], "high")
+        self.assertEqual(reply["suggestions"], [])
+
+
 class EscalationSummaryTests(unittest.TestCase):
     def test_summary_uses_only_customer_words(self) -> None:
         history = [

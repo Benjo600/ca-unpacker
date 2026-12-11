@@ -358,6 +358,14 @@ def answer(
         reply["confidence"] = "medium"
         reply["offer_support"] = True
         reply["notice"] = notice
+        # A weak match is the moment to ask a sharper question, not to pretend.
+        # The runner-up topics are already ranked and each carries an example
+        # question the customer can simply pick.
+        reply["suggestions"] = [
+            match.entry.questions[0]
+            for match in matches[1:3]
+            if match.entry.id != best.entry.id and match.entry.questions
+        ]
         return reply
 
     if allow_remote and remote_ask is not None:
