@@ -2861,10 +2861,20 @@ def _run_job_thread(job_id: int, fn) -> None:
             # Log first, but never let a logging failure stop the job from
             # being marked failed - a stuck "parsing" job blocks the period
             # until the library is deleted.
-            try:
-                _log_crash(diagnostic("job", exc))
-            except Exception:
-                pass
+            if isinstance(exc, ValueError):
+                # A refusal the CA can act on (plan limit, oversized folder,
+                # busy client) already reaches the screen with its own message.
+                # Filing it in the crash log made a plan decision look like a
+                # fault, so it gets one plain line and no stack.
+                try:
+                    _log.warning("Import refused: %s", exc)
+                except Exception:
+                    pass
+            else:
+                try:
+                    _log_crash(diagnostic("job", exc))
+                except Exception:
+                    pass
             try:
                 leftover = get_job(job_id)
                 if leftover is None or leftover.get("status") in {
