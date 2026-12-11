@@ -7,11 +7,14 @@ from typing import Mapping, Sequence
 
 from openpyxl import Workbook
 from openpyxl.utils import get_column_letter
+from openpyxl.worksheet.hyperlink import Hyperlink
 
 from apps.engine.private_workbook import save_workbook
 from apps.engine.pack.formatting import money_text, plural
+from apps.engine.pack.source_evidence_xlsx import write_evidence_sheet
 from apps.engine.pack.style import (
     LABEL_FONT,
+    LINK_FONT,
     MONEY_FORMAT,
     append_row,
     cover_identity,
@@ -103,7 +106,7 @@ def _footer(identity: dict, sheet_name: str) -> list[str]:
     ]
 
 
-def _write_cover(sheet, treatment: Mapping, identity: dict) -> None:
+def _write_cover(sheet, treatment: Mapping, identity: dict, evidence: str | None) -> None:
     flags = treatment.get("flags") or []
     heads = treatment.get("expense_heads") or []
     facts = [
@@ -116,16 +119,19 @@ def _write_cover(sheet, treatment: Mapping, identity: dict) -> None:
     sheet.column_dimensions["A"].width = 46
     sheet.column_dimensions["B"].width = 18
     sheet.column_dimensions["C"].width = 8
+    entries = [
+        ("Treatment notes", "Where a head of income or expense needs a decision.", len(flags)),
+        ("Expense heads", "What the line items look like once grouped.", len(heads)),
+        ("Profile", "The client profile the notes were measured against.", None),
+    ]
+    if evidence:
+        entries.append((evidence, "Examples behind findings, not a full audit of every amount.", None))
     cover_sheet(
         sheet,
         firm=identity.get("firm") or "",
         title="Treatment review",
         lines=["  ·  ".join(part for part in facts if part)],
-        entries=[
-            ("Treatment notes", "Where a head of income or expense needs a decision.", len(flags)),
-            ("Expense heads", "What the line items look like once grouped.", len(heads)),
-            ("Profile", "The client profile the notes were measured against.", None),
-        ],
+        entries=entries,
         notes=[
             "This sheet is a working note for the firm. Nothing here has been filed."
         ],
@@ -291,8 +297,16 @@ def _write_profile(sheet, treatment: Mapping, identity: dict) -> None:
 
 
 def write_treatment_workbook(
-    path: Path, treatment: Mapping, identity: dict | None = None
+    path: Path, treatment: Mapping, identity: dict | None = None, *,
+    sample_sources: Sequence[Sequence[Mapping | None]] | None = None,
 ) -> Path:
+    flags = treatment.get("flags") or []
+    if sample_sources is not None and (
+        len(flags) != len(sample_sources)
+        or any(len(flag.get("samples") or []) != len(refs)
+               for flag, refs in zip(flags, sample_sources))
+    ):
+        raise ValueError("Treatment evidence must align with the actual flag samples.")
     path.parent.mkdir(parents=True, exist_ok=True)
     book = Workbook()
     identity = cover_identity(
@@ -300,8 +314,8 @@ def write_treatment_workbook(
     )
     cover = book.active
     cover.title = "Cover"
-    _write_cover(cover, treatment, identity)
-    _write_flags(book.create_sheet("Treatment notes"), treatment.get("flags") or [], identity)
+    flag_sheet = book.create_sheet("Treatment notes")
+    _write_flags(flag_sheet, flags, identity)
     _write_heads(
         book.create_sheet("Expense heads"),
         treatment.get("expense_heads") or [],
@@ -309,5 +323,23 @@ def write_treatment_workbook(
         identity,
     )
     _write_profile(book.create_sheet("Profile"), treatment, identity)
+    evidence = None
+    if sample_sources is not None and any(sample_sources):
+        starts = {}
+        entries = []
+        for flag_row, refs in enumerate(sample_sources, start=2):
+            for ordinal, ref in enumerate(refs, start=1):
+                status = (
+                    f"Treatment sample {ordinal}"
+                    if ref is not None else f"Treatment sample {ordinal} — exact source unavailable"
+                )
+                starts.setdefault(flag_row, len(entries) + 2)
+                entries.append((flag_sheet.title, flag_row, status, ref))
+        evidence = write_evidence_sheet(book, entries)
+        for flag_row, evidence_row in starts.items():
+            cell = flag_sheet.cell(flag_row, 3)
+            cell.hyperlink = Hyperlink(ref=cell.coordinate, location=f"'{evidence}'!A{evidence_row}")
+            cell.font = LINK_FONT
+    _write_cover(cover, treatment, identity, evidence)
     save_workbook(book, path)
     return path

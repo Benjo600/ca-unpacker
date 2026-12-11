@@ -1074,6 +1074,18 @@ def _parse_period_locked(period_id: int, job_id: int | None = None) -> dict | No
                         for position, row in enumerate(item.get("rows") or []):
                             bank_rows_all.append(row)
                             bank_sources_all.append(_bank_source_ref(item, position))
+                    treatment_sources: list[list[dict | None]] = []
+                    treatment_row_refs = {
+                        id(row): ref
+                        for rows, refs in (
+                            (bank_rows_all, bank_sources_all),
+                            (purchase_rows, purchase_source_refs),
+                            (sales_rows, sales_source_refs),
+                            (books_rows, books_source_refs),
+                            (line_item_rows, line_item_source_refs),
+                        )
+                        for row, ref in zip(rows, refs)
+                    }
                     treatment = evaluate_treatment(
                         profile=resolved,
                         bank_rows=bank_rows_all,
@@ -1082,6 +1094,8 @@ def _parse_period_locked(period_id: int, job_id: int | None = None) -> dict | No
                         books_rows=books_rows,
                         line_item_rows=line_item_rows,
                         gstr_1_rows=gstr_1,
+                        resolve_source_row=lambda row: treatment_row_refs.get(id(row)),
+                        sample_sources=treatment_sources,
                     )
                     # A month with no flags is a good month, not a workbook: a
                     # zero-row Treatment_Review.xlsx was still offered as a
@@ -1089,7 +1103,9 @@ def _parse_period_locked(period_id: int, job_id: int | None = None) -> dict | No
                     # there was nothing in it.
                     if treatment["flags"]:
                         dest = dest_dir / "Treatment_Review.xlsx"
-                        write_treatment_workbook(dest, treatment, identity=pack_identity)
+                        write_treatment_workbook(
+                            dest, treatment, identity=pack_identity, sample_sources=treatment_sources,
+                        )
                         outputs.append(
                             _simple_out("treatment", dest.name, dest, len(treatment["flags"]))
                         )
