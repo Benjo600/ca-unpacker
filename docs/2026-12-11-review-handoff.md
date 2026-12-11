@@ -10,9 +10,10 @@ Morning checkpoint: Tandem **55 of 111 done, 56 open** (Roadmap 45/94; UI redesi
 | [Preflight evidence](https://github.com/Benjo600/ca-unpacker/tree/fix/preflight-unreadable-source-evidence) `ad8136a` | 78 tests passed; unreadable retained files link to the actual local catalog records. |
 | [Needs Review evidence](https://github.com/Benjo600/ca-unpacker/tree/fix/needs-review-source-evidence) `e2e2d98` | 77 tests passed; missing originals stay unresolved. |
 | [Treatment Review evidence](https://github.com/Benjo600/ca-unpacker/tree/fix/treatment-review-source-evidence) `62f1cd5` | 110 tests and 7 subtests passed; links show sampled evidence, not a full audit of amounts. |
+| [Expense Heads source evidence](https://github.com/Benjo600/ca-unpacker/tree/fix/treatment-expense-head-source-evidence) `187da4c` | Links mapped and unmapped amounts to every known contributor, not just display samples; no JSON or totals change. Stacked on Treatment Review `62f1cd5`. 126 tests and 7 subtests passed. |
 | [Exact duplicate-import count](https://github.com/Benjo600/ca-unpacker/tree/fix/duplicate-intake-exact-count) `db56dcf` | Exactly 55 duplicates after reopening the job, capped at 50 displayed names, no new files or usage. 73 Python tests, 11 subtests, 21 UI suites passed. Includes the [wording fix](https://github.com/Benjo600/ca-unpacker/tree/fix/duplicate-intake-count-wording) `3856cdb`; review the stacked branch or take its commits in order. |
 
-All three evidence fixes were composed locally: 136 tests and 7 subtests passed. No combined branch was pushed. Remaining aggregate evidence and native source navigation are still open.
+The four evidence fixes were composed locally: 152 tests and 7 subtests passed. No combined branch was pushed. Remaining aggregate evidence and native source navigation are still open.
 
 ## Windows verification is still open
 
