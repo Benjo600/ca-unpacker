@@ -403,6 +403,52 @@ class CrossCheckTests(unittest.TestCase):
         self.assertEqual(flag["severity"], "review")
         self.assertEqual(flag["observed"]["count"], 2)
 
+    def test_gstr2b_document_families_do_not_share_duplicate_numbers(self) -> None:
+        import json
+        from apps.engine.pack.gstr_export_evidence import source_reference
+        from apps.engine.parsers.gstr import parse_gstr_file
+
+        supplier = "29AABCR9603R1ZM"
+        invoice = {"inum": "101", "val": 1180}
+        credit = {"ntnum": "101", "ntty": "C", "val": 235}
+        debit = {"ntnum": "101", "ntty": "D", "val": 118}
+
+        def review_with(*invoices, notes):
+            payload = {"data": {"docdata": {
+                "b2b": [{"ctin": supplier, "inv": invoices}],
+                "cdnr": [{"ctin": supplier, "nt": notes}],
+            }}}
+            with tempfile.TemporaryDirectory() as tmp:
+                document = Path(tmp) / "2b.json"
+                document.write_text(json.dumps(payload), encoding="utf-8")
+                records = parse_gstr_file(document, "gstr_2b")["rows"]
+            refs = {id(row): source_reference(72, "d" * 64, idx)
+                    for idx, row in enumerate(records, start=1)}
+            sources = []
+            result = evaluate_file_review(
+                profile=_profile(gst_registered=True),
+                gstr_2b_rows=records,
+                comparison_sources=sources,
+                resolve_source_row=lambda row: refs[id(row)],
+            )
+            return [(check, evidence) for check, evidence in zip(result["checks"], sources)
+                    if check["code"] == "check_duplicate_invoice"]
+
+        self.assertEqual(review_with(invoice, notes=[credit, debit]), [])
+        [(invoice_finding, invoice_evidence)] = review_with(
+            invoice, invoice, notes=[credit, debit],
+        )
+        self.assertEqual(invoice_finding["observed"]["count"], 2)
+        self.assertEqual(invoice_evidence[0][1]["extracted_row_ordinal"], 1)
+        self.assertEqual(invoice_evidence[0][1]["extracted_row_ordinal_end"], 2)
+        [(note_finding, note_evidence)] = review_with(
+            invoice, notes=[credit, debit, credit],
+        )
+        self.assertEqual(note_finding["observed"]["count"], 2)
+        self.assertIn("note", note_finding["title"].lower())
+        self.assertEqual([ref["extracted_row_ordinal"] for _, ref in note_evidence], [2, 4])
+        self.assertNotIn("delete", note_finding["action"].lower())
+
     def test_statement_gap_between_rows(self) -> None:
         review = evaluate_file_review(
             profile=_profile(gst_registered=True),
