@@ -1,0 +1,21 @@
+# December 11 CA Unpacker review handoff
+
+Morning checkpoint: Tandem **55 of 111 done, 56 open** (Roadmap 45/94; UI redesign 10/17). The one new closure was the field-grading leaf. These are review branches only; this handoff does not merge changes or approve a release. Baseline: `0a38e65052f61937251726ae5d217b76c4a56cfb`.
+
+| Review branch | What was verified |
+| --- | --- |
+| [Windows pack-folder assertions](https://github.com/Benjo600/ca-unpacker/tree/fix/windows-pack-folder-path-tests) `458aade` | Test-only: compares actual folders when Windows uses a short path alias. 20 settings tests and 5 subtests passed locally; a synthetic alias reproduced all four failures before the fix. |
+| [Installer build inputs](https://github.com/Benjo600/ca-unpacker/tree/fix/installer-pinned-build-inputs) `87a7b1b` | Pins PyInstaller and hooks for both build entry points; 3 tests passed and Windows x64/Python 3.13 wheel availability checked. Does not prove reproducible installer bytes. |
+| [Invoice field grading](https://github.com/Benjo600/ca-unpacker/tree/fix/field-grading-invoice-ground-truth) `40f5432` | 90 focused tests passed. Invoice date, number and GSTIN graded against separate generated truth, not independently supplied real documents. |
+| [Preflight evidence](https://github.com/Benjo600/ca-unpacker/tree/fix/preflight-unreadable-source-evidence) `ad8136a` | 78 tests passed; unreadable retained files link to the actual local catalog records. |
+| [Needs Review evidence](https://github.com/Benjo600/ca-unpacker/tree/fix/needs-review-source-evidence) `e2e2d98` | 77 tests passed; missing originals stay unresolved. |
+| [Treatment Review evidence](https://github.com/Benjo600/ca-unpacker/tree/fix/treatment-review-source-evidence) `62f1cd5` | 110 tests and 7 subtests passed; links show sampled evidence, not a full audit of amounts. |
+| [Exact duplicate-import count](https://github.com/Benjo600/ca-unpacker/tree/fix/duplicate-intake-exact-count) `db56dcf` | Exactly 55 duplicates after reopening the job, capped at 50 displayed names, no new files or usage. 73 Python tests, 11 subtests, 21 UI suites passed. Includes the [wording fix](https://github.com/Benjo600/ca-unpacker/tree/fix/duplicate-intake-count-wording) `3856cdb`; review the stacked branch or take its commits in order. |
+
+All three evidence fixes were composed locally: 136 tests and 7 subtests passed. No combined branch was pushed. Remaining aggregate evidence and native source navigation are still open.
+
+## Windows verification is still open
+
+The [Windows push run on the audited main](https://github.com/Benjo600/ca-unpacker/actions/runs/48590941655) passed checkout and failed four Python assertions comparing short and expanded path spellings. It did not run UI tests or build an installer. The fix branch is verified locally; no Windows run has been triggered for it.
+
+Next, an authorized repository user can select the **Windows pack-folder test fix branch** under Actions → build-installer → Run workflow. Check the branch, exact commit and result. The installer job is restricted to main, so a review-branch pass is only proof of Windows tests. Separate release evidence still needed: signed installer digest, clean launch and upgrade with synthetic documents, and hosted staging usage/release checks.
