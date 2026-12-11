@@ -1,0 +1,41 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>CA Unpacker — Reconciliation Control Centre</title>
+    <style>
+      /* Page chrome for this demo file only. Not part of the layer. */
+      html,
+      body {
+        margin: 0;
+        padding: 0;
+        background: #fffdf8;
+      }
+      #ca-react-recon-root {
+        min-height: 100vh;
+      }
+    </style>
+  </head>
+  <body>
+    <!--
+      Copied verbatim from apps/ui-react/public/ by `vite build`. It loads the
+      built bundle with a CLASSIC script tag - no type="module" - because
+      Chromium refuses module scripts over file://.
+
+      Without the desktop app this screen runs on its own synthetic mock, and
+      says so on screen. Useful switches:
+        ?state=empty | slow | error | envelope   force a state
+        ?bridge=none                             no shell and no mock at all
+        ?theme=light | dark                      force a token set
+    -->
+    <div id="ca-react-recon-root" data-ca-react-screen="recon"></div>
+    <script>
+      // The demo runs on synthetic data when the desktop app is absent. The real
+      // pane never sets this flag, so mock figures cannot leak into the app.
+      window.__CA_REACT_DEMO__ = true;
+    </script>
+    <script src="./ui-react.js"></script>
+    <noscript>The reconciliation screen needs JavaScript enabled.</noscript>
+  </body>
+</html>

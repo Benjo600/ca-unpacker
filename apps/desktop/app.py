@@ -1380,6 +1380,7 @@ class DesktopApi:
         auth_state = auth.get_auth_state() | status_fields(access)
         if access != "allowed":
             return {"app_version": APP_VERSION, "firm": None, "clients": [], "output_path": "",
+                    "ui_react_recon": _has_react_recon_flag(),
                     "auth": auth_state, **status_fields(access)}
         init_library()
         if _require_cloud_auth() and not self._workspace_prepared:
@@ -1396,6 +1397,7 @@ class DesktopApi:
             "output_path": str(output) if output else "",
             "snapshot_retention_days": get_snapshot_retention_days(),
             "guide_dismissed": is_guide_dismissed(),
+            "ui_react_recon": _has_react_recon_flag(),
             "license": get_license_status(),
             "auth": auth_state,
             "profile_options": profile_options(),
@@ -2560,6 +2562,21 @@ def _bundle_root() -> Path:
     if getattr(sys, "frozen", False):
         return Path(getattr(sys, "_MEIPASS", Path(sys.executable).parent))
     return Path(__file__).resolve().parent.parent
+
+
+def _has_react_recon_flag() -> bool:
+    """Whether the React Reconciliation screen is opted into for this launch.
+
+    The default is the legacy screen, so a build behaves exactly as before
+    unless someone asks otherwise. ``CA_UNPACKER_REACT_RECON=1`` (or
+    ``react``/``on``) turns it on for one launch; an explicit legacy value is
+    accepted so a script can pin the old screen. The page reads it from
+    ``get_state()`` — not from the window URL, because pywebview percent-encodes
+    a query string in a local file path (``index.html?x`` becomes
+    ``index.html%3Fx`` and the document is not found).
+    """
+    raw = os.environ.get("CA_UNPACKER_REACT_RECON", "").strip().lower()
+    return raw in {"1", "on", "true", "yes", "react", "new"}
 
 
 def ui_index() -> str:

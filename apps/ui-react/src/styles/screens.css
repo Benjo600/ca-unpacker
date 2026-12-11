@@ -1,0 +1,475 @@
+/* ==========================================================================
+   Screen styles: Reconciliation Control Centre
+   --------------------------------------------------------------------------
+   Same scoping contract as the primitives: every selector starts with
+   `.cu-root`, so nothing here can reach the legacy pages this screen is
+   mounted beside. Only layout and the few structures the primitives do not
+   own (scope strip, filter bar, chips) live here; colour, type and spacing
+   come from the tokens.
+   ========================================================================== */
+
+.cu-root.cu-recon {
+  min-width: 0;
+}
+
+.cu-root .cu-recon__head-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--cu-space-3);
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
+/* ---------- mock-data banner ---------------------------------------------- */
+
+.cu-root .cu-recon__mock {
+  display: flex;
+  align-items: center;
+  gap: var(--cu-space-4);
+  padding: var(--cu-space-3) var(--cu-space-5);
+  border: 1px solid var(--cu-warn);
+  border-left-width: 3px;
+  border-radius: var(--cu-radius-md);
+  background: var(--cu-warn-wash);
+  color: var(--cu-ink);
+}
+
+.cu-root .cu-recon__mock p {
+  margin: 0;
+  font-size: var(--cu-text-title);
+  line-height: var(--cu-leading-title);
+}
+
+.cu-root .cu-recon__mock .cu-pill {
+  flex: 0 0 auto;
+}
+
+/* ---------- scope strip ---------------------------------------------------- */
+
+.cu-root .cu-scope {
+  display: grid;
+  gap: var(--cu-space-3);
+  padding: var(--cu-space-4) var(--cu-space-6);
+  background: var(--cu-surface);
+  border: 1px solid var(--cu-border-strong);
+  border-radius: var(--cu-radius-lg);
+  min-width: 0;
+}
+
+.cu-root .cu-scope__head {
+  display: flex;
+  align-items: center;
+  gap: var(--cu-space-3);
+  flex-wrap: wrap;
+}
+
+.cu-root .cu-scope__title {
+  margin: 0;
+  font-size: var(--cu-text-label);
+  line-height: var(--cu-leading-label);
+  font-weight: 600;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--cu-ink-2);
+}
+
+.cu-root .cu-scope__busy {
+  font-size: var(--cu-text-label);
+  color: var(--cu-ink-2);
+}
+
+.cu-root .cu-scope__grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: var(--cu-space-3) var(--cu-space-7);
+  margin: 0;
+  min-width: 0;
+}
+
+.cu-root .cu-scope__item {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+  padding-left: var(--cu-space-3);
+  border-left: 2px solid var(--cu-border);
+}
+
+.cu-root .cu-scope__item[data-emphasis] {
+  border-left-color: var(--cu-warn);
+}
+
+.cu-root .cu-scope__item dt {
+  font-size: var(--cu-text-label);
+  line-height: var(--cu-leading-label);
+  font-weight: 500;
+  letter-spacing: 0.02em;
+  color: var(--cu-ink-2);
+}
+
+.cu-root .cu-scope__item dd {
+  margin: 0;
+  font-size: var(--cu-text-body);
+  line-height: var(--cu-leading-body);
+  font-weight: 600;
+  color: var(--cu-ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cu-root .cu-scope__item[data-emphasis] dd {
+  color: var(--cu-warn);
+}
+
+.cu-root .cu-scope__warn {
+  display: flex;
+  align-items: center;
+  gap: var(--cu-space-2);
+  margin: 0;
+  padding-top: var(--cu-space-2);
+  border-top: 1px solid var(--cu-border);
+  font-size: var(--cu-text-label);
+  line-height: var(--cu-leading-label);
+  color: var(--cu-warn);
+}
+
+/* ---------- filter bar ----------------------------------------------------- */
+
+.cu-root .cu-filterbar {
+  display: grid;
+  gap: var(--cu-space-4);
+  padding: var(--cu-space-4) var(--cu-space-6);
+  background: var(--cu-surface);
+  border: 1px solid var(--cu-border);
+  border-radius: var(--cu-radius-lg);
+  min-width: 0;
+}
+
+.cu-root .cu-filterbar__head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--cu-space-5);
+  flex-wrap: wrap;
+}
+
+.cu-root .cu-filterbar__title {
+  min-width: 0;
+}
+
+.cu-root .cu-filterbar__title h2 {
+  margin: 0;
+  font-size: var(--cu-text-title);
+  line-height: var(--cu-leading-title);
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: var(--cu-ink);
+}
+
+.cu-root .cu-filterbar__state {
+  margin: 2px 0 0;
+  font-size: var(--cu-text-label);
+  line-height: var(--cu-leading-label);
+  color: var(--cu-ink-2);
+}
+
+.cu-root .cu-filterbar__grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(168px, 1fr));
+  gap: var(--cu-space-3) var(--cu-space-5);
+  min-width: 0;
+}
+
+.cu-root .cu-filterbar__applied {
+  display: flex;
+  align-items: center;
+  gap: var(--cu-space-3);
+  flex-wrap: wrap;
+  padding-top: var(--cu-space-3);
+  border-top: 1px solid var(--cu-border);
+}
+
+.cu-root .cu-filterbar__applied-label {
+  font-size: var(--cu-text-label);
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--cu-accent);
+}
+
+.cu-root .cu-chips {
+  display: flex;
+  align-items: center;
+  gap: var(--cu-space-2);
+  flex-wrap: wrap;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  min-width: 0;
+}
+
+/* ---------- one filter field (the native-select adapter) -------------------- */
+
+.cu-root .cu-field {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+}
+
+.cu-root .cu-field__label {
+  display: flex;
+  align-items: center;
+  gap: var(--cu-space-2);
+  font-size: var(--cu-text-label);
+  line-height: var(--cu-leading-label);
+  font-weight: 500;
+  color: var(--cu-ink-2);
+}
+
+.cu-root .cu-field__mark {
+  width: 5px;
+  height: 5px;
+  flex: 0 0 5px;
+  border-radius: 1px;
+  background: var(--cu-border-strong);
+}
+
+.cu-root .cu-field[data-applied] .cu-field__label {
+  color: var(--cu-accent);
+}
+
+.cu-root .cu-field[data-applied] .cu-field__mark {
+  background: var(--cu-accent);
+}
+
+.cu-root .cu-field__note {
+  margin: 0;
+  font-size: var(--cu-text-label);
+  color: var(--cu-ink-2);
+}
+
+.cu-root .cu-select {
+  width: 100%;
+  height: var(--cu-control-h-compact);
+  padding: 0 var(--cu-space-2);
+  border: 1px solid var(--cu-border-strong);
+  border-radius: var(--cu-radius-md);
+  background: var(--cu-surface);
+  color: var(--cu-ink);
+  font-family: var(--cu-font-ui);
+  font-size: var(--cu-text-title);
+  line-height: 1;
+}
+
+.cu-root .cu-select:hover {
+  border-color: var(--cu-ink-3);
+}
+
+.cu-root .cu-field[data-applied] .cu-select {
+  border-color: var(--cu-accent);
+  background: var(--cu-accent-wash);
+  font-weight: 600;
+}
+
+.cu-root .cu-select:disabled {
+  color: var(--cu-ink-2);
+  background: var(--cu-surface-2);
+}
+
+/* ---------- applied-filter chips ------------------------------------------ */
+
+.cu-root .cu-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--cu-space-2);
+  height: 24px;
+  padding: 0 var(--cu-space-2) 0 var(--cu-space-3);
+  border: 1px solid var(--cu-accent);
+  border-radius: var(--cu-radius-md);
+  background: var(--cu-accent-wash);
+  color: var(--cu-accent);
+  font-family: inherit;
+  font-size: var(--cu-text-label);
+  line-height: 1;
+  cursor: pointer;
+  max-width: 320px;
+  min-width: 0;
+}
+
+.cu-root .cu-chip:hover {
+  background: var(--cu-surface-3);
+}
+
+.cu-root .cu-chip__key {
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+}
+
+.cu-root .cu-chip__value {
+  color: var(--cu-ink);
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cu-root .cu-chip__x {
+  display: grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  flex: 0 0 16px;
+  border-radius: var(--cu-radius-xs);
+  background: var(--cu-surface);
+  color: var(--cu-accent);
+  font-size: 13px;
+  line-height: 1;
+}
+
+/* ---------- KPI row -------------------------------------------------------- */
+
+.cu-root .cu-recon__kpis {
+  min-width: 0;
+}
+
+/* Four fixed columns, so a card always sits directly under the card it is
+   compared with: matched above unmatched, records above duplicates. Auto-fit
+   would reflow the row and break that pairing. */
+.cu-root .cu-recon__kpis .cu-stats {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
+@media (max-width: 1000px) {
+  .cu-root .cu-recon__kpis .cu-stats {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 640px) {
+  .cu-root .cu-recon__kpis .cu-stats {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.cu-root .cu-recon__stat-skeleton .cu-skeleton__bar--figure {
+  display: block;
+  height: 20px;
+  width: 62%;
+  margin: 2px 0;
+}
+
+/* ---------- table cells --------------------------------------------------- */
+
+.cu-root .cu-recon__cell {
+  display: block;
+  min-width: 0;
+}
+
+.cu-root .cu-recon__stack {
+  display: grid;
+  gap: 0;
+  min-width: 0;
+}
+
+.cu-root .cu-recon__run {
+  display: grid;
+  gap: 0;
+}
+
+.cu-root .cu-recon__strong {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 500;
+}
+
+.cu-root .cu-recon__sub {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--cu-text-label);
+  line-height: 1.35;
+  color: var(--cu-ink-2);
+}
+
+/* The type label is the one cell allowed to wrap: it is the longest string in
+   the table and an ellipsis there hides which sources a run compared. */
+.cu-root .cu-recon__cell.cu-recon__type {
+  white-space: normal;
+  line-height: 1.3;
+}
+
+.cu-root .cu-recon__when {
+  display: block;
+  font-size: var(--cu-text-title);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+/* compact row actions: still a 24px target, never wrapped by the cell */
+.cu-root .cu-recon__act {
+  height: 24px;
+  padding: 0 var(--cu-space-2);
+  font-size: var(--cu-text-label);
+  font-weight: 600;
+  color: var(--cu-accent);
+}
+
+.cu-root .cu-recon__act:hover {
+  color: var(--cu-accent-hover);
+}
+
+.cu-root .cu-recon__act:disabled {
+  color: var(--cu-ink-2);
+  background: transparent;
+}
+
+.cu-root .cu-recon__pager {
+  display: flex;
+  align-items: center;
+  gap: var(--cu-space-2);
+  white-space: nowrap;
+}
+
+.cu-root .cu-recon__page {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+/* ---------- notice and footer --------------------------------------------- */
+
+.cu-root .cu-recon__notice {
+  margin: var(--cu-space-3) 0 0;
+  padding: var(--cu-space-2) var(--cu-space-4);
+  border-left: 3px solid var(--cu-border-strong);
+  background: var(--cu-surface-2);
+  font-size: var(--cu-text-title);
+  line-height: var(--cu-leading-title);
+  color: var(--cu-ink);
+}
+
+.cu-root .cu-recon__notice[data-tone="ok"] {
+  border-left-color: var(--cu-ok);
+  background: var(--cu-ok-wash);
+}
+
+.cu-root .cu-recon__notice[data-tone="bad"] {
+  border-left-color: var(--cu-bad);
+  background: var(--cu-bad-wash);
+}
+
+.cu-root .cu-recon__foot {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--cu-space-5);
+  flex-wrap: wrap;
+  padding-top: var(--cu-space-3);
+  border-top: 1px solid var(--cu-border);
+  font-size: var(--cu-text-label);
+  line-height: var(--cu-leading-label);
+  color: var(--cu-ink-2);
+}
