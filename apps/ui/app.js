@@ -1424,14 +1424,24 @@ function setDumpStatus(summary) {
   if (summary.tone === "failure") dumpStatusEl.classList.add("status-failure");
 }
 
+// The engine stores at most 50 duplicate examples. Older jobs without
+// a total can report only a lower bound when that sample is full.
+function duplicateIntakeCount(items, exactCount) {
+  const sampleCount = Array.isArray(items) ? items.length : 0;
+  const exact = Number.isSafeInteger(exactCount) && exactCount >= sampleCount;
+  const count = exact ? exactCount : sampleCount;
+  return { count, label: !exact && sampleCount >= 50 ? `at least ${count}` : String(count) };
+}
+
 // Files whose bytes were already in this period are skipped, not imported a
 // second time - otherwise a re-dropped folder doubles every total. Name them
 // so nothing disappears silently.
-function setSkippedNotice(items) {
+function setSkippedNotice(items, exactCount) {
   const el = document.getElementById("dump-skipped");
   if (!el) return;
   const list = Array.isArray(items) ? items : [];
-  if (!list.length) {
+  const { count, label } = duplicateIntakeCount(list, exactCount);
+  if (!count) {
     el.hidden = true;
     el.textContent = "";
     return;
@@ -1447,10 +1457,12 @@ function setSkippedNotice(items) {
     seen.add(label);
     names.push(label);
   }
-  const count = names.length;
+  const leadingLabel = label[0].toUpperCase() + label.slice(1);
+  const samplePrefix = count > list.length || list.length >= 50 ? "Examples: " : "";
+  const fileNames = names.length ? ` ${samplePrefix}${names.join(", ")}.` : "";
   el.textContent =
-    `${count} ${count === 1 ? "file was" : "files were"} already in this period and ` +
-    `${count === 1 ? "was" : "were"} not imported again: ${names.join(", ")}. ` +
+    `${leadingLabel} ${count === 1 ? "file was" : "files were"} already in this period and ` +
+    `${count === 1 ? "was" : "were"} not imported again.${fileNames} ` +
     "Remove the earlier copy first if you need to replace it.";
   el.hidden = false;
 }
@@ -5112,18 +5124,19 @@ function pollJob(jobId, periodId, { intake = false } = {}) {
     if (viewingPeriod(periodId)) {
       await openPeriod(periodId, { onlyIfViewing: true });
       if (viewingPeriod(periodId) && !periodBusy(periodId)) {
-        setSkippedNotice(job.skipped_duplicates || []);
+        setSkippedNotice(job.skipped_duplicates, job.intake_duplicate_count);
         const accepted = Number(job.intake_accepted_count);
-        const skipped = (job.skipped_duplicates || []).length;
+        const skipped = duplicateIntakeCount(job.skipped_duplicates, job.intake_duplicate_count);
         // A re-dropped folder adds nothing. Saying "completed: 17 processed"
         // there reads like 17 new files landed, so name the real outcome.
-        const nothingNew = !failed && !job.blocked && accepted === 0 && skipped > 0;
+        const nothingNew = ["done", "done_with_warnings"].includes(job.status) &&
+          !job.blocked && accepted === 0 && skipped.count > 0;
         setDumpStatus(job.blocked ? {
           tone: "failure",
           text: job.error_message || "Pre-flight stopped this pack. Nothing was written.",
         } : nothingNew ? {
           tone: "neutral",
-          text: `Nothing new: all ${skipped} ${skipped === 1 ? "file was" : "files were"} already in this period.`,
+          text: `Nothing new: ${skipped.label} ${skipped.count === 1 ? "file was" : "files were"} already in this period.`,
         } : window.CAStatusSummary.summarizeJobStatus(job));
         if (failed) {
           showError(dumpErrorEl, job.error_message || "Could not sort those files.");

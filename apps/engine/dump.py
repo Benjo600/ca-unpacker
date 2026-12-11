@@ -277,6 +277,7 @@ def get_job(job_id: int) -> dict | None:
                 1 for file in files if file.processed_at is not None and
                 file.processed_at.replace(tzinfo=None) >= job.created_at.replace(tzinfo=None)
             ),
+            "intake_duplicate_count": job.intake_duplicate_count,
             "skipped_duplicates": skipped_duplicates,
             "skipped_non_documents": skipped_non_documents,
             "outcome_counts": _outcome_counts(files),
@@ -936,6 +937,7 @@ def _ingest_paths_claimed(job_id: int, paths: list[str]) -> dict:
         job.status = "routing"
         job.intake_discovered_count = preflight.discovered_count
         job.intake_accepted_count = accepted_count
+        job.intake_duplicate_count = len(already_present)
         job.intake_duplicate_names_json = json.dumps(already_present[:50])
         job.intake_skipped_names_json = json.dumps(preflight.skipped[:50])
         manifest = []
@@ -961,6 +963,7 @@ def _ingest_paths_claimed(job_id: int, paths: list[str]) -> dict:
         def record_duplicate(row, prior_name):
             already_present.append({"name": row.original_name, "of": prior_name})
             job.intake_accepted_count -= 1
+            job.intake_duplicate_count = len(already_present)
             job.intake_duplicate_names_json = json.dumps(already_present[:50])
             session.delete(row)
             session.commit()

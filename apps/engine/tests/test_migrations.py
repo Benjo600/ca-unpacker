@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import os
 import sqlite3
 import tempfile
@@ -198,6 +199,30 @@ class MigrationTests(unittest.TestCase):
             version = connection.execute("SELECT version FROM schema_version").fetchone()[0]
         self.assertEqual(version, LATEST_SCHEMA_VERSION)
         self.assertEqual(list(self.db_path.parent.glob("*.backup*")), [])
+
+    def test_v11_jobs_keep_the_sample_and_an_unknown_duplicate_total(self) -> None:
+        from apps.engine.db import get_engine, reset_engine
+
+        get_engine()
+        reset_engine()
+        sample = json.dumps([{"name": f"sample-{i}.pdf"} for i in range(50)])
+        with closing(sqlite3.connect(self.db_path)) as connection:
+            connection.execute("ALTER TABLE jobs DROP COLUMN intake_duplicate_count")
+            connection.execute("UPDATE schema_version SET version = 11")
+            connection.execute(
+                "INSERT INTO jobs (id, client_id, period_id, status, created_at, "
+                "intake_duplicate_names_json) VALUES (42, 1, 1, 'done', '2026-01-01', ?)",
+                (sample,),
+            )
+            connection.commit()
+
+        get_engine()
+        with closing(sqlite3.connect(self.db_path)) as connection:
+            self.assertEqual(connection.execute(
+                "SELECT intake_duplicate_names_json, intake_duplicate_count FROM jobs WHERE id = 42"
+            ).fetchone(), (sample, None))
+            self.assertEqual(connection.execute("SELECT version FROM schema_version").fetchone(), (12,))
+        self.assertTrue(self.db_path.with_name("app.db.v11-to-v12.backup").is_file())
 
     def test_current_unversioned_schema_is_upgraded_without_losing_data(self) -> None:
         from apps.engine.db import get_engine

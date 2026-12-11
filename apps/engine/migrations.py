@@ -12,7 +12,7 @@ from sqlalchemy.engine import Connection, Engine
 from sqlalchemy.sql.schema import MetaData
 
 BASELINE_SCHEMA_VERSION = 1
-LATEST_SCHEMA_VERSION = 11
+LATEST_SCHEMA_VERSION = 12
 
 _log = logging.getLogger(__name__)
 
@@ -268,6 +268,15 @@ def _migrate_v10_to_v11(connection: Connection) -> None:
     )
 
 
+def _migrate_v11_to_v12(connection: Connection) -> None:
+    """Keep legacy duplicate totals unknown rather than infer them from a sample."""
+    present = {
+        row[1] for row in connection.exec_driver_sql("PRAGMA table_info(jobs)")
+    }
+    if present and "intake_duplicate_count" not in present:
+        connection.exec_driver_sql("ALTER TABLE jobs ADD COLUMN intake_duplicate_count INTEGER")
+
+
 MIGRATION_STEPS: Mapping[int, Migration] = {
     2: _migrate_v1_to_v2,
     3: _migrate_v2_to_v3,
@@ -279,6 +288,7 @@ MIGRATION_STEPS: Mapping[int, Migration] = {
     9: _migrate_v8_to_v9,
     10: _migrate_v9_to_v10,
     11: _migrate_v10_to_v11,
+    12: _migrate_v11_to_v12,
 }
 
 
