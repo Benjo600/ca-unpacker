@@ -1,8 +1,8 @@
 {
   "programme": "ANTARDOC synthetic-document quality assurance",
   "note": "Machine-verified state, rebuilt from the factory root on disk. Where the handover prose and the disk disagree, this file follows the disk. Coverage is quoted on shards, which is unambiguous: graded shards / complete shards.",
-  "written_at": "2026-12-11T13:02:54+05:30",
-  "written_at_utc": "2026-12-11T07:32:54+00:00",
+  "written_at": "2026-12-11T13:24:45+05:30",
+  "written_at_utc": "2026-12-11T07:54:45+00:00",
   "branch": "darshan-branch",
   "commit": "4a9cc6eff6173dc9bad641bc55d41d933eab7cdf",
   "origin_branch_commit": "4a9cc6eff6173dc9bad641bc55d41d933eab7cdf",
@@ -24,14 +24,14 @@
     "generation_policy": "paused by owner instruction; no new documents are generated"
   },
   "grading": {
-    "documents_graded": 178027,
-    "passed": 178027,
+    "documents_graded": 179227,
+    "passed": 179227,
     "failed": 0,
     "unable_to_grade": 0,
     "infrastructure_errors": 0,
     "accuracy": 1.0,
-    "shards_graded": 1759,
-    "shard_range_graded": "shard-000000..shard-001758",
+    "shards_graded": 1771,
+    "shard_range_graded": "shard-000000..shard-001770",
     "pilot_graded_csvs": 29,
     "pilot_graded_documents": 2127,
     "batches_this_session": [
@@ -70,13 +70,13 @@
     ],
     "baseline_written_at_utc": "2026-12-08T20:10:49+00:00",
     "results_fresh_folder_files": 0,
-    "results_archive_csvs": 1788
+    "results_archive_csvs": 1800
   },
   "queue": {
-    "next_shard": "shard-001759",
-    "pending_shards": 10375,
-    "pending_documents": 1037500,
-    "coverage_graded_shards_over_complete_shards": 0.14496,
+    "next_shard": "shard-001771",
+    "pending_shards": 10363,
+    "pending_documents": 1036300,
+    "coverage_graded_shards_over_complete_shards": 0.14595,
     "running_batch": "12 shards, 2 workers, log grade-batch-0006.log"
   },
   "workers": {
