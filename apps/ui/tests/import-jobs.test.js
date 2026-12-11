@@ -37,3 +37,58 @@ test("a job only updates the rendered file list for its own period", async () =>
   assert.equal(timers.has(1), false);
   assert.equal(timers.has(2), true);
 });
+
+function runDuplicateImport(source, jobOptions) {
+  const sourceText = readFileSync(join(__dirname, "../app.js"), "utf8");
+  const take = (start, end) => sourceText.slice(
+    sourceText.indexOf(start),
+    sourceText.indexOf(end, sourceText.indexOf(start) + start.length),
+  );
+  const duplicateUI = take(sourceText.includes("function duplicateIntakeCount")
+    ? "// The engine stores at most 50" : "// Files whose bytes were already", "\nfunction reviewFiles");
+  const pollingUI = take("function pollJob", "async function chooseOutputFolder");
+  const text = [];
+  const notice = { hidden: true, textContent: "" };
+  let tick;
+  const context = {
+    document: { getElementById: () => notice },
+    importJobs: new Map(),
+    viewingPeriod: () => true,
+    periodBusy: () => false,
+    window: {
+      pywebview: { api: { get_job: async () => ({
+        ok: true,
+        job: { period_id: 2, status: "done", intake_accepted_count: 0, skipped_duplicates: source, ...jobOptions },
+      }) } },
+      CAStatusSummary: { summarizeJobStatus: () => ({ text: "standard terminal status" }) },
+    },
+    setInterval: (callback) => { tick = callback; return 1; },
+    clearInterval() {}, setDumpBusy() {}, renderFiles() {}, showError() {}, refreshCabinetCounts() {}, syncGuide() {},
+    setDumpStatus: ({ text: rendered }) => text.push(rendered),
+    openPeriod: async () => {},
+  };
+  runInNewContext(duplicateUI + "\n" + pollingUI + "\npollJob(11, 2);", context);
+  return tick().then(() => ({ notice, text: text[0] }));
+}
+
+test("a 50-example duplicate record cannot claim exactly 50 at completion", async () => {
+  const names = Array.from({ length: 50 }, (_, i) => ({ name: "copy-" + i + ".pdf", of: "retained.pdf" }));
+  const result = await runDuplicateImport(names);
+  assert.match(result.text, /Nothing new: at least 50 files were already/);
+  assert.match(result.notice.textContent, /^At least 50 files were already/);
+});
+
+test("duplicate counts use files, not deduplicated display names", async () => {
+  const label = { name: "same-name.pdf", of: "prior.pdf" };
+  const result = await runDuplicateImport([label, label]);
+  assert.match(result.text, /Nothing new: 2 files were already/);
+  assert.match(result.notice.textContent, /^2 files were already/);
+  assert.equal(result.notice.textContent.split("same-name.pdf").length, 2);
+  const singular = await runDuplicateImport([label]);
+  assert.match(singular.text, /Nothing new: 1 file was already/);
+});
+
+test("a cancelled import never becomes a duplicate-only success message", async () => {
+  const result = await runDuplicateImport([{ name: "previous.pdf" }], { status: "cancelled" });
+  assert.equal(result.text, "standard terminal status");
+});

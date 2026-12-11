@@ -1421,6 +1421,14 @@ function setDumpStatus(summary) {
   if (summary.tone === "failure") dumpStatusEl.classList.add("status-failure");
 }
 
+// The engine stores at most 50 duplicate examples, so that length is a
+// lower bound. Count selection entries, not unique display names.
+function duplicateIntakeCount(items) {
+  const count = Array.isArray(items) ? items.length : 0;
+  const capped = count === 50;
+  return { count, label: capped ? `at least ${count}` : String(count) };
+}
+
 // Files whose bytes were already in this period are skipped, not imported a
 // second time - otherwise a re-dropped folder doubles every total. Name them
 // so nothing disappears silently.
@@ -1444,9 +1452,10 @@ function setSkippedNotice(items) {
     seen.add(label);
     names.push(label);
   }
-  const count = names.length;
+  const { count, label } = duplicateIntakeCount(list);
+  const leadingLabel = label[0].toUpperCase() + label.slice(1);
   el.textContent =
-    `${count} ${count === 1 ? "file was" : "files were"} already in this period and ` +
+    `${leadingLabel} ${count === 1 ? "file was" : "files were"} already in this period and ` +
     `${count === 1 ? "was" : "were"} not imported again: ${names.join(", ")}. ` +
     "Remove the earlier copy first if you need to replace it.";
   el.hidden = false;
@@ -5098,16 +5107,17 @@ function pollJob(jobId, periodId, { intake = false } = {}) {
       if (viewingPeriod(periodId) && !periodBusy(periodId)) {
         setSkippedNotice(job.skipped_duplicates || []);
         const accepted = Number(job.intake_accepted_count);
-        const skipped = (job.skipped_duplicates || []).length;
+        const skipped = duplicateIntakeCount(job.skipped_duplicates);
         // A re-dropped folder adds nothing. Saying "completed: 17 processed"
         // there reads like 17 new files landed, so name the real outcome.
-        const nothingNew = !failed && !job.blocked && accepted === 0 && skipped > 0;
+        const nothingNew = ["done", "done_with_warnings"].includes(job.status) &&
+          !job.blocked && accepted === 0 && skipped.count > 0;
         setDumpStatus(job.blocked ? {
           tone: "failure",
           text: job.error_message || "Pre-flight stopped this pack. Nothing was written.",
         } : nothingNew ? {
           tone: "neutral",
-          text: `Nothing new: all ${skipped} ${skipped === 1 ? "file was" : "files were"} already in this period.`,
+          text: `Nothing new: ${skipped.label} ${skipped.count === 1 ? "file was" : "files were"} already in this period.`,
         } : window.CAStatusSummary.summarizeJobStatus(job));
         if (failed) {
           showError(dumpErrorEl, job.error_message || "Could not sort those files.");
