@@ -251,6 +251,7 @@ def test_real_nested_folder_at_batch_limit(workspace, monkeypatch):
 
     from apps.engine.library import resolve_storage_key
     from apps.engine.license import activate_key, get_license_status
+    from apps.engine.pipeline import get_period_pack
 
     period, inbox = workspace
     monkeypatch.setenv("CA_UNPACKER_DEV", "1")
@@ -296,6 +297,27 @@ def test_real_nested_folder_at_batch_limit(workspace, monkeypatch):
 
     first_records = stored_records()
     assert len(first_records) == 400
+    # Give the same period a genuine 401-file selection. It must reject the
+    # entire selection before deduplication or writes, preserving its valid pack.
+    first_pack = get_period_pack(period)
+    assert first_pack["exists"] and first_pack["pack_generation"]
+    summary_path = Path(first_pack["path"]) / "pack_summary.json"
+    summary_digest = sha256(summary_path.read_bytes()).digest()
+    extra = folder_list[-1] / "HDFC_Statement_400.pdf"
+    extra_bytes = template.replace(b"50100123456789", b"99000000000400")
+    extra.write_bytes(extra_bytes)
+    assert sha256(extra_bytes).hexdigest() not in expected.values()
+    overflow = dump.start_job(period)
+    with pytest.raises(ValueError, match=r"Choose at most 400 files.*No files were imported"):
+        dump.ingest_paths(overflow["id"], [str(inbox)])
+    failed = dump.get_job(overflow["id"])
+    assert failed["status"] == "failed"
+    assert "400" in failed["error_message"]
+    assert stored_records() == first_records
+    assert get_license_status()["files_used"] == 400
+    assert get_period_pack(period)["pack_generation"] == first_pack["pack_generation"]
+    assert sha256(summary_path.read_bytes()).digest() == summary_digest
+    separate = extra.rename(inbox.parent / extra.name)
     retry_started = perf_counter()
     retry = dump.ingest_paths(dump.start_job(period)["id"], [str(inbox)])
     retry_elapsed = perf_counter() - retry_started
@@ -311,3 +333,18 @@ def test_real_nested_folder_at_batch_limit(workspace, monkeypatch):
     assert stored_records() == first_records
     assert get_license_status()["files_used"] == 400
     print(f"Real synthetic re-drop: 400 duplicates, 0 additional usage, {retry_elapsed:.2f} seconds.")
+
+
+    # A manual split admits the new file without duplicating prior records.
+    split = dump.ingest_paths(dump.start_job(period)["id"], [str(separate)])
+    assert split["status"] == "done"
+    assert split["intake_discovered_count"] == split["intake_accepted_count"] == 1
+    assert split["intake_duplicate_count"] == 0
+    current = stored_records()
+    assert len(current) == 401
+    assert set(first_records) < set(current)
+    (new_id, new_digest, new_rows), = set(current) - set(first_records)
+    assert new_id > 0 and new_digest == sha256(extra_bytes).hexdigest() and new_rows == 3
+    assert get_license_status()["files_used"] == 401
+    assert get_period_pack(period)["exists"]
+    print("Real nested 401-file selection rejected without changes; split added exactly one file.")
