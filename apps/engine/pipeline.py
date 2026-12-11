@@ -1076,6 +1076,7 @@ def _parse_period_locked(period_id: int, job_id: int | None = None) -> dict | No
                             bank_rows_all.append(row)
                             bank_sources_all.append(_bank_source_ref(item, position))
                     treatment_sources: list[list[dict | None]] = []
+                    expense_head_sources: list[list[dict | None]] = []
                     treatment_row_refs = {
                         id(row): ref
                         for rows, refs in (
@@ -1097,6 +1098,7 @@ def _parse_period_locked(period_id: int, job_id: int | None = None) -> dict | No
                         gstr_1_rows=gstr_1,
                         resolve_source_row=lambda row: treatment_row_refs.get(id(row)),
                         sample_sources=treatment_sources,
+                        expense_head_sources=expense_head_sources,
                     )
                     # A month with no flags is a good month, not a workbook: a
                     # zero-row Treatment_Review.xlsx was still offered as a
@@ -1106,6 +1108,7 @@ def _parse_period_locked(period_id: int, job_id: int | None = None) -> dict | No
                         dest = dest_dir / "Treatment_Review.xlsx"
                         write_treatment_workbook(
                             dest, treatment, identity=pack_identity, sample_sources=treatment_sources,
+                            expense_head_sources=expense_head_sources,
                         )
                         outputs.append(
                             _simple_out("treatment", dest.name, dest, len(treatment["flags"]))

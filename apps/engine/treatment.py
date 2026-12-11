@@ -673,6 +673,9 @@ def _expense_heads(
     profile: Mapping,
     line_item_rows: Sequence[Mapping],
     purchase_rows: Sequence[Mapping] = (),
+    *,
+    resolve_source_row: Callable[[Mapping], Mapping | None] | None = None,
+    expense_head_sources: list[list[Mapping | None]] | None = None,
 ) -> tuple[list[dict], dict]:
     heads = (profile.get("rules") or {}).get("expense_heads") or []
     rows = list(line_item_rows) or list(purchase_rows)
@@ -693,6 +696,11 @@ def _expense_heads(
             continue
         for index, _row in hits:
             used.add(index)
+        if expense_head_sources is not None:
+            expense_head_sources.append([
+                resolve_source_row(row) if resolve_source_row is not None else None
+                for _index, row in hits
+            ])
         total = sum(_line_amount(row) or 0.0 for _index, row in hits)
         mapped.append(
             {
@@ -713,6 +721,11 @@ def _expense_heads(
         )
 
     unmapped_rows = [row for index, row in enumerate(rows) if index not in used]
+    if expense_head_sources is not None and unmapped_rows:
+        expense_head_sources.append([
+            resolve_source_row(row) if resolve_source_row is not None else None
+            for row in unmapped_rows
+        ])
     unmapped = {
         "count": len(unmapped_rows),
         "amount": round(sum(_line_amount(row) or 0.0 for row in unmapped_rows), 2),
@@ -771,8 +784,9 @@ def evaluate_treatment(
     gstr_1_rows: Sequence[Mapping] = (),
     resolve_source_row: Callable[[Mapping], Mapping | None] | None = None,
     sample_sources: list[list[Mapping | None]] | None = None,
+    expense_head_sources: list[list[Mapping | None]] | None = None,
 ) -> dict:
-    """Match the client rules; optionally collect exported sample references separately."""
+    """Match the rules; collect flag samples and all head contributors separately if requested."""
     payments = _collect_payments(bank_rows, purchase_rows, books_rows)
     flags: list[dict] = []
     flags.extend(_profile_flags(profile))
@@ -793,7 +807,10 @@ def evaluate_treatment(
         # pointer or add reference metadata to the desktop's treatment payload.
         flag["samples"] = [dict(sample) for sample in samples]
 
-    mapped_heads, unmapped = _expense_heads(profile, line_item_rows, purchase_rows)
+    mapped_heads, unmapped = _expense_heads(
+        profile, line_item_rows, purchase_rows,
+        resolve_source_row=resolve_source_row, expense_head_sources=expense_head_sources,
+    )
 
     counts = {"total": len(flags), REVIEW: 0, CHECK: 0, INFO: 0}
     for flag in flags:
