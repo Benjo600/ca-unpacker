@@ -1,0 +1,4 @@
+# Shared Python packaging inputs for build_installer.bat and Windows CI.
+-r requirements.txt
+pyinstaller==6.22.3
+pyinstaller-hooks-contrib==2026.11

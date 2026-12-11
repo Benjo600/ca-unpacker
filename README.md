@@ -33,7 +33,7 @@ py -3.13 -m venv .venv
 build_installer.bat
 ```
 
-The script produces **`dist\CAUnpacker-Setup.exe`**, an unsigned test candidate, and **`dist\CAUnpacker-Windows.zip`**, a convenience archive containing that same installer. Neither is approved for customer distribution.
+The script produces **`dist\CAUnpacker-Setup.exe`**, an unsigned test candidate, and **`dist\CAUnpacker-Windows.zip`**, a convenience archive containing that same installer. Neither is approved for customer distribution. The local and CI build commands use the same PyInstaller and hook versions from `requirements-build.txt`. These pins do not make installers byte-for-byte reproducible: Python patch versions, transitive dependencies, the Windows image, Inno Setup, and build metadata may still differ.
 
 ## Capability and release evidence (reviewed 2026-12-10)
 

@@ -56,7 +56,7 @@ if not defined APP_VERSION (
 )
 echo App version %APP_VERSION%
 
-"%PY%" -m pip install -q -r requirements.txt pyinstaller
+"%PY%" -m pip install -q -r requirements-build.txt
 if errorlevel 1 goto fail
 
 echo Building CAUnpacker.exe ...
