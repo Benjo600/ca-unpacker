@@ -45,7 +45,11 @@ folders and runs the ordinary intake and parser. It checks the reopened job,
 retained bytes, exact file and parser-row counts, and local fixture-only usage,
 then drops the same folder again. The reopened retry must report 400 duplicates,
 keep only 50 sample names, retain exactly the same records, and leave local usage
-at 400. The test prints elapsed time for each drop without a timing threshold.
+at 400. Between those drops, a physical 401st file proves that rejecting the
+oversized selection doesn't replace the existing pack or add usage. The test then
+imports that one file separately and verifies 401 retained records and 401 local
+usage. This is a manual split, not an automatic queue or resume. Timings are
+reported without a performance threshold.
 It runs in an isolated test workspace without a live sign-in or client files.
 
 The same suite separately checks over-limit admission with a virtual
