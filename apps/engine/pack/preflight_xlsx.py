@@ -16,10 +16,13 @@ from pathlib import Path
 
 from openpyxl import Workbook
 from openpyxl.utils import get_column_letter
+from openpyxl.worksheet.hyperlink import Hyperlink
 
 from apps.engine.private_workbook import save_workbook
 from apps.engine.pack.formatting import plural
+from apps.engine.pack.source_evidence_xlsx import write_evidence_sheet
 from apps.engine.pack.style import (
+    LINK_FONT,
     append_row,
     cover_identity,
     cover_print_setup,
@@ -60,9 +63,11 @@ def write_preflight_report(path: Path, report, identity: dict | None = None) -> 
     style_header(sheet, len(PREFLIGHT_HEADERS))
 
     blocking_rows: list[int] = []
+    evidence_entries = []
+    evidence_starts: dict[int, int] = {}
     for issue in report.issues:
         samples = "; ".join(sample.text() for sample in issue.samples)
-        append_row(
+        row = append_row(
             sheet,
             [
                 LEVEL_LABELS.get(issue.level, issue.level.upper()),
@@ -73,7 +78,14 @@ def write_preflight_report(path: Path, report, identity: dict | None = None) -> 
             ],
         )
         if issue.level == "blocking":
-            blocking_rows.append(sheet.max_row)
+            blocking_rows.append(row)
+        if issue.code == "file_unparsed":
+            for ordinal, sample in enumerate(issue.samples, start=1):
+                if (source := sample.source()) is not None:
+                    evidence_starts.setdefault(row, len(evidence_entries) + 2)
+                    evidence_entries.append((
+                        DATA_SHEET, row, f"Unreadable file sample {ordinal}", source,
+                    ))
 
     if not report.issues:
         append_row(sheet, ["", "", "Pre-flight found nothing to report.", 0, ""])
@@ -106,12 +118,22 @@ def write_preflight_report(path: Path, report, identity: dict | None = None) -> 
         landscape=False,
         footer_parts=[who.get("client") or "", who.get("period") or "", "Pre-flight report"],
     )
-    _write_cover(cover, report, who, path, _stamp)
+    evidence_title = None
+    if evidence_entries:
+        evidence_title = write_evidence_sheet(book, evidence_entries)
+        for row, evidence_row in evidence_starts.items():
+            cell = sheet.cell(row, 5)
+            cell.hyperlink = Hyperlink(
+                ref=cell.coordinate, location=f"'{evidence_title}'!A{evidence_row}",
+            )
+            cell.font = LINK_FONT
+    _write_cover(cover, report, who, _stamp, evidence_title, len(evidence_entries))
     save_workbook(book, path)
     return path
 
 
-def _write_cover(sheet, report, identity: dict, path: Path, stamp: str) -> None:
+def _write_cover(sheet, report, identity: dict, stamp: str,
+                 evidence_title: str | None, evidence_count: int) -> None:
     issues = list(getattr(report, "issues", ()) or ())
     blocking = sum(1 for issue in issues if getattr(issue, "level", "") == "blocking")
     warnings = sum(1 for issue in issues if getattr(issue, "level", "") == "warning")
@@ -127,12 +149,15 @@ def _write_cover(sheet, report, identity: dict, path: Path, stamp: str) -> None:
         f"{warnings} warning" + ("" if warnings == 1 else "s"),
         f"generated {when}",
     ]
+    entries = [(DATA_SHEET, "Everything the gate found before the pack was written.", len(issues))]
+    if evidence_title:
+        entries.append((evidence_title, "Catalog IDs and recorded digests for unreadable samples.", evidence_count))
     cover_sheet(
         sheet,
         firm=identity.get("firm") or "",
         title="Pre-flight report",
         lines=["  ·  ".join(part for part in facts if part)],
-        entries=[(DATA_SHEET, "Everything the gate found before the pack was written.", len(issues))],
+        entries=entries,
         notes=[
             "A blocking finding stops the pack: no workbook is written for that run."
         ],

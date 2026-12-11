@@ -28,6 +28,7 @@ from pathlib import Path
 from typing import Any, Iterable, Mapping, Sequence
 
 from apps.engine.library import init_library
+from apps.engine.pack.gstr_export_evidence import source_reference
 from apps.engine.validators.gstin import gstin_flags, gstin_state
 
 BLOCKING = "blocking"
@@ -154,9 +155,21 @@ class PreflightSample:
     file: str = ""
     row: int | None = None
     detail: str = ""
+    workspace_file_id: int | None = None
+    source_content_sha256: str | None = None
+
+    def source(self) -> dict | None:
+        file_id = self.workspace_file_id
+        if type(file_id) is not int or file_id <= 0:
+            return None
+        return source_reference(file_id, self.source_content_sha256, None)
 
     def to_dict(self) -> dict:
-        return {"file": self.file, "row": self.row, "detail": self.detail}
+        data = {"file": self.file, "row": self.row, "detail": self.detail}
+        if (source := self.source()) is not None:
+            data["workspace_file_id"] = source["workspace_file_id"]
+            data["source_content_sha256"] = source["source_content_sha256"]
+        return data
 
     def text(self) -> str:
         label = self.file or "unknown source"
@@ -247,6 +260,7 @@ class PreflightReport:
                     file=_text(sample.get("file"), 160),
                     row=_optional_int(sample.get("row")),
                     detail=_text(sample.get("detail")),
+                    **_sample_source(sample.get("workspace_file_id"), sample.get("source_content_sha256")),
                 )
                 for sample in (item.get("samples") or [])
                 if isinstance(sample, Mapping)
@@ -261,6 +275,17 @@ class PreflightReport:
                 )
             )
         return cls(issues=tuple(issues), generated_at=_text(data.get("generated_at"), 40))
+
+
+def _sample_source(file_id: Any, digest: Any) -> dict:
+    """Keep only an exact catalog ID and its recorded digest, never a name match."""
+    if type(file_id) is not int or file_id <= 0:
+        return {}
+    ref = source_reference(file_id, digest, None)
+    return {
+        "workspace_file_id": file_id,
+        "source_content_sha256": ref["source_content_sha256"],
+    }
 
 
 def _optional_int(value: Any) -> int | None:
@@ -827,6 +852,10 @@ def _unparsed_file_issues(files: Sequence[Any]) -> list[PreflightIssue]:
                 PreflightSample(
                     file=_text(_fact(item, "original_name") or _fact(item, "name"), 160),
                     detail=reason,
+                    **(
+                        _sample_source(_fact(item, "id"), _fact(item, "content_sha256"))
+                        if _fact(item, "storage_key") else {}
+                    ),
                 )
             )
     if not count:
