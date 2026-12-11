@@ -74,18 +74,18 @@ function runDuplicateImport(source, jobOptions) {
 test("a 50-example duplicate record cannot claim exactly 50 at completion", async () => {
   const names = Array.from({ length: 50 }, (_, i) => ({ name: "copy-" + i + ".pdf", of: "retained.pdf" }));
   const result = await runDuplicateImport(names);
-  assert.match(result.text, /Nothing new: at least 50 files were already/);
-  assert.match(result.notice.textContent, /^At least 50 files were already/);
+  assert.match(result.text, /Nothing new: at least 50 files matched a copy already counted/);
+  assert.match(result.notice.textContent, /^At least 50 files matched a copy already counted/);
 });
 
 test("duplicate counts use files, not deduplicated display names", async () => {
   const label = { name: "same-name.pdf", of: "prior.pdf" };
   const result = await runDuplicateImport([label, label]);
-  assert.match(result.text, /Nothing new: 2 files were already/);
-  assert.match(result.notice.textContent, /^2 files were already/);
+  assert.match(result.text, /Nothing new: 2 files matched a copy already counted/);
+  assert.match(result.notice.textContent, /^2 files matched a copy already counted/);
   assert.equal(result.notice.textContent.split("same-name.pdf").length, 2);
   const singular = await runDuplicateImport([label]);
-  assert.match(singular.text, /Nothing new: 1 file was already/);
+  assert.match(singular.text, /Nothing new: 1 file matched a copy already counted/);
 });
 
 test("a cancelled import never becomes a duplicate-only success message", async () => {
@@ -98,8 +98,8 @@ test("a cancelled import never becomes a duplicate-only success message", async 
 test("a new import reports the exact total and labels capped names as examples", async () => {
   const names = Array.from({ length: 50 }, () => ({ name: "same-name.pdf", of: "retained.pdf" }));
   const result = await runDuplicateImport(names, { intake_duplicate_count: 55 });
-  assert.match(result.text, /Nothing new: 55 files were already/);
-  assert.match(result.notice.textContent, /^55 files were already/);
+  assert.match(result.text, /Nothing new: 55 files matched a copy already counted/);
+  assert.match(result.notice.textContent, /^55 files matched a copy already counted/);
   assert.match(result.notice.textContent, /Examples: same-name\.pdf/);
   for (const invalid of [null, 49, "55", 55.5]) {
     const fallback = await runDuplicateImport(names, { intake_duplicate_count: invalid });

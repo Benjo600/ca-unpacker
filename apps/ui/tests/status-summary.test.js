@@ -26,9 +26,31 @@ assert.equal(clean.label, "Completed");
 const failed = summarizeJobStatus({
   status: "failed",
   outcome_counts: { processed: 1, needs_review: 0, failed: 1, unclassified: 0 },
+  run_outcome_counts: { processed: 1, needs_review: 0, failed: 1, unclassified: 0 },
 });
 assert.equal(failed.tone, "failure");
 assert.equal(failed.text, "Processing failed: 1 processed, 1 failed.");
+
+// A refused import (plan limit, bad selection) fails before reading a file.
+// The period still shows its earlier files in outcome_counts, so the banner
+// must not repeat them as if this run had processed them.
+const refused = summarizeJobStatus({
+  status: "failed",
+  outcome_counts: { processed: 17, needs_review: 7, failed: 1, unclassified: 2 },
+  run_outcome_counts: { processed: 0, needs_review: 0, failed: 0, unclassified: 0 },
+});
+assert.equal(refused.tone, "failure");
+assert.equal(refused.label, "Import failed");
+assert.ok(!/17 processed/.test(refused.text));
+assert.ok(/Nothing was added/.test(refused.text));
+
+// The run's own counts win over the period's when both are present.
+const secondRun = summarizeJobStatus({
+  status: "done_with_warnings",
+  outcome_counts: { processed: 18, needs_review: 7, failed: 1, unclassified: 2 },
+  run_outcome_counts: { processed: 1, needs_review: 0, failed: 0, unclassified: 0 },
+});
+assert.equal(secondRun.text, "Completed with warnings: 1 processed.");
 
 const cancelled = summarizeJobStatus({
   status: "cancelled",

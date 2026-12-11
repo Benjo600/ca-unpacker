@@ -33,8 +33,12 @@
   }
 
   function summarizeJobStatus(job) {
-    const counts = outcomeCounts(job && job.outcome_counts);
+    // Prefer the counts for the files this run touched. outcome_counts covers
+    // the whole period, so a refused or cancelled import would otherwise
+    // report work it never did.
+    const counts = outcomeCounts(job && (job.run_outcome_counts || job.outcome_counts));
     const countSummary = countsText(counts) || "no files";
+    const touchedAny = OUTCOMES.some((outcome) => counts[outcome] > 0);
     if (job && job.status === "done") {
       return { tone: "success", label: "Completed", text: `Completed: ${countSummary}.` };
     }
@@ -46,6 +50,13 @@
       };
     }
     if (job && job.status === "failed") {
+      if (!touchedAny) {
+        return {
+          tone: "failure",
+          label: "Import failed",
+          text: "Import failed before any document was imported. Nothing was added to this month.",
+        };
+      }
       return {
         tone: "failure",
         label: "Processing failed",
@@ -53,6 +64,13 @@
       };
     }
     if (job && job.status === "cancelled") {
+      if (!touchedAny) {
+        return {
+          tone: "warning",
+          label: "Cancelled",
+          text: "Import cancelled before any document was read.",
+        };
+      }
       return {
         tone: "warning",
         label: "Cancelled",

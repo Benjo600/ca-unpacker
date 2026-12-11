@@ -433,6 +433,43 @@ class PersistedOutcomeTests(unittest.TestCase):
             [file["job_id"] for file in second["files"]],
             [first["id"], second["id"]],
         )
+        # The run banner talks about this import only. The period-wide counts
+        # above would otherwise be repeated for a run that added one file.
+        self.assertEqual(
+            second["run_outcome_counts"],
+            {
+                "processed": 1,
+                "needs_review": 0,
+                "failed": 0,
+                "unclassified": 0,
+            },
+        )
+
+    def test_refused_intake_reports_no_run_outcomes(self) -> None:
+        from apps.engine.dump import get_job, ingest_paths, start_job
+
+        unknown = self.inbox / "older-notes.bin"
+        unknown.write_bytes(b"not a supported accounting export")
+        self._ingest(unknown)
+        bank = write_hdfc(self.inbox)
+        started = start_job(self.period["id"])
+
+        with patch(
+            "apps.engine.dump.assert_can_ingest",
+            side_effect=ValueError("Starter covers 100 files this calendar month."),
+        ):
+            with self.assertRaises(ValueError):
+                ingest_paths(started["id"], [str(bank)])
+
+        job = get_job(started["id"])
+        self.assertEqual(job["status"], "failed")
+        self.assertEqual(
+            job["run_outcome_counts"],
+            {"processed": 0, "needs_review": 0, "failed": 0, "unclassified": 0},
+        )
+        # The period still holds the earlier file, which is why the period
+        # counts are not the run counts.
+        self.assertEqual(job["outcome_counts"]["unclassified"], 1)
 
     def test_terminal_reparse_reports_existing_period_files_and_counts(self) -> None:
         from apps.engine.dump import reparse_period

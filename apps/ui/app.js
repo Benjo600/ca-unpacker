@@ -1461,8 +1461,8 @@ function setSkippedNotice(items, exactCount) {
   const samplePrefix = count > list.length || list.length >= 50 ? "Examples: " : "";
   const fileNames = names.length ? ` ${samplePrefix}${names.join(", ")}.` : "";
   el.textContent =
-    `${leadingLabel} ${count === 1 ? "file was" : "files were"} already in this period and ` +
-    `${count === 1 ? "was" : "were"} not imported again.${fileNames} ` +
+    `${leadingLabel} ${count === 1 ? "file matched a copy already counted" : "files matched a copy already counted"}` +
+    ` in this period, so ${count === 1 ? "it was" : "they were"} not imported again.${fileNames} ` +
     "Remove the earlier copy first if you need to replace it.";
   el.hidden = false;
 }
@@ -5136,7 +5136,7 @@ function pollJob(jobId, periodId, { intake = false } = {}) {
           text: job.error_message || "Pre-flight stopped this pack. Nothing was written.",
         } : nothingNew ? {
           tone: "neutral",
-          text: `Nothing new: ${skipped.label} ${skipped.count === 1 ? "file was" : "files were"} already in this period.`,
+          text: `Nothing new: ${skipped.label} ${skipped.count === 1 ? "file matched a copy already counted" : "files matched a copy already counted"} in this period.`,
         } : window.CAStatusSummary.summarizeJobStatus(job));
         if (failed) {
           showError(dumpErrorEl, job.error_message || "Could not sort those files.");
