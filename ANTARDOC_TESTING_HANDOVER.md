@@ -1,18 +1,18 @@
 # ANTARDOC testing programme — handover
 
 <!-- LIVE-STATE:BEGIN -->
-**Live state — published 2026-12-10 01:33 IST**
+**Live state — published 2026-12-11 13:47 IST**
 
 | Measure | Value |
 |---|---:|
-| Documents graded through the app | **173,227** |
-| Passed | 173,227 |
+| Documents graded through the app | **180,427** |
+| Passed | 180,427 |
 | Failed | **0** |
-| Shards graded | 1,711 |
-| Last completed shard | `shard-001710` |
-| Next shard | `shard-001711` |
-| Pending | 10,423 shards / 1,042,300 documents |
-| Coverage | 14.10% of shards |
+| Shards graded | 1,783 |
+| Last completed shard | `shard-001782` |
+| Next shard | `shard-001783` |
+| Pending | 10,351 shards / 1,035,100 documents |
+| Coverage | 14.69% of shards |
 | Unfolded result files | 0 |
 <!-- LIVE-STATE:END -->
 
