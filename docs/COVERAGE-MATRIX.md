@@ -249,6 +249,7 @@ sample of that shape exists.
 | Requirement | Status | How |
 |---|---|---|
 | Realistic synthetic samples | Tested | `build_corpus.py` generators + `tools/docfactory` (ground truth per document, graded through the real pipeline) |
+| Synthetic invoice-header field grading | Tested | `test_corpus_field_accuracy.py`: CGST/SGST and IGST single-invoice digital PDFs, scored separately for printed date, invoice number and supplier GSTIN. No production, OCR-invoice or independent validation claim. |
 | Independent ground truth | Tested | Factory manifest: expected kind, rows, totals, balances, flags |
 | Normal and unusual layouts | Partial | Six families generated; layout variety inside a family is still narrow |
 | Corrupted and malformed files | Tested | Broken variants (~15%) in bank/invoice/GST shards; explicit failure tests |

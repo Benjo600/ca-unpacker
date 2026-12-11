@@ -25,7 +25,7 @@ from collections import Counter
 from datetime import datetime, timezone
 from pathlib import Path
 
-from tools.docfactory.field_accuracy import FIELDS, summarize_fields
+from tools.docfactory.field_accuracy import FIELD_LABELS, REPORT_FIELDS, summarize_fields
 
 REPO_ROOT = Path(__file__).resolve().parent
 
@@ -177,15 +177,18 @@ def _table(rows: list[dict], key: str) -> str:
 
 
 def _field_table(report: dict) -> str:
+    headings = ("Family", "Truth origin", "Documents with field scores / total",
+                *(FIELD_LABELS[field] for field in REPORT_FIELDS),
+                "Missing rows", "Extra rows", "Ambiguous truth rows", "No OCR")
     lines = [
-        "| Family | Truth origin | Documents graded / total | Date | Narration | Amount | Missing rows | Extra rows | Ambiguous truth rows | No OCR |",
-        "|---|---|---:|---:|---:|---:|---:|---:|---:|---:|",
+        "| " + " | ".join(headings) + " |",
+        "|---|---|" + "---:|" * (len(headings) - 2),
     ]
     for row in report.get("families", []):
         fields = []
-        for field in FIELDS:
-            score = row["fields"][field]
-            expected = score["expected"]
+        for field in REPORT_FIELDS:
+            score = row["fields"].get(field, {})
+            expected = score.get("expected", 0)
             fields.append(
                 f"{score['correct']:,}/{expected:,} ({_fmt(score['accuracy'])})"
                 if expected else "not measured"

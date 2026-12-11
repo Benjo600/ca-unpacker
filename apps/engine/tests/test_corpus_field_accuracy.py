@@ -96,3 +96,71 @@ def test_corpus_entrypoint_reports_real_bank_and_vendor_extraction(tmp_path, mon
     markdown = write_report(output, snapshot, previous=None).read_text()
     assert "Field accuracy against row truth" in markdown
     assert "24/24" in markdown and "8/8" in markdown
+
+
+def test_invoice_header_counts_wrong_and_missing_fields_without_scoring_line_items():
+    entry = {
+        "kind": "invoice",
+        "family": "invoices",
+        "path": "invoice.pdf",
+        "invoice_header_truth": {
+            "invoice_number": "SYN/26-27/0201",
+            "invoice_date": "02/07/2026",
+            "supplier_gstin": "27ABCDE1234F1Z5",
+        },
+    }
+    header = {
+        "invoice_number": "SYN/26-27/0201",
+        "invoice_date": "2026-07-03",
+        "supplier_gstin": None,
+        "invoice_value": 500,
+    }
+    line = {"invoice_number": "SYN/26-27/0201", "quantity": 2, "amount": 250}
+    result = measure_fields(entry, {"kind": "invoice", "payload_rows": [line, header]}, True)
+    assert result["family"] == "invoices"
+    assert (result["truth_rows"], result["parsed_rows"], result["aligned_rows"]) == (1, 1, 1)
+    assert result["fields"] == {
+        "date": {"correct": 0, "expected": 1},
+        "invoice_number": {"correct": 1, "expected": 1},
+        "supplier_gstin": {"correct": 0, "expected": 1},
+    }
+
+    for observations in ([], [line], [header, dict(header)]):
+        missing = measure_fields(entry, {"kind": "invoice", "payload_rows": observations}, True)
+        assert missing["missing_rows"] == 1
+        assert missing["fields"]["invoice_number"] == {"correct": 0, "expected": 1}
+
+    legacy = measure_fields({key: value for key, value in entry.items() if key != "invoice_header_truth"},
+                            {"kind": "invoice", "payload_rows": [header]}, True)
+    assert legacy["status"] == "not_annotated"
+
+
+def test_corpus_entrypoint_reports_invoice_header_ground_truth(tmp_path, monkeypatch):
+    import corpus_run
+    from build_corpus import Corpus, build_invoices
+    from factory_report import build_snapshot, write_report
+
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "test-library"))
+    monkeypatch.setenv("CA_UNPACKER_DEV", "0")
+    output = tmp_path / "corpus"
+    corpus = Corpus(output, seed=11, profile="smoke", write_gallery=False)
+    build_invoices(corpus, plan=[("cgst_sgst", 1), ("igst", 1)], extras=False)
+    corpus.write_manifest()
+    manifest = json.loads((output / "manifest.json").read_text())
+    assert len(manifest["files"]) == 2
+    assert all(len(row["invoice_header_truth"]) == 3 for row in manifest["files"])
+    corpus_run.main(["--out", str(output), "--profile", "smoke", "--no-isolate"])
+
+    report = json.loads((output / "corpus_field_accuracy.json").read_text())
+    assert len(report["families"]) == 1
+    invoice = report["families"][0]
+    assert (invoice["family"], invoice["truth_origin"]) == ("invoices", "synthetic_fixture")
+    assert invoice["measured_documents"] == invoice["truth_rows"] == invoice["parsed_rows"] == 2
+    for field in ("date", "invoice_number", "supplier_gstin"):
+        assert invoice["fields"][field] == {"correct": 2, "expected": 2, "accuracy": 1}
+    with (output / "corpus_report.csv").open(newline="") as handle:
+        rows = list(csv.DictReader(handle))
+    snapshot = build_snapshot(rows)
+    assert snapshot["field_accuracy"] == report
+    markdown = write_report(output, snapshot, previous=None).read_text()
+    assert "Invoice number" in markdown and "Supplier GSTIN" in markdown and "invoices" in markdown

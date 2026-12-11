@@ -119,7 +119,7 @@ Reasons:
    process; a module lookup answers in ~2 ms and a broken engine now fails
    loudly at OCR time instead of downgrading a batch to "not asserted".
 
-## Transaction field accuracy
+## Field accuracy with annotated ground truth
 
 The corpus runner writes `corpus_field_accuracy.json` in addition to the
 existing file-level pass/fail report. Factory grading keeps a per-shard JSON
@@ -134,8 +134,19 @@ on both sides. An unavailable OCR engine excludes that document explicitly.
 Synthetic bank scans with amounts-only annotations do not claim narration
 accuracy. Unsupported or older manifests without row facts report no measurement.
 
-These are synthetic regression scores for annotated bank and vendor statements,
-not production accuracy or evidence from independently anonymized documents.
+For the synthetic single-invoice digital GST PDFs (CGST/SGST and IGST), the
+manifest now records the invoice number, printed date and supplier GSTIN from
+the generator inputs. The grader compares the only extracted summary within
+that file (line items are not headers). If no header exists or multiple
+candidate headers exist, no fields get credit, and the expected fields stay in
+the denominator. Older manifests, unannotated variants and OCR invoice
+documents report no invoice field measurement. Version 2 of the report still
+aggregates archived version 1 transaction measurements.
+
+The generated file count, document grade count and number of documents with
+field scores are separate. These are synthetic regression scores for annotated
+bank/vendor statements and invoice headers, not production accuracy or
+independent anonymized validation.
 
 ## Defects found by the first batch1. **Vendor statements were reported as "unclassified".** `outcomes._PARSERS`
    had no `vendor_statement` entry, so a successfully parsed statement carried

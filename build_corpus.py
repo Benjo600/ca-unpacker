@@ -430,6 +430,8 @@ class Entry:
     # rather than the archive itself, ``stored_name`` carries the name the
     # engine is expected to store it under.
     stored_name: str | None = None
+    # Independently recorded generator inputs for one digital invoice summary.
+    invoice_header_truth: dict[str, str] = field(default_factory=dict)
 
     def manifest(self, sha: str, size: int) -> dict:
         payload = {
@@ -461,6 +463,8 @@ class Entry:
             payload["facts"] = [list(item) for item in self.facts]
             if self.facts_mode != "full":
                 payload["facts_mode"] = self.facts_mode
+        if self.invoice_header_truth:
+            payload["invoice_header_truth"] = dict(self.invoice_header_truth)
         return payload
 
 
@@ -1394,7 +1398,10 @@ def build_invoices(corpus: Corpus, plan: list[tuple[str, int]] | None = None, sc
                 Entry(path=f"invoices/Invoice_{variant}_{index:03d}.pdf", family="invoices",
                       kind="invoice", rows=1, line_items=truth["line_items"],
                       totals={"value": truth["value"], "taxable": truth["taxable"]},
-                      flags=flags, notes=notes),
+                      flags=flags, notes=notes,
+                      invoice_header_truth={
+                          "invoice_number": number, "invoice_date": date, "supplier_gstin": gstin,
+                      } if variant in {"cgst_sgst", "igst"} else {}),
             )
 
     # Deliberately invalid date: the engine should not invent one.
