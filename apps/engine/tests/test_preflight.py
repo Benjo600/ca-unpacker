@@ -344,6 +344,56 @@ class PreflightWorkbookTests(unittest.TestCase):
         self.assertFalse(str(sheet.cell(3, 1).fill.fgColor.rgb).endswith(EXCEPTION_TINT))
         self.assertIn("row 4", str(sheet.cell(3, 5).value))
 
+    def test_legacy_unreadable_report_does_not_invent_links_from_display_text(self) -> None:
+        from openpyxl import load_workbook
+
+        from apps.engine.pack.preflight_xlsx import write_preflight_report
+
+        raw = {"warnings": [{
+            "level": "warning", "code": "file_unparsed", "count": 2,
+            "samples": [
+                {"file": "Report 'A'.pdf", "detail": "No readable rows"},
+                {"file": "Similar report.pdf", "workspace_file_id": True,
+                 "source_content_sha256": "f" * 64},
+            ],
+        }]}
+        report = PreflightReport.from_dict(raw)
+        assert report is not None
+        self.assertTrue(all(sample.source() is None for sample in report.issues[0].samples))
+        write_preflight_report(self.path, report)
+        with self.path.open("rb") as stream:
+            book = load_workbook(stream)
+            self.assertNotIn("Evidence Sources", book.sheetnames)
+            cell = book["Preflight"]["E2"]
+            self.assertIn("Report 'A'.pdf", cell.value)
+            self.assertIsNone(cell.hyperlink)
+            book.close()
+
+    def test_known_legacy_catalog_id_does_not_get_an_invented_digest(self) -> None:
+        from openpyxl import load_workbook
+
+        from apps.engine.pack.preflight_xlsx import write_preflight_report
+
+        report = run_preflight(
+            purchase_rows=[_row()],
+            files=[
+                {"id": 42, "original_name": "Legacy scan.png", "parse_outcome": "failed",
+                 "storage_key": "legacy/scan.png", "content_sha256": "unknown"},
+                {"id": 43, "original_name": "No retained copy.png", "parse_outcome": "failed"},
+            ],
+        )
+        issue = _codes(report)["file_unparsed"]
+        self.assertEqual(issue.count, 2)
+        self.assertIsNone(issue.samples[1].source())
+        write_preflight_report(self.path, report)
+        with self.path.open("rb") as stream:
+            book = load_workbook(stream)
+            self.assertEqual(book["Evidence Sources"].max_row, 2)
+            source = book["Evidence Sources"][2]
+            self.assertIn("local ID only", source[1].value)
+            self.assertEqual((source[2].value, source[3].value), (42, None))
+            book.close()
+
     def test_empty_report_writes_a_single_note_row(self) -> None:
         from openpyxl import load_workbook
 
@@ -466,6 +516,56 @@ class PipelinePreflightTests(unittest.TestCase):
         self.assertTrue(levels)
         self.assertEqual(set(levels), {"WARNING"})
         self.assertEqual(len(levels), len(node["warnings"]))
+
+    def test_unreadable_same_name_files_link_to_distinct_stored_records(self) -> None:
+        import hashlib
+
+        from openpyxl import load_workbook
+        from sqlalchemy import select
+
+        from apps.engine.db import StoredFile, get_session
+        from apps.engine.pipeline import get_period_pack
+
+        paths = []
+        for folder, data in (("first", b"unreadable sample A"), ("second", b"unreadable sample B")):
+            directory = self.inbox / folder
+            directory.mkdir()
+            path = directory / "Source 'copy'.png"
+            path.write_bytes(data)
+            paths.append(path)
+
+        job = self._ingest(self._write_tally(), *paths)
+        self.assertFalse(job.get("blocked"), job)
+        pack = get_period_pack(self.period["id"])
+        assert pack is not None
+        report = load_report(self.period["id"])
+        assert report is not None
+        saved = _codes(report)["file_unparsed"]
+        self.assertEqual(saved.count, 2)
+        with get_session() as session:
+            stored = session.scalars(select(StoredFile).where(
+                StoredFile.period_id == self.period["id"], StoredFile.original_name == paths[0].name,
+            )).all()
+            recorded = {(row.id, row.content_sha256) for row in stored}
+        self.assertEqual(len(recorded), 2)
+        self.assertEqual({digest for _, digest in recorded}, {
+            hashlib.sha256(path.read_bytes()).hexdigest() for path in paths
+        })
+        self.assertEqual({(sample.workspace_file_id, sample.source_content_sha256)
+                          for sample in saved.samples}, recorded)
+
+        with (Path(pack["path"]) / "Preflight_Report.xlsx").open("rb") as stream:
+            book = load_workbook(stream)
+            findings, evidence = book["Preflight"], book["Evidence Sources"]
+            finding = next(row for row in findings.iter_rows() if row[1].value == "file_unparsed")
+            self.assertIsNone(finding[4].hyperlink.target)
+            self.assertEqual(finding[4].hyperlink.location, "'Evidence Sources'!A2")
+            self.assertEqual(evidence.max_row, 3)
+            self.assertEqual({(row[2].value, row[3].value) for row in evidence[2:3]}, recorded)
+            for row in evidence[2:3]:
+                self.assertEqual(row[0].hyperlink.location, f"'Preflight'!A{finding[0].row}")
+                self.assertIsNone(row[0].hyperlink.target)
+            book.close()
 
     def test_blocking_run_writes_nothing_and_keeps_the_existing_pack(self) -> None:
         from apps.engine.db import DataPack, get_session
