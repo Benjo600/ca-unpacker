@@ -17,3 +17,9 @@ pdftoppm -f 1 -l 1 -r 130 -png -singlefile fixtures/office-supplies-invoice.pdf 
 ```
 
 The source page should read INV-DEMO-1045 and INR 4,790.00.
+
+### Dec 11 prototype refinement
+
+The review queue shows how many documents the attention filter leaves visible. The source pane distinguishes the original fixture PDF page from illustrative sample pages. The workspace retains the charcoal rail, aligned values and status labels, with fewer headings competing for attention. No production workflow or backend changed.
+
+Verified in Linux Chromium: pointer and keyboard selection, true versus sample PDF labels, attention counts, readable source preview, reduced motion, forced colors, and no horizontal overflow from 320 to 1440 CSS pixels. The packaged Windows app and founder review were not tested.

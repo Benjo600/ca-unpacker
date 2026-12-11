@@ -19,11 +19,11 @@ function demo() {
   runInNewContext(load('review.js'),{document:{getElementById:id=>all[id],createElement:node}});
   return all;
 }
-test('extract and source mismatch show both distinct amounts and actual page',()=>{
+test('extract and source mismatch show both distinct amounts and labels the illustrative page',()=>{
   const all=demo();
   assert.equal(all.rows.rows.length,4);
   assert.match(all.finding.textContent,/45,000\.00 vs\. source ₹42,500\.00/);
-  assert.equal(all['page-mark'].textContent,'Page 2');
+  assert.equal(all['page-mark'].textContent,'Sample page 2');
   assert.equal(all.rows.rows[0].querySelector().getAttribute('aria-pressed'),'true');
 });
 test('native button handlers render unreadable detail without assuming an amount',()=>{
@@ -42,9 +42,11 @@ test('attention filter finds the two exceptions and switches an out-of-view sele
   assert.match(all.finding.textContent,/Matched/);
   all.attention.handlers.change({currentTarget:{checked:true}});
   assert.deepEqual(all.rows.rows.map(row=>row.hidden),[false,false,true,true]);
+  assert.equal(all['record-count'].textContent,'2 of 4 documents shown');
   assert.match(all.finding.textContent,/Mismatch/);
   all.attention.handlers.change({currentTarget:{checked:false}});
   assert.ok(all.rows.rows.every(row=>!row.hidden));
+  assert.equal(all['record-count'].textContent,'4 documents');
 });
 test('preview sources are offline and accessibility settings are present',()=>{
   const html=load('index.html'),css=load('studio.css');

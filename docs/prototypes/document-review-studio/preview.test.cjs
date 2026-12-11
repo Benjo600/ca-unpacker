@@ -12,6 +12,8 @@ test('local review pilot renders and responds to pointer, keyboard and preferenc
     await page.goto(pathToFileURL(join(__dirname,'index.html')).href);
     const heading = page.locator('#finding');
     const get = async () => heading.textContent();
+    assert.equal(await page.locator('#record-count').textContent(),'4 documents');
+    assert.equal(await page.locator('#page-mark').textContent(),'Sample page 2');
     assert.match(await get(),/45,000\.00 vs\. source ₹42,500\.00/);
     assert.equal(await page.locator('tbody tr:visible').count(),4);
     const publisher = page.getByRole('button',{name:/Office supplies invoice/});
@@ -19,6 +21,7 @@ test('local review pilot renders and responds to pointer, keyboard and preferenc
     assert.match(await get(),/Matched.*4,790\.00/);
     assert.equal(await publisher.getAttribute('aria-pressed'),'true');
     assert.equal(await page.locator('#pdf-preview').isVisible(),true);
+    assert.equal(await page.locator('#page-mark').textContent(),'Page 1');
     const scan = page.locator('#pdf-render img');
     await scan.evaluate(image=>image.decode());
     assert.ok(await scan.evaluate(image=>image.naturalWidth>700&&image.naturalHeight>1000));
@@ -33,6 +36,7 @@ test('local review pilot renders and responds to pointer, keyboard and preferenc
     await page.keyboard.press('Space');
     assert.equal(await page.locator('tbody tr:visible').count(),2);
     assert.match(await get(),/^Mismatch/);
+    assert.equal(await page.locator('#record-count').textContent(),'2 of 4 documents shown');
     await page.keyboard.press('Tab');
     await page.keyboard.press('Tab');
     assert.match(await page.locator(':focus').textContent(),/Courier receipt/);
@@ -50,13 +54,13 @@ test('local review pilot renders and responds to pointer, keyboard and preferenc
       await noOverflow(width,900);
       assert.ok((await source.boundingBox()).x>(await ledger.boundingBox()).x);
     }
-    for (const width of [800,390,360]) {
+    for (const width of [800,390,360,320]) {
       await noOverflow(width,800);
       assert.ok((await source.boundingBox()).y>(await ledger.boundingBox()).y);
     }
     await page.emulateMedia({reducedMotion:'reduce',forcedColors:'active'});
     assert.equal(await source.evaluate(e=>getComputedStyle(e).transitionDuration),'0s');
-    assert.equal(await heading.evaluate(e=>getComputedStyle(e).borderLeftWidth),'3px');
+    assert.equal(await heading.evaluate(e=>getComputedStyle(e).borderLeftWidth),'1px');
     await page.emulateMedia({reducedMotion:'no-preference',forcedColors:'none'});
     await page.setViewportSize({width:1440,height:900});
     await page.reload();

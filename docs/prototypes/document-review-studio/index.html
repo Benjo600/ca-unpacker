@@ -7,23 +7,23 @@
 </head>
 <body>
 <aside class="rail" aria-label="Workspace context">
-  <div class="brand"><span aria-hidden="true">▣</span> CA UNPACKER</div>
+  <div class="brand"><svg aria-hidden="true" width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.2"><rect x="2.5" y="2.5" width="11" height="11" rx="2"/><path d="M6 3v10m2-7h3m-3 3h3"/></svg> CA UNPACKER</div>
   <div class="rail-body"><p class="eyebrow">WORKSPACE</p><p class="rail-selected">Document review</p><p class="rail-note">Aster &amp; Finch · Demo client</p></div>
   <p class="rail-footer">DESIGN PILOT<br><small>Fictional data · local preview</small></p>
 </aside>
 <main>
-  <header class="mast"><p class="eyebrow">DOCUMENT WORKSPACE <span>/</span> DEC 2026</p><div class="mast-row"><div><h1>Document review</h1><p class="subtitle">Compare extracted amounts with source documents before you export.</p></div><span class="demo">DEMO RECORDS</span></div></header>
-  <div class="summary"><p><strong>4</strong> documents</p><p><strong>2</strong> need attention</p></div>
+  <header class="mast"><div class="mast-row"><div><h1>Document review</h1><p class="subtitle">Compare extracted amounts with source documents before you export.</p></div><span class="demo">DEMO RECORDS</span></div></header>
+  <div class="summary"><p id="record-count">4 documents</p><p>2 need attention</p></div>
   <div class="workspace">
     <section class="ledger" aria-labelledby="queue-title">
-      <header class="section-head"><div><p class="eyebrow">01 / REVIEW QUEUE</p><h2 id="queue-title">Extracted records</h2></div>
+      <header class="section-head"><div><h2 id="queue-title">Extracted records</h2></div>
       <label class="filter"><input type="checkbox" id="attention"> Needs attention only</label></header>
       <table><caption class="sr-only">Fictional records. Select a document to compare it with its source.</caption><thead><tr><th scope="col">Document</th><th scope="col" class="money">Amount (₹)</th><th scope="col">Status</th></tr></thead><tbody id="rows"></tbody></table>
       <p class="queue-note">Tab to a document, then press Enter to select it.</p>
       <p id="review-announcement" class="sr-only" role="status"></p>
     </section>
     <section class="source" aria-labelledby="source-title">
-      <header class="section-head"><div><p class="eyebrow">02 / SOURCE PREVIEW</p><h2 id="source-title">Source document</h2></div><span id="page-mark" class="tag"></span></header>
+      <header class="section-head"><div><h2 id="source-title">Source document</h2></div><span id="page-mark" class="tag"></span></header>
       <p id="finding" class="finding"></p>
       <div class="paper-bed">
         <div id="pdf-preview" hidden>
