@@ -954,12 +954,13 @@ def _parse_period_locked(period_id: int, job_id: int | None = None) -> dict | No
                 )
                 outputs.append(_simple_out("purchase", dest.name, dest, len(purchase_rows)))
 
-            review_rows = _review_rows(files)
+            review_sources: list[dict | None] = []
+            review_rows = _review_rows(files, source_refs=review_sources)
             if review_rows:
                 dest = dest_dir / "Needs_Review.xlsx"
                 write_table(
                     dest, "Needs review", review_rows, REVIEW_COLS,
-                    identity=pack_identity,
+                    identity=pack_identity, file_source_refs=review_sources,
                 )
                 outputs.append(_simple_out("needs_review", dest.name, dest, len(review_rows)))
 
@@ -1326,12 +1327,21 @@ def _review_status(stored: StoredFile) -> str | None:
     return None
 
 
-def _review_rows(files: list[StoredFile]) -> list[dict]:
+def _review_rows(
+    files: list[StoredFile], *, source_refs: list[dict | None] | None = None,
+) -> list[dict]:
     rows: list[dict] = []
     for stored in files:
         status = _review_status(stored)
         if not status:
             continue
+        if source_refs is not None:
+            # Collect the reference at the exact point its display row is added.
+            # Identical names are not a join key; failed copies have no source.
+            source_refs.append(
+                gstr_source_reference(stored.id, stored.content_sha256, None)
+                if stored.storage_key else None
+            )
         kind = file_kind(stored)
         rows.append(
             {
