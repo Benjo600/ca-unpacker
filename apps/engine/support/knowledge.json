@@ -128,7 +128,9 @@
         "how do i reopen a month",
         "how do i delete a month",
         "can i delete a period",
-        "how do i go back to an earlier month"
+        "how do i go back to an earlier month",
+        "can it handle a whole year at once",
+        "can i import a full year"
       ],
       "answer": "Each month (the app calls it a period) is a separate folder of work. Pick the client, create a month with a label such as 'Nov 2026', and drop that month's documents into it. Months keep their own documents, results, decisions and pack history, so two months of the same client never mix.",
       "steps": [
@@ -411,7 +413,11 @@
         "can it handle hdfc icici sbi",
         "my bank statement is newest first",
         "bank balance does not match",
-        "can it read multiple bank accounts in one file"
+        "can it read multiple bank accounts in one file",
+        "does it handle bank charges",
+        "does it handle interest entries",
+        "can it read a cheque number",
+        "can it read an atm slip"
       ],
       "answer": "Bank statements are read into a register: date, narration, debit, credit and running balance. Statements printed newest-first are reordered so the register reads oldest-first, and the pack says when that happened. The running balance is used to check every row; if a row cannot be supported by the balances, it is flagged for review instead of being silently accepted.",
       "steps": [],
@@ -527,7 +533,8 @@
         "tally xml not reading",
         "tally daybook",
         "can it read a purchase register",
-        "can it read a sales register"
+        "can it read a sales register",
+        "does it read tally xml"
       ],
       "answer": "Tally is read, not written. A Tally daybook or voucher XML export is read as a ledger with dates, parties, amounts and narrations, and it can be reconciled against a bank statement. There is no Tally export yet, so the output stays in Excel. If a Tally XML file comes through as unclassified, check that it is a daybook or voucher export rather than a master-data export.",
       "steps": [],
@@ -1107,7 +1114,10 @@
         "does it upload my documents",
         "is ca unpacker offline",
         "can you see my client files",
-        "where is my data stored"
+        "where is my data stored",
+        "can i delete my data",
+        "how long do you keep my data",
+        "is my data encrypted"
       ],
       "answer": "Client documents never leave your PC. Reading, OCR, checking and Excel writing all happen locally, and the library lives in your own Windows user folder. The internet is used only for sign-in, plan checks, updates, and this chatbot. This assistant cannot open, read or search your files, and it never sees your client documents. Do not paste client names, bank details or document contents into chat.",
       "steps": [],
@@ -1173,7 +1183,10 @@
         "do you train my staff",
         "do you provide training",
         "can i use it on two laptops",
-        "is my licence per computer"
+        "is my licence per computer",
+        "what are support hours",
+        "is there a user manual",
+        "do you have documentation"
       ],
       "answer": "Use 'Contact support' below the chat. It sends your question and the recent messages to our support team, and you get a reference number once it is saved. Only what you see in the chat is sent; your documents and library stay on your PC. If you are offline, the message is not sent: the app will show it so you can copy it and send it when you are back online.",
       "steps": [
@@ -1528,6 +1541,88 @@
         "extraction-review"
       ],
       "source": "docs/COVERAGE-MATRIX.md"
+    },
+    {
+      "id": "compliance-gaps",
+      "title": "What it does not read: GSTR-9, TDS returns and e-invoice validation",
+      "tags": [
+        "gstr 9",
+        "tds",
+        "e-invoice",
+        "irn",
+        "compliance",
+        "returns"
+      ],
+      "questions": [
+        "can it read gstr 9",
+        "does it handle tds",
+        "does it support e-invoicing",
+        "does it read form 16",
+        "does it read 26as",
+        "does it validate an e-invoice"
+      ],
+      "answer": "Three honest limits. GSTR-9 and 9C are not read: there is no reader, and an unrecognised GSTR kind is refused with a reason rather than guessed. TDS returns and certificates (Form 16, 16A, 26AS) are recognised and deliberately kept out of the books — the file is named in the reason, but no field is extracted. E-invoice JSON is partially read: the IRN is picked up per row and counted by the folder checks, but there is no e-invoice schema validation.",
+      "steps": [],
+      "related": [
+        "gst-returns",
+        "supported-formats",
+        "understanding-errors"
+      ],
+      "source": "docs/COVERAGE-MATRIX.md"
+    },
+    {
+      "id": "delivery-and-sharing",
+      "title": "How the results reach you and your client",
+      "tags": [
+        "share",
+        "email",
+        "send",
+        "deliver",
+        "client",
+        "print"
+      ],
+      "questions": [
+        "can i share the pack with my client",
+        "can i email the pack",
+        "does it send emails",
+        "can it print",
+        "can it export to pdf"
+      ],
+      "answer": "Results are Excel workbooks written into your own library and exported as files on your PC. The app does not send email, print or produce PDFs: you share or attach the exported files yourself, which also keeps the client's documents under your control. There is no server copy of a pack to share a link to.",
+      "steps": [],
+      "related": [
+        "exporting-results",
+        "data-privacy",
+        "works-offline"
+      ],
+      "source": "apps/engine/pack/bank_xlsx.py"
+    },
+    {
+      "id": "keyboard-and-access",
+      "title": "Keyboard and accessibility of the help panel",
+      "tags": [
+        "keyboard",
+        "shortcut",
+        "accessib",
+        "escape",
+        "screen reader",
+        "accessible",
+        "accessibility"
+      ],
+      "questions": [
+        "does it have keyboard shortcuts",
+        "is it accessible",
+        "can i use it with a screen reader",
+        "how do i close the chat"
+      ],
+      "answer": "The help panel is reachable and labelled for assistive technology: its launcher and controls carry ARIA labels and states, and Escape closes the panel. The desk itself is a mouse-driven workflow; if you need a specific keyboard path for a step, ask the support team so the answer is about your setup rather than a guess.",
+      "steps": [],
+      "related": [
+        "getting-started",
+        "contact-human",
+        "what-bot-can-do"
+      ],
+      "source": "apps/ui/support-bot.js"
     }
   ]
 }

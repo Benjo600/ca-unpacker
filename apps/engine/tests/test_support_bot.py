@@ -495,6 +495,40 @@ class PlatformAndEdgeCaseTests(unittest.TestCase):
         self.assertNotIn("mac version is", mac["text"].lower())
 
 
+class ComplianceAndDeliveryTests(unittest.TestCase):
+    """Compliance limits, delivery, accessibility and data lifecycle."""
+
+    CASES = [
+        ("can it read gstr 9", "compliance-gaps"),
+        ("does it handle tds", "compliance-gaps"),
+        ("does it support e-invoicing", "compliance-gaps"),
+        ("does it read form 16", "compliance-gaps"),
+        ("can i email the pack", "delivery-and-sharing"),
+        ("can it print", "delivery-and-sharing"),
+        ("can it export to pdf", "delivery-and-sharing"),
+        ("does it have keyboard shortcuts", "keyboard-and-access"),
+        ("is it accessible", "keyboard-and-access"),
+        ("how do i close the chat", "keyboard-and-access"),
+        ("does it handle bank charges", "bank-statements"),
+        ("can it read a cheque number", "bank-statements"),
+        ("can i delete my data", "data-privacy"),
+        ("how long do you keep my data", "data-privacy"),
+        ("can it handle a whole year at once", "creating-month"),
+    ]
+
+    def test_each_compliance_question_lands_on_its_topic(self) -> None:
+        for question, topic in self.CASES:
+            reply = answer(question)
+            self.assertEqual(reply["topic"], topic, f"{question}: {reply}")
+            self.assertIn(reply["confidence"], ("high", "medium"), question)
+
+    def test_the_compliance_entry_states_the_limits_plainly(self) -> None:
+        reply = answer("can it read gstr 9")
+        text = reply["text"].lower()
+        self.assertIn("not read", text)
+        self.assertIn("tds", text)
+
+
 class EscalationSummaryTests(unittest.TestCase):
     def test_summary_uses_only_customer_words(self) -> None:
         history = [
