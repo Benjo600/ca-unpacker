@@ -89,6 +89,20 @@ test("duplicate counts use files, not deduplicated display names", async () => {
 });
 
 test("a cancelled import never becomes a duplicate-only success message", async () => {
-  const result = await runDuplicateImport([{ name: "previous.pdf" }], { status: "cancelled" });
+  const result = await runDuplicateImport([{ name: "previous.pdf" }], {
+    status: "cancelled", intake_duplicate_count: 1,
+  });
   assert.equal(result.text, "standard terminal status");
+});
+
+test("a new import reports the exact total and labels capped names as examples", async () => {
+  const names = Array.from({ length: 50 }, () => ({ name: "same-name.pdf", of: "retained.pdf" }));
+  const result = await runDuplicateImport(names, { intake_duplicate_count: 55 });
+  assert.match(result.text, /Nothing new: 55 files were already/);
+  assert.match(result.notice.textContent, /^55 files were already/);
+  assert.match(result.notice.textContent, /Examples: same-name\.pdf/);
+  for (const invalid of [null, 49, "55", 55.5]) {
+    const fallback = await runDuplicateImport(names, { intake_duplicate_count: invalid });
+    assert.match(fallback.text, /at least 50 files/);
+  }
 });

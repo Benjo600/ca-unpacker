@@ -212,6 +212,7 @@ class DuplicateContentTests(unittest.TestCase):
         skipped = report.get("skipped_duplicates") or []
         self.assertEqual([item["name"] for item in skipped], ["statement_b.pdf"])
         self.assertEqual(skipped[0]["of"], "statement_a.pdf")
+        self.assertEqual(report["intake_duplicate_count"], 1)
 
     def test_reimporting_the_same_folder_does_not_double_totals(self) -> None:
         from apps.engine.dump import get_job, ingest_paths, list_period_files, start_job
@@ -250,6 +251,51 @@ class DuplicateContentTests(unittest.TestCase):
         skipped = report.get("skipped_duplicates") or []
         self.assertEqual([item["name"] for item in skipped], ["statement.pdf"])
         self.assertEqual(report.get("intake_accepted_count"), 0)
+
+    def test_reopened_job_reports_all_duplicates_above_the_sample_limit(self) -> None:
+        from apps.engine.db import reset_engine
+        from apps.engine.dump import get_job, ingest_paths, list_period_files, start_job
+
+        period_id = self._period()["id"]
+        root = Path(self._tmp.name)
+        original = root / "original.pdf"
+        original.write_bytes(pdf_with_text([
+            "HDFC Bank Statement",
+            "Account Number 50100123456789",
+            "IFSC HDFC0001234",
+            "Opening Balance 1,000.00",
+            "01/07/2026 UPI 100.00 1,100.00",
+            "Closing Balance 1,100.00",
+        ]))
+        first_job = start_job(period_id)
+        ingest_paths(first_job["id"], [str(original)])
+        self.assertEqual(get_job(first_job["id"])["intake_duplicate_count"], 0)
+        before = list_period_files(period_id)
+        self.assertEqual(len(before), 1)
+
+        folder = root / "re-drop"
+        for i in range(55):
+            subfolder = folder / str(i)
+            subfolder.mkdir(parents=True)
+            (subfolder / "same-name.pdf").write_bytes(original.read_bytes())
+
+        job = start_job(period_id)
+        with patch("apps.engine.auth.record_usage") as charge:
+            ingest_paths(job["id"], [str(folder)])
+            charge.assert_not_called()
+        reset_engine()
+        reopened = get_job(job["id"])
+        self.assertIn(reopened["status"], {"done", "done_with_warnings"})
+        self.assertEqual(reopened["intake_discovered_count"], 55)
+        self.assertEqual(reopened["intake_duplicate_count"], 55)
+        self.assertEqual(reopened["intake_accepted_count"], 0)
+        self.assertEqual(len(reopened["skipped_duplicates"]), 50)
+        self.assertEqual(
+            {item["name"] for item in reopened["skipped_duplicates"]}, {"same-name.pdf"},
+        )
+        after = list_period_files(period_id)
+        self.assertEqual([(row["id"], row["parse_row_count"]) for row in before],
+                         [(row["id"], row["parse_row_count"]) for row in after])
 
     def test_a_readme_is_named_in_the_import_outcome_not_dropped(self) -> None:
         from apps.engine.dump import get_job, ingest_paths, list_period_files, start_job
