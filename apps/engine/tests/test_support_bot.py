@@ -43,7 +43,7 @@ class CommonQuestionTests(unittest.TestCase):
     CASES = [
         ("how do I upload documents", "uploading-documents"),
         ("what formats do you support", "supported-formats"),
-        ("can it read a scanned pdf", "pdf-support"),
+        ("can it read a scanned pdf", "scanned-documents"),
         ("is my data safe", "data-privacy"),
         ("how do I add a client", "adding-client"),
         ("how do I download the excel", "exporting-results"),
@@ -391,6 +391,62 @@ class ClarificationTests(unittest.TestCase):
         reply = answer("how do I upload documents")
         self.assertEqual(reply["confidence"], "high")
         self.assertEqual(reply["suggestions"], [])
+
+
+class ExpandedCoverageTests(unittest.TestCase):
+    """Business and account questions customers actually ask, now answered."""
+
+    CASES = [
+        ("who is this for", "who-is-it-for"),
+        ("is this accounting software", "not-accounting-software"),
+        ("does it do bookkeeping", "not-accounting-software"),
+        ("does it file my gst return", "not-accounting-software"),
+        ("is it a tally replacement", "not-accounting-software"),
+        ("does it work without internet", "works-offline"),
+        ("is my data uploaded to the cloud", "data-privacy"),
+        ("can my whole firm use it", "firm-and-sharing"),
+        ("can my staff use it", "firm-and-sharing"),
+        ("where can i see my usage", "see-my-usage"),
+        ("how many files have i used", "see-my-usage"),
+        ("how do i cancel my subscription", "cancel-refund-trial"),
+        ("do you offer refunds", "cancel-refund-trial"),
+        ("is there a free trial", "cancel-refund-trial"),
+        ("why does it say needs review", "extraction-review"),
+        ("why are rows missing", "extraction-review"),
+        ("the date is wrong", "extraction-review"),
+        ("where do i see last month", "creating-month"),
+        ("how do i delete a client", "adding-client"),
+        ("how many clients can i add", "adding-client"),
+        ("can it read heic photos", "scanned-documents"),
+        ("can i export to csv", "exporting-results"),
+        ("how do i send the pack to a client", "exporting-results"),
+        ("how do i reset my password", "account-signin"),
+        ("what is the maximum file size", "upload-limits"),
+        ("what file types can i upload", "supported-formats"),
+        ("my upload is stuck", "failed-upload"),
+        ("do you have a phone number", "contact-human"),
+        ("where do i report a bug", "contact-human"),
+        ("how do i request a feature", "contact-human"),
+    ]
+
+    def test_each_expanded_question_lands_on_its_topic(self) -> None:
+        for question, topic in self.CASES:
+            reply = answer(question)
+            self.assertEqual(reply["topic"], topic, f"{question}: {reply}")
+            self.assertIn(reply["confidence"], ("high", "medium"), question)
+
+    def test_a_question_of_stopwords_matches_an_exact_listed_question(self) -> None:
+        # "who is this for" has no content words to rank, so it is matched by
+        # the listed question itself rather than silently falling back.
+        reply = answer("who is this for")
+        self.assertEqual(reply["topic"], "who-is-it-for")
+        self.assertEqual(reply["confidence"], "high")
+
+    def test_every_entry_still_names_a_source_and_stays_honest(self) -> None:
+        for entry in knowledge.load_entries():
+            self.assertTrue(entry.source, entry.id)
+            self.assertNotIn("coming soon", entry.answer.lower(), entry.id)
+            self.assertNotIn("we will add", entry.answer.lower(), entry.id)
 
 
 class EscalationSummaryTests(unittest.TestCase):

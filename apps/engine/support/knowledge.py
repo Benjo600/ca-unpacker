@@ -304,11 +304,17 @@ def search(
     extra_tokens: Iterable[str] = (),
 ) -> list[Match]:
     """Rank entries for a question. Empty input returns no matches."""
+    original = normalise(question)
     tokens = tokenise(question)
     tokens.extend(token for token in extra_tokens if token not in tokens)
     if not tokens:
+        # A question made only of stopwords ("who is this for") has no content
+        # words to rank, but it can still be a listed question word for word.
+        # An exact match is the strongest evidence there is.
+        for entry in load_entries():
+            if any(original == normalise(listed) for listed in entry.questions):
+                return [Match(entry, HIGH)]
         return []
-    original = normalise(question)
     scored = [
         Match(entry, _score(entry, tokens, original, context_id))
         for entry in load_entries()

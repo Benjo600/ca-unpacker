@@ -5,7 +5,13 @@
     {
       "id": "what-is-ca-unpacker",
       "title": "What CA Unpacker does",
-      "tags": ["product", "overview", "about", "what is", "purpose"],
+      "tags": [
+        "product",
+        "overview",
+        "about",
+        "what is",
+        "purpose"
+      ],
       "questions": [
         "what is ca unpacker",
         "what does this app do",
@@ -13,17 +19,31 @@
         "what is this software",
         "tell me about the app",
         "explain ca unpacker",
-        "what can ca unpacker do"
+        "what can ca unpacker do",
+        "how is it different from other tools",
+        "what makes it different",
+        "what is the difference from other tools"
       ],
-      "answer": "CA Unpacker turns a CA client's monthly document dump into GST-ready Excel packs. You point it at a folder of bank statements, invoices, GST returns and accounting exports; it reads them on your own PC, checks the numbers, and writes organised workbooks you can use or hand to the client. Nothing is uploaded: all reading and checking happens locally. The app needs an internet connection only for sign-in, plan checks and updates.",
+      "answer": "CA Unpacker turns a CA client's monthly document dump into GST-ready Excel packs. You point it at a folder of bank statements, invoices, GST returns and accounting exports; it reads them on your own PC, checks the numbers, and writes organised workbooks you can use or hand to the client. Nothing is uploaded: all reading and checking happens locally. The app needs an internet connection only for sign-in, plan checks and updates. It is not a comparison of other products: it does one job — reading a client's document dump and preparing checked Excel packs — rather than bookkeeping, filing or reporting.",
       "steps": [],
-      "related": ["getting-started", "uploading-documents", "data-privacy"],
+      "related": [
+        "getting-started",
+        "uploading-documents",
+        "data-privacy"
+      ],
       "source": "AGENTS.md"
     },
     {
       "id": "getting-started",
       "title": "Open the desk for the first time",
-      "tags": ["setup", "first run", "start", "begin", "firm", "output folder"],
+      "tags": [
+        "setup",
+        "first run",
+        "start",
+        "begin",
+        "firm",
+        "output folder"
+      ],
       "questions": [
         "how do I start",
         "first time setup",
@@ -38,40 +58,77 @@
         "Choose an output folder the app is allowed to write to.",
         "Press 'Open the desk'."
       ],
-      "related": ["adding-client", "creating-month", "account-signin"],
+      "related": [
+        "adding-client",
+        "creating-month",
+        "account-signin"
+      ],
       "source": "apps/ui/index.html"
     },
     {
       "id": "adding-client",
       "title": "Add a client",
-      "tags": ["client", "add client", "new client", "create client", "gstin"],
+      "tags": [
+        "client",
+        "add client",
+        "new client",
+        "create client",
+        "gstin",
+        "delete client",
+        "rename",
+        "remove"
+      ],
       "questions": [
         "how do I add a client",
         "create a new client",
         "where do I enter the gstin",
         "how do I add a customer",
-        "client profile"
+        "client profile",
+        "how do i delete a client",
+        "how do i remove a client",
+        "how do i rename a client",
+        "can i change a client name",
+        "how many clients can i add",
+        "is there a client limit"
       ],
-      "answer": "Use the client list on the left of the desk and add a client with their name. A GSTIN is optional; when you give one, it is checked for the correct format. The client profile also records the client type, which changes the tolerances the reconciliation uses. You can edit the profile later without losing any documents.",
+      "answer": "Use the client list on the left of the desk and add a client with their name. A GSTIN is optional; when you give one, it is checked for the correct format. The client profile also records the client type, which changes the tolerances the reconciliation uses. You can edit the profile later without losing any documents. To remove a client, use the delete action on its row in the desk; deleting asks you to confirm first. There is no rename action, so a wrong name is corrected by creating the client again — contact support if you need records moved rather than re-added. There is no separate client limit in the app; your plan limits how many files are imported each month.",
       "steps": [
         "On the desk, find the client list.",
         "Add a client and type the name.",
         "Add the GSTIN if the client has one.",
         "Save; the client appears in the list."
       ],
-      "related": ["creating-month", "reconciliation", "uploading-documents"],
+      "related": [
+        "creating-month",
+        "reconciliation",
+        "uploading-documents"
+      ],
       "source": "apps/engine/clients.py"
     },
     {
       "id": "creating-month",
       "title": "Create a month for a client",
-      "tags": ["month", "period", "new month", "create period"],
+      "tags": [
+        "month",
+        "period",
+        "new month",
+        "create period",
+        "last month",
+        "reopen",
+        "delete month",
+        "history"
+      ],
       "questions": [
         "how do I create a month",
         "how do I add a period",
         "start a new month",
         "where do I put this month's files",
-        "create period"
+        "create period",
+        "where do i see last month",
+        "how do i reopen a month",
+        "how do i delete a month",
+        "can i delete a period",
+        "how do i go back to an earlier month"
       ],
       "answer": "Each month (the app calls it a period) is a separate folder of work. Pick the client, create a month with a label such as 'Nov 2026', and drop that month's documents into it. Months keep their own documents, results, decisions and pack history, so two months of the same client never mix.",
       "steps": [
@@ -79,13 +136,24 @@
         "Create a month and give it a label.",
         "Open that month to see its document area."
       ],
-      "related": ["uploading-documents", "adding-client", "exporting-results"],
+      "related": [
+        "uploading-documents",
+        "adding-client",
+        "exporting-results"
+      ],
       "source": "apps/engine/library.py"
     },
     {
       "id": "uploading-documents",
       "title": "Upload documents",
-      "tags": ["upload", "import", "drop", "drag", "folder", "add files"],
+      "tags": [
+        "upload",
+        "import",
+        "drop",
+        "drag",
+        "folder",
+        "add files"
+      ],
       "questions": [
         "how do I upload documents",
         "how do I import files",
@@ -100,29 +168,58 @@
         "Check the preflight list of files and warnings.",
         "Start the import and wait for the progress to finish."
       ],
-      "related": ["upload-limits", "supported-formats", "failed-upload"],
+      "related": [
+        "upload-limits",
+        "supported-formats",
+        "failed-upload"
+      ],
       "source": "apps/ui/app.js"
     },
     {
       "id": "upload-limits",
       "title": "Upload limits",
-      "tags": ["limit", "size", "400", "100 mb", "too many files", "large"],
+      "tags": [
+        "limit",
+        "size",
+        "400",
+        "100 mb",
+        "too many files",
+        "large",
+        "maximum",
+        "how many"
+      ],
       "questions": [
         "how many files can I upload",
         "what is the file size limit",
         "why is there a file limit",
         "can I upload a huge folder",
-        "maximum number of documents"
+        "maximum number of documents",
+        "what is the maximum file size",
+        "is there a size limit",
+        "how many files at once",
+        "how big can a file be"
       ],
       "answer": "A folder import reads up to 400 documents at a time, and a single document can be up to 100 MB. Anything larger is refused with a reason rather than quietly skipped. Split a bigger dump into two months or two imports. ZIP, TAR and GZIP archives are expanded at import, but an archive inside an archive is not opened.",
       "steps": [],
-      "related": ["uploading-documents", "archives", "failed-upload"],
+      "related": [
+        "uploading-documents",
+        "archives",
+        "failed-upload"
+      ],
       "source": "apps/engine/dump.py"
     },
     {
       "id": "archives",
       "title": "ZIP, TAR and GZIP files",
-      "tags": ["zip", "archive", "tar", "gzip", "gz", "compressed", "extract"],
+      "tags": [
+        "zip",
+        "archive",
+        "tar",
+        "gzip",
+        "gz",
+        "compressed",
+        "extract"
+      ],
       "questions": [
         "can I upload a zip file",
         "does it open archives",
@@ -132,13 +229,27 @@
       ],
       "answer": "ZIP, TAR, TAR.GZ and plain GZIP archives are expanded when you import, and the documents inside are imported normally. Member names are flattened for safety, and there are limits on member count and unpacked size. Archives inside archives are refused on purpose, and encrypted archive members need to be unpacked by you first. RAR is not supported.",
       "steps": [],
-      "related": ["upload-limits", "supported-formats", "failed-upload"],
+      "related": [
+        "upload-limits",
+        "supported-formats",
+        "failed-upload"
+      ],
       "source": "apps/engine/archives.py"
     },
     {
       "id": "supported-formats",
       "title": "Supported document formats",
-      "tags": ["formats", "supported", "file types", "pdf", "excel", "csv", "xml", "images"],
+      "tags": [
+        "formats",
+        "supported",
+        "file types",
+        "pdf",
+        "excel",
+        "csv",
+        "xml",
+        "images",
+        "extensions"
+      ],
       "questions": [
         "what file formats are supported",
         "which documents can I upload",
@@ -146,17 +257,33 @@
         "which formats does ca unpacker support",
         "does it support pdf",
         "can it read excel",
-        "supported file types"
+        "supported file types",
+        "what file types can i upload",
+        "which files are supported",
+        "what formats are supported",
+        "can i upload email files",
+        "does it read eml or msg files"
       ],
       "answer": "Supported input: PDF (text and scanned), images (JPG, PNG, TIFF, TIF, BMP, WEBP), Excel (XLSX, XLS, XLSM, XLSB, ODS), CSV and TSV, XML (Tally daybook and vouchers), Word (DOCX, DOC, DOCM, RTF, ODT), PowerPoint (PPT, PPTX), and ZIP, TAR or GZIP archives. HEIC photos and RAR archives are not supported. Formats the reader cannot handle are reported as unsupported instead of being guessed at.",
       "steps": [],
-      "related": ["pdf-support", "excel-csv-xml", "scanned-documents", "office-documents"],
+      "related": [
+        "pdf-support",
+        "excel-csv-xml",
+        "scanned-documents",
+        "office-documents"
+      ],
       "source": "docs/COVERAGE-MATRIX.md"
     },
     {
       "id": "pdf-support",
       "title": "PDF files",
-      "tags": ["pdf", "text pdf", "scanned pdf", "mixed pdf", "multi page"],
+      "tags": [
+        "pdf",
+        "text pdf",
+        "scanned pdf",
+        "mixed pdf",
+        "multi page"
+      ],
       "questions": [
         "does it read pdf files",
         "can it read a scanned pdf",
@@ -166,29 +293,57 @@
       ],
       "answer": "Yes. Text PDFs are read directly; image-only PDFs go through the built-in OCR reader; a mixed PDF is handled page by page, preferring the text layer where it exists. Multi-page, landscape and rotated pages are read. Very low resolution scans and heavily skewed pages are the weak spots, so a crisp 200-300 dpi scan gives the best result.",
       "steps": [],
-      "related": ["scanned-documents", "password-pdf", "ocr-problems"],
+      "related": [
+        "scanned-documents",
+        "password-pdf",
+        "ocr-problems"
+      ],
       "source": "apps/engine/pdf_extract.py"
     },
     {
       "id": "scanned-documents",
       "title": "Scanned PDFs and photos",
-      "tags": ["scan", "ocr", "image", "photo", "jpg", "png", "tiff", "camera"],
+      "tags": [
+        "scan",
+        "ocr",
+        "image",
+        "photo",
+        "jpg",
+        "png",
+        "tiff",
+        "camera",
+        "heic"
+      ],
       "questions": [
         "can it read scanned documents",
         "does it use ocr",
         "can I upload a photo of an invoice",
         "is ocr offline",
-        "scanned bank statement"
+        "scanned bank statement",
+        "can it read heic photos",
+        "can it read photos from my phone",
+        "can it read a jpg",
+        "can it read a camera photo"
       ],
       "answer": "Scans are read with a local OCR engine that runs on your PC; the image is never uploaded. JPG, PNG, TIFF, TIF, BMP and WEBP work, and camera photos are straightened and cleaned up first. OCR is good on printed text and tables but does not read handwriting, stamps or signatures; those are reported as low confidence rather than guessed.",
       "steps": [],
-      "related": ["pdf-support", "ocr-problems", "supported-formats"],
+      "related": [
+        "pdf-support",
+        "ocr-problems",
+        "supported-formats"
+      ],
       "source": "apps/engine/ocr.py"
     },
     {
       "id": "password-pdf",
       "title": "Password-protected PDFs",
-      "tags": ["password", "protected", "locked", "encrypted", "cannot open"],
+      "tags": [
+        "password",
+        "protected",
+        "locked",
+        "encrypted",
+        "cannot open"
+      ],
       "questions": [
         "how do I open a password protected pdf",
         "my pdf asks for a password",
@@ -202,13 +357,25 @@
         "When the app says the document is locked, type the password.",
         "If the password is wrong, the app says so; try the correct one."
       ],
-      "related": ["pdf-support", "failed-upload"],
+      "related": [
+        "pdf-support",
+        "failed-upload"
+      ],
       "source": "apps/engine/pdf_passwords.py"
     },
     {
       "id": "excel-csv-xml",
       "title": "Excel, CSV and XML files",
-      "tags": ["excel", "xlsx", "xls", "csv", "tsv", "xml", "spreadsheet", "delimiter"],
+      "tags": [
+        "excel",
+        "xlsx",
+        "xls",
+        "csv",
+        "tsv",
+        "xml",
+        "spreadsheet",
+        "delimiter"
+      ],
       "questions": [
         "can it read excel files",
         "does it support csv",
@@ -218,13 +385,24 @@
       ],
       "answer": "XLSX, XLS, XLSM, XLSB and ODS work through the spreadsheet reader. CSV and TSV are read with automatic delimiter detection (comma, semicolon, tab or pipe) and sensible encoding fallbacks, so Zoho and SAP exports both read correctly. Tally daybook XML and voucher XML are read too. A formula with no saved value comes out blank, because the app reads the stored value, not the calculation.",
       "steps": [],
-      "related": ["tally-workflow", "zoho-books", "sap-workflow"],
+      "related": [
+        "tally-workflow",
+        "zoho-books",
+        "sap-workflow"
+      ],
       "source": "docs/COVERAGE-MATRIX.md"
     },
     {
       "id": "bank-statements",
       "title": "Bank statements",
-      "tags": ["bank", "statement", "transactions", "savings", "current account", "balance"],
+      "tags": [
+        "bank",
+        "statement",
+        "transactions",
+        "savings",
+        "current account",
+        "balance"
+      ],
       "questions": [
         "does it read bank statements",
         "how are bank transactions extracted",
@@ -234,13 +412,25 @@
       ],
       "answer": "Bank statements are read into a register: date, narration, debit, credit and running balance. Statements printed newest-first are reordered so the register reads oldest-first, and the pack says when that happened. The running balance is used to check every row; if a row cannot be supported by the balances, it is flagged for review instead of being silently accepted.",
       "steps": [],
-      "related": ["bank-not-supported", "balance-mismatch", "reconciliation"],
+      "related": [
+        "bank-not-supported",
+        "balance-mismatch",
+        "reconciliation"
+      ],
       "source": "apps/engine/parsers/bank/parser.py"
     },
     {
       "id": "bank-not-supported",
       "title": "Statements that are not read",
-      "tags": ["credit card", "loan", "fd", "demat", "mutual fund", "forex", "not supported"],
+      "tags": [
+        "credit card",
+        "loan",
+        "fd",
+        "demat",
+        "mutual fund",
+        "forex",
+        "not supported"
+      ],
       "questions": [
         "can it read a credit card statement",
         "does it read loan statements",
@@ -250,13 +440,24 @@
       ],
       "answer": "Credit card, loan, FD/RD, demat and mutual fund statements are not read yet; they usually land as unclassified. A payment gateway or UPI settlement report reads as a bank statement only when it has date, amount and balance columns. Forex statements are detected as multi-currency but are not converted. Being honest here is deliberate: the app does not invent rows for a document type it does not understand.",
       "steps": [],
-      "related": ["bank-statements", "unclassified-file"],
+      "related": [
+        "bank-statements",
+        "unclassified-file"
+      ],
       "source": "docs/COVERAGE-MATRIX.md"
     },
     {
       "id": "invoices",
       "title": "Invoices and bills",
-      "tags": ["invoice", "bill", "purchase", "sales", "gst", "supplier", "credit note"],
+      "tags": [
+        "invoice",
+        "bill",
+        "purchase",
+        "sales",
+        "gst",
+        "supplier",
+        "credit note"
+      ],
       "questions": [
         "does it read invoices",
         "how are invoice totals extracted",
@@ -266,13 +467,25 @@
       ],
       "answer": "Sales, purchase and tax invoices are read for number, date, supplier, customer, taxable value, tax and total. GSTIN format and the invoice arithmetic are checked, and a mismatch is flagged. Credit and debit notes are recognised but deliberately not posted as purchases; the app reports them so you can handle the note yourself.",
       "steps": [],
-      "related": ["gst-returns", "reconciliation", "extraction-review"],
+      "related": [
+        "gst-returns",
+        "reconciliation",
+        "extraction-review"
+      ],
       "source": "apps/engine/parsers/invoice.py"
     },
     {
       "id": "gst-returns",
       "title": "GST returns (2B, 1, 3B, 2A)",
-      "tags": ["gstr", "2b", "3b", "gstr-1", "gstr-2a", "gst return", "portal"],
+      "tags": [
+        "gstr",
+        "2b",
+        "3b",
+        "gstr-1",
+        "gstr-2a",
+        "gst return",
+        "portal"
+      ],
       "questions": [
         "can it read gstr 2b",
         "does it support gstr 1",
@@ -282,13 +495,23 @@
       ],
       "answer": "GSTR-2B, GSTR-1 and GSTR-3B are read, and GSTR-2A is read into its own provisional workbook. A 2A is never substituted for a settled 2B. Every row keeps its GSTIN, invoice number and tax split so the reconciliation can match it against your books. GSTR-9 and 9C are not read.",
       "steps": [],
-      "related": ["reconciliation", "invoices", "supported-formats"],
+      "related": [
+        "reconciliation",
+        "invoices",
+        "supported-formats"
+      ],
       "source": "apps/engine/parsers/gstr.py"
     },
     {
       "id": "tally-workflow",
       "title": "Tally files",
-      "tags": ["tally", "daybook", "voucher", "xml", "export to tally"],
+      "tags": [
+        "tally",
+        "daybook",
+        "voucher",
+        "xml",
+        "export to tally"
+      ],
       "questions": [
         "does it support tally",
         "does it work with tally",
@@ -299,13 +522,23 @@
       ],
       "answer": "Tally is read, not written. A Tally daybook or voucher XML export is read as a ledger with dates, parties, amounts and narrations, and it can be reconciled against a bank statement. There is no Tally export yet, so the output stays in Excel. If a Tally XML file comes through as unclassified, check that it is a daybook or voucher export rather than a master-data export.",
       "steps": [],
-      "related": ["excel-csv-xml", "reconciliation", "export-to-accounting"],
+      "related": [
+        "excel-csv-xml",
+        "reconciliation",
+        "export-to-accounting"
+      ],
       "source": "apps/engine/parsers/tally.py"
     },
     {
       "id": "sap-workflow",
       "title": "SAP reports",
-      "tags": ["sap", "trial balance", "gl", "ledger", "sap export"],
+      "tags": [
+        "sap",
+        "trial balance",
+        "gl",
+        "ledger",
+        "sap export"
+      ],
       "questions": [
         "does it support sap",
         "does it work with sap",
@@ -316,13 +549,23 @@
       ],
       "answer": "SAP reports such as a trial balance and general ledger exports are recognised and read; opening and closing balances are kept, and total debit is checked against total credit. SAP is read only: there is no SAP export. If the trial balance totals disagree, the app flags it as a debit/credit mismatch rather than picking one side.",
       "steps": [],
-      "related": ["tally-workflow", "reconciliation", "export-to-accounting"],
+      "related": [
+        "tally-workflow",
+        "reconciliation",
+        "export-to-accounting"
+      ],
       "source": "apps/engine/parsers/sap/reports.py"
     },
     {
       "id": "zoho-books",
       "title": "Zoho Books exports",
-      "tags": ["zoho", "zoho books", "purchase register", "sales register", "csv export"],
+      "tags": [
+        "zoho",
+        "zoho books",
+        "purchase register",
+        "sales register",
+        "csv export"
+      ],
       "questions": [
         "does it read zoho books",
         "does it work with zoho",
@@ -333,13 +576,25 @@
       ],
       "answer": "Zoho Books purchase and sales registers exported as CSV are read as registers, with the same CSV handling as any other export. Zoho is read only; there is no Zoho export. A Zoho export that fails usually has a header row the app cannot name, so check that the first row holds column titles.",
       "steps": [],
-      "related": ["excel-csv-xml", "reconciliation"],
+      "related": [
+        "excel-csv-xml",
+        "reconciliation"
+      ],
       "source": "apps/engine/parsers/zoho.py"
     },
     {
       "id": "office-documents",
       "title": "Word and PowerPoint documents",
-      "tags": ["word", "docx", "doc", "rtf", "odt", "powerpoint", "ppt", "office"],
+      "tags": [
+        "word",
+        "docx",
+        "doc",
+        "rtf",
+        "odt",
+        "powerpoint",
+        "ppt",
+        "office"
+      ],
       "questions": [
         "does it read word documents",
         "can it read docx",
@@ -349,13 +604,22 @@
       ],
       "answer": "DOCX, DOC, DOCM, RTF and ODT are read as text with tables flattened into rows, which is enough to find the amounts in a letter or a statement. PowerPoint files (PPT, PPTX, PPTM, PPS, ODP) are read for text only; slide positions are ignored. A scanned page inside an office file is refused with a reason rather than uploaded anywhere.",
       "steps": [],
-      "related": ["supported-formats", "pdf-support"],
+      "related": [
+        "supported-formats",
+        "pdf-support"
+      ],
       "source": "apps/engine/parsers/office.py"
     },
     {
       "id": "unclassified-file",
       "title": "A file came through as unclassified",
-      "tags": ["unclassified", "unknown", "not recognised", "wrong type", "override"],
+      "tags": [
+        "unclassified",
+        "unknown",
+        "not recognised",
+        "wrong type",
+        "override"
+      ],
       "questions": [
         "why is my file unclassified",
         "the app does not recognise my document",
@@ -369,19 +633,39 @@
         "If the document type is recognised but wrong, override the type.",
         "Re-read the month so the new type is used."
       ],
-      "related": ["supported-formats", "extraction-review", "ocr-problems"],
+      "related": [
+        "supported-formats",
+        "extraction-review",
+        "ocr-problems"
+      ],
       "source": "apps/engine/classifier.py"
     },
     {
       "id": "extraction-review",
       "title": "Reviewing extracted figures",
-      "tags": ["needs review", "review", "approve", "reject", "wrong amount", "correction"],
+      "tags": [
+        "needs review",
+        "review",
+        "approve",
+        "reject",
+        "wrong amount",
+        "correction",
+        "missing rows",
+        "wrong date",
+        "narration"
+      ],
       "questions": [
         "what does needs review mean",
         "how do I correct an extracted amount",
         "how do I approve a row",
         "a value is wrong",
-        "can I edit extracted data"
+        "can I edit extracted data",
+        "why does it say needs review",
+        "why are rows missing",
+        "the date is wrong",
+        "the narration is cut",
+        "the figures look wrong",
+        "some transactions are missing"
       ],
       "answer": "A file marked 'needs review' was read, but something did not add up: a missing total, a balance that does not follow, or a field the reader was unsure about. Open the file to see that row against the original page. You can approve or reject an invented row, override the document type, and record a decision with a reason; the decision is kept with the month and is not overwritten by a later re-read.",
       "steps": [
@@ -390,13 +674,24 @@
         "Approve, reject, or override the document type.",
         "Re-read the month if the type changed."
       ],
-      "related": ["understanding-errors", "unclassified-file", "balance-mismatch"],
+      "related": [
+        "understanding-errors",
+        "unclassified-file",
+        "balance-mismatch"
+      ],
       "source": "apps/engine/file_review.py"
     },
     {
       "id": "reconciliation",
       "title": "Reconciliation",
-      "tags": ["reconciliation", "reconcile", "match", "2b vs books", "tolerance", "exceptions"],
+      "tags": [
+        "reconciliation",
+        "reconcile",
+        "match",
+        "2b vs books",
+        "tolerance",
+        "exceptions"
+      ],
       "questions": [
         "how does reconciliation work",
         "how do I reconcile 2b with purchase register",
@@ -412,19 +707,37 @@
         "Set the day and amount tolerance if the defaults do not fit.",
         "Work through the exceptions and record a decision on each."
       ],
-      "related": ["bank-statements", "gst-returns", "exporting-results"],
+      "related": [
+        "bank-statements",
+        "gst-returns",
+        "exporting-results"
+      ],
       "source": "apps/engine/recon_engine.py"
     },
     {
       "id": "exporting-results",
       "title": "Export and download results",
-      "tags": ["export", "download", "excel", "output", "pack", "save", "pdf report"],
+      "tags": [
+        "export",
+        "download",
+        "excel",
+        "output",
+        "pack",
+        "save",
+        "pdf report",
+        "csv",
+        "client"
+      ],
       "questions": [
         "how do I download the results",
         "where are my excel files",
         "how do I export the reconciliation",
         "where is the output folder",
-        "can I get a pdf report"
+        "can I get a pdf report",
+        "can i export to csv",
+        "can i export to excel",
+        "how do i send the pack to a client",
+        "where do i find the excel files"
       ],
       "answer": "Finished workbooks are written to the output folder you chose in setup, and every month keeps a pack history so you can open an earlier version. From the month you can open the pack folder, open a single workbook, and export reconciliation exceptions and an audit summary. Reconciliation exports are Excel workbooks plus a PDF report. There is no CSV export.",
       "steps": [
@@ -432,13 +745,23 @@
         "Open the pack folder or a single workbook.",
         "For reconciliation, use Export to write the exceptions workbook or audit summary."
       ],
-      "related": ["export-to-accounting", "creating-month", "reconciliation"],
+      "related": [
+        "export-to-accounting",
+        "creating-month",
+        "reconciliation"
+      ],
       "source": "apps/engine/pack/"
     },
     {
       "id": "export-to-accounting",
       "title": "Writing back to Tally, SAP or Zoho",
-      "tags": ["export to tally", "export to sap", "export to zoho", "import back", "accounting package"],
+      "tags": [
+        "export to tally",
+        "export to sap",
+        "export to zoho",
+        "import back",
+        "accounting package"
+      ],
       "questions": [
         "can it export to tally",
         "can I export to tally",
@@ -450,13 +773,24 @@
       ],
       "answer": "Not yet. CA Unpacker reads Tally, SAP and Zoho exports, but it does not write data back to them. Results come out as Excel workbooks, which you can import into your accounting package yourself. Saying this plainly matters: the app will not pretend an export exists.",
       "steps": [],
-      "related": ["exporting-results", "tally-workflow", "sap-workflow"],
+      "related": [
+        "exporting-results",
+        "tally-workflow",
+        "sap-workflow"
+      ],
       "source": "docs/COVERAGE-MATRIX.md"
     },
     {
       "id": "understanding-errors",
       "title": "Understanding processing errors",
-      "tags": ["error", "failed", "reason", "outcome", "warning", "why did it fail"],
+      "tags": [
+        "error",
+        "failed",
+        "reason",
+        "outcome",
+        "warning",
+        "why did it fail"
+      ],
       "questions": [
         "what does failed mean",
         "why did processing fail",
@@ -466,20 +800,35 @@
       ],
       "answer": "Every file ends with an outcome and a plain reason. Processed means rows came out and the checks passed. Needs review means rows came out but something did not add up. Unclassified means the app could not tell what the document was. Failed means the file could not be read at all, and the reason says why (damaged, locked, unsupported, too large). A warning does not stop the rest of the month, and the import summary counts every outcome exactly once.",
       "steps": [],
-      "related": ["failed-upload", "extraction-review", "ocr-problems"],
+      "related": [
+        "failed-upload",
+        "extraction-review",
+        "ocr-problems"
+      ],
       "source": "apps/engine/outcomes.py"
     },
     {
       "id": "failed-upload",
       "title": "Troubleshoot a failed upload",
-      "tags": ["failed upload", "upload not working", "cannot import", "stuck", "nothing happens"],
+      "tags": [
+        "failed upload",
+        "upload not working",
+        "cannot import",
+        "stuck",
+        "nothing happens",
+        "unsupported"
+      ],
       "questions": [
         "my upload failed",
         "why did my upload fail",
         "import is not working",
         "nothing happens when I choose files",
         "the import is stuck",
-        "files will not import"
+        "files will not import",
+        "my upload is stuck",
+        "the upload button does nothing",
+        "it says unsupported file",
+        "the file will not import"
       ],
       "answer": "Start with the file's own reason: it is shown beside the file and in the import summary. Then check the three usual causes: the file is larger than 100 MB, the folder holds more than 400 documents, or the document is locked with a password. If the whole import refused to start, check that you are signed in and that the output folder still exists and is writable.",
       "steps": [
@@ -489,13 +838,23 @@
         "If every file fails, check sign-in and that the output folder exists.",
         "Try importing the single file into a fresh month to isolate it."
       ],
-      "related": ["understanding-errors", "upload-limits", "password-pdf"],
+      "related": [
+        "understanding-errors",
+        "upload-limits",
+        "password-pdf"
+      ],
       "source": "apps/engine/dump.py"
     },
     {
       "id": "balance-mismatch",
       "title": "A bank balance does not match",
-      "tags": ["balance", "not matching", "difference", "running balance", "off by"],
+      "tags": [
+        "balance",
+        "not matching",
+        "difference",
+        "running balance",
+        "off by"
+      ],
       "questions": [
         "the bank balance is wrong",
         "balance check failed",
@@ -510,13 +869,24 @@
         "Check the debit/credit direction and the amount.",
         "Ask the client for missing pages if the statement jumps."
       ],
-      "related": ["bank-statements", "extraction-review", "understanding-errors"],
+      "related": [
+        "bank-statements",
+        "extraction-review",
+        "understanding-errors"
+      ],
       "source": "apps/engine/validators/balance.py"
     },
     {
       "id": "ocr-problems",
       "title": "OCR is not reading a scan well",
-      "tags": ["ocr", "scan quality", "blurry", "not reading", "wrong text", "low confidence"],
+      "tags": [
+        "ocr",
+        "scan quality",
+        "blurry",
+        "not reading",
+        "wrong text",
+        "low confidence"
+      ],
       "questions": [
         "ocr is not working",
         "the scan is blurry",
@@ -530,13 +900,23 @@
         "Make sure the page is straight and fully in frame.",
         "Import the better file and compare the row with the page."
       ],
-      "related": ["scanned-documents", "extraction-review", "supported-formats"],
+      "related": [
+        "scanned-documents",
+        "extraction-review",
+        "supported-formats"
+      ],
       "source": "apps/engine/ocr.py"
     },
     {
       "id": "slow-processing",
       "title": "Processing is slow",
-      "tags": ["slow", "takes long", "performance", "freezing", "hang"],
+      "tags": [
+        "slow",
+        "takes long",
+        "performance",
+        "freezing",
+        "hang"
+      ],
       "questions": [
         "why is it so slow",
         "processing is taking forever",
@@ -550,13 +930,23 @@
         "Let the import finish rather than starting a second one.",
         "If it is genuinely stuck, cancel and import in smaller batches."
       ],
-      "related": ["ocr-problems", "upload-limits", "failed-upload"],
+      "related": [
+        "ocr-problems",
+        "upload-limits",
+        "failed-upload"
+      ],
       "source": "docs/PERF-NOTES-2026-12-03.md"
     },
     {
       "id": "app-wont-start",
       "title": "The app will not start or open",
-      "tags": ["wont start", "crash", "does not open", "blank screen", "update"],
+      "tags": [
+        "wont start",
+        "crash",
+        "does not open",
+        "blank screen",
+        "update"
+      ],
       "questions": [
         "the app will not open",
         "ca unpacker crashed",
@@ -571,19 +961,34 @@
         "Check the Profile panel for an available update.",
         "If it still fails, use 'Contact support' in this chat."
       ],
-      "related": ["contact-human", "account-signin", "data-privacy"],
+      "related": [
+        "contact-human",
+        "account-signin",
+        "data-privacy"
+      ],
       "source": "apps/desktop/app.py"
     },
     {
       "id": "account-signin",
       "title": "Sign-in problems",
-      "tags": ["sign in", "login", "password", "forgot password", "signed out", "email"],
+      "tags": [
+        "sign in",
+        "login",
+        "password",
+        "forgot password",
+        "signed out",
+        "email",
+        "reset"
+      ],
       "questions": [
         "I cannot sign in",
         "forgot my password",
         "it says email or password is incorrect",
         "why am I signed out",
-        "create an account"
+        "create an account",
+        "how do i reset my password",
+        "how do i change my email",
+        "forgot password"
       ],
       "answer": "Sign in with the email and password you registered. 'Email or password is incorrect' means the pair did not match; use 'Forgot password' to get a reset link. You can stay signed in offline for up to seven days, then the app asks you to reconnect to verify your plan. Your client documents are not affected by signing out; they stay on this PC.",
       "steps": [
@@ -591,13 +996,25 @@
         "Use 'Forgot password' and follow the link.",
         "If you have no internet, reconnect to verify the plan."
       ],
-      "related": ["plan-and-quota", "data-privacy", "contact-human"],
+      "related": [
+        "plan-and-quota",
+        "data-privacy",
+        "contact-human"
+      ],
       "source": "apps/engine/auth.py"
     },
     {
       "id": "plan-and-quota",
       "title": "Plans and the monthly file limit",
-      "tags": ["plan", "quota", "limit", "starter", "pro", "upgrade", "files per month"],
+      "tags": [
+        "plan",
+        "quota",
+        "limit",
+        "starter",
+        "pro",
+        "upgrade",
+        "files per month"
+      ],
       "questions": [
         "what plans are there",
         "how many files in starter",
@@ -613,13 +1030,26 @@
         "If you are near the limit, finish the month or ask for an upgrade.",
         "Use 'Contact support' in this chat to change plan."
       ],
-      "related": ["billing", "account-signin", "contact-human"],
+      "related": [
+        "billing",
+        "account-signin",
+        "contact-human"
+      ],
       "source": "apps/engine/license.py"
     },
     {
       "id": "billing",
       "title": "Billing and payments",
-      "tags": ["billing", "payment", "invoice", "refund", "gst invoice", "charge", "price"],
+      "tags": [
+        "billing",
+        "payment",
+        "invoice",
+        "refund",
+        "gst invoice",
+        "charge",
+        "price",
+        "pay"
+      ],
       "questions": [
         "how do I pay",
         "do you give a gst invoice",
@@ -627,7 +1057,10 @@
         "what am I charged",
         "how much does it cost",
         "what is the price",
-        "payment failed"
+        "payment failed",
+        "how do i get an invoice for payment",
+        "how do i pay",
+        "where do i see my invoices"
       ],
       "answer": "Plans are billed to your firm's account, and the Profile panel names the plan in force. The app does not take card details; a payment problem is handled by the support team, so use 'Contact support' and say which plan and month you mean. Ask for a GST invoice in the same request and include your GSTIN. The chatbot cannot change a plan, charge or refund anything itself.",
       "steps": [
@@ -635,13 +1068,23 @@
         "Use 'Contact support' in this chat.",
         "Include your GSTIN if you need a tax invoice."
       ],
-      "related": ["plan-and-quota", "contact-human"],
+      "related": [
+        "plan-and-quota",
+        "contact-human"
+      ],
       "source": "apps/engine/license.py"
     },
     {
       "id": "data-privacy",
       "title": "Where your data goes",
-      "tags": ["privacy", "security", "safe", "upload to cloud", "confidential", "data"],
+      "tags": [
+        "privacy",
+        "security",
+        "safe",
+        "upload to cloud",
+        "confidential",
+        "data"
+      ],
       "questions": [
         "is my data safe",
         "does it upload my documents",
@@ -651,13 +1094,23 @@
       ],
       "answer": "Client documents never leave your PC. Reading, OCR, checking and Excel writing all happen locally, and the library lives in your own Windows user folder. The internet is used only for sign-in, plan checks, updates, and this chatbot. This assistant cannot open, read or search your files, and it never sees your client documents. Do not paste client names, bank details or document contents into chat.",
       "steps": [],
-      "related": ["what-is-ca-unpacker", "contact-human", "what-bot-can-do"],
+      "related": [
+        "what-is-ca-unpacker",
+        "contact-human",
+        "what-bot-can-do"
+      ],
       "source": "docs/PRIVACY-INCIDENT-2026-11-23.md"
     },
     {
       "id": "what-bot-can-do",
       "title": "What this assistant can help with",
-      "tags": ["help", "assistant", "what can you do", "chatbot", "bot"],
+      "tags": [
+        "help",
+        "assistant",
+        "what can you do",
+        "chatbot",
+        "bot"
+      ],
       "questions": [
         "what can you help with",
         "who are you",
@@ -667,19 +1120,41 @@
       ],
       "answer": "I am the CA Unpacker assistant, not a person. I can explain what the app does, walk you through importing and exporting, list the formats we support, explain an error or a status, help with reconciliation, and answer plan and billing questions. I cannot open your documents, change your account, or see your data. If I cannot answer confidently, I will say so and offer to pass the question to the support team.",
       "steps": [],
-      "related": ["contact-human", "data-privacy", "what-is-ca-unpacker"],
+      "related": [
+        "contact-human",
+        "data-privacy",
+        "what-is-ca-unpacker"
+      ],
       "source": "apps/engine/support/knowledge.json"
     },
     {
       "id": "contact-human",
       "title": "Contact a person",
-      "tags": ["contact", "human", "support", "agent", "email", "call", "help me"],
+      "tags": [
+        "contact",
+        "human",
+        "support",
+        "agent",
+        "email",
+        "call",
+        "help me",
+        "phone",
+        "bug",
+        "feature"
+      ],
       "questions": [
         "can I talk to a human",
         "contact support",
         "speak to someone",
         "support email",
-        "I need help from a person"
+        "I need help from a person",
+        "do you have a phone number",
+        "where do i report a bug",
+        "how do i request a feature",
+        "can you call me",
+        "how do i complain",
+        "do you train my staff",
+        "do you provide training"
       ],
       "answer": "Use 'Contact support' below the chat. It sends your question and the recent messages to our support team, and you get a reference number once it is saved. Only what you see in the chat is sent; your documents and library stay on your PC. If you are offline, the message is not sent: the app will show it so you can copy it and send it when you are back online.",
       "steps": [
@@ -688,13 +1163,22 @@
         "Add your email if you want a reply by email, and give consent.",
         "Note the reference number shown."
       ],
-      "related": ["data-privacy", "plan-and-quota", "billing"],
+      "related": [
+        "data-privacy",
+        "plan-and-quota",
+        "billing"
+      ],
       "source": "apps/engine/support/escalation.py"
     },
     {
       "id": "duplicate-files",
       "title": "Duplicate documents",
-      "tags": ["duplicate", "same file twice", "skipped", "already imported"],
+      "tags": [
+        "duplicate",
+        "same file twice",
+        "skipped",
+        "already imported"
+      ],
       "questions": [
         "why was a file skipped",
         "duplicate document",
@@ -704,13 +1188,21 @@
       ],
       "answer": "Inside one month, a file whose bytes are identical to one already imported is skipped and named in the import summary, so totals do not double. The same file in another month, or for another client, is kept as that month's own document.",
       "steps": [],
-      "related": ["uploading-documents", "understanding-errors"],
+      "related": [
+        "uploading-documents",
+        "understanding-errors"
+      ],
       "source": "apps/engine/dump.py"
     },
     {
       "id": "folder-health",
       "title": "Folder checks before you start",
-      "tags": ["folder check", "preflight", "missing documents", "what is missing"],
+      "tags": [
+        "folder check",
+        "preflight",
+        "missing documents",
+        "what is missing"
+      ],
       "questions": [
         "what does the folder check do",
         "does it tell me which documents are missing",
@@ -719,8 +1211,172 @@
       ],
       "answer": "Before a month is processed, the app can report what a normal month usually contains and what is missing: for example a bank statement with no matching ledger, or a 2B with no purchase register. These are findings, not failures, and each one links to the file that proves it, so you can ask the client for the missing document before you start.",
       "steps": [],
-      "related": ["uploading-documents", "reconciliation", "understanding-errors"],
+      "related": [
+        "uploading-documents",
+        "reconciliation",
+        "understanding-errors"
+      ],
       "source": "apps/engine/folder_health.py"
+    },
+    {
+      "id": "who-is-it-for",
+      "title": "Who CA Unpacker is for",
+      "tags": [
+        "audience",
+        "who",
+        "for",
+        "firm",
+        "practice"
+      ],
+      "questions": [
+        "who is this for",
+        "who is ca unpacker for",
+        "is this for ca firms",
+        "is it only for chartered accountants",
+        "can i use it for my own company"
+      ],
+      "answer": "It is built for chartered-accountant practices doing monthly compliance work: bank statements, purchase and sales invoices, GST returns and accounting exports for each client-month. A business can use it on its own books, but the workflow assumes a practice with several clients and repeating monthly files.",
+      "steps": [],
+      "related": [
+        "what-is-ca-unpacker",
+        "not-accounting-software",
+        "getting-started"
+      ],
+      "source": "PRODUCT.md"
+    },
+    {
+      "id": "not-accounting-software",
+      "title": "It is not accounting software",
+      "tags": [
+        "accounting",
+        "bookkeeping",
+        "ledger",
+        "gst filing",
+        "tally replacement"
+      ],
+      "questions": [
+        "is this accounting software",
+        "does it do bookkeeping",
+        "does it file my gst return",
+        "is it a tally replacement",
+        "does it prepare financial statements",
+        "does it calculate tax"
+      ],
+      "answer": "No. CA Unpacker prepares and checks the data: it reads the client's documents, validates the figures, reconciles them and writes organised Excel packs. It keeps no ledgers, passes no entries, files nothing with the GST portal and prepares no financial statements or tax computation. Those stay in your accounting software and your own professional judgement.",
+      "steps": [],
+      "related": [
+        "what-is-ca-unpacker",
+        "export-to-accounting",
+        "gst-returns"
+      ],
+      "source": "AGENTS.md"
+    },
+    {
+      "id": "works-offline",
+      "title": "It works offline — your files stay on the PC",
+      "tags": [
+        "offline",
+        "internet",
+        "cloud",
+        "upload",
+        "privacy"
+      ],
+      "questions": [
+        "does it work without internet",
+        "does it need internet",
+        "do you upload my files",
+        "is my data in the cloud",
+        "where are my files stored"
+      ],
+      "answer": "Every document is read and checked on your own PC. Client files are never uploaded: an internet connection is needed only for signing in, checking the plan and updates. Your library — documents, results and chat history — lives in the app's local data folder and disappears if you remove it.",
+      "steps": [],
+      "related": [
+        "data-privacy",
+        "what-is-ca-unpacker",
+        "account-signin"
+      ],
+      "source": "AGENTS.md"
+    },
+    {
+      "id": "firm-and-sharing",
+      "title": "One firm per PC — and sharing between staff",
+      "tags": [
+        "firm",
+        "team",
+        "users",
+        "sharing",
+        "multi-user",
+        "staff"
+      ],
+      "questions": [
+        "can my whole firm use it",
+        "can my staff use it",
+        "can two people use it at once",
+        "is it multi-user",
+        "how do i share with my team"
+      ],
+      "answer": "The app stores one firm name and one local library on a PC, so the usual setup is one machine per person rather than several people working in the same library at once. If your team needs shared or multi-user access, ask the support team what they recommend for your setup before you rely on it.",
+      "steps": [],
+      "related": [
+        "account-signin",
+        "plan-and-quota",
+        "contact-human"
+      ],
+      "source": "apps/engine/firm.py"
+    },
+    {
+      "id": "see-my-usage",
+      "title": "See how many files you have used",
+      "tags": [
+        "usage",
+        "quota",
+        "limit",
+        "dashboard",
+        "plan"
+      ],
+      "questions": [
+        "where can i see my usage",
+        "how many files have i used",
+        "what is my remaining limit",
+        "how much of my plan have i used"
+      ],
+      "answer": "The plan chip on the practice desk shows it, for example \"12 of 100 files imported this month\", and the Usage dashboard button opens the same figures. On Pro the monthly file limit is removed, so the count is shown without a cap.",
+      "steps": [
+        "Look at the plan chip in the desk header, or choose Usage dashboard.",
+        "The number counts files imported in the current month against your plan's limit."
+      ],
+      "related": [
+        "plan-and-quota",
+        "billing",
+        "upload-limits"
+      ],
+      "source": "apps/engine/license.py"
+    },
+    {
+      "id": "cancel-refund-trial",
+      "title": "Cancelling, refunds and trials",
+      "tags": [
+        "cancel",
+        "refund",
+        "trial",
+        "subscription",
+        "billing"
+      ],
+      "questions": [
+        "how do i cancel my subscription",
+        "do you offer refunds",
+        "is there a free trial",
+        "can i get my money back",
+        "how do i stop paying"
+      ],
+      "answer": "These are handled by the team, not inside the app: there is no cancel or refund button in CA Unpacker, and the app does not decide trial or refund terms. Choose 'Contact support' and say what you need — plan changes, trials and refunds are answered by a person, and I won't invent a policy for them.",
+      "steps": [],
+      "related": [
+        "billing",
+        "plan-and-quota",
+        "contact-human"
+      ],
+      "source": "apps/engine/license.py"
     }
   ]
 }
