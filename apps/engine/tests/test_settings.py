@@ -192,7 +192,8 @@ class PackFolderNamingTests(unittest.TestCase):
         self.assertEqual(dest.parent.name, "Mehta Trading Co")
         # The plain name: "Jul 2026 (8)" read as the eighth copy of July.
         self.assertEqual(dest.name, "Jul 2026")
-        self.assertTrue(str(dest).startswith(str(chosen)))
+        # Windows may spell the temp directory using a short (8.3) alias.
+        self.assertTrue(dest.parent.parent.samefile(chosen))
         self.assertTrue(dest.is_dir())
 
     def test_a_second_period_with_the_same_label_gets_the_numbered_folder(self) -> None:
@@ -254,7 +255,7 @@ class PackFolderNamingTests(unittest.TestCase):
 
         dest = isolated_period_output_dir(period, create=True)
 
-        self.assertEqual(dest, plain)
+        self.assertTrue(dest.samefile(plain))
 
     def test_a_folder_with_a_foreign_file_keeps_its_name(self) -> None:
         from apps.engine.settings import isolated_period_output_dir, set_output_root
@@ -267,7 +268,7 @@ class PackFolderNamingTests(unittest.TestCase):
 
         dest = isolated_period_output_dir(period, create=True)
 
-        self.assertNotEqual(dest, plain)
+        self.assertFalse(dest.samefile(plain))
         self.assertEqual(dest.name, f"Jul 2026 ({period.id})")
         self.assertTrue((plain / "my-own-notes.txt").is_file())
 
@@ -342,7 +343,7 @@ class PackFolderNamingTests(unittest.TestCase):
 
         dest = isolated_period_output_dir(period, create=True)
 
-        self.assertEqual(dest, numbered)
+        self.assertTrue(dest.samefile(numbered))
         self.assertEqual(period.output_dir, f"Mehta Trading Co/Jul 2026 ({period.id})")
 
     def test_a_numbered_period_keeps_its_name_when_the_plain_folder_holds_a_user_file(self) -> None:
@@ -356,7 +357,7 @@ class PackFolderNamingTests(unittest.TestCase):
 
         dest = isolated_period_output_dir(period, create=True)
 
-        self.assertEqual(dest, numbered)
+        self.assertTrue(dest.samefile(numbered))
         self.assertEqual(period.output_dir, f"Mehta Trading Co/Jul 2026 ({period.id})")
         self.assertTrue((plain / "my-own-notes.txt").is_file())
         self.assertTrue((numbered / "Bank_Statement_Cleaned.xlsx").is_file())
