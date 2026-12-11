@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Practice desk — three directions</title>
+<style>
+  :root {
+    --bg: #0b0d0f; --panel: #14181c; --line: rgba(255,255,255,.1);
+    --text: #eceef1; --muted: #98a2ad; --accent: #4c7dff;
+    --font: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+    --display: "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; padding: 48px 40px 64px;
+    background: var(--bg); color: var(--text);
+    font: 400 14px/1.5 var(--font);
+  }
+  header { max-width: 1000px; margin: 0 auto 32px; }
+  .eyebrow { font-size: 12px; letter-spacing: .12em; text-transform: uppercase; color: var(--muted); }
+  h1 { font: 600 30px/1.15 var(--display); letter-spacing: -0.02em; margin: 8px 0 12px; }
+  p.lede { color: var(--muted); max-width: 720px; margin: 0; }
+  .grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; max-width: 1000px; margin: 0 auto; }
+  a.card {
+    display: flex; flex-direction: column; gap: 10px;
+    padding: 20px; border-radius: 12px; text-decoration: none;
+    background: var(--panel); border: 1px solid var(--line); color: inherit;
+  }
+  a.card:hover { border-color: rgba(76,125,255,.5); }
+  .swatch { display: flex; gap: 4px; margin-bottom: 6px; }
+  .swatch i { width: 22px; height: 22px; border-radius: 5px; border: 1px solid rgba(255,255,255,.14); }
+  .num { font-size: 11.5px; letter-spacing: .1em; text-transform: uppercase; color: var(--muted); }
+  h2 { font: 600 17px/1.25 var(--display); margin: 0; }
+  .desc { font-size: 13px; color: var(--muted); }
+  .meta { margin-top: auto; font-size: 12px; color: #7c8794; }
+  footer { max-width: 1000px; margin: 32px auto 0; color: var(--muted); font-size: 12.5px; }
+  @media (max-width: 900px) { .grid { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<header>
+  <p class="eyebrow">CA Unpacker · design review</p>
+  <h1>Three directions for the practice desk</h1>
+  <p class="lede">
+    The same screen, same content, same numbers — three different visual languages. Open each one,
+    resize the window, tab through with the keyboard, and tell me which one to build on.
+  </p>
+</header>
+
+<div class="grid">
+  <a class="card" href="01-graphite-fluent.html">
+    <div class="swatch">
+      <i style="background:#0b0d0f"></i><i style="background:#111417"></i>
+      <i style="background:#4c7dff"></i><i style="background:#eceef1"></i>
+    </div>
+    <p class="num">Direction 1</p>
+    <h2>Graphite, Fluent structure</h2>
+    <p class="desc">
+      Keeps tonight's dark workbench. Takes the Windows rules that are not about colour: 4px spacing,
+      Segoe type ramp, 44px rows, layered surfaces, keyboard focus, every state designed.
+    </p>
+    <p class="meta">Lowest risk · closest to what you have</p>
+  </a>
+
+  <a class="card" href="02-windows-native.html">
+    <div class="swatch">
+      <i style="background:#f3f3f3"></i><i style="background:#ffffff"></i>
+      <i style="background:#0067c0"></i><i style="background:#1a1a1a"></i>
+    </div>
+    <p class="num">Direction 2</p>
+    <h2>Windows 11 native</h2>
+    <p class="desc">
+      Light Mica window, navigation rail with the accent pill, command bar, layer-1 cards, system
+      blue. Feels like Settings or Snipping Tool; nothing about it looks like a web page.
+    </p>
+    <p class="meta">Biggest departure · most "this is a real Windows app"</p>
+  </a>
+
+  <a class="card" href="03-dark-mica.html">
+    <div class="swatch">
+      <i style="background:#1b1d20"></i><i style="background:#24262a"></i>
+      <i style="background:#60cdff"></i><i style="background:#f4f5f6"></i>
+    </div>
+    <p class="num">Direction 3</p>
+    <h2>Dark Mica</h2>
+    <p class="desc">
+      Windows 11 dark chrome and control shapes, translucent surfaces instead of flat panels, the
+      dark-theme system accent. Native feel without giving up a dark interface.
+    </p>
+    <p class="meta">Middle cost · distinctive, still calm</p>
+  </a>
+</div>
+
+<footer>
+  Prototype only: no app code is touched by these files. Content is fictional (Mehta &amp; Associates,
+  six invented clients, invented counts) so the three can be compared on layout alone.
+</footer>
+</body>
+</html>

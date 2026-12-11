@@ -1,0 +1,591 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Practice desk — Direction 1: Graphite, Fluent structure</title>
+<style>
+  /* ============================================================
+     Direction 1 — keep the graphite workbench, take the Windows
+     rules that do not depend on colour: 4px ramp, Segoe ramp,
+     44px rows, layered surfaces, keyboard focus, full states.
+     ============================================================ */
+  :root {
+    --bg: #0b0d0f;
+    --panel: #111417;
+    --panel-2: #171b1f;
+    --elevated: #1c2126;
+    --hairline: rgba(255, 255, 255, 0.08);
+    --hairline-strong: rgba(255, 255, 255, 0.14);
+    --text: #eceef1;
+    --text-2: #98a2ad;
+    --text-3: #7c8794;
+    --accent: #4c7dff;
+    --accent-hover: #6b93ff;
+    --accent-wash: rgba(76, 125, 255, 0.14);
+    --ok: #3fb950;
+    --ok-wash: rgba(63, 185, 80, 0.14);
+    --warn: #e0a33e;
+    --warn-wash: rgba(224, 163, 62, 0.14);
+    --bad: #f85149;
+    --bad-wash: rgba(248, 81, 73, 0.14);
+
+    /* 4px ramp */
+    --s1: 4px; --s2: 8px; --s3: 12px; --s4: 16px;
+    --s5: 20px; --s6: 24px; --s8: 32px; --s10: 40px;
+
+    --radius: 8px;
+    --radius-lg: 12px;
+    --row: 44px;
+
+    --font: "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, sans-serif;
+    --font-display: "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif;
+  }
+
+  * { box-sizing: border-box; }
+
+  html, body { height: 100%; }
+
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font: 400 14px/1.45 var(--font);
+    -webkit-font-smoothing: antialiased;
+  }
+
+  .shell {
+    display: grid;
+    grid-template-columns: 232px minmax(0, 1fr);
+    min-height: 100vh;
+  }
+
+  /* ---------- rail ---------- */
+  .rail {
+    display: flex;
+    flex-direction: column;
+    gap: var(--s6);
+    padding: var(--s5) var(--s3);
+    border-right: 1px solid var(--hairline);
+    background: linear-gradient(180deg, #101317, #0c0f12 60%);
+  }
+
+  .brand {
+    display: flex;
+    align-items: center;
+    gap: var(--s3);
+    padding: var(--s1) var(--s3) var(--s3);
+  }
+
+  .brand-mark {
+    width: 30px; height: 30px;
+    border-radius: 7px;
+    background: var(--accent-wash);
+    border: 1px solid rgba(76, 125, 255, 0.35);
+    display: grid; place-items: center;
+  }
+
+  .brand-mark svg { width: 16px; height: 16px; }
+
+  .brand-name {
+    font: 600 15px/1.2 var(--font-display);
+    letter-spacing: -0.01em;
+  }
+
+  .brand-firm {
+    font-size: 12px;
+    color: var(--text-3);
+    margin-top: 2px;
+  }
+
+  .rail-label {
+    margin: var(--s2) var(--s3) 0;
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--text-3);
+  }
+
+  .rail-nav { display: flex; flex-direction: column; gap: 2px; }
+
+  .rail-item {
+    display: flex;
+    align-items: center;
+    gap: var(--s3);
+    height: 36px;
+    padding: 0 var(--s3);
+    border: 0;
+    border-radius: 6px;
+    background: transparent;
+    color: var(--text-2);
+    font: 500 13.5px/1 var(--font);
+    text-align: left;
+    cursor: pointer;
+  }
+
+  .rail-item:hover { background: rgba(255, 255, 255, 0.05); color: var(--text); }
+
+  .rail-item[aria-current="page"] {
+    background: var(--accent-wash);
+    color: #dbe4ff;
+    box-shadow: inset 0 0 0 1px rgba(76, 125, 255, 0.28);
+  }
+
+  .rail-item .count {
+    margin-left: auto;
+    font-size: 11.5px;
+    color: var(--text-3);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .rail-foot {
+    margin-top: auto;
+    display: flex;
+    flex-direction: column;
+    gap: var(--s2);
+    padding: var(--s4) var(--s3) 0;
+    border-top: 1px solid var(--hairline);
+  }
+
+  .rail-foot .label { font-size: 11.5px; color: var(--text-3); }
+
+  .meter { height: 4px; border-radius: 2px; background: rgba(255,255,255,.08); overflow: hidden; }
+  .meter > i { display: block; height: 100%; width: 64%; background: var(--accent); }
+
+  /* ---------- workspace ---------- */
+  .workspace { display: flex; flex-direction: column; min-width: 0; }
+
+  .commandbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--s3);
+    row-gap: var(--s2);
+    min-height: 56px;
+    padding: var(--s2) var(--s6);
+    border-bottom: 1px solid var(--hairline);
+    background: rgba(17, 20, 23, 0.85);
+    backdrop-filter: blur(12px);
+    position: sticky; top: 0; z-index: 5;
+  }
+
+  .crumb { display: flex; align-items: baseline; gap: var(--s2); min-width: 0; }
+  .crumb h1 { font: 600 15px/1.2 var(--font-display); margin: 0; white-space: nowrap; }
+  .crumb span { color: var(--text-3); font-size: 13px; }
+
+  .search {
+    margin-left: auto;
+    display: flex; align-items: center; gap: var(--s2);
+    height: 32px;
+    flex: 0 1 240px;
+    min-width: 130px;
+    padding: 0 var(--s3);
+    border-radius: 6px;
+    border: 1px solid var(--hairline);
+    background: #0e1114;
+    color: var(--text-3);
+    font-size: 13px;
+    white-space: nowrap;
+    overflow: hidden;
+  }
+
+  .search kbd {
+    margin-left: auto;
+    font: 500 11px/1 var(--font);
+    color: var(--text-3);
+    border: 1px solid var(--hairline-strong);
+    border-radius: 4px;
+    padding: 2px 5px;
+  }
+
+  .btn {
+    height: 32px;
+    padding: 0 var(--s4);
+    border-radius: 6px;
+    border: 1px solid var(--hairline-strong);
+    background: var(--panel-2);
+    color: var(--text);
+    font: 500 13px/1 var(--font);
+    cursor: pointer;
+    white-space: nowrap;
+    flex: none;
+  }
+
+  .btn:hover { background: var(--elevated); border-color: rgba(255,255,255,.2); }
+
+  .btn-primary {
+    background: var(--accent);
+    border-color: transparent;
+    color: #080b16;
+    font-weight: 600;
+  }
+
+  .btn-primary:hover { background: var(--accent-hover); }
+
+  .content {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 312px;
+    gap: var(--s6);
+    padding: var(--s6);
+    align-items: start;
+  }
+
+  .stack { display: flex; flex-direction: column; gap: var(--s6); min-width: 0; }
+
+  /* ---------- metric tiles ---------- */
+  .tiles {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: var(--s3);
+  }
+
+  .tile {
+    padding: var(--s4);
+    border-radius: var(--radius);
+    border: 1px solid var(--hairline);
+    background: linear-gradient(180deg, rgba(255,255,255,.03), rgba(255,255,255,0)) , var(--panel);
+  }
+
+  .tile .k {
+    font-size: 11.5px;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--text-3);
+  }
+
+  .tile .v {
+    margin-top: var(--s2);
+    font: 600 26px/1.1 var(--font-display);
+    font-variant-numeric: tabular-nums;
+    letter-spacing: -0.02em;
+  }
+
+  .tile .d { margin-top: var(--s1); font-size: 12.5px; color: var(--text-2); }
+  .tile .d.up { color: var(--ok); }
+  .tile .d.warn { color: var(--warn); }
+
+  /* ---------- panel ---------- */
+  .panel {
+    border: 1px solid var(--hairline);
+    border-radius: var(--radius-lg);
+    background: var(--panel);
+    overflow: hidden;
+  }
+
+  .panel-head {
+    display: flex;
+    align-items: center;
+    gap: var(--s3);
+    padding: var(--s4) var(--s5);
+    border-bottom: 1px solid var(--hairline);
+  }
+
+  .panel-head h2 { font: 600 14px/1.2 var(--font-display); margin: 0; }
+  .panel-head .sub { color: var(--text-3); font-size: 12.5px; }
+  .panel-head .spacer { margin-left: auto; }
+
+  .segmented { display: flex; gap: 2px; padding: 2px; border-radius: 6px; background: #0d1013; border: 1px solid var(--hairline); }
+  .segmented button {
+    height: 24px; padding: 0 var(--s3);
+    border: 0; border-radius: 4px; background: transparent;
+    color: var(--text-3); font: 500 12px/1 var(--font); cursor: pointer;
+  }
+  .segmented button[aria-pressed="true"] { background: var(--elevated); color: var(--text); }
+
+  .table-scroll { overflow-x: auto; }
+  table { width: 100%; min-width: 680px; border-collapse: collapse; font-size: 13.5px; }
+
+  thead th {
+    text-align: left;
+    font: 500 11.5px/1 var(--font);
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--text-3);
+    padding: var(--s3) var(--s4);
+    border-bottom: 1px solid var(--hairline);
+    background: #0e1114;
+  }
+
+  tbody tr { height: var(--row); }
+  tbody tr + tr td { border-top: 1px solid rgba(255,255,255,.05); }
+  tbody tr:hover { background: rgba(255,255,255,.03); }
+
+  td { padding: 0 var(--s4); color: var(--text-2); }
+  td.client { color: var(--text); font-weight: 500; }
+  td.num { font-variant-numeric: tabular-nums; text-align: right; }
+  thead th.num { text-align: right; }
+
+  .pill {
+    display: inline-flex; align-items: center; gap: 6px;
+    height: 22px; padding: 0 8px;
+    border-radius: 4px;
+    font: 500 12px/1 var(--font);
+    border: 1px solid transparent;
+  }
+
+  .pill::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+  .pill.ready { color: #7ee2a8; background: var(--ok-wash); border-color: rgba(63,185,80,.28); }
+  .pill.review { color: #f0c264; background: var(--warn-wash); border-color: rgba(224,163,62,.28); }
+  .pill.bad { color: #ff8d87; background: var(--bad-wash); border-color: rgba(248,81,73,.28); }
+  .pill.idle { color: var(--text-3); background: rgba(255,255,255,.05); border-color: var(--hairline); }
+
+  /* ---------- attention rail ---------- */
+  .railcol { display: flex; flex-direction: column; gap: var(--s4); }
+
+  .card {
+    border: 1px solid var(--hairline);
+    border-radius: var(--radius-lg);
+    background: var(--panel);
+    padding: var(--s5);
+  }
+
+  .card h3 {
+    margin: 0 0 var(--s4);
+    font: 600 13px/1.2 var(--font-display);
+    letter-spacing: 0.02em;
+  }
+
+  .attn { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
+
+  .attn li {
+    display: flex; gap: var(--s3);
+    padding: var(--s3) 0;
+    border-top: 1px solid rgba(255,255,255,.05);
+    font-size: 13px;
+    color: var(--text-2);
+  }
+
+  .attn li:first-child { border-top: 0; padding-top: 0; }
+
+  .attn .dot {
+    flex: none; width: 8px; height: 8px; margin-top: 6px;
+    border-radius: 50%;
+  }
+  .attn .dot.warn { background: var(--warn); box-shadow: 0 0 0 3px var(--warn-wash); }
+  .attn .dot.bad  { background: var(--bad);  box-shadow: 0 0 0 3px var(--bad-wash); }
+  .attn .dot.info { background: var(--accent); box-shadow: 0 0 0 3px var(--accent-wash); }
+
+  .attn b { color: var(--text); font-weight: 600; }
+  .attn a { color: var(--accent); text-decoration: none; font-size: 12.5px; }
+  .attn a:hover { text-decoration: underline; }
+
+  .dropzone {
+    border: 1px dashed rgba(255,255,255,.18);
+    border-radius: var(--radius);
+    padding: var(--s5);
+    text-align: center;
+    color: var(--text-3);
+    font-size: 13px;
+    background: rgba(255,255,255,.015);
+  }
+
+  .dropzone strong { display: block; color: var(--text); font: 600 13.5px/1.4 var(--font-display); margin-bottom: var(--s1); }
+
+  .footnote {
+    display: flex; align-items: center; gap: var(--s2);
+    padding: var(--s3) var(--s6);
+    color: var(--text-3);
+    font-size: 12px;
+    border-top: 1px solid var(--hairline);
+  }
+
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
+
+  @media (max-width: 1180px) {
+    .content { grid-template-columns: minmax(0, 1fr); }
+    .railcol { flex-direction: row; flex-wrap: wrap; }
+    .railcol > * { flex: 1 1 300px; }
+    .tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .search { display: none; }
+  }
+</style>
+</head>
+<body>
+<div class="shell">
+
+  <aside class="rail">
+    <div class="brand">
+      <span class="brand-mark" aria-hidden="true">
+        <svg viewBox="0 0 16 16" fill="none">
+          <path d="M3 2.5v11M5.5 2.5h8M5.5 7h6M5.5 11.5h4" stroke="#8fb0ff" stroke-width="1.6" stroke-linecap="round"/>
+        </svg>
+      </span>
+      <div>
+        <div class="brand-name">CA Unpacker</div>
+        <div class="brand-firm">Mehta &amp; Associates</div>
+      </div>
+    </div>
+
+    <p class="rail-label">Practice</p>
+    <nav class="rail-nav" aria-label="Practice">
+      <button class="rail-item" aria-current="page">Documents <span class="count">37</span></button>
+      <button class="rail-item">Dashboard</button>
+      <button class="rail-item">Reconciliation <span class="count">4</span></button>
+      <button class="rail-item">Reports</button>
+    </nav>
+
+    <p class="rail-label">Clients</p>
+    <nav class="rail-nav" aria-label="Clients">
+      <button class="rail-item">Mehta Trading Co</button>
+      <button class="rail-item">Sunrise Textiles</button>
+      <button class="rail-item">Kavya Enterprises</button>
+      <button class="rail-item">Rao &amp; Sons</button>
+    </nav>
+
+    <div class="rail-foot">
+      <span class="label">Pro plan · July 2026</span>
+      <div class="meter" role="img" aria-label="1,284 of 2,000 files used"><i></i></div>
+      <span class="label">1,284 of 2,000 files this month</span>
+      <span class="label">Settings · Help · Licence</span>
+    </div>
+  </aside>
+
+  <main class="workspace">
+    <div class="commandbar">
+      <div class="crumb">
+        <h1>Practice desk</h1>
+        <span>/ All clients · July 2026</span>
+      </div>
+      <div class="search" role="search">Search clients, months, files <kbd>Ctrl K</kbd></div>
+      <button class="btn">Change period</button>
+      <button class="btn btn-primary">Import documents</button>
+    </div>
+
+    <div class="content">
+      <div class="stack">
+
+        <section class="tiles" aria-label="This month at a glance">
+          <div class="tile">
+            <div class="k">Files imported</div>
+            <div class="v">1,284</div>
+            <div class="d up">62 more than last month</div>
+          </div>
+          <div class="tile">
+            <div class="k">Waiting on you</div>
+            <div class="v">37</div>
+            <div class="d warn">Across 6 clients</div>
+          </div>
+          <div class="tile">
+            <div class="k">Packs ready</div>
+            <div class="v">9</div>
+            <div class="d">3 delivered</div>
+          </div>
+          <div class="tile">
+            <div class="k">Flagged rows</div>
+            <div class="v">21</div>
+            <div class="d">Balance and GST checks</div>
+          </div>
+        </section>
+
+        <section class="panel" aria-label="Clients">
+          <div class="panel-head">
+            <h2>Clients</h2>
+            <span class="sub">July 2026</span>
+            <div class="spacer"></div>
+            <div class="segmented" role="group" aria-label="Filter">
+              <button aria-pressed="true">All</button>
+              <button aria-pressed="false">Needs review</button>
+              <button aria-pressed="false">Ready</button>
+            </div>
+          </div>
+          <div class="table-scroll">
+          <table>
+            <thead>
+              <tr>
+                <th scope="col">Client</th>
+                <th scope="col">Status</th>
+                <th scope="col" class="num">Files</th>
+                <th scope="col" class="num">To review</th>
+                <th scope="col">Last activity</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td class="client">Mehta Trading Co</td>
+                <td><span class="pill ready">Pack ready</span></td>
+                <td class="num">312</td>
+                <td class="num">0</td>
+                <td>Delivered yesterday</td>
+              </tr>
+              <tr>
+                <td class="client">Sunrise Textiles</td>
+                <td><span class="pill review">Needs review</span></td>
+                <td class="num">248</td>
+                <td class="num">12</td>
+                <td>Imported 2 hours ago</td>
+              </tr>
+              <tr>
+                <td class="client">Kavya Enterprises</td>
+                <td><span class="pill bad">3 unreadable scans</span></td>
+                <td class="num">196</td>
+                <td class="num">9</td>
+                <td>Imported this morning</td>
+              </tr>
+              <tr>
+                <td class="client">Rao &amp; Sons</td>
+                <td><span class="pill idle">Waiting on client</span></td>
+                <td class="num">84</td>
+                <td class="num">0</td>
+                <td>Asked for 6 documents</td>
+              </tr>
+              <tr>
+                <td class="client">Bluepeak Logistics</td>
+                <td><span class="pill review">Needs review</span></td>
+                <td class="num">188</td>
+                <td class="num">16</td>
+                <td>Imported yesterday</td>
+              </tr>
+              <tr>
+                <td class="client">Nandini Traders</td>
+                <td><span class="pill ready">Pack ready</span></td>
+                <td class="num">256</td>
+                <td class="num">0</td>
+                <td>Delivered 3 days ago</td>
+              </tr>
+            </tbody>
+          </table>
+          </div>
+          <div class="footnote">Showing 6 of 14 clients · 37 documents need a decision</div>
+        </section>
+
+      </div>
+
+      <div class="railcol">
+        <section class="card" aria-label="What needs attention">
+          <h3>What needs attention</h3>
+          <ul class="attn">
+            <li>
+              <span class="dot bad"></span>
+              <div><b>3 scans could not be read</b> for Kavya Enterprises. <a href="#">Re-import higher quality</a></div>
+            </li>
+            <li>
+              <span class="dot warn"></span>
+              <div><b>2 duplicate statements</b> in Sunrise Textiles. <a href="#">Review duplicates</a></div>
+            </li>
+            <li>
+              <span class="dot warn"></span>
+              <div><b>GSTR-2B missing</b> for August in 4 clients. <a href="#">Ask for it</a></div>
+            </li>
+            <li>
+              <span class="dot info"></span>
+              <div><b>21 rows flagged</b> on balance and GST checks. <a href="#">Open review queue</a></div>
+            </li>
+          </ul>
+        </section>
+
+        <section class="card">
+          <h3>Drop documents to import</h3>
+          <div class="dropzone">
+            <strong>Drop a client folder here</strong>
+            Bank statements, invoices, GST returns and Tally exports
+          </div>
+        </section>
+      </div>
+    </div>
+
+    <div class="footnote">Prototype · Direction 1 of 3 · graphite kept, Windows structure applied</div>
+  </main>
+</div>
+</body>
+</html>
