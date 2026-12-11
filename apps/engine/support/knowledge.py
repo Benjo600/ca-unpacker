@@ -340,6 +340,9 @@ SUGGESTIONS: tuple[dict[str, str], ...] = (
     {"label": "Where are my Excel results?", "question": "Where are my Excel files?"},
     {"label": "How does reconciliation work?", "question": "How does reconciliation work?"},
     {"label": "How many files in Starter?", "question": "How many files can I import in Starter?"},
+    {"label": "Is this accounting software?", "question": "Is this accounting software?"},
+    {"label": "Does it work without internet?", "question": "Does it work without internet?"},
+    {"label": "Where can I see my usage?", "question": "Where can I see my usage?"},
 )
 
 
