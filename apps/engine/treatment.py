@@ -8,7 +8,7 @@ decides whether it is income, a loan, a capital purchase or something else.
 from __future__ import annotations
 
 import re
-from typing import Any, Mapping, Sequence
+from typing import Any, Callable, Mapping, Sequence
 
 from apps.engine.pack.formatting import plural
 from apps.engine.profiles import (
@@ -155,15 +155,29 @@ def _row_source(row: Mapping) -> str:
     return str(row.get("source") or row.get("filename") or "").strip()
 
 
+class _ProjectedRow(dict):
+    """Derived treatment values with an in-memory pointer to their original row."""
+
+    __slots__ = ("original_row",)
+
+    def __init__(self, values: dict, original_row: Mapping):
+        super().__init__(values)
+        self.original_row = original_row
+
+
+def _project(row: Mapping, values: dict) -> _ProjectedRow:
+    return _ProjectedRow(values, row.original_row if isinstance(row, _ProjectedRow) else row)
+
+
 def _payment(row: Mapping, amount: float, origin: str) -> dict:
-    return {
+    return _project(row, {
         "date": _row_date(row),
         "party": _row_party(row),
         "amount": round(float(amount), 2),
         "text": _row_text(row),
         "source": _row_source(row),
         "origin": origin,
-    }
+    })
 
 
 def _collect_payments(
@@ -204,7 +218,7 @@ def _collect_payments(
 
 def _sample(item: Mapping) -> dict:
     text = str(item.get("text") or _row_text(item))
-    return {
+    return _project(item, {
         "date": item.get("date") or _row_date(item),
         "party": item.get("party") or _row_party(item),
         "amount": item.get("amount")
@@ -212,7 +226,7 @@ def _sample(item: Mapping) -> dict:
         else _amount(item.get("invoice_value")) or _amount(item.get("taxable_value")),
         "narration": text[:140],
         "source": item.get("source") or _row_source(item),
-    }
+    })
 
 
 def _flag(
@@ -564,13 +578,13 @@ def _capital_flags(
             CAPITAL_PATTERN, item["text"]
         ):
             candidates.append(
-                {
+                _project(item, {
                     "description": item["text"],
                     "party_name": item["party"],
                     "date": item["date"],
                     "amount": item["amount"],
                     "source": item["source"],
-                }
+                })
             )
     if not candidates:
         return []
@@ -620,7 +634,7 @@ def _capital_flags(
             observed={"count": len(unique), "total": round(total, 2)},
             threshold={"amount": CAPITAL_WORKING_THRESHOLD, "basis": "working limit, client policy decides"},
             samples=[
-                {
+                _project(row, {
                     "date": _row_date(row),
                     "party": _row_party(row),
                     "amount": _amount(row.get("amount"))
@@ -628,7 +642,7 @@ def _capital_flags(
                     or _amount(row.get("taxable_value")),
                     "text": _row_text(row),
                     "source": _row_source(row),
-                }
+                })
                 for row in unique
             ],
         )
@@ -755,8 +769,10 @@ def evaluate_treatment(
     books_rows: Sequence[Mapping] = (),
     line_item_rows: Sequence[Mapping] = (),
     gstr_1_rows: Sequence[Mapping] = (),
+    resolve_source_row: Callable[[Mapping], Mapping | None] | None = None,
+    sample_sources: list[list[Mapping | None]] | None = None,
 ) -> dict:
-    """Match the client's rule pack against the rows parsed for one period."""
+    """Match the client rules; optionally collect exported sample references separately."""
     payments = _collect_payments(bank_rows, purchase_rows, books_rows)
     flags: list[dict] = []
     flags.extend(_profile_flags(profile))
@@ -766,6 +782,16 @@ def evaluate_treatment(
     flags.extend(_capital_flags(purchase_rows, line_item_rows, payments))
 
     flags.sort(key=lambda item: (_SEVERITY_ORDER.get(item["severity"], 9), item["area"], item["code"]))
+    for flag in flags:
+        samples = flag["samples"]
+        if sample_sources is not None:
+            sample_sources.append([
+                resolve_source_row(sample.original_row) if resolve_source_row is not None else None
+                for sample in samples
+            ])
+        # Keep existing summary/export values and never serialize the source
+        # pointer or add reference metadata to the desktop's treatment payload.
+        flag["samples"] = [dict(sample) for sample in samples]
 
     mapped_heads, unmapped = _expense_heads(profile, line_item_rows, purchase_rows)
 
