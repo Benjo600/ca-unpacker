@@ -1,4 +1,4 @@
-"""Deterministic accuracy report for transaction fields with row-level truth."""
+"""Deterministic field accuracy against annotated transaction or invoice truth."""
 
 from collections import defaultdict, deque
 from decimal import Decimal
@@ -8,6 +8,11 @@ import unicodedata
 
 
 FIELDS = ("date", "narration", "amount")
+INVOICE_FIELDS = ("date", "invoice_number", "supplier_gstin")
+REPORT_FIELDS = (*FIELDS, *INVOICE_FIELDS[1:])
+FIELD_LABELS = dict(zip(
+    REPORT_FIELDS, ("Date", "Narration", "Amount", "Invoice number", "Supplier GSTIN"), strict=True,
+))
 ROW_COUNTS = (
     "truth_rows", "parsed_rows", "aligned_rows", "missing_rows", "extra_rows",
     "inferred_extra_rows", "ambiguous_truth_rows",
@@ -135,6 +140,62 @@ def _align(truth, parsed, columns):
     return matches, ambiguous
 
 
+def _reference(value, *, upper=False):
+    if not isinstance(value, str):
+        return None
+    value = unicodedata.normalize("NFC", value).strip()
+    return (value.upper() if upper else value) or None
+
+
+def _invoice_header_score(entry, actual, counters):
+    # Scope is one annotated summary per digital invoice file. Line items may
+    # repeat its number, so only summary rows (which carry the header value
+    # key) are eligible. Never choose from multiple candidate headers.
+    annotation = entry.get("invoice_header_truth")
+    if (
+        not isinstance(annotation, dict)
+        or Path(entry.get("path") or "").suffix.casefold() != ".pdf"
+        or "ocr" in (entry.get("requires") or [])
+    ):
+        return {**counters, "status": "not_annotated"}
+    expected = (
+        _date(annotation.get("invoice_date")),
+        _reference(annotation.get("invoice_number")),
+        _reference(annotation.get("supplier_gstin"), upper=True),
+    )
+    if any(v is None for v in expected):
+        return {**counters, "status": "not_annotated"}
+
+    observations = (actual or {}).get("payload_rows") or []
+    headers = [
+        row for row in observations if isinstance(row, dict) and "invoice_value" in row
+    ] if (actual or {}).get("kind") == "invoice" else []
+    observed = (None, None, None)
+    if len(headers) == 1:
+        row = headers[0]
+        observed = (
+            _date(row.get("invoice_date")),
+            _reference(row.get("invoice_number")),
+            _reference(row.get("supplier_gstin"), upper=True),
+        )
+    aligned = int(len(headers) == 1)
+    return {
+        **counters,
+        "status": "measured",
+        "truth_rows": 1,
+        "parsed_rows": len(headers),
+        "aligned_rows": aligned,
+        "missing_rows": 1 - aligned,
+        "extra_rows": len(headers) - aligned,
+        "inferred_extra_rows": 0,
+        "ambiguous_truth_rows": int(len(headers) > 1),
+        "fields": {
+            field: {"correct": int(observed[i] == expected[i]), "expected": 1}
+            for i, field in enumerate(INVOICE_FIELDS)
+        },
+    }
+
+
 def measure_fields(entry, actual, ocr_available):
     kind = entry.get("kind")
     bank = kind == "bank"
@@ -148,6 +209,8 @@ def measure_fields(entry, actual, ocr_available):
     if origin not in {"synthetic_fixture", "independent_anonymized", "unlabelled"}:
         origin = "unlabelled"
     counters = {"family": family, "truth_origin": origin}
+    if kind == "invoice":
+        return _invoice_header_score(entry, actual, counters)
     facts = entry.get("facts")
     if (
         not (bank or kind == "vendor_statement") or not isinstance(facts, list)
@@ -194,7 +257,7 @@ def summarize_fields(measurements):
             "measured_documents": 0, "unannotated_documents": 0, "ocr_unavailable_documents": 0,
             "excluded_truth_rows": 0,
             **{name: 0 for name in ROW_COUNTS},
-            "fields": {name: {"correct": 0, "expected": 0} for name in FIELDS},
+            "fields": {name: {"correct": 0, "expected": 0} for name in REPORT_FIELDS},
         })
         group["documents"] += 1
         status = measurement["status"]
@@ -202,9 +265,9 @@ def summarize_fields(measurements):
             group["measured_documents"] += 1
             for name in ROW_COUNTS:
                 group[name] += measurement[name]
-            for field in FIELDS:
+            for field in REPORT_FIELDS:
                 for count in ("correct", "expected"):
-                    group["fields"][field][count] += measurement["fields"][field][count]
+                    group["fields"][field][count] += measurement["fields"].get(field, {}).get(count, 0)
         elif status == "ocr_unavailable":
             group["ocr_unavailable_documents"] += 1
             group["excluded_truth_rows"] += measurement["excluded_truth_rows"]
@@ -214,8 +277,11 @@ def summarize_fields(measurements):
         for counts in group["fields"].values():
             counts["accuracy"] = (counts["correct"] / counts["expected"]) if counts["expected"] else None
     return {
-        "schema_version": 1,
-        "method": "Exact one-to-one field matches; otherwise two trusted fields must identify a unique row on both sides.",
+        "schema_version": 2,
+        "method": (
+            "Transactions: exact one-to-one matches or reciprocal two-field alignment. "
+            "Single-invoice PDFs: one summary row per annotated file, with multiple summaries left unaligned."
+        ),
         "denominator": "All annotated expected values for measured documents, including missing or ambiguously aligned rows.",
         "caveat": "Synthetic fixture scores do not measure production or independently anonymized document accuracy.",
         "families": [families[key] for key in sorted(families)],
