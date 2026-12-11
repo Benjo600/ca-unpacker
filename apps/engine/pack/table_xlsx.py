@@ -4,6 +4,7 @@ from pathlib import Path
 
 from openpyxl import Workbook
 from openpyxl.utils import get_column_letter
+from openpyxl.worksheet.hyperlink import Hyperlink
 
 from apps.engine.private_workbook import save_workbook
 from apps.engine.pack.source_evidence_xlsx import EVIDENCE_DESCRIPTION, register_evidence_entries, write_evidence_sheet
@@ -16,6 +17,7 @@ from apps.engine.pack.formatting import (
 )
 from apps.engine.pack.style import (
     DATE_FORMAT,
+    LINK_FONT,
     append_row,
     cover_identity,
     cover_print_setup,
@@ -114,7 +116,12 @@ def write_table(
     identity: dict | None = None,
     *,
     source_refs: list[dict | None] | None = None,
+    file_source_refs: list[dict | None] | None = None,
 ) -> Path:
+    if file_source_refs is not None and (
+        source_refs is not None or len(file_source_refs) != len(rows)
+    ):
+        raise ValueError("File evidence must map one-to-one to the workbook rows.")
     path.parent.mkdir(parents=True, exist_ok=True)
     book = Workbook()
     cover = book.active
@@ -125,6 +132,20 @@ def write_table(
     if source_refs is not None:
         evidence = write_evidence_sheet(book, register_evidence_entries(data_sheet.title, len(rows), source_refs))
         entries.append((evidence, EVIDENCE_DESCRIPTION, None))
+    elif file_source_refs is not None:
+        evidence = write_evidence_sheet(book, (
+            (data_sheet.title, view_row,
+             "Stored source file" if source else "Unresolved — original not retained", source)
+            for view_row, source in enumerate(file_source_refs, start=2)
+        ))
+        for view_row, source in enumerate(file_source_refs, start=2):
+            file_id = source.get("workspace_file_id") if source else None
+            if type(file_id) is not int or file_id <= 0:
+                continue
+            cell = data_sheet.cell(view_row, 1)
+            cell.hyperlink = Hyperlink(ref=cell.coordinate, location=f"'{evidence}'!A{view_row}")
+            cell.font = LINK_FONT
+        entries.append((evidence, "Local catalog IDs and recorded digests for review files.", len(rows)))
     _cover(
         cover,
         title=sheet_name,
