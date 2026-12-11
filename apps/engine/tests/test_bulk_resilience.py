@@ -1,6 +1,7 @@
 """Synthetic production-boundary checks, with no real client files."""
 from __future__ import annotations
 
+import os
 import zipfile
 from pathlib import Path
 
@@ -237,3 +238,52 @@ def test_archive_checks_cancellation_between_ordinary_members(workspace):
     with pytest.raises(dump.JobCancelled):
         dump.archives.expand(archive, check_cancel=check_cancel)
     assert len(calls) == 2
+
+
+@pytest.mark.skipif(
+    os.environ.get("CA_UNPACKER_RUN_BOUNDED_INTAKE") != "1",
+    reason="opt-in: run real intake and parsing for 400 tiny synthetic statements",
+)
+def test_real_nested_folder_at_batch_limit(workspace, monkeypatch):
+    """Exercise the real copy/parser pipeline without a Windows or hosted claim."""
+    from hashlib import sha256
+    from time import perf_counter
+
+    from apps.engine.library import resolve_storage_key
+    from apps.engine.license import activate_key, get_license_status
+
+    period, inbox = workspace
+    monkeypatch.setenv("CA_UNPACKER_DEV", "1")
+    assert activate_key("PRO-TEST", network_available=False)["signed_in"] is False
+    assert get_license_status()["files_used"] == 0
+
+    folder_list = [inbox / f"batch-{i}" / "statements" for i in range(4)]
+    for folder in folder_list:
+        folder.mkdir(parents=True)
+    # Same-size PDF replacement keeps the offsets valid. The account reference
+    # gives each synthetic input distinct bytes so this measures ordinary intake.
+    original = write_hdfc(folder_list[0])
+    template = original.read_bytes()
+    expected = {}
+    for i in range(400):
+        source = original if i == 0 else folder_list[i % len(folder_list)] / f"HDFC_Statement_{i:03}.pdf"
+        payload = template.replace(b"50100123456789", f"9900000000{i:04}".encode("ascii"))
+        source.write_bytes(payload)
+        expected[source.name] = sha256(payload).hexdigest()
+    assert len(set(expected.values())) == 400
+
+    started = perf_counter()
+    job = dump.ingest_paths(dump.start_job(period)["id"], [str(inbox)])
+    elapsed = perf_counter() - started
+    saved = dump.get_job(job["id"])
+    assert saved["status"] == "done"
+    assert saved["intake_discovered_count"] == saved["intake_accepted_count"] == 400
+    assert saved["progress_files_total"] == saved["progress_files_checked"] == 400
+    assert saved["outcome_counts"]["processed"] == 400
+    assert saved["skipped_duplicates"] == saved["warnings"] == []
+    assert {row["original_name"]: row["content_sha256"] for row in saved["files"]} == expected
+    for row in saved["files"]:
+        assert row["parse_row_count"] == 3
+        assert sha256(resolve_storage_key(row["storage_key"]).read_bytes()).hexdigest() == expected[row["original_name"]]
+    assert get_license_status()["files_used"] == 400
+    print(f"Real synthetic nested-folder intake: 400 files, {elapsed:.2f} seconds (source checkout).")
