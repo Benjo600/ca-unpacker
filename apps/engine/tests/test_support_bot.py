@@ -449,6 +449,52 @@ class ExpandedCoverageTests(unittest.TestCase):
             self.assertNotIn("we will add", entry.answer.lower(), entry.id)
 
 
+class PlatformAndEdgeCaseTests(unittest.TestCase):
+    """Platform, data-location, checks and format edge cases."""
+
+    CASES = [
+        ("does it work on mac", "platform-windows"),
+        ("is there a mobile app", "platform-windows"),
+        ("where are my backups", "where-data-lives"),
+        ("how do i move to a new computer", "where-data-lives"),
+        ("where is my data stored", "data-privacy-or-location"),
+        ("does it check gstin", "checks-and-validators"),
+        ("does it check hsn codes", "checks-and-validators"),
+        ("does it support multiple currencies", "currencies"),
+        ("what about forex accounts", "currencies"),
+        ("can it read a purchase register", "tally-workflow"),
+        ("does it reconcile gstr 2b with purchases", "reconciliation"),
+        ("is there a page limit", "pdf-support"),
+        ("what is folder health", "folder-health"),
+        ("what is the excel pack", "exporting-results"),
+        ("can it read multiple bank accounts in one file", "bank-statements"),
+        ("can it detect duplicate invoices", "duplicates-or-invoices"),
+    ]
+
+    def test_each_platform_question_lands_on_its_topic(self) -> None:
+        for question, topic in self.CASES:
+            reply = answer(question)
+            if topic == "data-privacy-or-location":
+                self.assertIn(reply["topic"], ("data-privacy", "where-data-lives"), question)
+                continue
+            if topic == "duplicates-or-invoices":
+                self.assertIn(reply["topic"], ("duplicate-files", "invoices"), question)
+                continue
+            self.assertEqual(reply["topic"], topic, f"{question}: {reply}")
+            self.assertIn(reply["confidence"], ("high", "medium"), question)
+
+    def test_credit_notes_are_answered_honestly(self) -> None:
+        reply = answer("what about credit notes")
+        self.assertEqual(reply["topic"], "credit-notes")
+        self.assertIn("not posted", reply["text"].lower())
+        self.assertIn("credit_note_ignored", reply["text"])
+
+    def test_no_entry_promises_a_platform_that_does_not_exist(self) -> None:
+        mac = answer("does it work on mac")
+        self.assertIn("windows", mac["text"].lower())
+        self.assertNotIn("mac version is", mac["text"].lower())
+
+
 class EscalationSummaryTests(unittest.TestCase):
     def test_summary_uses_only_customer_words(self) -> None:
         history = [

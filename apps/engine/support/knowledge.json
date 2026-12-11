@@ -289,7 +289,9 @@
         "can it read a scanned pdf",
         "what about a pdf with images",
         "my pdf has many pages",
-        "pdf not reading"
+        "pdf not reading",
+        "is there a page limit",
+        "how many pages can a pdf have"
       ],
       "answer": "Yes. Text PDFs are read directly; image-only PDFs go through the built-in OCR reader; a mixed PDF is handled page by page, preferring the text layer where it exists. Multi-page, landscape and rotated pages are read. Very low resolution scans and heavily skewed pages are the weak spots, so a crisp 200-300 dpi scan gives the best result.",
       "steps": [],
@@ -408,7 +410,8 @@
         "how are bank transactions extracted",
         "can it handle hdfc icici sbi",
         "my bank statement is newest first",
-        "bank balance does not match"
+        "bank balance does not match",
+        "can it read multiple bank accounts in one file"
       ],
       "answer": "Bank statements are read into a register: date, narration, debit, credit and running balance. Statements printed newest-first are reordered so the register reads oldest-first, and the pack says when that happened. The running balance is used to check every row; if a row cannot be supported by the balances, it is flagged for review instead of being silently accepted.",
       "steps": [],
@@ -463,9 +466,13 @@
         "how are invoice totals extracted",
         "can it read purchase bills",
         "credit note not counted",
-        "invoice gstin wrong"
+        "invoice gstin wrong",
+        "can it handle ten thousand invoices",
+        "does it detect duplicate invoices",
+        "does it handle round off",
+        "what about round off"
       ],
-      "answer": "Sales, purchase and tax invoices are read for number, date, supplier, customer, taxable value, tax and total. GSTIN format and the invoice arithmetic are checked, and a mismatch is flagged. Credit and debit notes are recognised but deliberately not posted as purchases; the app reports them so you can handle the note yourself.",
+      "answer": "Sales, purchase and tax invoices are read for number, date, supplier, customer, taxable value, tax and total. GSTIN format and the invoice arithmetic are checked, and a mismatch is flagged. Credit and debit notes are recognised but deliberately not posted as purchases; the app reports them so you can handle the note yourself. A round-off line is carried into the invoice totals rather than dropped.",
       "steps": [],
       "related": [
         "gst-returns",
@@ -518,7 +525,9 @@
         "can I import tally data",
         "can it export to tally",
         "tally xml not reading",
-        "tally daybook"
+        "tally daybook",
+        "can it read a purchase register",
+        "can it read a sales register"
       ],
       "answer": "Tally is read, not written. A Tally daybook or voucher XML export is read as a ledger with dates, parties, amounts and narrations, and it can be reconciled against a bank statement. There is no Tally export yet, so the output stays in Excel. If a Tally XML file comes through as unclassified, check that it is a daybook or voucher export rather than a master-data export.",
       "steps": [],
@@ -698,7 +707,9 @@
         "tell me about reconciliation",
         "what is a tolerance",
         "why is a transaction unmatched",
-        "reconciliation difference"
+        "reconciliation difference",
+        "does it reconcile gstr 2b with purchases",
+        "does it match gstr 2b"
       ],
       "answer": "Reconciliation compares two sides of the same month: a bank statement against a ledger, or the GST portal (2B) against your purchase register. Rows are matched on amount, date and party within a tolerance you set per client or per month. Anything left over is an exception with a plain reason (missing in books, missing on portal, duplicate, value difference). You can accept, reject or note each exception, and those decisions are remembered.",
       "steps": [
@@ -737,7 +748,9 @@
         "can i export to csv",
         "can i export to excel",
         "how do i send the pack to a client",
-        "where do i find the excel files"
+        "where do i find the excel files",
+        "what is the excel pack",
+        "can i edit the excel after export"
       ],
       "answer": "Finished workbooks are written to the output folder you chose in setup, and every month keeps a pack history so you can open an earlier version. From the month you can open the pack folder, open a single workbook, and export reconciliation exceptions and an audit summary. Reconciliation exports are Excel workbooks plus a PDF report. There is no CSV export.",
       "steps": [
@@ -853,14 +866,18 @@
         "not matching",
         "difference",
         "running balance",
-        "off by"
+        "off by",
+        "balance check",
+        "checks"
       ],
       "questions": [
         "the bank balance is wrong",
         "balance check failed",
         "running balance does not match",
         "why is the closing balance different",
-        "statement totals wrong"
+        "statement totals wrong",
+        "and the balance check",
+        "the balance check fails"
       ],
       "answer": "The register is checked against the running balance printed on the statement, row by row. A mismatch means one row was read with the wrong direction or amount, or the statement itself skips a page. Open the file, compare the flagged row with the page image, and fix the direction if it is reversed. If the statement is missing pages, ask the client for a complete copy; the app cannot invent the gap.",
       "steps": [
@@ -1154,7 +1171,9 @@
         "can you call me",
         "how do i complain",
         "do you train my staff",
-        "do you provide training"
+        "do you provide training",
+        "can i use it on two laptops",
+        "is my licence per computer"
       ],
       "answer": "Use 'Contact support' below the chat. It sends your question and the recent messages to our support team, and you get a reference number once it is saved. Only what you see in the chat is sent; your documents and library stay on your PC. If you are offline, the message is not sent: the app will show it so you can copy it and send it when you are back online.",
       "steps": [
@@ -1184,7 +1203,8 @@
         "duplicate document",
         "I imported the same folder twice",
         "did it count twice",
-        "same file in two months"
+        "same file in two months",
+        "can i re-import the same file twice"
       ],
       "answer": "Inside one month, a file whose bytes are identical to one already imported is skipped and named in the import summary, so totals do not double. The same file in another month, or for another client, is kept as that month's own document.",
       "steps": [],
@@ -1207,7 +1227,9 @@
         "what does the folder check do",
         "does it tell me which documents are missing",
         "preflight warnings",
-        "folder health"
+        "folder health",
+        "what is folder health",
+        "what does folder health check"
       ],
       "answer": "Before a month is processed, the app can report what a normal month usually contains and what is missing: for example a bank statement with no matching ledger, or a 2B with no purchase register. These are findings, not failures, and each one links to the file that proves it, so you can ask the client for the missing document before you start.",
       "steps": [],
@@ -1377,6 +1399,135 @@
         "contact-human"
       ],
       "source": "apps/engine/license.py"
+    },
+    {
+      "id": "platform-windows",
+      "title": "It is a Windows desktop app",
+      "tags": [
+        "windows",
+        "mac",
+        "mobile",
+        "platform",
+        "install"
+      ],
+      "questions": [
+        "does it work on mac",
+        "is there a mobile app",
+        "can i use it on my phone",
+        "does it run on ipad",
+        "what do i need to install it"
+      ],
+      "answer": "CA Unpacker is a Windows desktop application. There is no Mac version, no mobile app and no browser version: the reading, checking and Excel writing all happen on the Windows PC where the app is installed. It does not need a server or a browser.",
+      "steps": [],
+      "related": [
+        "getting-started",
+        "works-offline",
+        "app-wont-start"
+      ],
+      "source": "AGENTS.md"
+    },
+    {
+      "id": "where-data-lives",
+      "title": "Where your library lives, and moving to a new PC",
+      "tags": [
+        "data",
+        "folder",
+        "backup",
+        "move",
+        "uninstall",
+        "library"
+      ],
+      "questions": [
+        "where are my backups",
+        "what happens if i uninstall",
+        "how do i move to a new computer",
+        "where is my data stored",
+        "can i back up my library"
+      ],
+      "answer": "Your library — the clients, months, imported documents, results and chat history — lives in the app's local data folder on the PC, not inside the program itself. Copying that folder is how the library moves between machines; ask the support team before you move or remove it, because the app does not run an automatic cloud backup. Uninstalling the program and deleting the library are separate actions, so removing the app is not itself a way to erase client data.",
+      "steps": [],
+      "related": [
+        "works-offline",
+        "data-privacy",
+        "contact-human"
+      ],
+      "source": "AGENTS.md"
+    },
+    {
+      "id": "checks-and-validators",
+      "title": "What it checks: GSTIN, HSN and balances",
+      "tags": [
+        "gstin",
+        "hsn",
+        "validation",
+        "checksum",
+        "checks",
+        "balance"
+      ],
+      "questions": [
+        "does it check gstin",
+        "does it check hsn codes",
+        "does it validate gst numbers",
+        "does it verify the balance",
+        "what checks does it run"
+      ],
+      "answer": "It validates the figures it reads rather than trusting them: a GSTIN's checksum and state code are verified, HSN codes are checked for a plausible length, invoice totals are compared with their line items and taxes, and a bank statement's running balance is reconciled against its opening and closing balances. Every finding is a flag on the row or the file, so you see what was checked and what did not agree.",
+      "steps": [],
+      "related": [
+        "extraction-review",
+        "balance-mismatch",
+        "folder-health"
+      ],
+      "source": "docs/COVERAGE-MATRIX.md"
+    },
+    {
+      "id": "currencies",
+      "title": "Currencies and forex statements",
+      "tags": [
+        "currency",
+        "forex",
+        "dollar",
+        "usd",
+        "exchange"
+      ],
+      "questions": [
+        "does it support multiple currencies",
+        "can it read a dollar statement",
+        "does it convert currency",
+        "what about forex accounts"
+      ],
+      "answer": "The currency printed on a statement or invoice is detected and labelled, so a foreign-currency document is not silently treated as rupees. There is no exchange rate and no conversion: figures are kept in the currency the document states, and cross-currency totals are not computed.",
+      "steps": [],
+      "related": [
+        "bank-statements",
+        "invoices",
+        "understanding-errors"
+      ],
+      "source": "docs/COVERAGE-MATRIX.md"
+    },
+    {
+      "id": "credit-notes",
+      "title": "How credit notes are handled",
+      "tags": [
+        "credit note",
+        "credit notes",
+        "return",
+        "note"
+      ],
+      "questions": [
+        "what about credit notes",
+        "does it read credit notes",
+        "how are credit notes handled",
+        "are credit notes posted"
+      ],
+      "answer": "A credit note is recognised and its number is kept, but its value is deliberately not posted as a purchase: it is reported with the credit_note_ignored flag so the month is never overstated. A month that contains credit notes therefore needs a human step to decide how they should be treated, and the report names them so you can find them.",
+      "steps": [],
+      "related": [
+        "invoices",
+        "understanding-errors",
+        "extraction-review"
+      ],
+      "source": "docs/COVERAGE-MATRIX.md"
     }
   ]
 }
