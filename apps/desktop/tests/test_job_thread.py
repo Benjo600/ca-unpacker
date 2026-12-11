@@ -119,7 +119,11 @@ class StartupFailureTests(unittest.TestCase):
         import apps.desktop.app as desktop_app
 
         messages: list[str] = []
-        with mock.patch.object(desktop_app, "init_library"), \
+        # The single-instance mutex is a machine-wide name: another copy of the
+        # app (or another test process) holding it would make main() return
+        # before the startup path this test is about.  Claim it explicitly.
+        with mock.patch.object(desktop_app, "_acquire_single_instance_mutex", return_value=True), \
+             mock.patch.object(desktop_app, "init_library"), \
              mock.patch.object(desktop_app, "get_engine", side_effect=RuntimeError("schema v4")), \
              mock.patch.object(desktop_app, "_show_fatal", side_effect=messages.append), \
              mock.patch.object(desktop_app, "_enable_fault_handler"), \
