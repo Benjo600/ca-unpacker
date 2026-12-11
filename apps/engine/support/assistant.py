@@ -157,6 +157,7 @@ def _reply(**fields) -> dict:
         "related": [],
         "suggestions": [],
         "source": "knowledge",
+        "sources": [],
         "offer_support": False,
         "notice": "",
     }
@@ -175,6 +176,9 @@ def _answer_from(entry: knowledge.Entry, *, note: str = "") -> dict:
         steps=list(entry.steps),
         related=related_titles,
         source="knowledge",
+        # The file that proves the claim, so the customer can check it rather
+        # than take the assistant's word for it.
+        sources=[entry.source] if entry.source else [],
         offer_support=False,
     )
 
@@ -323,15 +327,17 @@ def answer(
         if alternative is not None and alternative.confidence != "low":
             best = alternative
         elif best.confidence == "high":
+            repeat_entry = knowledge.get(best.entry.id)
             return _reply(
                 text=(
                     "I gave the main answer to that above. One thing I can add: "
-                    + knowledge.get(best.entry.id).answer.split(". ")[-1].strip()
+                    + repeat_entry.answer.split(". ")[-1].strip()
                 ),
                 kind="answer",
                 topic=best.entry.id,
                 confidence="medium",
                 related=best.entry.related,
+                sources=[repeat_entry.source] if repeat_entry.source else [],
                 offer_support=True,
                 notice=notice,
             )
@@ -395,10 +401,20 @@ def answer(
 
 
 def _remote_history(turns: Iterable[dict]) -> list[dict]:
-    """Only the last few turns, redacted, and never with internal metadata."""
+    """Only the last few turns, redacted, and never with internal metadata.
+
+    A previous turn is customer text too, so it gets the same treatment as the
+    current question: anything that asks the model to change its rules, or that
+    looks like a key, is replaced rather than forwarded.  Without this, a
+    poisoned earlier message would ride along inside the conversation and reach
+    the model even though the message that carried it was refused.
+    """
     out = []
     for item in list(turns)[-6:]:
-        out.append({"role": item["role"], "text": guard.redact(item["text"][:600])})
+        text = guard.redact(item["text"][:600])
+        if guard.injection_category(text) or guard.looks_like_secret(text):
+            text = "[removed: blocked content]"
+        out.append({"role": item["role"], "text": text})
     return out
 
 

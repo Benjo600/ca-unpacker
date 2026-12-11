@@ -139,6 +139,21 @@ one clean message in the panel.
   rejection, refusal paths, no-file-access, escalation honesty.
 - `apps/ui/tests/support-bot.test.js` — pure helpers plus index.html wiring.
 
+## 11 December 2026 — sources and history defence
+
+- **Answers cite their source.** A knowledge answer now carries `sources` (the
+  file that proves it, e.g. `docs/COVERAGE-MATRIX.md`) and the panel shows it
+  under the answer. Refusals, fallbacks and online-helper answers carry none,
+  because inventing a citation would be worse than having none.
+- **An earlier turn is treated as customer text.** Before any history goes to
+  the optional online helper, each previous message is redacted and checked; a
+  turn that asks the model to change its rules, or that looks like a key, is
+  replaced with `[removed: blocked content]`. Previously a poisoned message
+  could be refused as the current question yet still travel inside the history.
+- Tests: `test_support_bot.py` gained `SourceCitationTests` (4) and
+  `HistoryPoisoningTests` (3). The support suites and the UI behaviour test
+  remain green (75 Python tests, 1 skip).
+
 ## What still needs a human
 
 1. **Deploy the migration** (`support_requests`, `support_bot_log`) and the

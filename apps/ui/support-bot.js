@@ -169,7 +169,10 @@
       if (reply.topic) {
         const source = document.createElement("span");
         source.className = "chat-source";
-        source.textContent = "From the CA Unpacker help notes";
+        const cited = Array.isArray(reply.sources) ? reply.sources.filter(Boolean) : [];
+        source.textContent = cited.length
+          ? `From the CA Unpacker help notes — ${cited.join(", ")}`
+          : "From the CA Unpacker help notes";
         el.append(source);
       }
       return el;
