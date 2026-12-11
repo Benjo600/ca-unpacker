@@ -242,6 +242,7 @@ sample of that shape exists.
 | 40 | Secure document handling | Tested | Local-only by design; library lock, encrypted tokens, no document leaves the PC (`docs/PRIVACY-INCIDENT-2026-11-23.md`) |
 | 41 | Default profession for reviews | Tested | Settings applies the existing treatment and file-review rules only when a client has no profession. Explicit client profiles win; saved packs change only when rebuilt. See `test_default_profession_api.py`. |
 | 42 | Profession-specific document checklist | Tested | All 21 listed professions have tailored optional document-review prompts that do not lower readiness. Filename-only matches still need human confirmation. Custom or unknown professions retain the generic checklist. See `test_file_review.py`. |
+| 43 | Expense head source evidence | Tested | Treatment Review links each expense group to every local source row counted in its total, with unresolved references labelled. Suggested heads, totals and the desktop data are unchanged. See `test_treatment_expense_evidence.py`. |
 
 ## 12. Testing coverage
 
