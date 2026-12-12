@@ -52,7 +52,8 @@
         "where do I begin",
         "how do I open the workspace",
         "i just installed the app what now",
-        "how do i begin"
+        "how do i begin",
+        "what do i do on day one"
       ],
       "answer": "Sign in, then give the app two things: your firm name and an output folder. The output folder is where finished Excel packs are written, so pick a normal local folder such as Documents. After that the desk opens with your client list on the left, and a month's documents in the middle.",
       "steps": [
@@ -95,7 +96,8 @@
         "is there a client limit",
         "where do i create a client for a new company",
         "can i keep separate folders for each client",
-        "can i upload files for two clients at once"
+        "can i upload files for two clients at once",
+        "where do i see all my clients"
       ],
       "answer": "Use the client list on the left of the desk and add a client with their name. A GSTIN is optional; when you give one, it is checked for the correct format. The client profile also records the client type, which changes the tolerances the reconciliation uses. You can edit the profile later without losing any documents. To remove a client, use the delete action on its row in the desk; deleting asks you to confirm first. There is no rename action, so a wrong name is corrected by creating the client again — contact support if you need records moved rather than re-added. There is no separate client limit in the app; your plan limits how many files are imported each month.",
       "steps": [
@@ -136,7 +138,9 @@
         "can i delete a period",
         "how do i go back to an earlier month",
         "can it handle a whole year at once",
-        "can i import a full year"
+        "can i import a full year",
+        "how do i close a month when done",
+        "how do i select the month i am working on"
       ],
       "answer": "Each month (the app calls it a period) is a separate folder of work. Pick the client, create a month with a label such as 'Nov 2026', and drop that month's documents into it. Months keep their own documents, results, decisions and pack history, so two months of the same client never mix.",
       "steps": [
@@ -343,7 +347,8 @@
         "can it read a camera photo",
         "can i upload a file straight from a scanner",
         "can it read a scanned pdf",
-        "what if the invoice is a photo"
+        "what if the invoice is a photo",
+        "can it read a jpeg of a statement"
       ],
       "answer": "Scans are read with a local OCR engine that runs on your PC; the image is never uploaded. JPG, PNG, TIFF, TIF, BMP and WEBP work, and camera photos are straightened and cleaned up first. OCR is good on printed text and tables but does not read handwriting, stamps or signatures; those are reported as low confidence rather than guessed.",
       "steps": [],
@@ -404,7 +409,8 @@
         "my csv has semicolons",
         "excel formulas not reading",
         "does it read csv exports",
-        "does it read xls"
+        "does it read xls",
+        "can it read xml bank statements"
       ],
       "answer": "XLSX, XLS, XLSM, XLSB and ODS work through the spreadsheet reader. CSV and TSV are read with automatic delimiter detection (comma, semicolon, tab or pipe) and sensible encoding fallbacks, so Zoho and SAP exports both read correctly. Tally daybook XML and voucher XML are read too. A formula with no saved value comes out blank, because the app reads the stored value, not the calculation.",
       "steps": [],
@@ -447,7 +453,10 @@
         "can it read an atm slip",
         "my statement has dr and cr columns does it understand",
         "does it support kotak statements",
-        "can it read a statement with two columns of amounts"
+        "can it read a statement with two columns of amounts",
+        "does it check that debit and credit totals agree",
+        "does it handle cheques and transfers",
+        "can it read a statement with interest credit"
       ],
       "answer": "Bank statements are read into a register: date, narration, debit, credit and running balance. Statements printed newest-first are reordered so the register reads oldest-first, and the pack says when that happened. The running balance is used to check every row; if a row cannot be supported by the balances, it is flagged for review instead of being silently accepted.",
       "steps": [],
@@ -553,7 +562,9 @@
         "gstr 2a support",
         "gst return json",
         "can it read json files",
-        "can it read gstr 2b json"
+        "can it read gstr 2b json",
+        "can it read a gstr 1 excel",
+        "can it read a gstr 3b pdf"
       ],
       "answer": "GSTR-2B, GSTR-1 and GSTR-3B are read, and GSTR-2A is read into its own provisional workbook. A 2A is never substituted for a settled 2B. Every row keeps its GSTIN, invoice number and tax split so the reconciliation can match it against your books. GSTR-9 and 9C are not read.",
       "steps": [],
@@ -671,7 +682,8 @@
         "can it read a powerpoint",
         "does it open legacy doc files",
         "does it read docx",
-        "can it read a docx invoice"
+        "can it read a docx invoice",
+        "does it read a doc bank statement"
       ],
       "answer": "DOCX, DOC, DOCM, RTF and ODT are read as text with tables flattened into rows, which is enough to find the amounts in a letter or a statement. PowerPoint files (PPT, PPTX, PPTM, PPS, ODP) are read for text only; slide positions are ignored. A scanned page inside an office file is refused with a reason rather than uploaded anywhere.",
       "steps": [],
@@ -741,7 +753,10 @@
         "some vouchers are missing from the pack",
         "does it show the page number of each row",
         "does it keep my corrections next time",
-        "what happens if i reject a row"
+        "what happens if i reject a row",
+        "why does a row have a warning flag",
+        "can i trust the totals shown",
+        "what is a bridge row"
       ],
       "answer": "A file marked 'needs review' was read, but something did not add up: a missing total, a balance that does not follow, or a field the reader was unsure about. Open the file to see that row against the original page. You can approve or reject an invented row, override the document type, and record a decision with a reason; the decision is kept with the month and is not overwritten by a later re-read.",
       "steps": [
@@ -777,7 +792,9 @@
         "reconciliation difference",
         "does it reconcile gstr 2b with purchases",
         "does it match gstr 2b",
-        "can i compare bank and books entries"
+        "can i compare bank and books entries",
+        "does it match invoices against bank entries",
+        "can i see unmatched items"
       ],
       "answer": "Reconciliation compares two sides of the same month: a bank statement against a ledger, or the GST portal (2B) against your purchase register. Rows are matched on amount, date and party within a tolerance you set per client or per month. Anything left over is an exception with a plain reason (missing in books, missing on portal, duplicate, value difference). You can accept, reject or note each exception, and those decisions are remembered.",
       "steps": [
@@ -822,7 +839,9 @@
         "where do the excel files get saved",
         "how do i regenerate the excel after a correction",
         "are there separate sheets per bank",
-        "does the pack show totals per account"
+        "does the pack show totals per account",
+        "can i get one excel per client",
+        "does the pack include the original file names"
       ],
       "answer": "Finished workbooks are written to the output folder you chose in setup, and every month keeps a pack history so you can open an earlier version. From the month you can open the pack folder, open a single workbook, and export reconciliation exceptions and an audit summary. Reconciliation exports are Excel workbooks plus a PDF report. There is no CSV export.",
       "steps": [
@@ -884,7 +903,9 @@
         "explain the error message",
         "processing stopped halfway",
         "the app says the month is already being processed",
-        "does it tell me which files were skipped"
+        "does it tell me which files were skipped",
+        "what if the gstr file is truncated",
+        "the pack is empty"
       ],
       "answer": "Every file ends with an outcome and a plain reason. Processed means rows came out and the checks passed. Needs review means rows came out but something did not add up. Unclassified means the app could not tell what the document was. Failed means the file could not be read at all, and the reason says why (damaged, locked, unsupported, too large). A warning does not stop the rest of the month, and the import summary counts every outcome exactly once.",
       "steps": [],
@@ -918,7 +939,8 @@
         "it says unsupported file",
         "the file will not import",
         "the import finished but the file is not there",
-        "what happens if i upload the wrong file"
+        "what happens if i upload the wrong file",
+        "the month shows no files"
       ],
       "answer": "Start with the file's own reason: it is shown beside the file and in the import summary. Then check the three usual causes: the file is larger than 100 MB, the folder holds more than 400 documents, or the document is locked with a password. If the whole import refused to start, check that you are signed in and that the output folder still exists and is writable.",
       "steps": [
@@ -1131,7 +1153,10 @@
         "how do I upgrade",
         "why am I over the limit",
         "what does pro include",
-        "do i need pro for that"
+        "do i need pro for that",
+        "can i buy more files this month",
+        "what if i need more files",
+        "does pro include unlimited clients"
       ],
       "answer": "Starter covers 100 imported files in a calendar month at ₹999. Pro removes the monthly file limit. The Profile panel shows your plan and this month's count, and the count resets at the start of each month. To change plan, use 'Contact support' in this chat; the team handles the change and the app shows the new plan after your next sign-in.",
       "steps": [
@@ -1168,7 +1193,8 @@
         "what is the price",
         "payment failed",
         "how do i get an invoice for payment",
-        "where do i see my invoices"
+        "where do i see my invoices",
+        "how do i update my card"
       ],
       "answer": "Plans are billed to your firm's account, and the Profile panel names the plan in force. The app does not take card details; a payment problem is handled by the support team, so use 'Contact support' and say which plan and month you mean. Ask for a GST invoice in the same request and include your GSTIN. The chatbot cannot change a plan, charge or refund anything itself.",
       "steps": [
@@ -1202,7 +1228,8 @@
         "how long do you keep my data",
         "is my data encrypted",
         "are my client documents sent anywhere",
-        "does the assistant see my files"
+        "does the assistant see my files",
+        "can your staff see my clients"
       ],
       "answer": "Client documents never leave your PC. Reading, OCR, checking and Excel writing all happen locally, and the library lives in your own Windows user folder. The internet is used only for sign-in, plan checks, updates, and this chatbot. This assistant cannot open, read or search your files, and it never sees your client documents. Do not paste client names, bank details or document contents into chat.",
       "steps": [],
@@ -1303,7 +1330,8 @@
         "did it count twice",
         "same file in two months",
         "can i re-import the same file twice",
-        "does it catch duplicate transactions"
+        "does it catch duplicate transactions",
+        "i uploaded twice by mistake"
       ],
       "answer": "Inside one month, a file whose bytes are identical to one already imported is skipped and named in the import summary, so totals do not double. The same file in another month, or for another client, is kept as that month's own document.",
       "steps": [],
@@ -1382,7 +1410,9 @@
         "does it file my gst return",
         "is it a tally replacement",
         "does it prepare financial statements",
-        "does it calculate tax"
+        "does it calculate tax",
+        "does it file returns with gstn",
+        "does it file returns"
       ],
       "answer": "No. CA Unpacker prepares and checks the data: it reads the client's documents, validates the figures, reconciles them and writes organised Excel packs. It keeps no ledgers, passes no entries, files nothing with the GST portal and prepares no financial statements or tax computation. Those stay in your accounting software and your own professional judgement.",
       "steps": [],

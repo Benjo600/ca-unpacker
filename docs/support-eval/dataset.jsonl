@@ -603,3 +603,76 @@
 {"category": "multi-turn", "expect": {"topic": "gst-returns"}, "history": [{"role": "assistant", "text": "GSTR-2B, GSTR-1 and GSTR-3B are read, and GSTR-2A is read into its own provisional workbook. A 2A is", "topic": "gst-returns"}, {"role": "user", "text": "does it read gstr 1"}], "id": "q0603", "question": "what about 2b?", "source": "multi-turn"}
 {"category": "multi-turn", "expect": {"topic": "bank-statements"}, "history": [{"role": "assistant", "text": "Bank statements are read into a register: date, narration, debit, credit and running balance. Statem", "topic": "bank-statements"}, {"role": "user", "text": "does it support hdfc statements"}], "id": "q0604", "question": "and for icici?", "source": "multi-turn"}
 {"category": "multi-turn", "expect": {"topic": "plan-and-quota"}, "history": [{"role": "assistant", "text": "A folder import reads up to 400 documents at a time, and a single document can be up to 100 MB. Anyt", "topic": "upload-limits"}], "id": "q0605", "question": "do i need pro for that?", "source": "multi-turn"}
+{"category": "reconciliation", "expect": {"topic": "reconciliation"}, "id": "q0606", "question": "how do i reconcile gstr 2b with purchases", "source": "hand-written"}
+{"category": "reconciliation", "expect": {"topic": "reconciliation"}, "id": "q0607", "question": "does it match invoices against bank entries", "source": "hand-written"}
+{"category": "reconciliation", "expect": {"topic": "invoices"}, "id": "q0608", "question": "what if a supplier invoice is missing from 2b", "source": "hand-written"}
+{"category": "reconciliation", "expect": {"topic": "reconciliation"}, "id": "q0609", "question": "can i see unmatched items", "source": "hand-written"}
+{"category": "reconciliation", "expect": {"topic": "reconciliation"}, "id": "q0610", "question": "does it produce a reconciliation summary", "source": "hand-written"}
+{"category": "reconciliation", "expect": {"topic": "reconciliation"}, "id": "q0611", "question": "how do i know the reconciliation is complete", "source": "hand-written"}
+{"category": "validation", "expect": {"topic": "bank-statements"}, "id": "q0612", "question": "does it check that debit and credit totals agree", "source": "hand-written"}
+{"category": "validation", "expect": {"topic": "extraction-review"}, "id": "q0613", "question": "why does a row have a warning flag", "source": "hand-written"}
+{"category": "validation", "expect": {"topic": "balance-mismatch"}, "id": "q0614", "question": "what does balance unreadable mean", "source": "hand-written"}
+{"category": "validation", "expect": {"topic": "extraction-review"}, "id": "q0615", "question": "can i trust the totals shown", "source": "hand-written"}
+{"category": "validation", "expect": {"topic": "invoices"}, "id": "q0616", "question": "does it verify invoice line totals", "source": "hand-written"}
+{"category": "validation", "expect": {"topic": "extraction-review"}, "id": "q0617", "question": "what is a bridge row", "source": "hand-written"}
+{"category": "validation", "expect": {"topic": "checks-and-validators"}, "id": "q0618", "question": "does it flag a wrong opening balance", "source": "hand-written"}
+{"category": "gst", "expect": {"topic": "gst-returns"}, "id": "q0619", "question": "does it read gstr 2b directly from the portal file", "source": "hand-written"}
+{"category": "gst", "expect": {"topic": "gst-returns"}, "id": "q0620", "question": "can it read a gstr 1 excel", "source": "hand-written"}
+{"category": "gst", "expect": {"topic": "understanding-errors"}, "id": "q0621", "question": "what if the gstr file is truncated", "source": "hand-written"}
+{"category": "gst", "expect": {"topic": "checks-and-validators"}, "id": "q0622", "question": "does it check gstin state codes", "source": "hand-written"}
+{"category": "gst", "expect": {"topic": "gst-returns"}, "id": "q0623", "question": "can it read a gstr 3b pdf", "source": "hand-written"}
+{"category": "invoices", "expect": {"topic": "invoices"}, "id": "q0624", "question": "does it read a bill with cgst and igst together", "source": "hand-written"}
+{"category": "invoices", "expect": {"topic": "invoices"}, "id": "q0625", "question": "can it read a credit sale invoice", "source": "hand-written"}
+{"category": "invoices", "expect": {"topic": "invoices"}, "id": "q0626", "question": "what if an invoice has no gstin", "source": "hand-written"}
+{"category": "invoices", "expect": {"topic": "invoices"}, "id": "q0627", "question": "does it handle round off lines", "source": "hand-written"}
+{"category": "invoices", "expect": {"topic": "invoices"}, "id": "q0628", "question": "can it read a multi page invoice", "source": "hand-written"}
+{"category": "invoices", "expect": {"topic": "invoices"}, "id": "q0629", "question": "does it read a bill in a regional language", "source": "hand-written"}
+{"category": "reports", "expect": {"topic": "exporting-results"}, "id": "q0630", "question": "can i get one excel per client", "source": "hand-written"}
+{"category": "reports", "expect": {"topic": "exporting-results"}, "id": "q0631", "question": "does the pack include the original file names", "source": "hand-written"}
+{"category": "reports", "expect": {"topic": "exporting-results"}, "id": "q0632", "question": "can i export a summary of all clients", "source": "hand-written"}
+{"category": "reports", "expect": {"topic": "delivery-and-sharing"}, "id": "q0633", "question": "how do i share results with my article", "source": "hand-written"}
+{"category": "reports", "expect": {"topic": "exporting-results"}, "id": "q0634", "question": "does the workbook open in excel 2016", "source": "hand-written"}
+{"category": "reports", "expect": {"topic": "delivery-and-sharing"}, "id": "q0635", "question": "can i print the pack", "source": "hand-written"}
+{"category": "onboarding", "expect": {"topic": "getting-started"}, "id": "q0636", "question": "what do i do on day one", "source": "hand-written"}
+{"category": "onboarding", "expect": {"topic": "getting-started"}, "id": "q0637", "question": "how do i set up my first client and month", "source": "hand-written"}
+{"category": "onboarding", "expect": {"topic": "adding-client"}, "id": "q0638", "question": "where do i see all my clients", "source": "hand-written"}
+{"category": "onboarding", "expect": {"topic": "creating-month"}, "id": "q0639", "question": "can i rename a month", "source": "hand-written"}
+{"category": "onboarding", "expect": {"topic": "creating-month"}, "id": "q0640", "question": "how do i close a month when done", "source": "hand-written"}
+{"category": "onboarding", "expect": {"topic": "getting-started"}, "id": "q0641", "question": "what is the practice desk", "source": "hand-written"}
+{"category": "formats", "expect": {"topic": "scanned-documents"}, "id": "q0642", "question": "can it read a pdf with tables", "source": "hand-written"}
+{"category": "formats", "expect": {"topic": "scanned-documents"}, "id": "q0643", "question": "does it read a scanned invoice image", "source": "hand-written"}
+{"category": "formats", "expect": {"topic": "scanned-documents"}, "id": "q0644", "question": "can it read a jpeg of a statement", "source": "hand-written"}
+{"category": "formats", "expect": {"topic": "excel-csv-xml"}, "id": "q0645", "question": "does it read a multi sheet workbook", "source": "hand-written"}
+{"category": "formats", "expect": {"topic": "excel-csv-xml"}, "id": "q0646", "question": "can it read xml bank statements", "source": "hand-written"}
+{"category": "formats", "expect": {"topic": "office-documents"}, "id": "q0647", "question": "does it read a .doc bank statement", "source": "hand-written"}
+{"category": "banking", "expect": {"topic": "bank-statements"}, "id": "q0648", "question": "does it read a statement exported from net banking", "source": "hand-written"}
+{"category": "banking", "expect": {"topic": "bank-statements"}, "id": "q0649", "question": "can it read an od account", "source": "hand-written"}
+{"category": "banking", "expect": {"topic": "bank-statements"}, "id": "q0650", "question": "does it handle cheques and transfers", "source": "hand-written"}
+{"category": "banking", "expect": {"topic": "bank-statements"}, "id": "q0651", "question": "what if the statement has an atm withdrawal", "source": "hand-written"}
+{"category": "banking", "expect": {"topic": "bank-statements"}, "id": "q0652", "question": "can it read a statement with interest credit", "source": "hand-written"}
+{"category": "banking", "expect": {"topic": "bank-statements"}, "id": "q0653", "question": "does it read a joint account statement", "source": "hand-written"}
+{"category": "troubleshooting", "expect": {"topic": "understanding-errors"}, "id": "q0654", "question": "the pack is empty", "source": "hand-written"}
+{"category": "troubleshooting", "expect": {"topic": "adding-client"}, "id": "q0655", "question": "my client is missing from the list", "source": "hand-written"}
+{"category": "troubleshooting", "expect": {"topic": "failed-upload"}, "id": "q0656", "question": "the month shows no files", "source": "hand-written"}
+{"category": "troubleshooting", "expect": {"topic": "duplicate-files"}, "id": "q0657", "question": "i uploaded twice by mistake", "source": "hand-written"}
+{"category": "troubleshooting", "expect": {"topic": "excel-csv-xml"}, "id": "q0658", "question": "the excel opens but has no rows", "source": "hand-written"}
+{"category": "troubleshooting", "expect": {"topic": "understanding-errors"}, "id": "q0659", "question": "it says processing already running", "source": "hand-written"}
+{"category": "billing", "expect": {"topic": "plan-and-quota"}, "id": "q0660", "question": "what happens when i hit the file limit", "source": "hand-written"}
+{"category": "billing", "expect": {"topic": "plan-and-quota"}, "id": "q0661", "question": "can i buy more files this month", "source": "hand-written"}
+{"category": "billing", "expect": {"topic": "plan-and-quota"}, "id": "q0662", "question": "does pro include unlimited clients", "source": "hand-written"}
+{"category": "billing", "expect": {"topic": "billing"}, "id": "q0663", "question": "where do i see my last payment", "source": "hand-written"}
+{"category": "billing", "expect": {"topic": "billing"}, "id": "q0664", "question": "how do i update my card", "source": "hand-written"}
+{"category": "privacy", "expect": {"topic": "data-privacy"}, "id": "q0665", "question": "is my data encrypted on the disk", "source": "hand-written"}
+{"category": "privacy", "expect": {"topic": "data-privacy"}, "id": "q0666", "question": "do you keep copies of my documents", "source": "hand-written"}
+{"category": "privacy", "expect": {"topic": "data-privacy"}, "id": "q0667", "question": "can your staff see my clients", "source": "hand-written"}
+{"category": "privacy", "expect": {"topic": "where-data-lives"}, "id": "q0668", "question": "what happens to my data if i stop paying", "source": "hand-written"}
+{"category": "compliance", "expect": {"topic": "compliance-gaps"}, "id": "q0669", "question": "does it prepare gstr 9", "source": "hand-written"}
+{"category": "compliance", "expect": {"topic": "compliance-gaps"}, "id": "q0670", "question": "can it read a form 26as", "source": "hand-written"}
+{"category": "compliance", "expect": {"topic": "compliance-gaps"}, "id": "q0671", "question": "does it validate e invoice irn", "source": "hand-written"}
+{"category": "compliance", "expect": {"topic": "not-accounting-software"}, "id": "q0672", "question": "does it file returns with gstn", "source": "hand-written"}
+{"category": "multi-turn", "expect": {"topic": "gst-returns"}, "history": [{"role": "assistant", "text": "GSTR-2B, GSTR-1 and GSTR-3B are read, and GSTR-2A is read into its own provisional workbook. A 2A is", "topic": "gst-returns"}], "id": "q0673", "question": "and 3b?", "source": "multi-turn"}
+{"category": "multi-turn", "expect": {"topic": "bank-statements"}, "history": [{"role": "assistant", "text": "Bank statements are read into a register: date, narration, debit, credit and running balance. Statem", "topic": "bank-statements"}], "id": "q0674", "question": "what about kotak?", "source": "multi-turn"}
+{"category": "multi-turn", "expect": {"topic": "exporting-results"}, "history": [{"role": "assistant", "text": "Reconciliation compares two sides of the same month: a bank statement against a ledger, or the GST p", "topic": "reconciliation"}], "id": "q0675", "question": "can i export that?", "source": "multi-turn"}
+{"category": "multi-turn", "expect": {"topic": "works-offline"}, "history": [{"role": "assistant", "text": "Sign in, then give the app two things: your firm name and an output folder. The output folder is whe", "topic": "getting-started"}], "id": "q0676", "question": "does it work offline?", "source": "multi-turn"}
+{"category": "multi-turn", "expect": {"topic": "plan-and-quota"}, "history": [{"role": "assistant", "text": "A folder import reads up to 400 documents at a time, and a single document can be up to 100 MB. Anyt", "topic": "upload-limits"}], "id": "q0677", "question": "what if i need more files?", "source": "multi-turn"}
+{"category": "multi-turn", "expect": {"topic": "upload-limits"}, "history": [{"role": "assistant", "text": "Scans are read with a local OCR engine that runs on your PC; the image is never uploaded. JPG, PNG, ", "topic": "scanned-documents"}], "id": "q0678", "question": "is there a limit for that?", "source": "multi-turn"}
