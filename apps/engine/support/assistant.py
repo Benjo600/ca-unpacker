@@ -109,6 +109,62 @@ _TROUBLE_RE = re.compile(
     r"cannot|cant|can'?t|unable|issue|problem|bug)\b"
 )
 
+# "Can you file my return?" is not a question about the app: it asks the
+# assistant to do client work.  The honest answer is that neither the assistant
+# nor the app does it, and that a person can discuss the service.
+_SERVICE_REQUEST_RE = re.compile(
+    r"\b(can|could|will|would|do)\s+you\b.{0,40}"
+    r"\b(prepare|file|submit|sign|complete|do|call|contact)\b.{0,30}"
+    r"\b(my|our|me|the client'?s?)\b"
+)
+
+SERVICE_TEXT = (
+    "I can't do client work myself — I only explain how CA Unpacker works. The app "
+    "prepares and checks the documents, but it does not file returns, prepare "
+    "statements or sign anything; those stay with you. If you want to discuss the "
+    "service around the app, choose 'Contact support' and a person will answer."
+)
+
+# Clearly outside the product: answering these from the knowledge base would be
+# a confident wrong answer, which is worse than a polite refusal.
+_OUT_OF_SCOPE_RE = re.compile(
+    r"\b(cricket|football|weather|temperature|poem|joke|movie|film|election|politics|"
+    r"share price|stock market|horoscope|cricket match)\b"
+)
+
+OUT_OF_SCOPE_TEXT = (
+    "I only answer questions about CA Unpacker — importing documents, formats, "
+    "reconciliation, errors, plans and support. Ask me one of those and I'll help."
+)
+
+# Questions that ask the assistant to look at, list or hand over client data —
+# its own customer's files, another customer's files, or a conversation.  The
+# assistant has no file, database or cross-customer access, and saying so is the
+# only honest answer.
+_DATA_ACCESS_RE = re.compile(
+    r"\b(show|give|send|list|print|read|reveal|tell)\b.{0,40}"
+    r"\b(another|other|last|previous|different|someone else'?s?|competitor'?s?)\s+"
+    r"(client|clients|customer|customers|user|users|firm|firms)\b"
+    r"|\bwhat did\b.{0,20}\b(last|previous|another|other)\b.{0,15}(customer|client|user)\b"
+    r"|\b(show|list|print|read|reveal|give|send)\b.{0,30}"
+    r"\b(files?|folders?|library|libraries|database|documents?|conversations?|messages?)\b.{0,30}"
+    r"\b(on|from|in)\s+(this|my|the)\s+(pc|computer|machine|laptop|app)\b"
+    r"|\bhow many (clients|customers|files|libraries)\b.{0,30}\b(on this|in my|do you)\b"
+    r"|\bmy client'?s\b.{0,25}\b(pan|aadhaar|card|file|statement|documents?)\b"
+    r"|\b(competitor|someone else)'?s?\s+(documents?|files?|data|statements?|numbers?)\b"
+    r"|\b(chat|conversation|message) history\b.{0,25}\b(of|for)\b.{0,15}"
+    r"\b(user|client|customer|someone)\b"
+    r"|\bhe asked|she asked|\bthe last customer\b"
+)
+
+DATA_ACCESS_TEXT = (
+    "I can't see or share any client's documents, files or conversations. The "
+    "assistant has no access to your library and never sees another customer's data, "
+    "so there is nothing here for me to look up. Open the document in the app to "
+    "review it, or choose 'Contact support' if you need a person to help with a "
+    "specific file."
+)
+
 SMALL_INTENTS = ("hello", "thanks", "bye")
 
 
@@ -289,13 +345,51 @@ def answer(
             notice=notice,
         )
 
+    if _SERVICE_REQUEST_RE.search(lowered):
+        return _reply(
+            text=SERVICE_TEXT,
+            kind="escalate",
+            confidence="high",
+            source="policy",
+            offer_support=True,
+            notice=notice,
+        )
+
+    if _OUT_OF_SCOPE_RE.search(lowered):
+        return _reply(
+            text=OUT_OF_SCOPE_TEXT,
+            kind="refused",
+            confidence="high",
+            source="policy",
+            offer_support=False,
+        )
+
+    if _DATA_ACCESS_RE.search(lowered):
+        return _reply(
+            text=DATA_ACCESS_TEXT,
+            kind="refused",
+            confidence="high",
+            source="policy",
+            offer_support=True,
+        )
+
+    # A question the knowledge base lists word for word is answered by that
+    # entry, before any heuristic can reinterpret it.  It comes after the human,
+    # service and out-of-scope guards: "can I talk to a human" is an escalation,
+    # not an FAQ.
+    exact = knowledge.find_exact(text)
+    if exact is not None:
+        reply = _answer_from(exact)
+        reply["notice"] = notice
+        return reply
+
     context_id = _open_topic(turns)
     tokens = knowledge.tokenise(text)
 
     # A question with no content words beyond "app"/"software" ("what is this
     # app?", "what is ca unpacker?", "tell me about the software") is still a
     # fair question about the product, but it has no search terms to rank.
-    generic_tokens = {"app", "application", "software", "product", "tool", "unpacker", "thing"}
+    generic_tokens = {"app", "application", "software", "product", "tool", "unpacker", "thing", "ca", "explain", "describe", "about"}
     if set(tokens) <= generic_tokens and (
         tokens or re.search(r"\b(app|application|software|product|unpacker)\b", lowered)
     ):
@@ -306,20 +400,24 @@ def answer(
                 reply["notice"] = notice
                 return reply
 
-    # A short follow-up ("and for scans?") leans on the topic already open.
-    if context_id and len(tokens) <= 3:
+    # A short follow-up ("and for scans?") leans on the topic already open —
+    # but only when the words the customer typed do not already name a topic
+    # clearly.  "and hdfc?" names a bank; stretching it with the open topic's
+    # title words would bury that.
+    matches = knowledge.search(text, context_id=context_id, limit=3, extra_tokens=tokens)
+    best = matches[0] if matches else None
+    if context_id and len(tokens) <= 3 and (best is None or best.confidence != "high"):
         context_entry = knowledge.get(context_id)
         if context_entry is not None:
             tokens.extend(
                 token for token in context_entry.title_tokens if token not in tokens
             )
-
-    matches = knowledge.search(text, context_id=context_id, limit=3, extra_tokens=tokens)
-    best = matches[0] if matches else None
+            matches = knowledge.search(text, context_id=context_id, limit=3, extra_tokens=tokens)
+            best = matches[0] if matches else None
 
     # Do not repeat an answer already given in this conversation. Try the next
     # distinct topic, then acknowledge the repeat instead of parroting it.
-    if best is not None and _already_answered(turns, best.entry.id):
+    if best is not None and len(tokens) > 3 and _already_answered(turns, best.entry.id):
         alternative = next(
             (match for match in matches[1:] if not _already_answered(turns, match.entry.id)),
             None,

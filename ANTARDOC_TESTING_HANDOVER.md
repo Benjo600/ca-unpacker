@@ -1,5 +1,23 @@
 # ANTARDOC testing programme — handover
 
+## 2026-12-12 — customer assistant improvement programme
+
+The document programme is paused. The active engineering work is the customer
+assistant, run as repeatable evaluation cycles:
+
+| What | Where |
+|---|---|
+| Evaluator | `support_eval.py` (scores strictly; exits non-zero on any wrong answer) |
+| Dataset | `docs/support-eval/dataset.jsonl` — schema and rules in the README beside it |
+| Results per cycle | `%LOCALAPPDATA%\CAUnpackerTestFactory\13_SUPPORT_EVAL\cycleN-*.json` |
+| Resumable checkpoint | `13_SUPPORT_EVAL\CHECKPOINT.json` (cycle, counts, SHAs, next plan) |
+
+Current state: cycle 6 complete, **771 questions, 771 correct, 0 unsupported
+claims**, full suite **1372 passed, 6 skipped**, remote at `198ad34`.
+The cycle loop is: evaluate → find defects → fix → regression test → commit →
+push → verify remote SHA → next cycle. The dataset test fails the suite if any
+question regresses or a citation names a missing file.
+
 <!-- LIVE-STATE:BEGIN -->
 **Live state — published 2026-12-11 13:47 IST**
 

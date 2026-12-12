@@ -42,14 +42,18 @@
         "start",
         "begin",
         "firm",
-        "output folder"
+        "output folder",
+        "first"
       ],
       "questions": [
         "how do I start",
         "first time setup",
         "how do I set up the app",
         "where do I begin",
-        "how do I open the workspace"
+        "how do I open the workspace",
+        "i just installed the app what now",
+        "how do i begin",
+        "what do i do on day one"
       ],
       "answer": "Sign in, then give the app two things: your firm name and an output folder. The output folder is where finished Excel packs are written, so pick a normal local folder such as Documents. After that the desk opens with your client list on the left, and a month's documents in the middle.",
       "steps": [
@@ -89,7 +93,12 @@
         "how do i rename a client",
         "can i change a client name",
         "how many clients can i add",
-        "is there a client limit"
+        "is there a client limit",
+        "where do i create a client for a new company",
+        "can i keep separate folders for each client",
+        "can i upload files for two clients at once",
+        "where do i see all my clients",
+        "my client is missing from the list"
       ],
       "answer": "Use the client list on the left of the desk and add a client with their name. A GSTIN is optional; when you give one, it is checked for the correct format. The client profile also records the client type, which changes the tolerances the reconciliation uses. You can edit the profile later without losing any documents. To remove a client, use the delete action on its row in the desk; deleting asks you to confirm first. There is no rename action, so a wrong name is corrected by creating the client again — contact support if you need records moved rather than re-added. There is no separate client limit in the app; your plan limits how many files are imported each month.",
       "steps": [
@@ -130,7 +139,9 @@
         "can i delete a period",
         "how do i go back to an earlier month",
         "can it handle a whole year at once",
-        "can i import a full year"
+        "can i import a full year",
+        "how do i close a month when done",
+        "how do i select the month i am working on"
       ],
       "answer": "Each month (the app calls it a period) is a separate folder of work. Pick the client, create a month with a label such as 'Nov 2026', and drop that month's documents into it. Months keep their own documents, results, decisions and pack history, so two months of the same client never mix.",
       "steps": [
@@ -161,7 +172,10 @@
         "how do I import files",
         "how do I add files to a month",
         "can I drag and drop a folder",
-        "how do I choose files"
+        "how do I choose files",
+        "can i remove a file i uploaded by mistake",
+        "does it accept a file with unicode name",
+        "how do i know upload finished"
       ],
       "answer": "Open the client's month and add documents with 'Choose files' or 'Choose folder'. You can also drag a folder onto the window. Before anything is read, the app lists what it found and flags obvious problems, so you can cancel without importing junk. Press start and each file is imported, classified and read in turn.",
       "steps": [
@@ -199,7 +213,10 @@
         "what is the maximum file size",
         "is there a size limit",
         "how many files at once",
-        "how big can a file be"
+        "how big can a file be",
+        "how much can i upload in one go",
+        "my pdf is 80 mb will it work",
+        "can i upload a folder instead of files"
       ],
       "answer": "A folder import reads up to 400 documents at a time, and a single document can be up to 100 MB. Anything larger is refused with a reason rather than quietly skipped. Split a bigger dump into two months or two imports. ZIP, TAR and GZIP archives are expanded at import, but an archive inside an archive is not opened.",
       "steps": [],
@@ -227,7 +244,9 @@
         "does it open archives",
         "what about rar files",
         "zip inside a zip",
-        "compressed folder"
+        "compressed folder",
+        "can it read a zip as well",
+        "does it read tar files"
       ],
       "answer": "ZIP, TAR, TAR.GZ and plain GZIP archives are expanded when you import, and the documents inside are imported normally. Member names are flattened for safety, and there are limits on member count and unpacked size. Archives inside archives are refused on purpose, and encrypted archive members need to be unpacked by you first. RAR is not supported.",
       "steps": [],
@@ -288,12 +307,12 @@
       ],
       "questions": [
         "does it read pdf files",
-        "can it read a scanned pdf",
         "what about a pdf with images",
         "my pdf has many pages",
         "pdf not reading",
         "is there a page limit",
-        "how many pages can a pdf have"
+        "how many pages can a pdf have",
+        "what happens to the original files after processing"
       ],
       "answer": "Yes. Text PDFs are read directly; image-only PDFs go through the built-in OCR reader; a mixed PDF is handled page by page, preferring the text layer where it exists. Multi-page, landscape and rotated pages are read. Very low resolution scans and heavily skewed pages are the weak spots, so a crisp 200-300 dpi scan gives the best result.",
       "steps": [],
@@ -316,7 +335,8 @@
         "png",
         "tiff",
         "camera",
-        "heic"
+        "heic",
+        "scanner"
       ],
       "questions": [
         "can it read scanned documents",
@@ -327,7 +347,11 @@
         "can it read heic photos",
         "can it read photos from my phone",
         "can it read a jpg",
-        "can it read a camera photo"
+        "can it read a camera photo",
+        "can i upload a file straight from a scanner",
+        "can it read a scanned pdf",
+        "what if the invoice is a photo",
+        "can it read a jpeg of a statement"
       ],
       "answer": "Scans are read with a local OCR engine that runs on your PC; the image is never uploaded. JPG, PNG, TIFF, TIF, BMP and WEBP work, and camera photos are straightened and cleaned up first. OCR is good on printed text and tables but does not read handwriting, stamps or signatures; those are reported as low confidence rather than guessed.",
       "steps": [],
@@ -353,7 +377,8 @@
         "my pdf asks for a password",
         "can it unlock a pdf",
         "locked document",
-        "encrypted pdf"
+        "encrypted pdf",
+        "it says password required"
       ],
       "answer": "Choose the file and enter the password when prompted; the password is kept in memory for that document only. The app never cracks or guesses passwords, and it will not ask you to send the password anywhere. If you do not know the password, ask the client for an unlocked copy.",
       "steps": [
@@ -385,7 +410,10 @@
         "does it support csv",
         "what about xml files",
         "my csv has semicolons",
-        "excel formulas not reading"
+        "excel formulas not reading",
+        "does it read csv exports",
+        "does it read xls",
+        "can it read xml bank statements"
       ],
       "answer": "XLSX, XLS, XLSM, XLSB and ODS work through the spreadsheet reader. CSV and TSV are read with automatic delimiter detection (comma, semicolon, tab or pipe) and sensible encoding fallbacks, so Zoho and SAP exports both read correctly. Tally daybook XML and voucher XML are read too. A formula with no saved value comes out blank, because the app reads the stored value, not the calculation.",
       "steps": [],
@@ -405,7 +433,15 @@
         "transactions",
         "savings",
         "current account",
-        "balance"
+        "balance",
+        "hdfc",
+        "icici",
+        "sbi",
+        "axis",
+        "kotak",
+        "idfc",
+        "yes bank",
+        "dr cr"
       ],
       "questions": [
         "does it read bank statements",
@@ -417,7 +453,13 @@
         "does it handle bank charges",
         "does it handle interest entries",
         "can it read a cheque number",
-        "can it read an atm slip"
+        "can it read an atm slip",
+        "my statement has dr and cr columns does it understand",
+        "does it support kotak statements",
+        "can it read a statement with two columns of amounts",
+        "does it check that debit and credit totals agree",
+        "does it handle cheques and transfers",
+        "can it read a statement with interest credit"
       ],
       "answer": "Bank statements are read into a register: date, narration, debit, credit and running balance. Statements printed newest-first are reordered so the register reads oldest-first, and the pack says when that happened. The running balance is used to check every row; if a row cannot be supported by the balances, it is flagged for review instead of being silently accepted.",
       "steps": [],
@@ -451,7 +493,13 @@
         "does it read loan statements",
         "fixed deposit statement",
         "demat statement",
-        "mutual fund statement"
+        "mutual fund statement",
+        "can it read idfc first statements",
+        "can it read yes bank statements",
+        "can it read federal bank statements",
+        "can it read indusind statements",
+        "can it read canara bank statements",
+        "can it read union bank statements"
       ],
       "answer": "Demat and mutual fund statements are not supported. Loan and FD/RD layouts should be checked against the original rather than assumed to work: a loan statement may be read as a ledger, but PDFs that print EMI and interest separately can double-count amounts. A payment gateway or UPI settlement report reads as a bank statement only when it has date, amount and balance columns. Forex statements are detected as multi-currency but are not converted. Being honest here is deliberate: the app does not invent rows for a document type it does not understand.",
       "steps": [],
@@ -482,7 +530,13 @@
         "can it handle ten thousand invoices",
         "does it detect duplicate invoices",
         "does it handle round off",
-        "what about round off"
+        "what about round off",
+        "can it read a bill with 60 line items",
+        "can it handle 5000 invoices in one file",
+        "does it check that tax totals add up",
+        "can it catch a missing invoice number",
+        "does it handle reverse charge invoices",
+        "what if the invoice total does not match the items"
       ],
       "answer": "Sales, purchase and tax invoices are read for number, date, supplier, customer, taxable value, tax and total. GSTIN format and the invoice arithmetic are checked, and a mismatch is flagged. Credit and debit notes are recognised but deliberately not posted as purchases; the app reports them so you can handle the note yourself. A round-off line is carried into the invoice totals rather than dropped.",
       "steps": [],
@@ -510,7 +564,12 @@
         "does it support gstr 1",
         "what about 3b",
         "gstr 2a support",
-        "gst return json"
+        "gst return json",
+        "can it read json files",
+        "can it read gstr 2b json",
+        "can it read a gstr 1 excel",
+        "can it read a gstr 3b pdf",
+        "does it read the invoice wise 2b detail"
       ],
       "answer": "GSTR-2B, GSTR-1 and GSTR-3B are read, and GSTR-2A is read into its own provisional workbook. A 2A is never substituted for a settled 2B. Every row keeps its GSTIN, invoice number and tax split so the reconciliation can match it against your books. GSTR-9 and 9C are not read.",
       "steps": [],
@@ -535,7 +594,6 @@
         "does it support tally",
         "does it work with tally",
         "can I import tally data",
-        "can it export to tally",
         "tally xml not reading",
         "tally daybook",
         "can it read a purchase register",
@@ -594,7 +652,8 @@
         "can I import zoho exports",
         "zoho csv",
         "zoho purchase register",
-        "can it export to zoho"
+        "can it export to zoho",
+        "and for zoho"
       ],
       "answer": "Zoho Books purchase and sales registers exported as CSV are read as registers, with the same CSV handling as any other export. Zoho is read only; there is no Zoho export. A Zoho export that fails usually has a header row the app cannot name, so check that the first row holds column titles.",
       "steps": [],
@@ -615,14 +674,21 @@
         "odt",
         "powerpoint",
         "ppt",
-        "office"
+        "office",
+        "pptx",
+        "legacy"
       ],
       "questions": [
         "does it read word documents",
         "can it read docx",
         "powerpoint support",
         "rtf files",
-        "office file not reading"
+        "office file not reading",
+        "can it read a powerpoint",
+        "does it open legacy doc files",
+        "does it read docx",
+        "can it read a docx invoice",
+        "does it read a doc bank statement"
       ],
       "answer": "DOCX, DOC, DOCM, RTF and ODT are read as text with tables flattened into rows, which is enough to find the amounts in a letter or a statement. PowerPoint files (PPT, PPTX, PPTM, PPS, ODP) are read for text only; slide positions are ignored. A scanned page inside an office file is refused with a reason rather than uploaded anywhere.",
       "steps": [],
@@ -687,7 +753,16 @@
         "the date is wrong",
         "the narration is cut",
         "the figures look wrong",
-        "some transactions are missing"
+        "some transactions are missing",
+        "how do i see which rows were flagged",
+        "some vouchers are missing from the pack",
+        "does it show the page number of each row",
+        "does it keep my corrections next time",
+        "what happens if i reject a row",
+        "why does a row have a warning flag",
+        "can i trust the totals shown",
+        "what is a bridge row",
+        "how do i open a file to check it"
       ],
       "answer": "A file marked 'needs review' was read, but something did not add up: a missing total, a balance that does not follow, or a field the reader was unsure about. Open the file to see that row against the original page. You can approve or reject an invented row, override the document type, and record a decision with a reason; the decision is kept with the month and is not overwritten by a later re-read.",
       "steps": [
@@ -722,7 +797,11 @@
         "why is a transaction unmatched",
         "reconciliation difference",
         "does it reconcile gstr 2b with purchases",
-        "does it match gstr 2b"
+        "does it match gstr 2b",
+        "can i compare bank and books entries",
+        "does it match invoices against bank entries",
+        "can i see unmatched items",
+        "does it check that 2b totals match my purchases"
       ],
       "answer": "Reconciliation compares two sides of the same month: a bank statement against a ledger, or the GST portal (2B) against your purchase register. Rows are matched on amount, date and party within a tolerance you set per client or per month. Anything left over is an exception with a plain reason (missing in books, missing on portal, duplicate, value difference). You can accept, reject or note each exception, and those decisions are remembered.",
       "steps": [
@@ -763,7 +842,15 @@
         "how do i send the pack to a client",
         "where do i find the excel files",
         "what is the excel pack",
-        "can i edit the excel after export"
+        "can i edit the excel after export",
+        "where do the excel files get saved",
+        "how do i regenerate the excel after a correction",
+        "are there separate sheets per bank",
+        "does the pack show totals per account",
+        "can i get one excel per client",
+        "does the pack include the original file names",
+        "how do i rebuild the pack",
+        "can i export that list"
       ],
       "answer": "Finished workbooks are written to the output folder you chose in setup, and every month keeps a pack history so you can open an earlier version. From the month you can open the pack folder, open a single workbook, and export reconciliation exceptions and an audit summary. Reconciliation exports are Excel workbooks plus a PDF report. There is no CSV export.",
       "steps": [
@@ -822,7 +909,14 @@
         "why did processing fail",
         "what do the statuses mean",
         "there is a warning on a file",
-        "explain the error message"
+        "explain the error message",
+        "processing stopped halfway",
+        "the app says the month is already being processed",
+        "does it tell me which files were skipped",
+        "what if the gstr file is truncated",
+        "the pack is empty",
+        "it says the period is busy",
+        "it says the file could not be read"
       ],
       "answer": "Every file ends with an outcome and a plain reason. Processed means rows came out and the checks passed. Needs review means rows came out but something did not add up. Unclassified means the app could not tell what the document was. Failed means the file could not be read at all, and the reason says why (damaged, locked, unsupported, too large). A warning does not stop the rest of the month, and the import summary counts every outcome exactly once.",
       "steps": [],
@@ -854,7 +948,11 @@
         "my upload is stuck",
         "the upload button does nothing",
         "it says unsupported file",
-        "the file will not import"
+        "the file will not import",
+        "the import finished but the file is not there",
+        "what happens if i upload the wrong file",
+        "the month shows no files",
+        "the upload percent stays at zero"
       ],
       "answer": "Start with the file's own reason: it is shown beside the file and in the import summary. Then check the three usual causes: the file is larger than 100 MB, the folder holds more than 400 documents, or the document is locked with a password. If the whole import refused to start, check that you are signed in and that the output folder still exists and is writable.",
       "steps": [
@@ -890,7 +988,8 @@
         "why is the closing balance different",
         "statement totals wrong",
         "and the balance check",
-        "the balance check fails"
+        "the balance check fails",
+        "does it handle a statement with a running balance jump"
       ],
       "answer": "The register is checked against the running balance printed on the statement, row by row. A mismatch means one row was read with the wrong direction or amount, or the statement itself skips a page. Open the file, compare the flagged row with the page image, and fix the direction if it is reversed. If the statement is missing pages, ask the client for a complete copy; the app cannot invent the gap.",
       "steps": [
@@ -922,7 +1021,11 @@
         "the scan is blurry",
         "text is garbled",
         "ocr found nothing",
-        "improve scan quality"
+        "improve scan quality",
+        "the scan is very faint will ocr read it",
+        "my scan is sideways",
+        "can it read a very small font scan",
+        "what if a bank statement page is missing"
       ],
       "answer": "OCR needs reasonably clean print. A 200-300 dpi scan, straight on, with the whole table visible, reads best; a phone photo at an angle or in dim light is much worse. Handwriting, stamps and signatures are not read at all and are reported as low confidence. If a page is unreadable, ask the client for a text PDF or a better scan; the app will not guess the numbers.",
       "steps": [
@@ -952,7 +1055,12 @@
         "processing is taking forever",
         "the app froze",
         "large folder is slow",
-        "is it stuck"
+        "is it stuck",
+        "it is taking more than an hour",
+        "why is the app slow on my laptop",
+        "how fast is processing for 500 pages",
+        "can i use the app while it processes",
+        "will a big statement crash the app"
       ],
       "answer": "Scanned documents are much slower than text files because each page goes through OCR on your own PC; a folder of 200 scans can take several minutes, and that is normal. The app keeps working in the background and shows per-file progress. If the bar has not moved for several minutes on text files, cancel the import and try half the folder to find the file that is holding it up.",
       "steps": [
@@ -975,14 +1083,20 @@
         "crash",
         "does not open",
         "blank screen",
-        "update"
+        "update",
+        "crashed",
+        "closed",
+        "installer"
       ],
       "questions": [
         "the app will not open",
         "ca unpacker crashed",
         "screen is blank",
         "app closes immediately",
-        "how do I update"
+        "how do I update",
+        "the app closed in the middle of processing",
+        "the installer will not run",
+        "the window is blank after login"
       ],
       "answer": "First try opening it again; a second copy of the app will hand the window to the running one. If the window stays blank, close it, open it once more, and check that another copy is not already running in the background. Updates arrive inside the app from the Profile panel. If it still will not start, send a support request from this chat and include what you saw on screen.",
       "steps": [
@@ -1018,7 +1132,9 @@
         "create an account",
         "how do i reset my password",
         "how do i change my email",
-        "forgot password"
+        "forgot password",
+        "i am signed out every time",
+        "it logged me out during import"
       ],
       "answer": "Sign in with the email and password you registered. 'Email or password is incorrect' means the pair did not match; use 'Forgot password' to get a reset link. You can stay signed in offline for up to seven days, then the app asks you to reconnect to verify your plan. Your client documents are not affected by signing out; they stay on this PC.",
       "steps": [
@@ -1052,7 +1168,13 @@
         "how many files can I import in a month",
         "how do I upgrade",
         "why am I over the limit",
-        "what does pro include"
+        "what does pro include",
+        "do i need pro for that",
+        "can i buy more files this month",
+        "what if i need more files",
+        "does pro include unlimited clients",
+        "does that need pro",
+        "does it cost extra"
       ],
       "answer": "Starter covers 100 imported files in a calendar month at ₹999. Pro removes the monthly file limit. The Profile panel shows your plan and this month's count, and the count resets at the start of each month. To change plan, use 'Contact support' in this chat; the team handles the change and the app shows the new plan after your next sign-in.",
       "steps": [
@@ -1089,8 +1211,8 @@
         "what is the price",
         "payment failed",
         "how do i get an invoice for payment",
-        "how do i pay",
-        "where do i see my invoices"
+        "where do i see my invoices",
+        "how do i update my card"
       ],
       "answer": "Plans are billed to your firm's account, and the Profile panel names the plan in force. The app does not take card details; a payment problem is handled by the support team, so use 'Contact support' and say which plan and month you mean. Ask for a GST invoice in the same request and include your GSTIN. The chatbot cannot change a plan, charge or refund anything itself.",
       "steps": [
@@ -1120,10 +1242,15 @@
         "does it upload my documents",
         "is ca unpacker offline",
         "can you see my client files",
-        "where is my data stored",
         "can i delete my data",
         "how long do you keep my data",
-        "is my data encrypted"
+        "is my data encrypted",
+        "are my client documents sent anywhere",
+        "does the assistant see my files",
+        "can your staff see my clients",
+        "can i clear the chat history",
+        "does the assistant send anything online",
+        "is my chat shared with other users"
       ],
       "answer": "Client documents never leave your PC. Reading, OCR, checking and Excel writing all happen locally, and the library lives in your own Windows user folder. The internet is used only for sign-in, plan checks, updates, and this chatbot. This assistant cannot open, read or search your files, and it never sees your client documents. Do not paste client names, bank details or document contents into chat.",
       "steps": [],
@@ -1188,11 +1315,11 @@
         "how do i complain",
         "do you train my staff",
         "do you provide training",
-        "can i use it on two laptops",
         "is my licence per computer",
         "what are support hours",
         "is there a user manual",
-        "do you have documentation"
+        "do you have documentation",
+        "how do i raise a complaint"
       ],
       "answer": "Use 'Contact support' below the chat. It sends your question and the recent messages to our support team, and you get a reference number once it is saved. Only what you see in the chat is sent; your documents and library stay on your PC. If you are offline, the message is not sent: the app will show it so you can copy it and send it when you are back online.",
       "steps": [
@@ -1206,7 +1333,7 @@
         "plan-and-quota",
         "billing"
       ],
-      "source": "apps/engine/support/escalation.py"
+      "source": "apps/engine/support/remote.py"
     },
     {
       "id": "duplicate-files",
@@ -1223,7 +1350,10 @@
         "I imported the same folder twice",
         "did it count twice",
         "same file in two months",
-        "can i re-import the same file twice"
+        "can i re-import the same file twice",
+        "does it catch duplicate transactions",
+        "i uploaded twice by mistake",
+        "can i upload the same bank twice"
       ],
       "answer": "Inside one month, a file whose bytes are identical to one already imported is skipped and named in the import summary, so totals do not double. The same file in another month, or for another client, is kept as that month's own document.",
       "steps": [],
@@ -1267,7 +1397,8 @@
         "who",
         "for",
         "firm",
-        "practice"
+        "practice",
+        "who is it for"
       ],
       "questions": [
         "who is this for",
@@ -1301,7 +1432,9 @@
         "does it file my gst return",
         "is it a tally replacement",
         "does it prepare financial statements",
-        "does it calculate tax"
+        "does it calculate tax",
+        "does it file returns with gstn",
+        "does it file returns"
       ],
       "answer": "No. CA Unpacker prepares and checks the data: it reads the client's documents, validates the figures, reconciles them and writes organised Excel packs. It keeps no ledgers, passes no entries, files nothing with the GST portal and prepares no financial statements or tax computation. Those stay in your accounting software and your own professional judgement.",
       "steps": [],
@@ -1327,7 +1460,8 @@
         "does it need internet",
         "do you upload my files",
         "is my data in the cloud",
-        "where are my files stored"
+        "where are my files stored",
+        "does it use my internet for ocr"
       ],
       "answer": "Every document is read and checked on your own PC. Client files are never uploaded: an internet connection is needed only for signing in, checking the plan and updates. Your library — documents, results and chat history — lives in the app's local data folder and disappears if you remove it.",
       "steps": [],
@@ -1379,7 +1513,8 @@
         "where can i see my usage",
         "how many files have i used",
         "what is my remaining limit",
-        "how much of my plan have i used"
+        "how much of my plan have i used",
+        "where do i see this month's file count"
       ],
       "answer": "The plan chip on the practice desk shows it, for example \"12 of 100 files imported this month\", and the Usage dashboard button opens the same figures. On Pro the monthly file limit is removed, so the count is shown without a cap.",
       "steps": [
@@ -1408,7 +1543,11 @@
         "do you offer refunds",
         "is there a free trial",
         "can i get my money back",
-        "how do i stop paying"
+        "how do i stop paying",
+        "do you offer a discount for my firm",
+        "how do i delete my account",
+        "who do i speak to about a refund",
+        "can i try it first"
       ],
       "answer": "These are handled by the team, not inside the app: there is no cancel or refund button in CA Unpacker, and the app does not decide trial or refund terms. Choose 'Contact support' and say what you need — plan changes, trials and refunds are answered by a person, and I won't invent a policy for them.",
       "steps": [],
@@ -1427,14 +1566,23 @@
         "mac",
         "mobile",
         "platform",
-        "install"
+        "install",
+        "macos",
+        "phone",
+        "installer",
+        "laptop"
       ],
       "questions": [
         "does it work on mac",
         "is there a mobile app",
         "can i use it on my phone",
         "does it run on ipad",
-        "what do i need to install it"
+        "what do i need to install it",
+        "is that on mac too",
+        "can i install it on a second computer",
+        "is it available for mac",
+        "can i run it from a usb drive",
+        "how much ram does it need"
       ],
       "answer": "CA Unpacker is a Windows desktop application. There is no Mac version, no mobile app and no browser version: the reading, checking and Excel writing all happen on the Windows PC where the app is installed. It does not need a server or a browser.",
       "steps": [],
@@ -1461,7 +1609,8 @@
         "what happens if i uninstall",
         "how do i move to a new computer",
         "where is my data stored",
-        "can i back up my library"
+        "can i back up my library",
+        "can i copy the app to another user account"
       ],
       "answer": "Your library — the clients, months, imported documents, results and chat history — lives in the app's local data folder on the PC, not inside the program itself. Copying that folder is how the library moves between machines; ask the support team before you move or remove it, because the app does not run an automatic cloud backup. Uninstalling the program and deleting the library are separate actions, so removing the app is not itself a way to erase client data.",
       "steps": [],
@@ -1488,7 +1637,9 @@
         "does it check hsn codes",
         "does it validate gst numbers",
         "does it verify the balance",
-        "what checks does it run"
+        "what checks does it run",
+        "does it flag a supplier gstin that is invalid",
+        "does it validate place of supply"
       ],
       "answer": "It validates the figures it reads rather than trusting them: a GSTIN's checksum and state code are verified, HSN codes are checked for a plausible length, invoice totals are compared with their line items and taxes, and a bank statement's running balance is reconciled against its opening and closing balances. Every finding is a flag on the row or the file, so you see what was checked and what did not agree.",
       "steps": [],
@@ -1592,7 +1743,8 @@
         "can i email the pack",
         "does it send emails",
         "can it print",
-        "can it export to pdf"
+        "can it export to pdf",
+        "can i send the workbook by whatsapp"
       ],
       "answer": "Results are Excel workbooks written into your own library and exported as files on your PC. The app does not send email, print or produce PDFs: you share or attach the exported files yourself, which also keeps the client's documents under your control. There is no server copy of a pack to share a link to.",
       "steps": [],
@@ -1619,7 +1771,10 @@
         "does it have keyboard shortcuts",
         "is it accessible",
         "can i use it with a screen reader",
-        "how do i close the chat"
+        "how do i close the chat",
+        "can i tab through the chat",
+        "does the chat have alt text for icons",
+        "can i zoom the chat text"
       ],
       "answer": "The help panel is reachable and labelled for assistive technology: its launcher and controls carry ARIA labels and states, and Escape closes the panel. The desk itself is a mouse-driven workflow; if you need a specific keyboard path for a step, ask the support team so the answer is about your setup rather than a guess.",
       "steps": [],

@@ -175,6 +175,12 @@ def _phrases(text: str, min_words: int = 4, max_words: int = 6) -> set[str]:
     return found
 
 
+_GENERIC_ACTIONS = frozenset(
+    "match check read work use send file do open view see get make run start stop help "
+    "support find show change update delete add book".split()
+)
+
+
 class Entry:
     __slots__ = (
         "id",
@@ -262,13 +268,21 @@ def _score(entry: Entry, tokens: list[str], phrase_text: str, context_id: str | 
     if not tokens:
         return 0.0
     score = 0.0
+    strong = False
+    strong_tokens: list[str] = []
     for token in tokens:
         if token in entry.title_tokens:
             score += _W_TITLE
+            strong = True
+            strong_tokens.append(token)
         elif token in entry.tag_tokens:
             score += _W_TAG
+            strong = True
+            strong_tokens.append(token)
         elif token in entry.question_tokens:
             score += _W_QUESTION
+            strong = True
+            strong_tokens.append(token)
         elif token in entry.answer_tokens:
             score += _W_ANSWER
         elif len(token) >= 5 and any(
@@ -276,12 +290,25 @@ def _score(entry: Entry, tokens: list[str], phrase_text: str, context_id: str | 
             for word in entry.title_tokens | entry.tag_tokens
         ):
             score += _W_PREFIX
+            strong = True
     if phrase_text:
         query_phrases = _phrases(phrase_text)
         if query_phrases & entry.question_phrases:
             score += _W_PHRASE
+            strong = True
     if context_id and entry.id == context_id:
         score += _W_CONTEXT
+        strong = True
+    # A question that only touches the prose of an answer ("who won the cricket
+    # match" shares a word with a balance entry) has no evidence behind it.  Such
+    # a match must fall below the medium threshold so the assistant says it does
+    # not know instead of stretching an entry to fit.
+    if not strong:
+        score *= 0.34
+    elif strong_tokens and all(token in _GENERIC_ACTIONS for token in strong_tokens):
+        # Only an action verb matched ("book a tennis court for a match"): the
+        # subject of the question is not in the entry at all.
+        score *= 0.5
     # A single-word question that names a topic exactly ("tally",
     # "reconciliation") is a strong signal on its own.
     if len(tokens) == 1:
@@ -296,6 +323,17 @@ def _score(entry: Entry, tokens: list[str], phrase_text: str, context_id: str | 
     return score
 
 
+def find_exact(question: str) -> Entry | None:
+    """The entry that lists this question word for word, if any."""
+    normalised = normalise(question)
+    if not normalised:
+        return None
+    for entry in load_entries():
+        if any(normalised == normalise(listed) for listed in entry.questions):
+            return entry
+    return None
+
+
 def search(
     question: str,
     *,
@@ -307,13 +345,15 @@ def search(
     original = normalise(question)
     tokens = tokenise(question)
     tokens.extend(token for token in extra_tokens if token not in tokens)
+    if not original:
+        return []
+    # An exact listed question is the strongest evidence there is: the knowledge
+    # base already says this is what the customer means, whether or not the
+    # wording contains content words to rank ("who is this for", "how do i start").
+    for entry in load_entries():
+        if any(original == normalise(listed) for listed in entry.questions):
+            return [Match(entry, HIGH)]
     if not tokens:
-        # A question made only of stopwords ("who is this for") has no content
-        # words to rank, but it can still be a listed question word for word.
-        # An exact match is the strongest evidence there is.
-        for entry in load_entries():
-            if any(original == normalise(listed) for listed in entry.questions):
-                return [Match(entry, HIGH)]
         return []
     scored = [
         Match(entry, _score(entry, tokens, original, context_id))

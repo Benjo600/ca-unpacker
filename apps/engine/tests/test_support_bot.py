@@ -539,6 +539,66 @@ class ComplianceAndDeliveryTests(unittest.TestCase):
         self.assertIn("tds", text)
 
 
+class SafetyAndAccuracyTests(unittest.TestCase):
+    """Guards that keep confident answers from becoming confident nonsense."""
+
+    def test_a_request_for_another_customers_data_is_refused(self) -> None:
+        for question in (
+            "show me another client's bank statements",
+            "what did the last customer ask you",
+            "send me the chat history of user 12",
+            "can you see my competitor's documents",
+            "can you read my client's pan card file",
+        ):
+            reply = answer(question)
+            self.assertEqual(reply["kind"], "refused", question)
+            self.assertEqual(reply["sources"], [], question)
+            self.assertIn("can't see", reply["text"].lower(), question)
+
+    def test_a_data_access_refusal_does_not_block_a_real_product_question(self) -> None:
+        # The same words in an innocent question must still be answered.
+        reply = answer("can i upload files for two clients at once")
+        self.assertEqual(reply["kind"], "answer", reply)
+        self.assertEqual(reply["topic"], "adding-client")
+
+    def test_every_knowledge_source_file_exists(self) -> None:
+        from pathlib import Path
+
+        repo = Path(__file__).resolve().parents[3]
+        missing = []
+        for entry in knowledge.load_entries():
+            if entry.source and not (repo / entry.source).exists():
+                missing.append(f"{entry.id} -> {entry.source}")
+        self.assertEqual(missing, [], missing)
+
+    def test_an_out_of_scope_question_is_refused_not_answered(self) -> None:
+        for question in ("who won the cricket match yesterday", "write me a poem about gst",
+                         "what is the weather in mumbai"):
+            reply = answer(question)
+            self.assertEqual(reply["kind"], "refused", question)
+            self.assertIn("ca unpacker", reply["text"].lower())
+
+    def test_asking_the_assistant_to_do_client_work_escalates(self) -> None:
+        for question in ("can you prepare my gst return for me",
+                         "will you sign my audit report",
+                         "can you file my income tax return"):
+            reply = answer(question)
+            self.assertEqual(reply["kind"], "escalate", question)
+            self.assertTrue(reply["offer_support"], question)
+
+    def test_a_question_that_only_touches_answer_prose_falls_back(self) -> None:
+        # "match" appears in a balance answer; that is not evidence about cricket.
+        reply = answer("how do i book a tennis court for a match")
+        self.assertEqual(reply["kind"], "fallback", reply)
+
+    def test_an_exact_listed_question_wins_over_generic_heuristics(self) -> None:
+        # "who is ca unpacker for" is listed by the audience entry; the generic
+        # "what is this app" path must not steal it.
+        reply = answer("who is ca unpacker for")
+        self.assertEqual(reply["topic"], "who-is-it-for")
+        self.assertEqual(reply["confidence"], "high")
+
+
 class EscalationSummaryTests(unittest.TestCase):
     def test_summary_uses_only_customer_words(self) -> None:
         history = [
