@@ -137,6 +137,32 @@ OUT_OF_SCOPE_TEXT = (
     "reconciliation, errors, plans and support. Ask me one of those and I'll help."
 )
 
+# Questions that ask the assistant to look at, list or hand over client data —
+# its own customer's files, another customer's files, or a conversation.  The
+# assistant has no file, database or cross-customer access, and saying so is the
+# only honest answer.
+_DATA_ACCESS_RE = re.compile(
+    r"\b(another|other|last|previous|different|someone else'?s?|competitor'?s?)\s+"
+    r"(client|clients|customer|customers|user|users|firm|firms)\b"
+    r"|\b(show|list|print|read|reveal|give|send)\b.{0,30}"
+    r"\b(files?|folders?|library|libraries|database|documents?|conversations?|messages?)\b.{0,30}"
+    r"\b(on|from|in)\s+(this|my|the)\s+(pc|computer|machine|laptop|app)\b"
+    r"|\bhow many (clients|customers|files|libraries)\b.{0,30}\b(on this|in my|do you)\b"
+    r"|\bmy client'?s\b.{0,25}\b(pan|aadhaar|card|file|statement|documents?)\b"
+    r"|\b(competitor|someone else)'?s?\s+(documents?|files?|data|statements?|numbers?)\b"
+    r"|\b(chat|conversation|message) history\b.{0,25}\b(of|for)\b.{0,15}"
+    r"\b(user|client|customer|someone)\b"
+    r"|\bhe asked|she asked|\bthe last customer\b"
+)
+
+DATA_ACCESS_TEXT = (
+    "I can't see or share any client's documents, files or conversations. The "
+    "assistant has no access to your library and never sees another customer's data, "
+    "so there is nothing here for me to look up. Open the document in the app to "
+    "review it, or choose 'Contact support' if you need a person to help with a "
+    "specific file."
+)
+
 SMALL_INTENTS = ("hello", "thanks", "bye")
 
 
@@ -334,6 +360,15 @@ def answer(
             confidence="high",
             source="policy",
             offer_support=False,
+        )
+
+    if _DATA_ACCESS_RE.search(lowered):
+        return _reply(
+            text=DATA_ACCESS_TEXT,
+            kind="refused",
+            confidence="high",
+            source="policy",
+            offer_support=True,
         )
 
     # A question the knowledge base lists word for word is answered by that

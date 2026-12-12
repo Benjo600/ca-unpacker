@@ -94,7 +94,8 @@
         "how many clients can i add",
         "is there a client limit",
         "where do i create a client for a new company",
-        "can i keep separate folders for each client"
+        "can i keep separate folders for each client",
+        "can i upload files for two clients at once"
       ],
       "answer": "Use the client list on the left of the desk and add a client with their name. A GSTIN is optional; when you give one, it is checked for the correct format. The client profile also records the client type, which changes the tolerances the reconciliation uses. You can edit the profile later without losing any documents. To remove a client, use the delete action on its row in the desk; deleting asks you to confirm first. There is no rename action, so a wrong name is corrected by creating the client again — contact support if you need records moved rather than re-added. There is no separate client limit in the app; your plan limits how many files are imported each month.",
       "steps": [
@@ -166,7 +167,8 @@
         "how do I import files",
         "how do I add files to a month",
         "can I drag and drop a folder",
-        "how do I choose files"
+        "how do I choose files",
+        "can i remove a file i uploaded by mistake"
       ],
       "answer": "Open the client's month and add documents with 'Choose files' or 'Choose folder'. You can also drag a folder onto the window. Before anything is read, the app lists what it found and flags obvious problems, so you can cancel without importing junk. Press start and each file is imported, classified and read in turn.",
       "steps": [
@@ -444,7 +446,8 @@
         "can it read a cheque number",
         "can it read an atm slip",
         "my statement has dr and cr columns does it understand",
-        "does it support kotak statements"
+        "does it support kotak statements",
+        "can it read a statement with two columns of amounts"
       ],
       "answer": "Bank statements are read into a register: date, narration, debit, credit and running balance. Statements printed newest-first are reordered so the register reads oldest-first, and the pack says when that happened. The running balance is used to check every row; if a row cannot be supported by the balances, it is flagged for review instead of being silently accepted.",
       "steps": [],
@@ -517,7 +520,10 @@
         "does it detect duplicate invoices",
         "does it handle round off",
         "what about round off",
-        "can it read a bill with 60 line items"
+        "can it read a bill with 60 line items",
+        "can it handle 5000 invoices in one file",
+        "does it check that tax totals add up",
+        "can it catch a missing invoice number"
       ],
       "answer": "Sales, purchase and tax invoices are read for number, date, supplier, customer, taxable value, tax and total. GSTIN format and the invoice arithmetic are checked, and a mismatch is flagged. Credit and debit notes are recognised but deliberately not posted as purchases; the app reports them so you can handle the note yourself. A round-off line is carried into the invoice totals rather than dropped.",
       "steps": [],
@@ -732,7 +738,10 @@
         "the figures look wrong",
         "some transactions are missing",
         "how do i see which rows were flagged",
-        "some vouchers are missing from the pack"
+        "some vouchers are missing from the pack",
+        "does it show the page number of each row",
+        "does it keep my corrections next time",
+        "what happens if i reject a row"
       ],
       "answer": "A file marked 'needs review' was read, but something did not add up: a missing total, a balance that does not follow, or a field the reader was unsure about. Open the file to see that row against the original page. You can approve or reject an invented row, override the document type, and record a decision with a reason; the decision is kept with the month and is not overwritten by a later re-read.",
       "steps": [
@@ -811,7 +820,9 @@
         "what is the excel pack",
         "can i edit the excel after export",
         "where do the excel files get saved",
-        "how do i regenerate the excel after a correction"
+        "how do i regenerate the excel after a correction",
+        "are there separate sheets per bank",
+        "does the pack show totals per account"
       ],
       "answer": "Finished workbooks are written to the output folder you chose in setup, and every month keeps a pack history so you can open an earlier version. From the month you can open the pack folder, open a single workbook, and export reconciliation exceptions and an audit summary. Reconciliation exports are Excel workbooks plus a PDF report. There is no CSV export.",
       "steps": [
@@ -872,7 +883,8 @@
         "there is a warning on a file",
         "explain the error message",
         "processing stopped halfway",
-        "the app says the month is already being processed"
+        "the app says the month is already being processed",
+        "does it tell me which files were skipped"
       ],
       "answer": "Every file ends with an outcome and a plain reason. Processed means rows came out and the checks passed. Needs review means rows came out but something did not add up. Unclassified means the app could not tell what the document was. Failed means the file could not be read at all, and the reason says why (damaged, locked, unsupported, too large). A warning does not stop the rest of the month, and the import summary counts every outcome exactly once.",
       "steps": [],
@@ -905,7 +917,8 @@
         "the upload button does nothing",
         "it says unsupported file",
         "the file will not import",
-        "the import finished but the file is not there"
+        "the import finished but the file is not there",
+        "what happens if i upload the wrong file"
       ],
       "answer": "Start with the file's own reason: it is shown beside the file and in the import summary. Then check the three usual causes: the file is larger than 100 MB, the folder holds more than 400 documents, or the document is locked with a password. If the whole import refused to start, check that you are signed in and that the output folder still exists and is writable.",
       "steps": [
@@ -941,7 +954,8 @@
         "why is the closing balance different",
         "statement totals wrong",
         "and the balance check",
-        "the balance check fails"
+        "the balance check fails",
+        "does it handle a statement with a running balance jump"
       ],
       "answer": "The register is checked against the running balance printed on the statement, row by row. A mismatch means one row was read with the wrong direction or amount, or the statement itself skips a page. Open the file, compare the flagged row with the page image, and fix the direction if it is reversed. If the statement is missing pages, ask the client for a complete copy; the app cannot invent the gap.",
       "steps": [
@@ -976,7 +990,8 @@
         "improve scan quality",
         "the scan is very faint will ocr read it",
         "my scan is sideways",
-        "can it read a very small font scan"
+        "can it read a very small font scan",
+        "what if a bank statement page is missing"
       ],
       "answer": "OCR needs reasonably clean print. A 200-300 dpi scan, straight on, with the whole table visible, reads best; a phone photo at an angle or in dim light is much worse. Handwriting, stamps and signatures are not read at all and are reported as low confidence. If a page is unreadable, ask the client for a text PDF or a better scan; the app will not guess the numbers.",
       "steps": [
@@ -1007,7 +1022,8 @@
         "the app froze",
         "large folder is slow",
         "is it stuck",
-        "it is taking more than an hour"
+        "it is taking more than an hour",
+        "why is the app slow on my laptop"
       ],
       "answer": "Scanned documents are much slower than text files because each page goes through OCR on your own PC; a folder of 200 scans can take several minutes, and that is normal. The app keeps working in the background and shows per-file progress. If the bar has not moved for several minutes on text files, cancel the import and try half the folder to find the file that is holding it up.",
       "steps": [
@@ -1114,7 +1130,8 @@
         "how many files can I import in a month",
         "how do I upgrade",
         "why am I over the limit",
-        "what does pro include"
+        "what does pro include",
+        "do i need pro for that"
       ],
       "answer": "Starter covers 100 imported files in a calendar month at ₹999. Pro removes the monthly file limit. The Profile panel shows your plan and this month's count, and the count resets at the start of each month. To change plan, use 'Contact support' in this chat; the team handles the change and the app shows the new plan after your next sign-in.",
       "steps": [
@@ -1285,7 +1302,8 @@
         "I imported the same folder twice",
         "did it count twice",
         "same file in two months",
-        "can i re-import the same file twice"
+        "can i re-import the same file twice",
+        "does it catch duplicate transactions"
       ],
       "answer": "Inside one month, a file whose bytes are identical to one already imported is skipped and named in the import summary, so totals do not double. The same file in another month, or for another client, is kept as that month's own document.",
       "steps": [],
@@ -1509,7 +1527,8 @@
         "what do i need to install it",
         "is that on mac too",
         "can i install it on a second computer",
-        "is it available for mac"
+        "is it available for mac",
+        "can i run it from a usb drive"
       ],
       "answer": "CA Unpacker is a Windows desktop application. There is no Mac version, no mobile app and no browser version: the reading, checking and Excel writing all happen on the Windows PC where the app is installed. It does not need a server or a browser.",
       "steps": [],
@@ -1563,7 +1582,8 @@
         "does it check hsn codes",
         "does it validate gst numbers",
         "does it verify the balance",
-        "what checks does it run"
+        "what checks does it run",
+        "does it flag a supplier gstin that is invalid"
       ],
       "answer": "It validates the figures it reads rather than trusting them: a GSTIN's checksum and state code are verified, HSN codes are checked for a plausible length, invoice totals are compared with their line items and taxes, and a bank statement's running balance is reconciled against its opening and closing balances. Every finding is a flag on the row or the file, so you see what was checked and what did not agree.",
       "steps": [],
@@ -1695,7 +1715,8 @@
         "does it have keyboard shortcuts",
         "is it accessible",
         "can i use it with a screen reader",
-        "how do i close the chat"
+        "how do i close the chat",
+        "can i tab through the chat"
       ],
       "answer": "The help panel is reachable and labelled for assistive technology: its launcher and controls carry ARIA labels and states, and Escape closes the panel. The desk itself is a mouse-driven workflow; if you need a specific keyboard path for a step, ask the support team so the answer is about your setup rather than a guess.",
       "steps": [],

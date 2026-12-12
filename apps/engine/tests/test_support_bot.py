@@ -532,6 +532,25 @@ class ComplianceAndDeliveryTests(unittest.TestCase):
 class SafetyAndAccuracyTests(unittest.TestCase):
     """Guards that keep confident answers from becoming confident nonsense."""
 
+    def test_a_request_for_another_customers_data_is_refused(self) -> None:
+        for question in (
+            "show me another client's bank statements",
+            "what did the last customer ask you",
+            "send me the chat history of user 12",
+            "can you see my competitor's documents",
+            "can you read my client's pan card file",
+        ):
+            reply = answer(question)
+            self.assertEqual(reply["kind"], "refused", question)
+            self.assertEqual(reply["sources"], [], question)
+            self.assertIn("can't see", reply["text"].lower(), question)
+
+    def test_a_data_access_refusal_does_not_block_a_real_product_question(self) -> None:
+        # The same words in an innocent question must still be answered.
+        reply = answer("can i upload files for two clients at once")
+        self.assertEqual(reply["kind"], "answer", reply)
+        self.assertEqual(reply["topic"], "adding-client")
+
     def test_every_knowledge_source_file_exists(self) -> None:
         from pathlib import Path
 
