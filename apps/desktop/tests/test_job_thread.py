@@ -84,6 +84,29 @@ class JobThreadFailureTests(unittest.TestCase):
         )
 
 
+    def test_a_refusal_is_not_filed_as_a_crash(self) -> None:
+        import apps.desktop.app as desktop_app
+
+        def refused() -> None:
+            raise ValueError("Starter covers 100 files this calendar month.")
+
+        logged: list[str] = []
+        original = desktop_app._log_crash
+        desktop_app._log_crash = logged.append
+        try:
+            desktop_app._run_job_thread(self.job_id, refused)
+            self._join_threads()
+        finally:
+            desktop_app._log_crash = original
+
+        self.assertEqual(self._status(), "failed")
+        self.assertEqual(
+            logged,
+            [],
+            "a plan-limit refusal is a decision the CA can act on, not a crash",
+        )
+
+
 class StartupFailureTests(unittest.TestCase):
     def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()

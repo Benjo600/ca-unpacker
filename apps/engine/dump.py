@@ -260,6 +260,16 @@ def get_job(job_id: int) -> dict | None:
             for item in skipped_non_documents
         )
         report = load_report(job.period_id)
+        # The parser rebuilds the period, including previous imports.
+        # Count only outcomes recorded since this job began, not all
+        # historical outcomes shown by outcome_counts or billed usage.
+        # Files carry the job that imported them, so that is the run's own set:
+        # a refused import has none, and a re-import of one file has one.
+        job_files = [file for file in files if file.job_id == job.id]
+        run_outcomes = _outcome_counts(job_files)
+        # A re-parse job imports nothing but still reports the period; leave the
+        # run counts out so that summary keeps its period totals.
+        report_run_counts = bool(job_files) or job.status in {"failed", "cancelled"}
         return {
             "api_version": 1,
             "summary_scope": "period",
@@ -269,9 +279,6 @@ def get_job(job_id: int) -> dict | None:
             "error_message": job.error_message,
             "intake_discovered_count": job.intake_discovered_count,
             "intake_accepted_count": job.intake_accepted_count,
-            # The parser rebuilds the period, including previous imports.
-            # Count only outcomes recorded since this job began, not all
-            # historical outcomes shown by outcome_counts or billed usage.
             "progress_files_total": len(files),
             "progress_files_checked": sum(
                 1 for file in files if file.processed_at is not None and
@@ -281,6 +288,9 @@ def get_job(job_id: int) -> dict | None:
             "skipped_duplicates": skipped_duplicates,
             "skipped_non_documents": skipped_non_documents,
             "outcome_counts": _outcome_counts(files),
+            # The run banner talks about this import, so a refused or cancelled
+            # import must not repeat the whole period's numbers.
+            **({"run_outcome_counts": run_outcomes} if report_run_counts else {}),
             "files": file_dicts,
             "warnings": _warnings_from_files(file_dicts, extra),
             "preflight": report.to_dict() if report else None,

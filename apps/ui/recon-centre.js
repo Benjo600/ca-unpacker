@@ -896,7 +896,9 @@
         emptyState(
           "No reconciliation has been run yet",
           "Process source documents, then start a run. Every run is persisted with its rules snapshot.",
-          [modalButton("Run reconciliation", "ui-btn-primary", openRunModal)]
+          // Distinct from the toolbar's own "Run reconciliation" so the same
+          // action never appears twice with one accessible name.
+          [modalButton("Start the first run", "ui-btn-primary", openRunModal)]
         )
       );
       return section;

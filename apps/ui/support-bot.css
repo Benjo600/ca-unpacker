@@ -62,8 +62,10 @@
      and never grows tall enough to cover the table headings or the composer
      underneath it. */
   width: min(320px, calc(100vw - 24px));
-  height: min(440px, calc(100vh - 96px));
-  max-height: calc(100vh - 96px);
+  /* Height follows the content up to the cap. A fixed height clipped the last
+     line of the privacy note under the composer at short window heights. */
+  height: auto;
+  max-height: min(440px, calc(100vh - 96px));
   background: var(--paper);
   border: 1px solid var(--ink);
   border-top: 6px solid var(--tab);

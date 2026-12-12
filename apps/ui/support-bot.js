@@ -203,10 +203,12 @@
       if (reply.topic) {
         const source = document.createElement("span");
         source.className = "chat-source";
+        // Provenance stays available to whoever supports the customer, but the
+        // bubble says where the answer came from in words a CA can use. The
+        // raw entries are source paths like apps/engine/recon_engine.py.
         const cited = Array.isArray(reply.sources) ? reply.sources.filter(Boolean) : [];
-        source.textContent = cited.length
-          ? `From the CA Unpacker help notes — ${cited.join(", ")}`
-          : "From the CA Unpacker help notes";
+        source.textContent = "From the CA Unpacker help notes";
+        if (cited.length) source.title = `Help note: ${cited.join(", ")}`;
         el.append(source);
       }
       return el;
