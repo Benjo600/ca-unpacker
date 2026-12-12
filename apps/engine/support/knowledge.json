@@ -172,7 +172,8 @@
         "how do I add files to a month",
         "can I drag and drop a folder",
         "how do I choose files",
-        "can i remove a file i uploaded by mistake"
+        "can i remove a file i uploaded by mistake",
+        "does it accept a file with unicode name"
       ],
       "answer": "Open the client's month and add documents with 'Choose files' or 'Choose folder'. You can also drag a folder onto the window. Before anything is read, the app lists what it found and flags obvious problems, so you can cancel without importing junk. Press start and each file is imported, classified and read in turn.",
       "steps": [
@@ -532,7 +533,8 @@
         "can it read a bill with 60 line items",
         "can it handle 5000 invoices in one file",
         "does it check that tax totals add up",
-        "can it catch a missing invoice number"
+        "can it catch a missing invoice number",
+        "does it handle reverse charge invoices"
       ],
       "answer": "Sales, purchase and tax invoices are read for number, date, supplier, customer, taxable value, tax and total. GSTIN format and the invoice arithmetic are checked, and a mismatch is flagged. Credit and debit notes are recognised but deliberately not posted as purchases; the app reports them so you can handle the note yourself. A round-off line is carried into the invoice totals rather than dropped.",
       "steps": [],
@@ -1045,7 +1047,10 @@
         "large folder is slow",
         "is it stuck",
         "it is taking more than an hour",
-        "why is the app slow on my laptop"
+        "why is the app slow on my laptop",
+        "how fast is processing for 500 pages",
+        "can i use the app while it processes",
+        "will a big statement crash the app"
       ],
       "answer": "Scanned documents are much slower than text files because each page goes through OCR on your own PC; a folder of 200 scans can take several minutes, and that is normal. The app keeps working in the background and shows per-file progress. If the bar has not moved for several minutes on text files, cancel the import and try half the folder to find the file that is holding it up.",
       "steps": [
@@ -1156,7 +1161,8 @@
         "do i need pro for that",
         "can i buy more files this month",
         "what if i need more files",
-        "does pro include unlimited clients"
+        "does pro include unlimited clients",
+        "does that need pro"
       ],
       "answer": "Starter covers 100 imported files in a calendar month at ₹999. Pro removes the monthly file limit. The Profile panel shows your plan and this month's count, and the count resets at the start of each month. To change plan, use 'Contact support' in this chat; the team handles the change and the app shows the new plan after your next sign-in.",
       "steps": [
@@ -1229,7 +1235,10 @@
         "is my data encrypted",
         "are my client documents sent anywhere",
         "does the assistant see my files",
-        "can your staff see my clients"
+        "can your staff see my clients",
+        "can i clear the chat history",
+        "does the assistant send anything online",
+        "is my chat shared with other users"
       ],
       "answer": "Client documents never leave your PC. Reading, OCR, checking and Excel writing all happen locally, and the library lives in your own Windows user folder. The internet is used only for sign-in, plan checks, updates, and this chatbot. This assistant cannot open, read or search your files, and it never sees your client documents. Do not paste client names, bank details or document contents into chat.",
       "steps": [],
@@ -1331,7 +1340,8 @@
         "same file in two months",
         "can i re-import the same file twice",
         "does it catch duplicate transactions",
-        "i uploaded twice by mistake"
+        "i uploaded twice by mistake",
+        "can i upload the same bank twice"
       ],
       "answer": "Inside one month, a file whose bytes are identical to one already imported is skipped and named in the import summary, so totals do not double. The same file in another month, or for another client, is kept as that month's own document.",
       "steps": [],
@@ -1524,7 +1534,8 @@
         "how do i stop paying",
         "do you offer a discount for my firm",
         "how do i delete my account",
-        "who do i speak to about a refund"
+        "who do i speak to about a refund",
+        "can i try it first"
       ],
       "answer": "These are handled by the team, not inside the app: there is no cancel or refund button in CA Unpacker, and the app does not decide trial or refund terms. Choose 'Contact support' and say what you need — plan changes, trials and refunds are answered by a person, and I won't invent a policy for them.",
       "steps": [],
@@ -1558,7 +1569,8 @@
         "is that on mac too",
         "can i install it on a second computer",
         "is it available for mac",
-        "can i run it from a usb drive"
+        "can i run it from a usb drive",
+        "how much ram does it need"
       ],
       "answer": "CA Unpacker is a Windows desktop application. There is no Mac version, no mobile app and no browser version: the reading, checking and Excel writing all happen on the Windows PC where the app is installed. It does not need a server or a browser.",
       "steps": [],
@@ -1585,7 +1597,8 @@
         "what happens if i uninstall",
         "how do i move to a new computer",
         "where is my data stored",
-        "can i back up my library"
+        "can i back up my library",
+        "can i copy the app to another user account"
       ],
       "answer": "Your library — the clients, months, imported documents, results and chat history — lives in the app's local data folder on the PC, not inside the program itself. Copying that folder is how the library moves between machines; ask the support team before you move or remove it, because the app does not run an automatic cloud backup. Uninstalling the program and deleting the library are separate actions, so removing the app is not itself a way to erase client data.",
       "steps": [],
@@ -1613,7 +1626,8 @@
         "does it validate gst numbers",
         "does it verify the balance",
         "what checks does it run",
-        "does it flag a supplier gstin that is invalid"
+        "does it flag a supplier gstin that is invalid",
+        "does it validate place of supply"
       ],
       "answer": "It validates the figures it reads rather than trusting them: a GSTIN's checksum and state code are verified, HSN codes are checked for a plausible length, invoice totals are compared with their line items and taxes, and a bank statement's running balance is reconciled against its opening and closing balances. Every finding is a flag on the row or the file, so you see what was checked and what did not agree.",
       "steps": [],
@@ -1746,7 +1760,9 @@
         "is it accessible",
         "can i use it with a screen reader",
         "how do i close the chat",
-        "can i tab through the chat"
+        "can i tab through the chat",
+        "does the chat have alt text for icons",
+        "can i zoom the chat text"
       ],
       "answer": "The help panel is reachable and labelled for assistive technology: its launcher and controls carry ARIA labels and states, and Escape closes the panel. The desk itself is a mouse-driven workflow; if you need a specific keyboard path for a step, ask the support team so the answer is about your setup rather than a guess.",
       "steps": [],

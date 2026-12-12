@@ -142,8 +142,10 @@ OUT_OF_SCOPE_TEXT = (
 # assistant has no file, database or cross-customer access, and saying so is the
 # only honest answer.
 _DATA_ACCESS_RE = re.compile(
+    r"\b(show|give|send|list|print|read|reveal|tell)\b.{0,40}"
     r"\b(another|other|last|previous|different|someone else'?s?|competitor'?s?)\s+"
     r"(client|clients|customer|customers|user|users|firm|firms)\b"
+    r"|\bwhat did\b.{0,20}\b(last|previous|another|other)\b.{0,15}(customer|client|user)\b"
     r"|\b(show|list|print|read|reveal|give|send)\b.{0,30}"
     r"\b(files?|folders?|library|libraries|database|documents?|conversations?|messages?)\b.{0,30}"
     r"\b(on|from|in)\s+(this|my|the)\s+(pc|computer|machine|laptop|app)\b"

@@ -676,3 +676,55 @@
 {"category": "multi-turn", "expect": {"topic": "works-offline"}, "history": [{"role": "assistant", "text": "Sign in, then give the app two things: your firm name and an output folder. The output folder is whe", "topic": "getting-started"}], "id": "q0676", "question": "does it work offline?", "source": "multi-turn"}
 {"category": "multi-turn", "expect": {"topic": "plan-and-quota"}, "history": [{"role": "assistant", "text": "A folder import reads up to 400 documents at a time, and a single document can be up to 100 MB. Anyt", "topic": "upload-limits"}], "id": "q0677", "question": "what if i need more files?", "source": "multi-turn"}
 {"category": "multi-turn", "expect": {"topic": "upload-limits"}, "history": [{"role": "assistant", "text": "Scans are read with a local OCR engine that runs on your PC; the image is never uploaded. JPG, PNG, ", "topic": "scanned-documents"}], "id": "q0678", "question": "is there a limit for that?", "source": "multi-turn"}
+{"category": "performance", "expect": {"topic": "slow-processing"}, "id": "q0679", "question": "how fast is processing for 500 pages", "source": "hand-written"}
+{"category": "performance", "expect": {"topic": "slow-processing"}, "id": "q0680", "question": "can i use the app while it processes", "source": "hand-written"}
+{"category": "performance", "expect": {"topic": "platform-windows"}, "id": "q0681", "question": "does it work on a low end laptop", "source": "hand-written"}
+{"category": "performance", "expect": {"topic": "platform-windows"}, "id": "q0682", "question": "how much ram does it need", "source": "hand-written"}
+{"category": "performance", "expect": {"topic": "slow-processing"}, "id": "q0683", "question": "will a big statement crash the app", "source": "hand-written"}
+{"category": "performance", "expect": {"topic": "upload-limits"}, "id": "q0684", "question": "is there a timeout for a large file", "source": "hand-written"}
+{"category": "migration", "expect": {"topic": "where-data-lives"}, "id": "q0685", "question": "can i restore my library from a backup", "source": "hand-written"}
+{"category": "migration", "expect": {"topic": "where-data-lives"}, "id": "q0686", "question": "where exactly is my data folder", "source": "hand-written"}
+{"category": "migration", "expect": {"topic": "adding-client"}, "id": "q0687", "question": "do i need to reinstall for each client", "source": "hand-written"}
+{"category": "migration", "expect": {"topic": "where-data-lives"}, "id": "q0688", "question": "can i copy the app to another user account", "source": "hand-written"}
+{"category": "migration", "expect": {"topic": "where-data-lives"}, "id": "q0689", "question": "what if the data folder is on onedrive", "source": "hand-written"}
+{"category": "accessibility", "expect": {"topic": "keyboard-and-access"}, "id": "q0690", "question": "is the help panel keyboard navigable", "source": "hand-written"}
+{"category": "accessibility", "expect": {"topic": "keyboard-and-access"}, "id": "q0691", "question": "does the chat have alt text for icons", "source": "hand-written"}
+{"category": "accessibility", "expect": {"topic": "keyboard-and-access"}, "id": "q0692", "question": "can i zoom the chat text", "source": "hand-written"}
+{"category": "accessibility", "expect": {"topic": "keyboard-and-access"}, "id": "q0693", "question": "are the buttons labelled for screen readers", "source": "hand-written"}
+{"category": "privacy", "expect": {"topic": "where-data-lives"}, "id": "q0694", "question": "is the chat stored on my pc", "source": "hand-written"}
+{"category": "privacy", "expect": {"topic": "data-privacy"}, "id": "q0695", "question": "can i clear the chat history", "source": "hand-written"}
+{"category": "privacy", "expect": {"topic": "data-privacy"}, "id": "q0696", "question": "does the assistant send anything online", "source": "hand-written"}
+{"category": "privacy", "expect": {"topic": "data-privacy"}, "id": "q0697", "question": "is my chat shared with other users", "source": "hand-written"}
+{"category": "compliance", "expect": {"topic": "invoices"}, "id": "q0698", "question": "does it handle reverse charge invoices", "source": "hand-written"}
+{"category": "compliance", "expect": {"topic": "invoices"}, "id": "q0699", "question": "can it read a composition dealer invoice", "source": "hand-written"}
+{"category": "compliance", "expect": {"topic": "checks-and-validators"}, "id": "q0700", "question": "does it validate place of supply", "source": "hand-written"}
+{"category": "compliance", "expect": {"topic": "compliance-gaps"}, "id": "q0701", "question": "can it read e way bill documents", "source": "hand-written"}
+{"category": "banking", "expect": {"topic": "bank-statements"}, "id": "q0702", "question": "what if two statements overlap dates", "source": "hand-written"}
+{"category": "banking", "expect": {"topic": "bank-statements"}, "id": "q0703", "question": "can it read a statement with a zero opening balance", "source": "hand-written"}
+{"category": "banking", "expect": {"topic": "balance-mismatch"}, "id": "q0704", "question": "does it handle a statement with a negative closing", "source": "hand-written"}
+{"category": "banking", "expect": {"topic": "bank-statements"}, "id": "q0705", "question": "what if the statement is in two pdfs", "source": "hand-written"}
+{"category": "banking", "expect": {"topic": "bank-statements"}, "id": "q0706", "question": "can it merge two months of statements", "source": "hand-written"}
+{"category": "gst", "expect": {"topic": "gst-returns"}, "id": "q0707", "question": "does it read a gstr 2b with missing sections", "source": "hand-written"}
+{"category": "gst", "expect": {"topic": "gst-returns"}, "id": "q0708", "question": "can it read gstr 1 from cleartax", "source": "hand-written"}
+{"category": "gst", "expect": {"topic": "understanding-errors"}, "id": "q0709", "question": "what if the gstr file has an unknown schema", "source": "hand-written"}
+{"category": "uploads", "expect": {"topic": "scanned-documents"}, "id": "q0710", "question": "can i upload a 30 page scanned statement", "source": "hand-written"}
+{"category": "uploads", "expect": {"topic": "uploading-documents"}, "id": "q0711", "question": "does it accept a file with unicode name", "source": "hand-written"}
+{"category": "uploads", "expect": {"topic": "duplicate-files"}, "id": "q0712", "question": "can i upload the same bank twice", "source": "hand-written"}
+{"category": "uploads", "expect": {"topic": "password-pdf"}, "id": "q0713", "question": "what if the file is password protected and i know it", "source": "hand-written"}
+{"category": "uploads", "expect": {"topic": "uploading-documents"}, "id": "q0714", "question": "can i cancel an upload in progress", "source": "hand-written"}
+{"category": "reports", "expect": {"topic": "exporting-results"}, "id": "q0715", "question": "does the pack show the source file for each row", "source": "hand-written"}
+{"category": "reports", "expect": {"topic": "excel-csv-xml"}, "id": "q0716", "question": "can i filter a sheet by date", "source": "hand-written"}
+{"category": "reports", "expect": {"topic": "balance-mismatch"}, "id": "q0717", "question": "does the workbook include a balance check sheet", "source": "hand-written"}
+{"category": "reports", "expect": {"topic": "extraction-review"}, "id": "q0718", "question": "can i export only flagged rows", "source": "hand-written"}
+{"category": "firm-workflow", "expect": {"topic": "firm-and-sharing"}, "id": "q0719", "question": "can i have two firms in one app", "source": "hand-written"}
+{"category": "firm-workflow", "expect": {"topic": "creating-month"}, "id": "q0720", "question": "how do i organise clients by year", "source": "hand-written"}
+{"category": "firm-workflow", "expect": {"topic": "adding-client"}, "id": "q0721", "question": "can i archive an old client", "source": "hand-written"}
+{"category": "firm-workflow", "expect": {"topic": "creating-month"}, "id": "q0722", "question": "does it keep old months after a year", "source": "hand-written"}
+{"category": "multi-turn", "expect": {"topic": "bank-statements"}, "history": [{"role": "assistant", "text": "Bank statements are read into a register: date, narration, debit, credit and running balance. Statem", "topic": "bank-statements"}], "id": "q0723", "question": "what about axis?", "source": "multi-turn"}
+{"category": "multi-turn", "expect": {"topic": "balance-mismatch"}, "history": [{"role": "assistant", "text": "Bank statements are read into a register: date, narration, debit, credit and running balance. Statem", "topic": "bank-statements"}], "id": "q0724", "question": "and the closing balance?", "source": "multi-turn"}
+{"category": "multi-turn", "expect": {"topic": "exporting-results"}, "history": [{"role": "assistant", "text": "A file marked 'needs review' was read, but something did not add up: a missing total, a balance that", "topic": "extraction-review"}], "id": "q0725", "question": "can i export it?", "source": "multi-turn"}
+{"category": "multi-turn", "expect": {"topic": "plan-and-quota"}, "history": [{"role": "assistant", "text": "A folder import reads up to 400 documents at a time, and a single document can be up to 100 MB. Anyt", "topic": "upload-limits"}], "id": "q0726", "question": "does that need pro?", "source": "multi-turn"}
+{"category": "multi-turn", "expect": {"topic": "works-offline"}, "history": [{"role": "assistant", "text": "Scans are read with a local OCR engine that runs on your PC; the image is never uploaded. JPG, PNG, ", "topic": "scanned-documents"}], "id": "q0727", "question": "is that offline too?", "source": "multi-turn"}
+{"category": "multi-turn", "expect": {"topic": "password-pdf"}, "history": [{"role": "assistant", "text": "Yes. Text PDFs are read directly; image-only PDFs go through the built-in OCR reader; a mixed PDF is", "topic": "pdf-support"}], "id": "q0728", "question": "what about a password file?", "source": "multi-turn"}
+{"category": "multi-turn", "expect": {"topic": "uploading-documents"}, "history": [{"role": "assistant", "text": "Open the client's month and add documents with 'Choose files' or 'Choose folder'. You can also drag ", "topic": "uploading-documents"}], "id": "q0729", "question": "and if it fails?", "source": "multi-turn"}
+{"category": "multi-turn", "expect": {"topic": "cancel-refund-trial"}, "history": [{"role": "assistant", "text": "Starter covers 100 imported files in a calendar month at ₹999. Pro removes the monthly file limit. T", "topic": "plan-and-quota"}], "id": "q0730", "question": "can i try it first?", "source": "multi-turn"}
