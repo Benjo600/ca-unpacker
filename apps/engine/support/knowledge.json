@@ -340,7 +340,8 @@
         "can it read a jpg",
         "can it read a camera photo",
         "can i upload a file straight from a scanner",
-        "can it read a scanned pdf"
+        "can it read a scanned pdf",
+        "what if the invoice is a photo"
       ],
       "answer": "Scans are read with a local OCR engine that runs on your PC; the image is never uploaded. JPG, PNG, TIFF, TIF, BMP and WEBP work, and camera photos are straightened and cleaned up first. OCR is good on printed text and tables but does not read handwriting, stamps or signatures; those are reported as low confidence rather than guessed.",
       "steps": [],
@@ -399,7 +400,9 @@
         "does it support csv",
         "what about xml files",
         "my csv has semicolons",
-        "excel formulas not reading"
+        "excel formulas not reading",
+        "does it read csv exports",
+        "does it read xls"
       ],
       "answer": "XLSX, XLS, XLSM, XLSB and ODS work through the spreadsheet reader. CSV and TSV are read with automatic delimiter detection (comma, semicolon, tab or pipe) and sensible encoding fallbacks, so Zoho and SAP exports both read correctly. Tally daybook XML and voucher XML are read too. A formula with no saved value comes out blank, because the app reads the stored value, not the calculation.",
       "steps": [],
@@ -462,14 +465,27 @@
         "demat",
         "mutual fund",
         "forex",
-        "not supported"
+        "not supported",
+        "idfc",
+        "yes bank",
+        "federal",
+        "indusind",
+        "canara",
+        "union bank",
+        "bank of baroda"
       ],
       "questions": [
         "can it read a credit card statement",
         "does it read loan statements",
         "fixed deposit statement",
         "demat statement",
-        "mutual fund statement"
+        "mutual fund statement",
+        "can it read idfc first statements",
+        "can it read yes bank statements",
+        "can it read federal bank statements",
+        "can it read indusind statements",
+        "can it read canara bank statements",
+        "can it read union bank statements"
       ],
       "answer": "Credit card, loan, FD/RD, demat and mutual fund statements are not read yet; they usually land as unclassified. A payment gateway or UPI settlement report reads as a bank statement only when it has date, amount and balance columns. Forex statements are detected as multi-currency but are not converted. Being honest here is deliberate: the app does not invent rows for a document type it does not understand.",
       "steps": [],
@@ -529,7 +545,9 @@
         "does it support gstr 1",
         "what about 3b",
         "gstr 2a support",
-        "gst return json"
+        "gst return json",
+        "can it read json files",
+        "can it read gstr 2b json"
       ],
       "answer": "GSTR-2B, GSTR-1 and GSTR-3B are read, and GSTR-2A is read into its own provisional workbook. A 2A is never substituted for a settled 2B. Every row keeps its GSTIN, invoice number and tax split so the reconciliation can match it against your books. GSTR-9 and 9C are not read.",
       "steps": [],
@@ -612,7 +630,8 @@
         "can I import zoho exports",
         "zoho csv",
         "zoho purchase register",
-        "can it export to zoho"
+        "can it export to zoho",
+        "and for zoho"
       ],
       "answer": "Zoho Books purchase and sales registers exported as CSV are read as registers, with the same CSV handling as any other export. Zoho is read only; there is no Zoho export. A Zoho export that fails usually has a header row the app cannot name, so check that the first row holds column titles.",
       "steps": [],
@@ -645,7 +664,8 @@
         "office file not reading",
         "can it read a powerpoint",
         "does it open legacy doc files",
-        "does it read docx"
+        "does it read docx",
+        "can it read a docx invoice"
       ],
       "answer": "DOCX, DOC, DOCM, RTF and ODT are read as text with tables flattened into rows, which is enough to find the amounts in a letter or a statement. PowerPoint files (PPT, PPTX, PPTM, PPS, ODP) are read for text only; slide positions are ignored. A scanned page inside an office file is refused with a reason rather than uploaded anywhere.",
       "steps": [],
@@ -711,7 +731,8 @@
         "the narration is cut",
         "the figures look wrong",
         "some transactions are missing",
-        "how do i see which rows were flagged"
+        "how do i see which rows were flagged",
+        "some vouchers are missing from the pack"
       ],
       "answer": "A file marked 'needs review' was read, but something did not add up: a missing total, a balance that does not follow, or a field the reader was unsure about. Open the file to see that row against the original page. You can approve or reject an invented row, override the document type, and record a decision with a reason; the decision is kept with the month and is not overwritten by a later re-read.",
       "steps": [
@@ -849,7 +870,9 @@
         "why did processing fail",
         "what do the statuses mean",
         "there is a warning on a file",
-        "explain the error message"
+        "explain the error message",
+        "processing stopped halfway",
+        "the app says the month is already being processed"
       ],
       "answer": "Every file ends with an outcome and a plain reason. Processed means rows came out and the checks passed. Needs review means rows came out but something did not add up. Unclassified means the app could not tell what the document was. Failed means the file could not be read at all, and the reason says why (damaged, locked, unsupported, too large). A warning does not stop the rest of the month, and the import summary counts every outcome exactly once.",
       "steps": [],
@@ -881,7 +904,8 @@
         "my upload is stuck",
         "the upload button does nothing",
         "it says unsupported file",
-        "the file will not import"
+        "the file will not import",
+        "the import finished but the file is not there"
       ],
       "answer": "Start with the file's own reason: it is shown beside the file and in the import summary. Then check the three usual causes: the file is larger than 100 MB, the folder holds more than 400 documents, or the document is locked with a password. If the whole import refused to start, check that you are signed in and that the output folder still exists and is writable.",
       "steps": [
@@ -982,7 +1006,8 @@
         "processing is taking forever",
         "the app froze",
         "large folder is slow",
-        "is it stuck"
+        "is it stuck",
+        "it is taking more than an hour"
       ],
       "answer": "Scanned documents are much slower than text files because each page goes through OCR on your own PC; a folder of 200 scans can take several minutes, and that is normal. The app keeps working in the background and shows per-file progress. If the bar has not moved for several minutes on text files, cancel the import and try half the folder to find the file that is holding it up.",
       "steps": [
@@ -1017,7 +1042,8 @@
         "app closes immediately",
         "how do I update",
         "the app closed in the middle of processing",
-        "the installer will not run"
+        "the installer will not run",
+        "the window is blank after login"
       ],
       "answer": "First try opening it again; a second copy of the app will hand the window to the running one. If the window stays blank, close it, open it once more, and check that another copy is not already running in the background. Updates arrive inside the app from the Profile panel. If it still will not start, send a support request from this chat and include what you saw on screen.",
       "steps": [
@@ -1053,7 +1079,8 @@
         "create an account",
         "how do i reset my password",
         "how do i change my email",
-        "forgot password"
+        "forgot password",
+        "i am signed out every time"
       ],
       "answer": "Sign in with the email and password you registered. 'Email or password is incorrect' means the pair did not match; use 'Forgot password' to get a reset link. You can stay signed in offline for up to seven days, then the app asks you to reconnect to verify your plan. Your client documents are not affected by signing out; they stay on this PC.",
       "steps": [
@@ -1447,7 +1474,9 @@
         "is there a free trial",
         "can i get my money back",
         "how do i stop paying",
-        "do you offer a discount for my firm"
+        "do you offer a discount for my firm",
+        "how do i delete my account",
+        "who do i speak to about a refund"
       ],
       "answer": "These are handled by the team, not inside the app: there is no cancel or refund button in CA Unpacker, and the app does not decide trial or refund terms. Choose 'Contact support' and say what you need — plan changes, trials and refunds are answered by a person, and I won't invent a policy for them.",
       "steps": [],

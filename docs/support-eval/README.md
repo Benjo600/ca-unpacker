@@ -27,7 +27,7 @@ Rules for adding questions:
    does not support.
 4. Keep the file free of duplicates; the dataset test fails on repeated text.
 
-Milestones: 500 → 2,000 → 5,000 → 10,000 questions. The current file holds the
-first milestone (485 at the time of writing); every improvement cycle should
+Milestones: 500 → 2,000 → 5,000 → 10,000 questions. The current file holds 541
+questions (first milestone reached; 2,000 is the next); every improvement cycle should
 add questions in the categories that failed, and fix the assistant rather than
 the expectation when the assistant is wrong.

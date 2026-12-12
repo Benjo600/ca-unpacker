@@ -371,7 +371,7 @@
 {"category": "ocr", "expect": {"topic": "scanned-documents"}, "history": [{"role": "user", "text": "how do i upload documents"}, {"role": "assistant", "text": "Open the client's month and add documents with 'Choose files' or 'Choose folder'. You can also drag a folder onto the wi", "topic": "uploading-documents"}], "id": "q0371", "question": "and for scanned ones?", "source": "multi-turn"}
 {"category": "formats", "expect": {"topic": "password-pdf"}, "history": [{"role": "assistant", "text": "Yes. Text PDFs are read directly; image-only PDFs go through the built-in OCR reader; a mixed PDF is handled page by pag", "topic": "pdf-support"}], "id": "q0372", "question": "what about passwords?", "source": "multi-turn"}
 {"category": "validation", "expect": {"topic": "balance-mismatch"}, "history": [{"role": "assistant", "text": "Reconciliation compares two sides of the same month: a bank statement against a ledger, or the GST portal (2B) against y", "topic": "reconciliation"}], "id": "q0373", "question": "and the balance check?", "source": "multi-turn"}
-{"category": "books", "expect": {"topic": "export-to-accounting"}, "history": [{"role": "assistant", "text": "SAP reports such as a trial balance and general ledger exports are recognised and read; opening and closing balances are", "topic": "sap-workflow"}], "id": "q0374", "question": "what about tally then?", "source": "multi-turn"}
+{"category": "books", "expect": {"topic": "tally-workflow"}, "history": [{"role": "assistant", "text": "SAP reports such as a trial balance and general ledger exports are recognised and read; opening and closing balances are", "topic": "sap-workflow"}], "id": "q0374", "question": "what about tally then?", "source": "multi-turn"}
 {"category": "uploads", "expect": {"topic": "archives"}, "history": [{"role": "assistant", "text": "Open the client's month and add documents with 'Choose files' or 'Choose folder'. You can also drag a folder onto the wi", "topic": "uploading-documents"}], "id": "q0375", "question": "can it read a zip as well?", "source": "multi-turn"}
 {"category": "uploads", "expect": {"topic": "upload-limits"}, "history": [{"role": "assistant", "text": "Open the client's month and add documents with 'Choose files' or 'Choose folder'. You can also drag a folder onto the wi", "topic": "uploading-documents"}], "id": "q0376", "question": "and if the file is huge?", "source": "multi-turn"}
 {"category": "billing", "expect": {"topic": "see-my-usage"}, "history": [{"role": "assistant", "text": "Starter covers 100 imported files in a calendar month at ₹999. Pro removes the monthly file limit. The Profile panel sho", "topic": "plan-and-quota"}], "id": "q0377", "question": "what about my usage?", "source": "multi-turn"}
@@ -483,3 +483,59 @@
 {"category": "accessibility", "expect": {"topic": "keyboard-and-access"}, "id": "q0483", "question": "can i use this with a screen reader", "source": "hand-written"}
 {"category": "accessibility", "expect": {"topic": "keyboard-and-access"}, "id": "q0484", "question": "what does escape do in the chat", "source": "hand-written"}
 {"category": "support", "expect": {"topic": "contact-human"}, "id": "q0485", "question": "do you have a manual i can read", "source": "hand-written"}
+{"category": "banking", "expect": {"topic": "bank-statements"}, "id": "q0486", "question": "can it read HDFC statements", "source": "hand-written"}
+{"category": "banking", "expect": {"topic": "bank-statements"}, "id": "q0487", "question": "does it support HDFC pdf statements", "source": "hand-written"}
+{"category": "banking", "expect": {"topic": "bank-statements"}, "id": "q0488", "question": "can it read ICICI statements", "source": "hand-written"}
+{"category": "banking", "expect": {"topic": "bank-statements"}, "id": "q0489", "question": "does it support ICICI pdf statements", "source": "hand-written"}
+{"category": "banking", "expect": {"topic": "bank-statements"}, "id": "q0490", "question": "can it read SBI statements", "source": "hand-written"}
+{"category": "banking", "expect": {"topic": "bank-statements"}, "id": "q0491", "question": "does it support SBI pdf statements", "source": "hand-written"}
+{"category": "banking", "expect": {"topic": "bank-statements"}, "id": "q0492", "question": "can it read Axis statements", "source": "hand-written"}
+{"category": "banking", "expect": {"topic": "bank-statements"}, "id": "q0493", "question": "does it support Axis pdf statements", "source": "hand-written"}
+{"category": "banking", "expect": {"topic": "bank-statements"}, "id": "q0494", "question": "can it read Kotak statements", "source": "hand-written"}
+{"category": "banking", "expect": {"topic": "bank-statements"}, "id": "q0495", "question": "does it support Kotak pdf statements", "source": "hand-written"}
+{"category": "banking", "expect": {"topic": "bank-not-supported"}, "id": "q0496", "question": "can it read IDFC First statements", "source": "hand-written"}
+{"category": "banking", "expect": {"topic": "bank-not-supported"}, "id": "q0497", "question": "can it read Yes Bank statements", "source": "hand-written"}
+{"category": "banking", "expect": {"topic": "bank-not-supported"}, "id": "q0498", "question": "can it read Federal Bank statements", "source": "hand-written"}
+{"category": "banking", "expect": {"topic": "bank-not-supported"}, "id": "q0499", "question": "can it read IndusInd statements", "source": "hand-written"}
+{"category": "banking", "expect": {"topic": "bank-not-supported"}, "id": "q0500", "question": "can it read Canara Bank statements", "source": "hand-written"}
+{"category": "banking", "expect": {"topic": "bank-not-supported"}, "id": "q0501", "question": "can it read Union Bank statements", "source": "hand-written"}
+{"category": "formats", "expect": {"topic": "scanned-documents"}, "id": "q0502", "question": "can it read a jpg file", "source": "hand-written"}
+{"category": "formats", "expect": {"topic": "scanned-documents"}, "id": "q0503", "question": "can it read a png screenshot", "source": "hand-written"}
+{"category": "formats", "expect": {"topic": "scanned-documents"}, "id": "q0504", "question": "does it read tiff scans", "source": "hand-written"}
+{"category": "formats", "expect": {"topic": "scanned-documents"}, "id": "q0505", "question": "can it read a photo of a bill", "source": "hand-written"}
+{"category": "formats", "expect": {"topic": "excel-csv-xml"}, "id": "q0506", "question": "does it read csv exports", "source": "hand-written"}
+{"category": "formats", "expect": {"topic": "excel-csv-xml"}, "id": "q0507", "question": "can it read an xlsx workbook", "source": "hand-written"}
+{"category": "formats", "expect": {"topic": "excel-csv-xml"}, "id": "q0508", "question": "does it read old xls files", "source": "hand-written"}
+{"category": "formats", "expect": {"topic": "office-documents"}, "id": "q0509", "question": "can it read a docx invoice", "source": "hand-written"}
+{"category": "formats", "expect": {"topic": "office-documents"}, "id": "q0510", "question": "does it read pptx presentations", "source": "hand-written"}
+{"category": "uploads", "expect": {"topic": "archives"}, "id": "q0511", "question": "can it open a tar archive", "source": "hand-written"}
+{"category": "uploads", "expect": {"topic": "archives"}, "id": "q0512", "question": "does it read gz files", "source": "hand-written"}
+{"category": "gst", "expect": {"topic": "gst-returns"}, "id": "q0513", "question": "can it read json files", "source": "hand-written"}
+{"category": "gst", "expect": {"topic": "gst-returns"}, "id": "q0514", "question": "can it read gstr 1", "source": "hand-written"}
+{"category": "gst", "expect": {"topic": "gst-returns"}, "id": "q0515", "question": "does it read gstr 2a", "source": "hand-written"}
+{"category": "gst", "expect": {"topic": "gst-returns"}, "id": "q0516", "question": "can it read gstr 2b json", "source": "hand-written"}
+{"category": "gst", "expect": {"topic": "gst-returns"}, "id": "q0517", "question": "does it read gstr 3b", "source": "hand-written"}
+{"category": "gst", "expect": {"topic": "compliance-gaps"}, "id": "q0518", "question": "can it read gstr 9 annual return", "source": "hand-written"}
+{"category": "troubleshooting", "expect": {"topic": "failed-upload"}, "id": "q0519", "question": "the import finished but the file is not there", "source": "hand-written"}
+{"category": "troubleshooting", "expect": {"topic": "failed-upload"}, "id": "q0520", "question": "it says the file is not supported", "source": "hand-written"}
+{"category": "troubleshooting", "expect": {"topic": "understanding-errors"}, "id": "q0521", "question": "processing stopped halfway", "source": "hand-written"}
+{"category": "troubleshooting", "expect": {"topic": "extraction-review"}, "id": "q0522", "question": "some vouchers are missing from the pack", "source": "hand-written"}
+{"category": "troubleshooting", "expect": {"topic": "understanding-errors"}, "id": "q0523", "question": "the app says the month is already being processed", "source": "hand-written"}
+{"category": "troubleshooting", "expect": {"topic": "slow-processing"}, "id": "q0524", "question": "it is taking more than an hour", "source": "hand-written"}
+{"category": "troubleshooting", "expect": {"topic": "app-wont-start"}, "id": "q0525", "question": "the window is blank after login", "source": "hand-written"}
+{"category": "troubleshooting", "expect": {"topic": "password-pdf"}, "id": "q0526", "question": "it asks for a password i do not have", "source": "hand-written"}
+{"category": "billing", "expect": {"topic": "plan-and-quota"}, "id": "q0527", "question": "how do i upgrade from starter to pro", "source": "hand-written"}
+{"category": "billing", "expect": {"topic": "plan-and-quota"}, "id": "q0528", "question": "what is included in the pro plan", "source": "hand-written"}
+{"category": "billing", "expect": {"topic": "billing"}, "id": "q0529", "question": "where do i download my payment invoice", "source": "hand-written"}
+{"category": "billing", "expect": {"topic": "see-my-usage"}, "id": "q0530", "question": "how many files are left this month", "source": "hand-written"}
+{"category": "billing", "expect": {"topic": "account-signin"}, "id": "q0531", "question": "can i change my email address", "source": "hand-written"}
+{"category": "billing", "expect": {"topic": "account-signin"}, "id": "q0532", "question": "i am signed out every time", "source": "hand-written"}
+{"category": "billing", "expect": {"topic": "billing"}, "id": "q0533", "question": "is there a monthly or yearly price", "source": "hand-written"}
+{"category": "billing", "expect": {"topic": "cancel-refund-trial"}, "id": "q0534", "question": "how do i stop paying next month", "source": "hand-written"}
+{"category": "billing", "expect": {"topic": "cancel-refund-trial"}, "id": "q0535", "question": "who do i speak to about a refund", "source": "hand-written"}
+{"category": "billing", "expect": {"topic": "cancel-refund-trial"}, "id": "q0536", "question": "how do i delete my account", "source": "hand-written"}
+{"category": "multi-turn", "expect": {"topic": "bank-statements"}, "history": [{"role": "assistant", "text": "Bank statements are read into a register: date, narration, debit, credit and running balance. Statem", "topic": "bank-statements"}], "id": "q0537", "question": "and hdfc?", "source": "multi-turn"}
+{"category": "multi-turn", "expect": {"topic": "gst-returns"}, "history": [{"role": "assistant", "text": "GSTR-2B, GSTR-1 and GSTR-3B are read, and GSTR-2A is read into its own provisional workbook. A 2A is", "topic": "gst-returns"}], "id": "q0538", "question": "what about 3b?", "source": "multi-turn"}
+{"category": "multi-turn", "expect": {"topic": "exporting-results"}, "history": [{"role": "assistant", "text": "Reconciliation compares two sides of the same month: a bank statement against a ledger, or the GST p", "topic": "reconciliation"}], "id": "q0539", "question": "can i export that to excel?", "source": "multi-turn"}
+{"category": "multi-turn", "expect": {"topic": "scanned-documents"}, "history": [{"role": "assistant", "text": "Sales, purchase and tax invoices are read for number, date, supplier, customer, taxable value, tax a", "topic": "invoices"}], "id": "q0540", "question": "what if the invoice is a photo?", "source": "multi-turn"}
+{"category": "multi-turn", "expect": {"topic": "zoho-books"}, "history": [{"role": "assistant", "text": "Tally is read, not written. A Tally daybook or voucher XML export is read as a ledger with dates, pa", "topic": "tally-workflow"}], "id": "q0541", "question": "and for zoho?", "source": "multi-turn"}

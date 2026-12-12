@@ -363,20 +363,24 @@ def answer(
                 reply["notice"] = notice
                 return reply
 
-    # A short follow-up ("and for scans?") leans on the topic already open.
-    if context_id and len(tokens) <= 3:
+    # A short follow-up ("and for scans?") leans on the topic already open —
+    # but only when the words the customer typed do not already name a topic
+    # clearly.  "and hdfc?" names a bank; stretching it with the open topic's
+    # title words would bury that.
+    matches = knowledge.search(text, context_id=context_id, limit=3, extra_tokens=tokens)
+    best = matches[0] if matches else None
+    if context_id and len(tokens) <= 3 and (best is None or best.confidence != "high"):
         context_entry = knowledge.get(context_id)
         if context_entry is not None:
             tokens.extend(
                 token for token in context_entry.title_tokens if token not in tokens
             )
-
-    matches = knowledge.search(text, context_id=context_id, limit=3, extra_tokens=tokens)
-    best = matches[0] if matches else None
+            matches = knowledge.search(text, context_id=context_id, limit=3, extra_tokens=tokens)
+            best = matches[0] if matches else None
 
     # Do not repeat an answer already given in this conversation. Try the next
     # distinct topic, then acknowledge the repeat instead of parroting it.
-    if best is not None and _already_answered(turns, best.entry.id):
+    if best is not None and len(tokens) > 3 and _already_answered(turns, best.entry.id):
         alternative = next(
             (match for match in matches[1:] if not _already_answered(turns, match.entry.id)),
             None,
