@@ -109,6 +109,34 @@ _TROUBLE_RE = re.compile(
     r"cannot|cant|can'?t|unable|issue|problem|bug)\b"
 )
 
+# "Can you file my return?" is not a question about the app: it asks the
+# assistant to do client work.  The honest answer is that neither the assistant
+# nor the app does it, and that a person can discuss the service.
+_SERVICE_REQUEST_RE = re.compile(
+    r"\b(can|could|will|would|do)\s+you\b.{0,40}"
+    r"\b(prepare|file|submit|sign|complete|do|call|contact)\b.{0,30}"
+    r"\b(my|our|me|the client'?s?)\b"
+)
+
+SERVICE_TEXT = (
+    "I can't do client work myself — I only explain how CA Unpacker works. The app "
+    "prepares and checks the documents, but it does not file returns, prepare "
+    "statements or sign anything; those stay with you. If you want to discuss the "
+    "service around the app, choose 'Contact support' and a person will answer."
+)
+
+# Clearly outside the product: answering these from the knowledge base would be
+# a confident wrong answer, which is worse than a polite refusal.
+_OUT_OF_SCOPE_RE = re.compile(
+    r"\b(cricket|football|weather|temperature|poem|joke|movie|film|election|politics|"
+    r"share price|stock market|horoscope|cricket match)\b"
+)
+
+OUT_OF_SCOPE_TEXT = (
+    "I only answer questions about CA Unpacker — importing documents, formats, "
+    "reconciliation, errors, plans and support. Ask me one of those and I'll help."
+)
+
 SMALL_INTENTS = ("hello", "thanks", "bye")
 
 
@@ -289,13 +317,42 @@ def answer(
             notice=notice,
         )
 
+    if _SERVICE_REQUEST_RE.search(lowered):
+        return _reply(
+            text=SERVICE_TEXT,
+            kind="escalate",
+            confidence="high",
+            source="policy",
+            offer_support=True,
+            notice=notice,
+        )
+
+    if _OUT_OF_SCOPE_RE.search(lowered):
+        return _reply(
+            text=OUT_OF_SCOPE_TEXT,
+            kind="refused",
+            confidence="high",
+            source="policy",
+            offer_support=False,
+        )
+
+    # A question the knowledge base lists word for word is answered by that
+    # entry, before any heuristic can reinterpret it.  It comes after the human,
+    # service and out-of-scope guards: "can I talk to a human" is an escalation,
+    # not an FAQ.
+    exact = knowledge.find_exact(text)
+    if exact is not None:
+        reply = _answer_from(exact)
+        reply["notice"] = notice
+        return reply
+
     context_id = _open_topic(turns)
     tokens = knowledge.tokenise(text)
 
     # A question with no content words beyond "app"/"software" ("what is this
     # app?", "what is ca unpacker?", "tell me about the software") is still a
     # fair question about the product, but it has no search terms to rank.
-    generic_tokens = {"app", "application", "software", "product", "tool", "unpacker", "thing"}
+    generic_tokens = {"app", "application", "software", "product", "tool", "unpacker", "thing", "ca", "explain", "describe", "about"}
     if set(tokens) <= generic_tokens and (
         tokens or re.search(r"\b(app|application|software|product|unpacker)\b", lowered)
     ):

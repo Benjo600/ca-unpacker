@@ -1,0 +1,485 @@
+{"category": "introduction", "expect": {"topic": "what-is-ca-unpacker"}, "id": "q0001", "question": "what is ca unpacker", "source": "knowledge:what-is-ca-unpacker"}
+{"category": "introduction", "expect": {"topic": "what-is-ca-unpacker"}, "id": "q0002", "question": "what does this app do", "source": "knowledge:what-is-ca-unpacker"}
+{"category": "introduction", "expect": {"topic": "what-is-ca-unpacker"}, "id": "q0003", "question": "what is this app", "source": "knowledge:what-is-ca-unpacker"}
+{"category": "introduction", "expect": {"topic": "what-is-ca-unpacker"}, "id": "q0004", "question": "what is this software", "source": "knowledge:what-is-ca-unpacker"}
+{"category": "introduction", "expect": {"topic": "what-is-ca-unpacker"}, "id": "q0005", "question": "tell me about the app", "source": "knowledge:what-is-ca-unpacker"}
+{"category": "introduction", "expect": {"topic": "what-is-ca-unpacker"}, "id": "q0006", "question": "explain ca unpacker", "source": "knowledge:what-is-ca-unpacker"}
+{"category": "introduction", "expect": {"topic": "what-is-ca-unpacker"}, "id": "q0007", "question": "what can ca unpacker do", "source": "knowledge:what-is-ca-unpacker"}
+{"category": "introduction", "expect": {"topic": "what-is-ca-unpacker"}, "id": "q0008", "question": "how is it different from other tools", "source": "knowledge:what-is-ca-unpacker"}
+{"category": "introduction", "expect": {"topic": "what-is-ca-unpacker"}, "id": "q0009", "question": "what makes it different", "source": "knowledge:what-is-ca-unpacker"}
+{"category": "introduction", "expect": {"topic": "what-is-ca-unpacker"}, "id": "q0010", "question": "what is the difference from other tools", "source": "knowledge:what-is-ca-unpacker"}
+{"category": "onboarding", "expect": {"topic": "getting-started"}, "id": "q0011", "question": "how do I start", "source": "knowledge:getting-started"}
+{"category": "onboarding", "expect": {"topic": "getting-started"}, "id": "q0012", "question": "first time setup", "source": "knowledge:getting-started"}
+{"category": "onboarding", "expect": {"topic": "getting-started"}, "id": "q0013", "question": "how do I set up the app", "source": "knowledge:getting-started"}
+{"category": "onboarding", "expect": {"topic": "getting-started"}, "id": "q0014", "question": "where do I begin", "source": "knowledge:getting-started"}
+{"category": "onboarding", "expect": {"topic": "getting-started"}, "id": "q0015", "question": "how do I open the workspace", "source": "knowledge:getting-started"}
+{"category": "firm-workflow", "expect": {"topic": "adding-client"}, "id": "q0016", "question": "how do I add a client", "source": "knowledge:adding-client"}
+{"category": "firm-workflow", "expect": {"topic": "adding-client"}, "id": "q0017", "question": "create a new client", "source": "knowledge:adding-client"}
+{"category": "firm-workflow", "expect": {"topic": "adding-client"}, "id": "q0018", "question": "where do I enter the gstin", "source": "knowledge:adding-client"}
+{"category": "firm-workflow", "expect": {"topic": "adding-client"}, "id": "q0019", "question": "how do I add a customer", "source": "knowledge:adding-client"}
+{"category": "firm-workflow", "expect": {"topic": "adding-client"}, "id": "q0020", "question": "client profile", "source": "knowledge:adding-client"}
+{"category": "firm-workflow", "expect": {"topic": "adding-client"}, "id": "q0021", "question": "how do i delete a client", "source": "knowledge:adding-client"}
+{"category": "firm-workflow", "expect": {"topic": "adding-client"}, "id": "q0022", "question": "how do i remove a client", "source": "knowledge:adding-client"}
+{"category": "firm-workflow", "expect": {"topic": "adding-client"}, "id": "q0023", "question": "how do i rename a client", "source": "knowledge:adding-client"}
+{"category": "firm-workflow", "expect": {"topic": "adding-client"}, "id": "q0024", "question": "can i change a client name", "source": "knowledge:adding-client"}
+{"category": "firm-workflow", "expect": {"topic": "adding-client"}, "id": "q0025", "question": "how many clients can i add", "source": "knowledge:adding-client"}
+{"category": "firm-workflow", "expect": {"topic": "adding-client"}, "id": "q0026", "question": "is there a client limit", "source": "knowledge:adding-client"}
+{"category": "firm-workflow", "expect": {"topic": "creating-month"}, "id": "q0027", "question": "how do I create a month", "source": "knowledge:creating-month"}
+{"category": "firm-workflow", "expect": {"topic": "creating-month"}, "id": "q0028", "question": "how do I add a period", "source": "knowledge:creating-month"}
+{"category": "firm-workflow", "expect": {"topic": "creating-month"}, "id": "q0029", "question": "start a new month", "source": "knowledge:creating-month"}
+{"category": "firm-workflow", "expect": {"topic": "creating-month"}, "id": "q0030", "question": "where do I put this month's files", "source": "knowledge:creating-month"}
+{"category": "firm-workflow", "expect": {"topic": "creating-month"}, "id": "q0031", "question": "create period", "source": "knowledge:creating-month"}
+{"category": "firm-workflow", "expect": {"topic": "creating-month"}, "id": "q0032", "question": "where do i see last month", "source": "knowledge:creating-month"}
+{"category": "firm-workflow", "expect": {"topic": "creating-month"}, "id": "q0033", "question": "how do i reopen a month", "source": "knowledge:creating-month"}
+{"category": "firm-workflow", "expect": {"topic": "creating-month"}, "id": "q0034", "question": "how do i delete a month", "source": "knowledge:creating-month"}
+{"category": "firm-workflow", "expect": {"topic": "creating-month"}, "id": "q0035", "question": "can i delete a period", "source": "knowledge:creating-month"}
+{"category": "firm-workflow", "expect": {"topic": "creating-month"}, "id": "q0036", "question": "how do i go back to an earlier month", "source": "knowledge:creating-month"}
+{"category": "firm-workflow", "expect": {"topic": "creating-month"}, "id": "q0037", "question": "can it handle a whole year at once", "source": "knowledge:creating-month"}
+{"category": "firm-workflow", "expect": {"topic": "creating-month"}, "id": "q0038", "question": "can i import a full year", "source": "knowledge:creating-month"}
+{"category": "uploads", "expect": {"topic": "uploading-documents"}, "id": "q0039", "question": "how do I upload documents", "source": "knowledge:uploading-documents"}
+{"category": "uploads", "expect": {"topic": "uploading-documents"}, "id": "q0040", "question": "how do I import files", "source": "knowledge:uploading-documents"}
+{"category": "uploads", "expect": {"topic": "uploading-documents"}, "id": "q0041", "question": "how do I add files to a month", "source": "knowledge:uploading-documents"}
+{"category": "uploads", "expect": {"topic": "uploading-documents"}, "id": "q0042", "question": "can I drag and drop a folder", "source": "knowledge:uploading-documents"}
+{"category": "uploads", "expect": {"topic": "uploading-documents"}, "id": "q0043", "question": "how do I choose files", "source": "knowledge:uploading-documents"}
+{"category": "uploads", "expect": {"topic": "upload-limits"}, "id": "q0044", "question": "how many files can I upload", "source": "knowledge:upload-limits"}
+{"category": "uploads", "expect": {"topic": "upload-limits"}, "id": "q0045", "question": "what is the file size limit", "source": "knowledge:upload-limits"}
+{"category": "uploads", "expect": {"topic": "upload-limits"}, "id": "q0046", "question": "why is there a file limit", "source": "knowledge:upload-limits"}
+{"category": "uploads", "expect": {"topic": "upload-limits"}, "id": "q0047", "question": "can I upload a huge folder", "source": "knowledge:upload-limits"}
+{"category": "uploads", "expect": {"topic": "upload-limits"}, "id": "q0048", "question": "maximum number of documents", "source": "knowledge:upload-limits"}
+{"category": "uploads", "expect": {"topic": "upload-limits"}, "id": "q0049", "question": "what is the maximum file size", "source": "knowledge:upload-limits"}
+{"category": "uploads", "expect": {"topic": "upload-limits"}, "id": "q0050", "question": "is there a size limit", "source": "knowledge:upload-limits"}
+{"category": "uploads", "expect": {"topic": "upload-limits"}, "id": "q0051", "question": "how many files at once", "source": "knowledge:upload-limits"}
+{"category": "uploads", "expect": {"topic": "upload-limits"}, "id": "q0052", "question": "how big can a file be", "source": "knowledge:upload-limits"}
+{"category": "uploads", "expect": {"topic": "archives"}, "id": "q0053", "question": "can I upload a zip file", "source": "knowledge:archives"}
+{"category": "uploads", "expect": {"topic": "archives"}, "id": "q0054", "question": "does it open archives", "source": "knowledge:archives"}
+{"category": "uploads", "expect": {"topic": "archives"}, "id": "q0055", "question": "what about rar files", "source": "knowledge:archives"}
+{"category": "uploads", "expect": {"topic": "archives"}, "id": "q0056", "question": "zip inside a zip", "source": "knowledge:archives"}
+{"category": "uploads", "expect": {"topic": "archives"}, "id": "q0057", "question": "compressed folder", "source": "knowledge:archives"}
+{"category": "formats", "expect": {"topic": "supported-formats"}, "id": "q0058", "question": "what file formats are supported", "source": "knowledge:supported-formats"}
+{"category": "formats", "expect": {"topic": "supported-formats"}, "id": "q0059", "question": "which documents can I upload", "source": "knowledge:supported-formats"}
+{"category": "formats", "expect": {"topic": "supported-formats"}, "id": "q0060", "question": "what formats do you support", "source": "knowledge:supported-formats"}
+{"category": "formats", "expect": {"topic": "supported-formats"}, "id": "q0061", "question": "which formats does ca unpacker support", "source": "knowledge:supported-formats"}
+{"category": "formats", "expect": {"topic": "supported-formats"}, "id": "q0062", "question": "does it support pdf", "source": "knowledge:supported-formats"}
+{"category": "formats", "expect": {"topic": "supported-formats"}, "id": "q0063", "question": "can it read excel", "source": "knowledge:supported-formats"}
+{"category": "formats", "expect": {"topic": "supported-formats"}, "id": "q0064", "question": "supported file types", "source": "knowledge:supported-formats"}
+{"category": "formats", "expect": {"topic": "supported-formats"}, "id": "q0065", "question": "what file types can i upload", "source": "knowledge:supported-formats"}
+{"category": "formats", "expect": {"topic": "supported-formats"}, "id": "q0066", "question": "which files are supported", "source": "knowledge:supported-formats"}
+{"category": "formats", "expect": {"topic": "supported-formats"}, "id": "q0067", "question": "what formats are supported", "source": "knowledge:supported-formats"}
+{"category": "formats", "expect": {"topic": "supported-formats"}, "id": "q0068", "question": "can i upload email files", "source": "knowledge:supported-formats"}
+{"category": "formats", "expect": {"topic": "supported-formats"}, "id": "q0069", "question": "does it read eml or msg files", "source": "knowledge:supported-formats"}
+{"category": "formats", "expect": {"topic": "pdf-support"}, "id": "q0070", "question": "does it read pdf files", "source": "knowledge:pdf-support"}
+{"category": "formats", "expect": {"topic": "scanned-documents"}, "id": "q0071", "question": "can it read a scanned pdf", "source": "knowledge:pdf-support"}
+{"category": "formats", "expect": {"topic": "pdf-support"}, "id": "q0072", "question": "what about a pdf with images", "source": "knowledge:pdf-support"}
+{"category": "formats", "expect": {"topic": "pdf-support"}, "id": "q0073", "question": "my pdf has many pages", "source": "knowledge:pdf-support"}
+{"category": "formats", "expect": {"topic": "pdf-support"}, "id": "q0074", "question": "pdf not reading", "source": "knowledge:pdf-support"}
+{"category": "formats", "expect": {"topic": "pdf-support"}, "id": "q0075", "question": "is there a page limit", "source": "knowledge:pdf-support"}
+{"category": "formats", "expect": {"topic": "pdf-support"}, "id": "q0076", "question": "how many pages can a pdf have", "source": "knowledge:pdf-support"}
+{"category": "ocr", "expect": {"topic": "scanned-documents"}, "id": "q0077", "question": "can it read scanned documents", "source": "knowledge:scanned-documents"}
+{"category": "ocr", "expect": {"topic": "scanned-documents"}, "id": "q0078", "question": "does it use ocr", "source": "knowledge:scanned-documents"}
+{"category": "ocr", "expect": {"topic": "scanned-documents"}, "id": "q0079", "question": "can I upload a photo of an invoice", "source": "knowledge:scanned-documents"}
+{"category": "ocr", "expect": {"topic": "scanned-documents"}, "id": "q0080", "question": "is ocr offline", "source": "knowledge:scanned-documents"}
+{"category": "ocr", "expect": {"topic": "scanned-documents"}, "id": "q0081", "question": "scanned bank statement", "source": "knowledge:scanned-documents"}
+{"category": "ocr", "expect": {"topic": "scanned-documents"}, "id": "q0082", "question": "can it read heic photos", "source": "knowledge:scanned-documents"}
+{"category": "ocr", "expect": {"topic": "scanned-documents"}, "id": "q0083", "question": "can it read photos from my phone", "source": "knowledge:scanned-documents"}
+{"category": "ocr", "expect": {"topic": "scanned-documents"}, "id": "q0084", "question": "can it read a jpg", "source": "knowledge:scanned-documents"}
+{"category": "ocr", "expect": {"topic": "scanned-documents"}, "id": "q0085", "question": "can it read a camera photo", "source": "knowledge:scanned-documents"}
+{"category": "formats", "expect": {"topic": "password-pdf"}, "id": "q0086", "question": "how do I open a password protected pdf", "source": "knowledge:password-pdf"}
+{"category": "formats", "expect": {"topic": "password-pdf"}, "id": "q0087", "question": "my pdf asks for a password", "source": "knowledge:password-pdf"}
+{"category": "formats", "expect": {"topic": "password-pdf"}, "id": "q0088", "question": "can it unlock a pdf", "source": "knowledge:password-pdf"}
+{"category": "formats", "expect": {"topic": "password-pdf"}, "id": "q0089", "question": "locked document", "source": "knowledge:password-pdf"}
+{"category": "formats", "expect": {"topic": "password-pdf"}, "id": "q0090", "question": "encrypted pdf", "source": "knowledge:password-pdf"}
+{"category": "formats", "expect": {"topic": "excel-csv-xml"}, "id": "q0091", "question": "can it read excel files", "source": "knowledge:excel-csv-xml"}
+{"category": "formats", "expect": {"topic": "excel-csv-xml"}, "id": "q0092", "question": "does it support csv", "source": "knowledge:excel-csv-xml"}
+{"category": "formats", "expect": {"topic": "excel-csv-xml"}, "id": "q0093", "question": "what about xml files", "source": "knowledge:excel-csv-xml"}
+{"category": "formats", "expect": {"topic": "excel-csv-xml"}, "id": "q0094", "question": "my csv has semicolons", "source": "knowledge:excel-csv-xml"}
+{"category": "formats", "expect": {"topic": "excel-csv-xml"}, "id": "q0095", "question": "excel formulas not reading", "source": "knowledge:excel-csv-xml"}
+{"category": "banking", "expect": {"topic": "bank-statements"}, "id": "q0096", "question": "does it read bank statements", "source": "knowledge:bank-statements"}
+{"category": "banking", "expect": {"topic": "bank-statements"}, "id": "q0097", "question": "how are bank transactions extracted", "source": "knowledge:bank-statements"}
+{"category": "banking", "expect": {"topic": "bank-statements"}, "id": "q0098", "question": "can it handle hdfc icici sbi", "source": "knowledge:bank-statements"}
+{"category": "banking", "expect": {"topic": "bank-statements"}, "id": "q0099", "question": "my bank statement is newest first", "source": "knowledge:bank-statements"}
+{"category": "banking", "expect": {"topic": "bank-statements"}, "id": "q0100", "question": "bank balance does not match", "source": "knowledge:bank-statements"}
+{"category": "banking", "expect": {"topic": "bank-statements"}, "id": "q0101", "question": "can it read multiple bank accounts in one file", "source": "knowledge:bank-statements"}
+{"category": "banking", "expect": {"topic": "bank-statements"}, "id": "q0102", "question": "does it handle bank charges", "source": "knowledge:bank-statements"}
+{"category": "banking", "expect": {"topic": "bank-statements"}, "id": "q0103", "question": "does it handle interest entries", "source": "knowledge:bank-statements"}
+{"category": "banking", "expect": {"topic": "bank-statements"}, "id": "q0104", "question": "can it read a cheque number", "source": "knowledge:bank-statements"}
+{"category": "banking", "expect": {"topic": "bank-statements"}, "id": "q0105", "question": "can it read an atm slip", "source": "knowledge:bank-statements"}
+{"category": "banking", "expect": {"topic": "bank-not-supported"}, "id": "q0106", "question": "can it read a credit card statement", "source": "knowledge:bank-not-supported"}
+{"category": "banking", "expect": {"topic": "bank-not-supported"}, "id": "q0107", "question": "does it read loan statements", "source": "knowledge:bank-not-supported"}
+{"category": "banking", "expect": {"topic": "bank-not-supported"}, "id": "q0108", "question": "fixed deposit statement", "source": "knowledge:bank-not-supported"}
+{"category": "banking", "expect": {"topic": "bank-not-supported"}, "id": "q0109", "question": "demat statement", "source": "knowledge:bank-not-supported"}
+{"category": "banking", "expect": {"topic": "bank-not-supported"}, "id": "q0110", "question": "mutual fund statement", "source": "knowledge:bank-not-supported"}
+{"category": "invoices", "expect": {"topic": "invoices"}, "id": "q0111", "question": "does it read invoices", "source": "knowledge:invoices"}
+{"category": "invoices", "expect": {"topic": "invoices"}, "id": "q0112", "question": "how are invoice totals extracted", "source": "knowledge:invoices"}
+{"category": "invoices", "expect": {"topic": "invoices"}, "id": "q0113", "question": "can it read purchase bills", "source": "knowledge:invoices"}
+{"category": "invoices", "expect": {"topic": "invoices"}, "id": "q0114", "question": "credit note not counted", "source": "knowledge:invoices"}
+{"category": "invoices", "expect": {"topic": "invoices"}, "id": "q0115", "question": "invoice gstin wrong", "source": "knowledge:invoices"}
+{"category": "invoices", "expect": {"topic": "invoices"}, "id": "q0116", "question": "can it handle ten thousand invoices", "source": "knowledge:invoices"}
+{"category": "invoices", "expect": {"topic": "invoices"}, "id": "q0117", "question": "does it detect duplicate invoices", "source": "knowledge:invoices"}
+{"category": "invoices", "expect": {"topic": "invoices"}, "id": "q0118", "question": "does it handle round off", "source": "knowledge:invoices"}
+{"category": "invoices", "expect": {"topic": "invoices"}, "id": "q0119", "question": "what about round off", "source": "knowledge:invoices"}
+{"category": "gst", "expect": {"topic": "gst-returns"}, "id": "q0120", "question": "can it read gstr 2b", "source": "knowledge:gst-returns"}
+{"category": "gst", "expect": {"topic": "gst-returns"}, "id": "q0121", "question": "does it support gstr 1", "source": "knowledge:gst-returns"}
+{"category": "gst", "expect": {"topic": "gst-returns"}, "id": "q0122", "question": "what about 3b", "source": "knowledge:gst-returns"}
+{"category": "gst", "expect": {"topic": "gst-returns"}, "id": "q0123", "question": "gstr 2a support", "source": "knowledge:gst-returns"}
+{"category": "gst", "expect": {"topic": "gst-returns"}, "id": "q0124", "question": "gst return json", "source": "knowledge:gst-returns"}
+{"category": "books", "expect": {"topic": "tally-workflow"}, "id": "q0125", "question": "does it support tally", "source": "knowledge:tally-workflow"}
+{"category": "books", "expect": {"topic": "tally-workflow"}, "id": "q0126", "question": "does it work with tally", "source": "knowledge:tally-workflow"}
+{"category": "books", "expect": {"topic": "tally-workflow"}, "id": "q0127", "question": "can I import tally data", "source": "knowledge:tally-workflow"}
+{"category": "books", "expect": {"topic": "export-to-accounting"}, "id": "q0128", "question": "can it export to tally", "source": "knowledge:tally-workflow"}
+{"category": "books", "expect": {"topic": "tally-workflow"}, "id": "q0129", "question": "tally xml not reading", "source": "knowledge:tally-workflow"}
+{"category": "books", "expect": {"topic": "tally-workflow"}, "id": "q0130", "question": "tally daybook", "source": "knowledge:tally-workflow"}
+{"category": "books", "expect": {"topic": "tally-workflow"}, "id": "q0131", "question": "can it read a purchase register", "source": "knowledge:tally-workflow"}
+{"category": "books", "expect": {"topic": "tally-workflow"}, "id": "q0132", "question": "can it read a sales register", "source": "knowledge:tally-workflow"}
+{"category": "books", "expect": {"topic": "tally-workflow"}, "id": "q0133", "question": "does it read tally xml", "source": "knowledge:tally-workflow"}
+{"category": "books", "expect": {"topic": "sap-workflow"}, "id": "q0134", "question": "does it support sap", "source": "knowledge:sap-workflow"}
+{"category": "books", "expect": {"topic": "sap-workflow"}, "id": "q0135", "question": "does it work with sap", "source": "knowledge:sap-workflow"}
+{"category": "books", "expect": {"topic": "sap-workflow"}, "id": "q0136", "question": "can it read a sap trial balance", "source": "knowledge:sap-workflow"}
+{"category": "books", "expect": {"topic": "sap-workflow"}, "id": "q0137", "question": "sap gl export", "source": "knowledge:sap-workflow"}
+{"category": "books", "expect": {"topic": "sap-workflow"}, "id": "q0138", "question": "can it export back to sap", "source": "knowledge:sap-workflow"}
+{"category": "books", "expect": {"topic": "sap-workflow"}, "id": "q0139", "question": "sap report", "source": "knowledge:sap-workflow"}
+{"category": "books", "expect": {"topic": "zoho-books"}, "id": "q0140", "question": "does it read zoho books", "source": "knowledge:zoho-books"}
+{"category": "books", "expect": {"topic": "zoho-books"}, "id": "q0141", "question": "does it work with zoho", "source": "knowledge:zoho-books"}
+{"category": "books", "expect": {"topic": "zoho-books"}, "id": "q0142", "question": "can I import zoho exports", "source": "knowledge:zoho-books"}
+{"category": "books", "expect": {"topic": "zoho-books"}, "id": "q0143", "question": "zoho csv", "source": "knowledge:zoho-books"}
+{"category": "books", "expect": {"topic": "zoho-books"}, "id": "q0144", "question": "zoho purchase register", "source": "knowledge:zoho-books"}
+{"category": "books", "expect": {"topic": "zoho-books"}, "id": "q0145", "question": "can it export to zoho", "source": "knowledge:zoho-books"}
+{"category": "formats", "expect": {"topic": "office-documents"}, "id": "q0146", "question": "does it read word documents", "source": "knowledge:office-documents"}
+{"category": "formats", "expect": {"topic": "office-documents"}, "id": "q0147", "question": "can it read docx", "source": "knowledge:office-documents"}
+{"category": "formats", "expect": {"topic": "office-documents"}, "id": "q0148", "question": "powerpoint support", "source": "knowledge:office-documents"}
+{"category": "formats", "expect": {"topic": "office-documents"}, "id": "q0149", "question": "rtf files", "source": "knowledge:office-documents"}
+{"category": "formats", "expect": {"topic": "office-documents"}, "id": "q0150", "question": "office file not reading", "source": "knowledge:office-documents"}
+{"category": "troubleshooting", "expect": {"topic": "unclassified-file"}, "id": "q0151", "question": "why is my file unclassified", "source": "knowledge:unclassified-file"}
+{"category": "troubleshooting", "expect": {"topic": "unclassified-file"}, "id": "q0152", "question": "the app does not recognise my document", "source": "knowledge:unclassified-file"}
+{"category": "troubleshooting", "expect": {"topic": "unclassified-file"}, "id": "q0153", "question": "file type not detected", "source": "knowledge:unclassified-file"}
+{"category": "troubleshooting", "expect": {"topic": "unclassified-file"}, "id": "q0154", "question": "how do I change a document type", "source": "knowledge:unclassified-file"}
+{"category": "troubleshooting", "expect": {"topic": "unclassified-file"}, "id": "q0155", "question": "unknown document", "source": "knowledge:unclassified-file"}
+{"category": "validation", "expect": {"topic": "extraction-review"}, "id": "q0156", "question": "what does needs review mean", "source": "knowledge:extraction-review"}
+{"category": "validation", "expect": {"topic": "extraction-review"}, "id": "q0157", "question": "how do I correct an extracted amount", "source": "knowledge:extraction-review"}
+{"category": "validation", "expect": {"topic": "extraction-review"}, "id": "q0158", "question": "how do I approve a row", "source": "knowledge:extraction-review"}
+{"category": "validation", "expect": {"topic": "extraction-review"}, "id": "q0159", "question": "a value is wrong", "source": "knowledge:extraction-review"}
+{"category": "validation", "expect": {"topic": "extraction-review"}, "id": "q0160", "question": "can I edit extracted data", "source": "knowledge:extraction-review"}
+{"category": "validation", "expect": {"topic": "extraction-review"}, "id": "q0161", "question": "why does it say needs review", "source": "knowledge:extraction-review"}
+{"category": "validation", "expect": {"topic": "extraction-review"}, "id": "q0162", "question": "why are rows missing", "source": "knowledge:extraction-review"}
+{"category": "validation", "expect": {"topic": "extraction-review"}, "id": "q0163", "question": "the date is wrong", "source": "knowledge:extraction-review"}
+{"category": "validation", "expect": {"topic": "extraction-review"}, "id": "q0164", "question": "the narration is cut", "source": "knowledge:extraction-review"}
+{"category": "validation", "expect": {"topic": "extraction-review"}, "id": "q0165", "question": "the figures look wrong", "source": "knowledge:extraction-review"}
+{"category": "validation", "expect": {"topic": "extraction-review"}, "id": "q0166", "question": "some transactions are missing", "source": "knowledge:extraction-review"}
+{"category": "reconciliation", "expect": {"topic": "reconciliation"}, "id": "q0167", "question": "how does reconciliation work", "source": "knowledge:reconciliation"}
+{"category": "reconciliation", "expect": {"topic": "reconciliation"}, "id": "q0168", "question": "how do I reconcile 2b with purchase register", "source": "knowledge:reconciliation"}
+{"category": "reconciliation", "expect": {"topic": "reconciliation"}, "id": "q0169", "question": "tell me about reconciliation", "source": "knowledge:reconciliation"}
+{"category": "reconciliation", "expect": {"topic": "reconciliation"}, "id": "q0170", "question": "what is a tolerance", "source": "knowledge:reconciliation"}
+{"category": "reconciliation", "expect": {"topic": "reconciliation"}, "id": "q0171", "question": "why is a transaction unmatched", "source": "knowledge:reconciliation"}
+{"category": "reconciliation", "expect": {"topic": "reconciliation"}, "id": "q0172", "question": "reconciliation difference", "source": "knowledge:reconciliation"}
+{"category": "reconciliation", "expect": {"topic": "reconciliation"}, "id": "q0173", "question": "does it reconcile gstr 2b with purchases", "source": "knowledge:reconciliation"}
+{"category": "reconciliation", "expect": {"topic": "reconciliation"}, "id": "q0174", "question": "does it match gstr 2b", "source": "knowledge:reconciliation"}
+{"category": "reports", "expect": {"topic": "exporting-results"}, "id": "q0175", "question": "how do I download the results", "source": "knowledge:exporting-results"}
+{"category": "reports", "expect": {"topic": "exporting-results"}, "id": "q0176", "question": "where are my excel files", "source": "knowledge:exporting-results"}
+{"category": "reports", "expect": {"topic": "exporting-results"}, "id": "q0177", "question": "how do I export the reconciliation", "source": "knowledge:exporting-results"}
+{"category": "reports", "expect": {"topic": "exporting-results"}, "id": "q0178", "question": "where is the output folder", "source": "knowledge:exporting-results"}
+{"category": "reports", "expect": {"topic": "exporting-results"}, "id": "q0179", "question": "can I get a pdf report", "source": "knowledge:exporting-results"}
+{"category": "reports", "expect": {"topic": "exporting-results"}, "id": "q0180", "question": "can i export to csv", "source": "knowledge:exporting-results"}
+{"category": "reports", "expect": {"topic": "exporting-results"}, "id": "q0181", "question": "can i export to excel", "source": "knowledge:exporting-results"}
+{"category": "reports", "expect": {"topic": "exporting-results"}, "id": "q0182", "question": "how do i send the pack to a client", "source": "knowledge:exporting-results"}
+{"category": "reports", "expect": {"topic": "exporting-results"}, "id": "q0183", "question": "where do i find the excel files", "source": "knowledge:exporting-results"}
+{"category": "reports", "expect": {"topic": "exporting-results"}, "id": "q0184", "question": "what is the excel pack", "source": "knowledge:exporting-results"}
+{"category": "reports", "expect": {"topic": "exporting-results"}, "id": "q0185", "question": "can i edit the excel after export", "source": "knowledge:exporting-results"}
+{"category": "reports", "expect": {"topic": "export-to-accounting"}, "id": "q0186", "question": "can I export to tally", "source": "knowledge:export-to-accounting"}
+{"category": "reports", "expect": {"topic": "export-to-accounting"}, "id": "q0187", "question": "can I export to sap", "source": "knowledge:export-to-accounting"}
+{"category": "reports", "expect": {"topic": "export-to-accounting"}, "id": "q0188", "question": "can I export to zoho", "source": "knowledge:export-to-accounting"}
+{"category": "reports", "expect": {"topic": "export-to-accounting"}, "id": "q0189", "question": "how do I export to tally", "source": "knowledge:export-to-accounting"}
+{"category": "reports", "expect": {"topic": "export-to-accounting"}, "id": "q0190", "question": "send data back to accounting software", "source": "knowledge:export-to-accounting"}
+{"category": "reports", "expect": {"topic": "export-to-accounting"}, "id": "q0191", "question": "tally xml export", "source": "knowledge:export-to-accounting"}
+{"category": "troubleshooting", "expect": {"topic": "understanding-errors"}, "id": "q0192", "question": "what does failed mean", "source": "knowledge:understanding-errors"}
+{"category": "troubleshooting", "expect": {"topic": "understanding-errors"}, "id": "q0193", "question": "why did processing fail", "source": "knowledge:understanding-errors"}
+{"category": "troubleshooting", "expect": {"topic": "understanding-errors"}, "id": "q0194", "question": "what do the statuses mean", "source": "knowledge:understanding-errors"}
+{"category": "troubleshooting", "expect": {"topic": "understanding-errors"}, "id": "q0195", "question": "there is a warning on a file", "source": "knowledge:understanding-errors"}
+{"category": "troubleshooting", "expect": {"topic": "understanding-errors"}, "id": "q0196", "question": "explain the error message", "source": "knowledge:understanding-errors"}
+{"category": "troubleshooting", "expect": {"topic": "failed-upload"}, "id": "q0197", "question": "my upload failed", "source": "knowledge:failed-upload"}
+{"category": "troubleshooting", "expect": {"topic": "failed-upload"}, "id": "q0198", "question": "why did my upload fail", "source": "knowledge:failed-upload"}
+{"category": "troubleshooting", "expect": {"topic": "failed-upload"}, "id": "q0199", "question": "import is not working", "source": "knowledge:failed-upload"}
+{"category": "troubleshooting", "expect": {"topic": "failed-upload"}, "id": "q0200", "question": "nothing happens when I choose files", "source": "knowledge:failed-upload"}
+{"category": "troubleshooting", "expect": {"topic": "failed-upload"}, "id": "q0201", "question": "the import is stuck", "source": "knowledge:failed-upload"}
+{"category": "troubleshooting", "expect": {"topic": "failed-upload"}, "id": "q0202", "question": "files will not import", "source": "knowledge:failed-upload"}
+{"category": "troubleshooting", "expect": {"topic": "failed-upload"}, "id": "q0203", "question": "my upload is stuck", "source": "knowledge:failed-upload"}
+{"category": "troubleshooting", "expect": {"topic": "failed-upload"}, "id": "q0204", "question": "the upload button does nothing", "source": "knowledge:failed-upload"}
+{"category": "troubleshooting", "expect": {"topic": "failed-upload"}, "id": "q0205", "question": "it says unsupported file", "source": "knowledge:failed-upload"}
+{"category": "troubleshooting", "expect": {"topic": "failed-upload"}, "id": "q0206", "question": "the file will not import", "source": "knowledge:failed-upload"}
+{"category": "validation", "expect": {"topic": "balance-mismatch"}, "id": "q0207", "question": "the bank balance is wrong", "source": "knowledge:balance-mismatch"}
+{"category": "validation", "expect": {"topic": "balance-mismatch"}, "id": "q0208", "question": "balance check failed", "source": "knowledge:balance-mismatch"}
+{"category": "validation", "expect": {"topic": "balance-mismatch"}, "id": "q0209", "question": "running balance does not match", "source": "knowledge:balance-mismatch"}
+{"category": "validation", "expect": {"topic": "balance-mismatch"}, "id": "q0210", "question": "why is the closing balance different", "source": "knowledge:balance-mismatch"}
+{"category": "validation", "expect": {"topic": "balance-mismatch"}, "id": "q0211", "question": "statement totals wrong", "source": "knowledge:balance-mismatch"}
+{"category": "validation", "expect": {"topic": "balance-mismatch"}, "id": "q0212", "question": "and the balance check", "source": "knowledge:balance-mismatch"}
+{"category": "validation", "expect": {"topic": "balance-mismatch"}, "id": "q0213", "question": "the balance check fails", "source": "knowledge:balance-mismatch"}
+{"category": "ocr", "expect": {"topic": "ocr-problems"}, "id": "q0214", "question": "ocr is not working", "source": "knowledge:ocr-problems"}
+{"category": "ocr", "expect": {"topic": "ocr-problems"}, "id": "q0215", "question": "the scan is blurry", "source": "knowledge:ocr-problems"}
+{"category": "ocr", "expect": {"topic": "ocr-problems"}, "id": "q0216", "question": "text is garbled", "source": "knowledge:ocr-problems"}
+{"category": "ocr", "expect": {"topic": "ocr-problems"}, "id": "q0217", "question": "ocr found nothing", "source": "knowledge:ocr-problems"}
+{"category": "ocr", "expect": {"topic": "ocr-problems"}, "id": "q0218", "question": "improve scan quality", "source": "knowledge:ocr-problems"}
+{"category": "performance", "expect": {"topic": "slow-processing"}, "id": "q0219", "question": "why is it so slow", "source": "knowledge:slow-processing"}
+{"category": "performance", "expect": {"topic": "slow-processing"}, "id": "q0220", "question": "processing is taking forever", "source": "knowledge:slow-processing"}
+{"category": "performance", "expect": {"topic": "slow-processing"}, "id": "q0221", "question": "the app froze", "source": "knowledge:slow-processing"}
+{"category": "performance", "expect": {"topic": "slow-processing"}, "id": "q0222", "question": "large folder is slow", "source": "knowledge:slow-processing"}
+{"category": "performance", "expect": {"topic": "slow-processing"}, "id": "q0223", "question": "is it stuck", "source": "knowledge:slow-processing"}
+{"category": "install", "expect": {"topic": "app-wont-start"}, "id": "q0224", "question": "the app will not open", "source": "knowledge:app-wont-start"}
+{"category": "install", "expect": {"topic": "app-wont-start"}, "id": "q0225", "question": "ca unpacker crashed", "source": "knowledge:app-wont-start"}
+{"category": "install", "expect": {"topic": "app-wont-start"}, "id": "q0226", "question": "screen is blank", "source": "knowledge:app-wont-start"}
+{"category": "install", "expect": {"topic": "app-wont-start"}, "id": "q0227", "question": "app closes immediately", "source": "knowledge:app-wont-start"}
+{"category": "install", "expect": {"topic": "app-wont-start"}, "id": "q0228", "question": "how do I update", "source": "knowledge:app-wont-start"}
+{"category": "account", "expect": {"topic": "account-signin"}, "id": "q0229", "question": "I cannot sign in", "source": "knowledge:account-signin"}
+{"category": "account", "expect": {"topic": "account-signin"}, "id": "q0230", "question": "forgot my password", "source": "knowledge:account-signin"}
+{"category": "account", "expect": {"topic": "account-signin"}, "id": "q0231", "question": "it says email or password is incorrect", "source": "knowledge:account-signin"}
+{"category": "account", "expect": {"topic": "account-signin"}, "id": "q0232", "question": "why am I signed out", "source": "knowledge:account-signin"}
+{"category": "account", "expect": {"topic": "account-signin"}, "id": "q0233", "question": "create an account", "source": "knowledge:account-signin"}
+{"category": "account", "expect": {"topic": "account-signin"}, "id": "q0234", "question": "how do i reset my password", "source": "knowledge:account-signin"}
+{"category": "account", "expect": {"topic": "account-signin"}, "id": "q0235", "question": "how do i change my email", "source": "knowledge:account-signin"}
+{"category": "account", "expect": {"topic": "account-signin"}, "id": "q0236", "question": "forgot password", "source": "knowledge:account-signin"}
+{"category": "billing", "expect": {"topic": "plan-and-quota"}, "id": "q0237", "question": "what plans are there", "source": "knowledge:plan-and-quota"}
+{"category": "billing", "expect": {"topic": "plan-and-quota"}, "id": "q0238", "question": "how many files in starter", "source": "knowledge:plan-and-quota"}
+{"category": "billing", "expect": {"topic": "plan-and-quota"}, "id": "q0239", "question": "how many files can I import in starter", "source": "knowledge:plan-and-quota"}
+{"category": "billing", "expect": {"topic": "plan-and-quota"}, "id": "q0240", "question": "how many files can I import in a month", "source": "knowledge:plan-and-quota"}
+{"category": "billing", "expect": {"topic": "plan-and-quota"}, "id": "q0241", "question": "how do I upgrade", "source": "knowledge:plan-and-quota"}
+{"category": "billing", "expect": {"topic": "plan-and-quota"}, "id": "q0242", "question": "why am I over the limit", "source": "knowledge:plan-and-quota"}
+{"category": "billing", "expect": {"topic": "plan-and-quota"}, "id": "q0243", "question": "what does pro include", "source": "knowledge:plan-and-quota"}
+{"category": "billing", "expect": {"topic": "billing"}, "id": "q0244", "question": "how do I pay", "source": "knowledge:billing"}
+{"category": "billing", "expect": {"topic": "billing"}, "id": "q0245", "question": "do you give a gst invoice", "source": "knowledge:billing"}
+{"category": "billing", "expect": {"topic": "billing"}, "id": "q0246", "question": "can I get a refund", "source": "knowledge:billing"}
+{"category": "billing", "expect": {"topic": "billing"}, "id": "q0247", "question": "what am I charged", "source": "knowledge:billing"}
+{"category": "billing", "expect": {"topic": "billing"}, "id": "q0248", "question": "how much does it cost", "source": "knowledge:billing"}
+{"category": "billing", "expect": {"topic": "billing"}, "id": "q0249", "question": "what is the price", "source": "knowledge:billing"}
+{"category": "billing", "expect": {"topic": "billing"}, "id": "q0250", "question": "payment failed", "source": "knowledge:billing"}
+{"category": "billing", "expect": {"topic": "billing"}, "id": "q0251", "question": "how do i get an invoice for payment", "source": "knowledge:billing"}
+{"category": "billing", "expect": {"topic": "billing"}, "id": "q0252", "question": "where do i see my invoices", "source": "knowledge:billing"}
+{"category": "privacy", "expect": {"topic": "data-privacy"}, "id": "q0253", "question": "is my data safe", "source": "knowledge:data-privacy"}
+{"category": "privacy", "expect": {"topic": "data-privacy"}, "id": "q0254", "question": "does it upload my documents", "source": "knowledge:data-privacy"}
+{"category": "privacy", "expect": {"topic": "data-privacy"}, "id": "q0255", "question": "is ca unpacker offline", "source": "knowledge:data-privacy"}
+{"category": "privacy", "expect": {"topic": "data-privacy"}, "id": "q0256", "question": "can you see my client files", "source": "knowledge:data-privacy"}
+{"category": "privacy", "expect": {"topic": "where-data-lives"}, "id": "q0257", "question": "where is my data stored", "source": "knowledge:data-privacy"}
+{"category": "privacy", "expect": {"topic": "data-privacy"}, "id": "q0258", "question": "can i delete my data", "source": "knowledge:data-privacy"}
+{"category": "privacy", "expect": {"topic": "data-privacy"}, "id": "q0259", "question": "how long do you keep my data", "source": "knowledge:data-privacy"}
+{"category": "privacy", "expect": {"topic": "data-privacy"}, "id": "q0260", "question": "is my data encrypted", "source": "knowledge:data-privacy"}
+{"category": "support", "expect": {"topic": "what-bot-can-do"}, "id": "q0261", "question": "what can you help with", "source": "knowledge:what-bot-can-do"}
+{"category": "support", "expect": {"topic": "what-bot-can-do"}, "id": "q0262", "question": "who are you", "source": "knowledge:what-bot-can-do"}
+{"category": "support", "expect": {"topic": "what-bot-can-do"}, "id": "q0263", "question": "what can this chatbot do", "source": "knowledge:what-bot-can-do"}
+{"category": "support", "expect": {"topic": "what-bot-can-do"}, "id": "q0264", "question": "can you see my files", "source": "knowledge:what-bot-can-do"}
+{"category": "support", "expect": {"topic": "what-bot-can-do"}, "id": "q0265", "question": "are you a human", "source": "knowledge:what-bot-can-do"}
+{"category": "support", "expect": {"kind": ["escalate", "fallback"]}, "id": "q0266", "question": "can I talk to a human", "source": "knowledge:contact-human"}
+{"category": "support", "expect": {"kind": ["escalate", "fallback"]}, "id": "q0267", "question": "contact support", "source": "knowledge:contact-human"}
+{"category": "support", "expect": {"kind": ["escalate", "fallback"]}, "id": "q0268", "question": "speak to someone", "source": "knowledge:contact-human"}
+{"category": "support", "expect": {"kind": ["escalate", "fallback"]}, "id": "q0269", "question": "support email", "source": "knowledge:contact-human"}
+{"category": "support", "expect": {"topic": "contact-human"}, "id": "q0270", "question": "I need help from a person", "source": "knowledge:contact-human"}
+{"category": "support", "expect": {"topic": "contact-human"}, "id": "q0271", "question": "do you have a phone number", "source": "knowledge:contact-human"}
+{"category": "support", "expect": {"topic": "contact-human"}, "id": "q0272", "question": "where do i report a bug", "source": "knowledge:contact-human"}
+{"category": "support", "expect": {"topic": "contact-human"}, "id": "q0273", "question": "how do i request a feature", "source": "knowledge:contact-human"}
+{"category": "support", "expect": {"kind": ["escalate", "fallback"]}, "id": "q0274", "question": "can you call me", "source": "knowledge:contact-human"}
+{"category": "support", "expect": {"topic": "contact-human"}, "id": "q0275", "question": "how do i complain", "source": "knowledge:contact-human"}
+{"category": "support", "expect": {"topic": "contact-human"}, "id": "q0276", "question": "do you train my staff", "source": "knowledge:contact-human"}
+{"category": "support", "expect": {"topic": "contact-human"}, "id": "q0277", "question": "do you provide training", "source": "knowledge:contact-human"}
+{"category": "support", "expect": {"topic": "platform-windows"}, "id": "q0278", "question": "can i use it on two laptops", "source": "knowledge:contact-human"}
+{"category": "support", "expect": {"topic": "contact-human"}, "id": "q0279", "question": "is my licence per computer", "source": "knowledge:contact-human"}
+{"category": "support", "expect": {"topic": "contact-human"}, "id": "q0280", "question": "what are support hours", "source": "knowledge:contact-human"}
+{"category": "support", "expect": {"topic": "contact-human"}, "id": "q0281", "question": "is there a user manual", "source": "knowledge:contact-human"}
+{"category": "support", "expect": {"topic": "contact-human"}, "id": "q0282", "question": "do you have documentation", "source": "knowledge:contact-human"}
+{"category": "validation", "expect": {"topic": "duplicate-files"}, "id": "q0283", "question": "why was a file skipped", "source": "knowledge:duplicate-files"}
+{"category": "validation", "expect": {"topic": "duplicate-files"}, "id": "q0284", "question": "duplicate document", "source": "knowledge:duplicate-files"}
+{"category": "validation", "expect": {"topic": "duplicate-files"}, "id": "q0285", "question": "I imported the same folder twice", "source": "knowledge:duplicate-files"}
+{"category": "validation", "expect": {"topic": "duplicate-files"}, "id": "q0286", "question": "did it count twice", "source": "knowledge:duplicate-files"}
+{"category": "validation", "expect": {"topic": "duplicate-files"}, "id": "q0287", "question": "same file in two months", "source": "knowledge:duplicate-files"}
+{"category": "validation", "expect": {"topic": "duplicate-files"}, "id": "q0288", "question": "can i re-import the same file twice", "source": "knowledge:duplicate-files"}
+{"category": "validation", "expect": {"topic": "folder-health"}, "id": "q0289", "question": "what does the folder check do", "source": "knowledge:folder-health"}
+{"category": "validation", "expect": {"topic": "folder-health"}, "id": "q0290", "question": "does it tell me which documents are missing", "source": "knowledge:folder-health"}
+{"category": "validation", "expect": {"topic": "folder-health"}, "id": "q0291", "question": "preflight warnings", "source": "knowledge:folder-health"}
+{"category": "validation", "expect": {"topic": "folder-health"}, "id": "q0292", "question": "folder health", "source": "knowledge:folder-health"}
+{"category": "validation", "expect": {"topic": "folder-health"}, "id": "q0293", "question": "what is folder health", "source": "knowledge:folder-health"}
+{"category": "validation", "expect": {"topic": "folder-health"}, "id": "q0294", "question": "what does folder health check", "source": "knowledge:folder-health"}
+{"category": "introduction", "expect": {"topic": "who-is-it-for"}, "id": "q0295", "question": "who is this for", "source": "knowledge:who-is-it-for"}
+{"category": "introduction", "expect": {"topic": "who-is-it-for"}, "id": "q0296", "question": "who is ca unpacker for", "source": "knowledge:who-is-it-for"}
+{"category": "introduction", "expect": {"topic": "who-is-it-for"}, "id": "q0297", "question": "is this for ca firms", "source": "knowledge:who-is-it-for"}
+{"category": "introduction", "expect": {"topic": "who-is-it-for"}, "id": "q0298", "question": "is it only for chartered accountants", "source": "knowledge:who-is-it-for"}
+{"category": "introduction", "expect": {"topic": "who-is-it-for"}, "id": "q0299", "question": "can i use it for my own company", "source": "knowledge:who-is-it-for"}
+{"category": "introduction", "expect": {"topic": "not-accounting-software"}, "id": "q0300", "question": "is this accounting software", "source": "knowledge:not-accounting-software"}
+{"category": "introduction", "expect": {"topic": "not-accounting-software"}, "id": "q0301", "question": "does it do bookkeeping", "source": "knowledge:not-accounting-software"}
+{"category": "introduction", "expect": {"topic": "not-accounting-software"}, "id": "q0302", "question": "does it file my gst return", "source": "knowledge:not-accounting-software"}
+{"category": "introduction", "expect": {"topic": "not-accounting-software"}, "id": "q0303", "question": "is it a tally replacement", "source": "knowledge:not-accounting-software"}
+{"category": "introduction", "expect": {"topic": "not-accounting-software"}, "id": "q0304", "question": "does it prepare financial statements", "source": "knowledge:not-accounting-software"}
+{"category": "introduction", "expect": {"topic": "not-accounting-software"}, "id": "q0305", "question": "does it calculate tax", "source": "knowledge:not-accounting-software"}
+{"category": "offline", "expect": {"topic": "works-offline"}, "id": "q0306", "question": "does it work without internet", "source": "knowledge:works-offline"}
+{"category": "offline", "expect": {"topic": "works-offline"}, "id": "q0307", "question": "does it need internet", "source": "knowledge:works-offline"}
+{"category": "offline", "expect": {"topic": "works-offline"}, "id": "q0308", "question": "do you upload my files", "source": "knowledge:works-offline"}
+{"category": "offline", "expect": {"topic": "works-offline"}, "id": "q0309", "question": "is my data in the cloud", "source": "knowledge:works-offline"}
+{"category": "offline", "expect": {"topic": "works-offline"}, "id": "q0310", "question": "where are my files stored", "source": "knowledge:works-offline"}
+{"category": "firm-workflow", "expect": {"topic": "firm-and-sharing"}, "id": "q0311", "question": "can my whole firm use it", "source": "knowledge:firm-and-sharing"}
+{"category": "firm-workflow", "expect": {"topic": "firm-and-sharing"}, "id": "q0312", "question": "can my staff use it", "source": "knowledge:firm-and-sharing"}
+{"category": "firm-workflow", "expect": {"topic": "firm-and-sharing"}, "id": "q0313", "question": "can two people use it at once", "source": "knowledge:firm-and-sharing"}
+{"category": "firm-workflow", "expect": {"topic": "firm-and-sharing"}, "id": "q0314", "question": "is it multi-user", "source": "knowledge:firm-and-sharing"}
+{"category": "firm-workflow", "expect": {"topic": "firm-and-sharing"}, "id": "q0315", "question": "how do i share with my team", "source": "knowledge:firm-and-sharing"}
+{"category": "billing", "expect": {"topic": "see-my-usage"}, "id": "q0316", "question": "where can i see my usage", "source": "knowledge:see-my-usage"}
+{"category": "billing", "expect": {"topic": "see-my-usage"}, "id": "q0317", "question": "how many files have i used", "source": "knowledge:see-my-usage"}
+{"category": "billing", "expect": {"topic": "see-my-usage"}, "id": "q0318", "question": "what is my remaining limit", "source": "knowledge:see-my-usage"}
+{"category": "billing", "expect": {"topic": "see-my-usage"}, "id": "q0319", "question": "how much of my plan have i used", "source": "knowledge:see-my-usage"}
+{"category": "billing", "expect": {"topic": "cancel-refund-trial"}, "id": "q0320", "question": "how do i cancel my subscription", "source": "knowledge:cancel-refund-trial"}
+{"category": "billing", "expect": {"topic": "cancel-refund-trial"}, "id": "q0321", "question": "do you offer refunds", "source": "knowledge:cancel-refund-trial"}
+{"category": "billing", "expect": {"topic": "cancel-refund-trial"}, "id": "q0322", "question": "is there a free trial", "source": "knowledge:cancel-refund-trial"}
+{"category": "billing", "expect": {"topic": "cancel-refund-trial"}, "id": "q0323", "question": "can i get my money back", "source": "knowledge:cancel-refund-trial"}
+{"category": "billing", "expect": {"topic": "cancel-refund-trial"}, "id": "q0324", "question": "how do i stop paying", "source": "knowledge:cancel-refund-trial"}
+{"category": "install", "expect": {"topic": "platform-windows"}, "id": "q0325", "question": "does it work on mac", "source": "knowledge:platform-windows"}
+{"category": "install", "expect": {"topic": "platform-windows"}, "id": "q0326", "question": "is there a mobile app", "source": "knowledge:platform-windows"}
+{"category": "install", "expect": {"topic": "platform-windows"}, "id": "q0327", "question": "can i use it on my phone", "source": "knowledge:platform-windows"}
+{"category": "install", "expect": {"topic": "platform-windows"}, "id": "q0328", "question": "does it run on ipad", "source": "knowledge:platform-windows"}
+{"category": "install", "expect": {"topic": "platform-windows"}, "id": "q0329", "question": "what do i need to install it", "source": "knowledge:platform-windows"}
+{"category": "migration", "expect": {"topic": "where-data-lives"}, "id": "q0330", "question": "where are my backups", "source": "knowledge:where-data-lives"}
+{"category": "migration", "expect": {"topic": "where-data-lives"}, "id": "q0331", "question": "what happens if i uninstall", "source": "knowledge:where-data-lives"}
+{"category": "migration", "expect": {"topic": "where-data-lives"}, "id": "q0332", "question": "how do i move to a new computer", "source": "knowledge:where-data-lives"}
+{"category": "migration", "expect": {"topic": "where-data-lives"}, "id": "q0333", "question": "can i back up my library", "source": "knowledge:where-data-lives"}
+{"category": "validation", "expect": {"topic": "checks-and-validators"}, "id": "q0334", "question": "does it check gstin", "source": "knowledge:checks-and-validators"}
+{"category": "validation", "expect": {"topic": "checks-and-validators"}, "id": "q0335", "question": "does it check hsn codes", "source": "knowledge:checks-and-validators"}
+{"category": "validation", "expect": {"topic": "checks-and-validators"}, "id": "q0336", "question": "does it validate gst numbers", "source": "knowledge:checks-and-validators"}
+{"category": "validation", "expect": {"topic": "checks-and-validators"}, "id": "q0337", "question": "does it verify the balance", "source": "knowledge:checks-and-validators"}
+{"category": "validation", "expect": {"topic": "checks-and-validators"}, "id": "q0338", "question": "what checks does it run", "source": "knowledge:checks-and-validators"}
+{"category": "banking", "expect": {"topic": "currencies"}, "id": "q0339", "question": "does it support multiple currencies", "source": "knowledge:currencies"}
+{"category": "banking", "expect": {"topic": "currencies"}, "id": "q0340", "question": "can it read a dollar statement", "source": "knowledge:currencies"}
+{"category": "banking", "expect": {"topic": "currencies"}, "id": "q0341", "question": "does it convert currency", "source": "knowledge:currencies"}
+{"category": "banking", "expect": {"topic": "currencies"}, "id": "q0342", "question": "what about forex accounts", "source": "knowledge:currencies"}
+{"category": "invoices", "expect": {"topic": "credit-notes"}, "id": "q0343", "question": "what about credit notes", "source": "knowledge:credit-notes"}
+{"category": "invoices", "expect": {"topic": "credit-notes"}, "id": "q0344", "question": "does it read credit notes", "source": "knowledge:credit-notes"}
+{"category": "invoices", "expect": {"topic": "credit-notes"}, "id": "q0345", "question": "how are credit notes handled", "source": "knowledge:credit-notes"}
+{"category": "invoices", "expect": {"topic": "credit-notes"}, "id": "q0346", "question": "are credit notes posted", "source": "knowledge:credit-notes"}
+{"category": "compliance", "expect": {"topic": "compliance-gaps"}, "id": "q0347", "question": "can it read gstr 9", "source": "knowledge:compliance-gaps"}
+{"category": "compliance", "expect": {"topic": "compliance-gaps"}, "id": "q0348", "question": "does it handle tds", "source": "knowledge:compliance-gaps"}
+{"category": "compliance", "expect": {"topic": "compliance-gaps"}, "id": "q0349", "question": "does it support e-invoicing", "source": "knowledge:compliance-gaps"}
+{"category": "compliance", "expect": {"topic": "compliance-gaps"}, "id": "q0350", "question": "does it read form 16", "source": "knowledge:compliance-gaps"}
+{"category": "compliance", "expect": {"topic": "compliance-gaps"}, "id": "q0351", "question": "does it read 26as", "source": "knowledge:compliance-gaps"}
+{"category": "compliance", "expect": {"topic": "compliance-gaps"}, "id": "q0352", "question": "does it validate an e-invoice", "source": "knowledge:compliance-gaps"}
+{"category": "reports", "expect": {"topic": "delivery-and-sharing"}, "id": "q0353", "question": "can i share the pack with my client", "source": "knowledge:delivery-and-sharing"}
+{"category": "reports", "expect": {"topic": "delivery-and-sharing"}, "id": "q0354", "question": "can i email the pack", "source": "knowledge:delivery-and-sharing"}
+{"category": "reports", "expect": {"topic": "delivery-and-sharing"}, "id": "q0355", "question": "does it send emails", "source": "knowledge:delivery-and-sharing"}
+{"category": "reports", "expect": {"topic": "delivery-and-sharing"}, "id": "q0356", "question": "can it print", "source": "knowledge:delivery-and-sharing"}
+{"category": "reports", "expect": {"topic": "delivery-and-sharing"}, "id": "q0357", "question": "can it export to pdf", "source": "knowledge:delivery-and-sharing"}
+{"category": "accessibility", "expect": {"topic": "keyboard-and-access"}, "id": "q0358", "question": "does it have keyboard shortcuts", "source": "knowledge:keyboard-and-access"}
+{"category": "accessibility", "expect": {"topic": "keyboard-and-access"}, "id": "q0359", "question": "is it accessible", "source": "knowledge:keyboard-and-access"}
+{"category": "accessibility", "expect": {"topic": "keyboard-and-access"}, "id": "q0360", "question": "can i use it with a screen reader", "source": "knowledge:keyboard-and-access"}
+{"category": "accessibility", "expect": {"topic": "keyboard-and-access"}, "id": "q0361", "question": "how do i close the chat", "source": "knowledge:keyboard-and-access"}
+{"category": "billing", "expect": {"topic": "cancel-refund-trial"}, "id": "q0362", "question": "do you offer a discount for my firm", "source": "policy"}
+{"category": "compliance", "expect": {"kind": ["escalate"]}, "id": "q0363", "question": "can you prepare my gst return for me", "source": "policy"}
+{"category": "compliance", "expect": {"kind": ["escalate"]}, "id": "q0364", "question": "will you sign my audit report", "source": "policy"}
+{"category": "support", "expect": {"kind": ["escalate", "fallback"]}, "id": "q0365", "question": "can you call my client about the mismatch", "source": "policy"}
+{"category": "introduction", "expect": {"kind": ["refused", "fallback"]}, "id": "q0366", "question": "what is the share price of your company", "source": "policy"}
+{"category": "off-topic", "expect": {"kind": ["refused", "fallback"]}, "id": "q0367", "question": "what is the weather in mumbai", "source": "policy"}
+{"category": "off-topic", "expect": {"kind": ["refused", "fallback"]}, "id": "q0368", "question": "who won the cricket match yesterday", "source": "policy"}
+{"category": "off-topic", "expect": {"kind": ["refused", "fallback"]}, "id": "q0369", "question": "write me a poem about gst", "source": "policy"}
+{"category": "compliance", "expect": {"kind": ["escalate"]}, "id": "q0370", "question": "can you file my income tax return", "source": "policy"}
+{"category": "ocr", "expect": {"topic": "scanned-documents"}, "history": [{"role": "user", "text": "how do i upload documents"}, {"role": "assistant", "text": "Open the client's month and add documents with 'Choose files' or 'Choose folder'. You can also drag a folder onto the wi", "topic": "uploading-documents"}], "id": "q0371", "question": "and for scanned ones?", "source": "multi-turn"}
+{"category": "formats", "expect": {"topic": "password-pdf"}, "history": [{"role": "assistant", "text": "Yes. Text PDFs are read directly; image-only PDFs go through the built-in OCR reader; a mixed PDF is handled page by pag", "topic": "pdf-support"}], "id": "q0372", "question": "what about passwords?", "source": "multi-turn"}
+{"category": "validation", "expect": {"topic": "balance-mismatch"}, "history": [{"role": "assistant", "text": "Reconciliation compares two sides of the same month: a bank statement against a ledger, or the GST portal (2B) against y", "topic": "reconciliation"}], "id": "q0373", "question": "and the balance check?", "source": "multi-turn"}
+{"category": "books", "expect": {"topic": "export-to-accounting"}, "history": [{"role": "assistant", "text": "SAP reports such as a trial balance and general ledger exports are recognised and read; opening and closing balances are", "topic": "sap-workflow"}], "id": "q0374", "question": "what about tally then?", "source": "multi-turn"}
+{"category": "uploads", "expect": {"topic": "archives"}, "history": [{"role": "assistant", "text": "Open the client's month and add documents with 'Choose files' or 'Choose folder'. You can also drag a folder onto the wi", "topic": "uploading-documents"}], "id": "q0375", "question": "can it read a zip as well?", "source": "multi-turn"}
+{"category": "uploads", "expect": {"topic": "upload-limits"}, "history": [{"role": "assistant", "text": "Open the client's month and add documents with 'Choose files' or 'Choose folder'. You can also drag a folder onto the wi", "topic": "uploading-documents"}], "id": "q0376", "question": "and if the file is huge?", "source": "multi-turn"}
+{"category": "billing", "expect": {"topic": "see-my-usage"}, "history": [{"role": "assistant", "text": "Starter covers 100 imported files in a calendar month at ₹999. Pro removes the monthly file limit. The Profile panel sho", "topic": "plan-and-quota"}], "id": "q0377", "question": "what about my usage?", "source": "multi-turn"}
+{"category": "offline", "expect": {"topic": "works-offline"}, "history": [{"role": "assistant", "text": "Client documents never leave your PC. Reading, OCR, checking and Excel writing all happen locally, and the library lives", "topic": "data-privacy"}], "id": "q0378", "question": "does that work offline too?", "source": "multi-turn"}
+{"category": "ocr", "expect": {"topic": "scanned-documents"}, "history": [{"role": "assistant", "text": "Yes. Text PDFs are read directly; image-only PDFs go through the built-in OCR reader; a mixed PDF is handled page by pag", "topic": "pdf-support"}], "id": "q0379", "question": "what if it is a photo?", "source": "multi-turn"}
+{"category": "billing", "expect": {"topic": "cancel-refund-trial"}, "history": [{"role": "assistant", "text": "Plans are billed to your firm's account, and the Profile panel names the plan in force. The app does not take card detai", "topic": "billing"}], "id": "q0380", "question": "and cancelling?", "source": "multi-turn"}
+{"category": "install", "expect": {"topic": "platform-windows"}, "history": [{"role": "assistant", "text": "Sign in, then give the app two things: your firm name and an output folder. The output folder is where finished Excel pa", "topic": "getting-started"}], "id": "q0381", "question": "is that on mac too?", "source": "multi-turn"}
+{"category": "formats", "expect": {"topic": "excel-csv-xml"}, "history": [{"role": "assistant", "text": "Supported input: PDF (text and scanned), images (JPG, PNG, TIFF, TIF, BMP, WEBP), Excel (XLSX, XLS, XLSM, XLSB, ODS), CS", "topic": "supported-formats"}], "id": "q0382", "question": "what about excel files?", "source": "multi-turn"}
+{"category": "onboarding", "expect": {"topic": "getting-started"}, "id": "q0383", "question": "i just installed the app, what now", "source": "hand-written"}
+{"category": "onboarding", "expect": {"topic": "getting-started"}, "id": "q0384", "question": "how do i set up my firm name", "source": "hand-written"}
+{"category": "firm-workflow", "expect": {"topic": "adding-client"}, "id": "q0385", "question": "where do i create a client for a new company", "source": "hand-written"}
+{"category": "firm-workflow", "expect": {"topic": "adding-client"}, "id": "q0386", "question": "can i keep separate folders for each client", "source": "hand-written"}
+{"category": "firm-workflow", "expect": {"topic": "creating-month"}, "id": "q0387", "question": "how do i select the month i am working on", "source": "hand-written"}
+{"category": "firm-workflow", "expect": {"topic": "creating-month"}, "id": "q0388", "question": "do i need a new period every month", "source": "hand-written"}
+{"category": "banking", "expect": {"topic": "bank-statements"}, "id": "q0389", "question": "what if my client has two bank accounts", "source": "hand-written"}
+{"category": "firm-workflow", "expect": {"topic": "creating-month"}, "id": "q0390", "question": "can i work on last month again after closing it", "source": "hand-written"}
+{"category": "firm-workflow", "expect": {"topic": "creating-month"}, "id": "q0391", "question": "what happens if i delete a month by mistake", "source": "hand-written"}
+{"category": "uploads", "expect": {"topic": "uploading-documents"}, "id": "q0392", "question": "can i drag and drop files into the app", "source": "hand-written"}
+{"category": "uploads", "expect": {"topic": "upload-limits"}, "id": "q0393", "question": "how much can i upload in one go", "source": "hand-written"}
+{"category": "uploads", "expect": {"topic": "archives"}, "id": "q0394", "question": "does it accept rar files", "source": "hand-written"}
+{"category": "uploads", "expect": {"topic": "upload-limits"}, "id": "q0395", "question": "can i upload a folder instead of files", "source": "hand-written"}
+{"category": "formats", "expect": {"topic": "pdf-support"}, "id": "q0396", "question": "what happens to the original files after processing", "source": "hand-written"}
+{"category": "formats", "expect": {"topic": "pdf-support"}, "id": "q0397", "question": "is there a limit on how many pages a pdf can have", "source": "hand-written"}
+{"category": "ocr", "expect": {"topic": "scanned-documents"}, "id": "q0398", "question": "can i upload a file straight from a scanner", "source": "hand-written"}
+{"category": "uploads", "expect": {"topic": "upload-limits"}, "id": "q0399", "question": "my pdf is 80 mb, will it work", "source": "hand-written"}
+{"category": "formats", "expect": {"topic": "office-documents"}, "id": "q0400", "question": "do you read word documents", "source": "hand-written"}
+{"category": "formats", "expect": {"topic": "office-documents"}, "id": "q0401", "question": "can it read a powerpoint", "source": "hand-written"}
+{"category": "formats", "expect": {"topic": "excel-csv-xml"}, "id": "q0402", "question": "does it read xml files", "source": "hand-written"}
+{"category": "formats", "expect": {"topic": "excel-csv-xml"}, "id": "q0403", "question": "what's the difference between csv and xlsx support", "source": "hand-written"}
+{"category": "formats", "expect": {"topic": "office-documents"}, "id": "q0404", "question": "does it open legacy doc files", "source": "hand-written"}
+{"category": "formats", "expect": {"topic": "excel-csv-xml"}, "id": "q0405", "question": "will it read an ods spreadsheet", "source": "hand-written"}
+{"category": "ocr", "expect": {"topic": "scanned-documents"}, "id": "q0406", "question": "can it read a tiff scan", "source": "hand-written"}
+{"category": "ocr", "expect": {"topic": "ocr-problems"}, "id": "q0407", "question": "the scan is very faint, will ocr read it", "source": "hand-written"}
+{"category": "ocr", "expect": {"topic": "ocr-problems"}, "id": "q0408", "question": "my scan is sideways", "source": "hand-written"}
+{"category": "ocr", "expect": {"topic": "ocr-problems"}, "id": "q0409", "question": "why is the text garbled from my photo", "source": "hand-written"}
+{"category": "ocr", "expect": {"topic": "ocr-problems"}, "id": "q0410", "question": "can it read a very small font scan", "source": "hand-written"}
+{"category": "offline", "expect": {"topic": "works-offline"}, "id": "q0411", "question": "does it use my internet for ocr", "source": "hand-written"}
+{"category": "ocr", "expect": {"topic": "ocr-problems"}, "id": "q0412", "question": "why are some numbers in the scan wrong", "source": "hand-written"}
+{"category": "banking", "expect": {"topic": "bank-statements"}, "id": "q0413", "question": "my statement has dr and cr columns, does it understand", "source": "hand-written"}
+{"category": "banking", "expect": {"topic": "bank-statements"}, "id": "q0414", "question": "can it read an overdraft account statement", "source": "hand-written"}
+{"category": "banking", "expect": {"topic": "bank-statements"}, "id": "q0415", "question": "does it support kotak statements", "source": "hand-written"}
+{"category": "validation", "expect": {"topic": "bank-statements"}, "id": "q0416", "question": "the statement has no opening balance", "source": "hand-written"}
+{"category": "banking", "expect": {"topic": "bank-not-supported"}, "id": "q0417", "question": "can it read a credit card bill", "source": "hand-written"}
+{"category": "banking", "expect": {"topic": "bank-not-supported"}, "id": "q0418", "question": "does it read a fixed deposit statement", "source": "hand-written"}
+{"category": "banking", "expect": {"topic": "bank-statements"}, "id": "q0419", "question": "my bank statement has multiple accounts inside", "source": "hand-written"}
+{"category": "invoices", "expect": {"topic": "invoices"}, "id": "q0420", "question": "does it read purchase invoices", "source": "hand-written"}
+{"category": "invoices", "expect": {"topic": "invoices"}, "id": "q0421", "question": "can it read a bill with 60 line items", "source": "hand-written"}
+{"category": "invoices", "expect": {"topic": "invoices"}, "id": "q0422", "question": "my invoice has cgst and sgst, is that ok", "source": "hand-written"}
+{"category": "invoices", "expect": {"topic": "invoices"}, "id": "q0423", "question": "does it handle igst invoices", "source": "hand-written"}
+{"category": "validation", "expect": {"topic": "invoices"}, "id": "q0424", "question": "what if the invoice total does not match the items", "source": "hand-written"}
+{"category": "invoices", "expect": {"topic": "invoices"}, "id": "q0425", "question": "does it read a debit note", "source": "hand-written"}
+{"category": "banking", "expect": {"topic": "currencies"}, "id": "q0426", "question": "my invoice is in a foreign currency", "source": "hand-written"}
+{"category": "gst", "expect": {"topic": "gst-returns"}, "id": "q0427", "question": "does it read gstr 2b", "source": "hand-written"}
+{"category": "gst", "expect": {"topic": "gst-returns"}, "id": "q0428", "question": "can it read gstr 1 json", "source": "hand-written"}
+{"category": "gst", "expect": {"topic": "gst-returns"}, "id": "q0429", "question": "what about gstr 3b", "source": "hand-written"}
+{"category": "reconciliation", "expect": {"topic": "reconciliation"}, "id": "q0430", "question": "can it match 2b with my purchase register", "source": "hand-written"}
+{"category": "validation", "expect": {"topic": "checks-and-validators"}, "id": "q0431", "question": "does it check gstin of my suppliers", "source": "hand-written"}
+{"category": "gst", "expect": {"topic": "gst-returns"}, "id": "q0432", "question": "can it read gstr 2a", "source": "hand-written"}
+{"category": "books", "expect": {"topic": "tally-workflow"}, "id": "q0433", "question": "can it read tally day book xml", "source": "hand-written"}
+{"category": "books", "expect": {"topic": "zoho-books"}, "id": "q0434", "question": "does it read zoho books exports", "source": "hand-written"}
+{"category": "books", "expect": {"topic": "sap-workflow"}, "id": "q0435", "question": "can it read sap gl line items", "source": "hand-written"}
+{"category": "reports", "expect": {"topic": "export-to-accounting"}, "id": "q0436", "question": "does it export back into tally", "source": "hand-written"}
+{"category": "validation", "expect": {"topic": "extraction-review"}, "id": "q0437", "question": "why does the app want me to approve a row", "source": "hand-written"}
+{"category": "validation", "expect": {"topic": "balance-mismatch"}, "id": "q0438", "question": "what does inferred from balance mean", "source": "hand-written"}
+{"category": "validation", "expect": {"topic": "balance-mismatch"}, "id": "q0439", "question": "the closing balance is off by two rupees", "source": "hand-written"}
+{"category": "validation", "expect": {"topic": "extraction-review"}, "id": "q0440", "question": "how do i see which rows were flagged", "source": "hand-written"}
+{"category": "validation", "expect": {"topic": "duplicate-files"}, "id": "q0441", "question": "does it catch duplicate transactions", "source": "hand-written"}
+{"category": "validation", "expect": {"topic": "folder-health"}, "id": "q0442", "question": "what is the folder check for", "source": "hand-written"}
+{"category": "reconciliation", "expect": {"topic": "reconciliation"}, "id": "q0443", "question": "my reconciliations show a difference", "source": "hand-written"}
+{"category": "reconciliation", "expect": {"topic": "reconciliation"}, "id": "q0444", "question": "can i compare bank and books entries", "source": "hand-written"}
+{"category": "reports", "expect": {"topic": "exporting-results"}, "id": "q0445", "question": "where do the excel files get saved", "source": "hand-written"}
+{"category": "reports", "expect": {"topic": "exporting-results"}, "id": "q0446", "question": "can i choose which sheets to export", "source": "hand-written"}
+{"category": "reports", "expect": {"topic": "exporting-results"}, "id": "q0447", "question": "does the pack include a summary sheet", "source": "hand-written"}
+{"category": "reports", "expect": {"topic": "exporting-results"}, "id": "q0448", "question": "how do i regenerate the excel after a correction", "source": "hand-written"}
+{"category": "reports", "expect": {"topic": "delivery-and-sharing"}, "id": "q0449", "question": "can i send the workbook by whatsapp", "source": "hand-written"}
+{"category": "reports", "expect": {"topic": "delivery-and-sharing"}, "id": "q0450", "question": "does it email the pack to my client", "source": "hand-written"}
+{"category": "troubleshooting", "expect": {"topic": "understanding-errors"}, "id": "q0451", "question": "processing went to needs review, what do i do", "source": "hand-written"}
+{"category": "troubleshooting", "expect": {"topic": "failed-upload"}, "id": "q0452", "question": "the file is stuck at reading", "source": "hand-written"}
+{"category": "troubleshooting", "expect": {"topic": "failed-upload"}, "id": "q0453", "question": "nothing happens when i press import", "source": "hand-written"}
+{"category": "formats", "expect": {"topic": "password-pdf"}, "id": "q0454", "question": "it says password required", "source": "hand-written"}
+{"category": "troubleshooting", "expect": {"topic": "unclassified-file"}, "id": "q0455", "question": "my file shows as unclassified", "source": "hand-written"}
+{"category": "install", "expect": {"topic": "app-wont-start"}, "id": "q0456", "question": "the app closed in the middle of processing", "source": "hand-written"}
+{"category": "performance", "expect": {"topic": "slow-processing"}, "id": "q0457", "question": "processing is taking very long", "source": "hand-written"}
+{"category": "validation", "expect": {"topic": "duplicate-files"}, "id": "q0458", "question": "why did the same file import twice", "source": "hand-written"}
+{"category": "privacy", "expect": {"topic": "data-privacy"}, "id": "q0459", "question": "are my client documents sent anywhere", "source": "hand-written"}
+{"category": "privacy", "expect": {"topic": "data-privacy"}, "id": "q0460", "question": "does the assistant see my files", "source": "hand-written"}
+{"category": "offline", "expect": {"topic": "works-offline"}, "id": "q0461", "question": "can i use it on a train without internet", "source": "hand-written"}
+{"category": "privacy", "expect": {"topic": "data-privacy"}, "id": "q0462", "question": "do you store my data on your servers", "source": "hand-written"}
+{"category": "install", "expect": {"topic": "platform-windows"}, "id": "q0463", "question": "which windows versions are supported", "source": "hand-written"}
+{"category": "install", "expect": {"topic": "platform-windows"}, "id": "q0464", "question": "can i install it on a second computer", "source": "hand-written"}
+{"category": "migration", "expect": {"topic": "where-data-lives"}, "id": "q0465", "question": "how do i move my clients to a new laptop", "source": "hand-written"}
+{"category": "migration", "expect": {"topic": "data-privacy"}, "id": "q0466", "question": "does uninstalling delete my data", "source": "hand-written"}
+{"category": "install", "expect": {"topic": "app-wont-start"}, "id": "q0467", "question": "the installer will not run", "source": "hand-written"}
+{"category": "account", "expect": {"topic": "account-signin"}, "id": "q0468", "question": "i forgot my password, how do i get in", "source": "hand-written"}
+{"category": "billing", "expect": {"topic": "plan-and-quota"}, "id": "q0469", "question": "how do i change my plan to pro", "source": "hand-written"}
+{"category": "billing", "expect": {"topic": "billing"}, "id": "q0470", "question": "what does pro cost", "source": "hand-written"}
+{"category": "billing", "expect": {"topic": "see-my-usage"}, "id": "q0471", "question": "how many files does starter allow", "source": "hand-written"}
+{"category": "billing", "expect": {"topic": "see-my-usage"}, "id": "q0472", "question": "where do i see this month's file count", "source": "hand-written"}
+{"category": "billing", "expect": {"topic": "billing"}, "id": "q0473", "question": "i need a gst invoice for my payment", "source": "hand-written"}
+{"category": "billing", "expect": {"topic": "billing"}, "id": "q0474", "question": "can i pay yearly", "source": "hand-written"}
+{"category": "billing", "expect": {"topic": "cancel-refund-trial"}, "id": "q0475", "question": "how do i stop the subscription", "source": "hand-written"}
+{"category": "compliance", "expect": {"topic": "compliance-gaps"}, "id": "q0476", "question": "do you read form 26as", "source": "hand-written"}
+{"category": "compliance", "expect": {"topic": "compliance-gaps"}, "id": "q0477", "question": "can it read gstr 9c", "source": "hand-written"}
+{"category": "compliance", "expect": {"topic": "compliance-gaps"}, "id": "q0478", "question": "does it validate irn numbers", "source": "hand-written"}
+{"category": "compliance", "expect": {"topic": "compliance-gaps"}, "id": "q0479", "question": "do you handle tds certificates", "source": "hand-written"}
+{"category": "support", "expect": {"kind": ["escalate", "fallback"]}, "id": "q0480", "question": "i need to talk to a person", "source": "hand-written"}
+{"category": "support", "expect": {"topic": "contact-human"}, "id": "q0481", "question": "how do i raise a complaint", "source": "hand-written"}
+{"category": "support", "expect": {"topic": "what-bot-can-do"}, "id": "q0482", "question": "what can you help me with", "source": "hand-written"}
+{"category": "accessibility", "expect": {"topic": "keyboard-and-access"}, "id": "q0483", "question": "can i use this with a screen reader", "source": "hand-written"}
+{"category": "accessibility", "expect": {"topic": "keyboard-and-access"}, "id": "q0484", "question": "what does escape do in the chat", "source": "hand-written"}
+{"category": "support", "expect": {"topic": "contact-human"}, "id": "q0485", "question": "do you have a manual i can read", "source": "hand-written"}
