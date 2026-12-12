@@ -472,8 +472,8 @@
     },
     {
       "id": "credit-card-statements",
-      "title": "Credit card statements",
-      "tags": ["credit card", "credit-card", "card statement", "card transactions", "card purchases"],
+      "title": "Credit card purchases",
+      "tags": ["credit card", "credit-card", "card", "card transactions", "card purchases"],
       "questions": [
         "can it read a credit card statement",
         "can I import my HDFC credit card PDF",
@@ -487,10 +487,13 @@
     },
     {
       "id": "bank-not-supported",
-      "title": "Other statement limitations",
+      "title": "Loan, FD, demat and mutual fund statements are not read",
       "tags": ["loan", "fd", "demat", "mutual fund", "forex", "not supported"],
       "questions": [
         "does it read loan statements",
+        "can it read a loan statement",
+        "can it read a home loan statement",
+        "can it read a personal loan statement",
         "fixed deposit statement",
         "demat statement",
         "mutual fund statement",

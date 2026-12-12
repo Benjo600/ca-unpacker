@@ -103,7 +103,7 @@
 {"category": "banking", "expect": {"topic": "bank-statements"}, "id": "q0103", "question": "does it handle interest entries", "source": "knowledge:bank-statements"}
 {"category": "banking", "expect": {"topic": "bank-statements"}, "id": "q0104", "question": "can it read a cheque number", "source": "knowledge:bank-statements"}
 {"category": "banking", "expect": {"topic": "bank-statements"}, "id": "q0105", "question": "can it read an atm slip", "source": "knowledge:bank-statements"}
-{"category": "banking", "expect": {"topic": "bank-not-supported"}, "id": "q0106", "question": "can it read a credit card statement", "source": "knowledge:bank-not-supported"}
+{"category": "banking", "expect": {"topic": "credit-card-statements"}, "id": "q0106", "question": "can it read a credit card statement", "source": "knowledge:credit-card-statements"}
 {"category": "banking", "expect": {"topic": "bank-not-supported"}, "id": "q0107", "question": "does it read loan statements", "source": "knowledge:bank-not-supported"}
 {"category": "banking", "expect": {"topic": "bank-not-supported"}, "id": "q0108", "question": "fixed deposit statement", "source": "knowledge:bank-not-supported"}
 {"category": "banking", "expect": {"topic": "bank-not-supported"}, "id": "q0109", "question": "demat statement", "source": "knowledge:bank-not-supported"}
@@ -414,7 +414,7 @@
 {"category": "banking", "expect": {"topic": "bank-statements"}, "id": "q0414", "question": "can it read an overdraft account statement", "source": "hand-written"}
 {"category": "banking", "expect": {"topic": "bank-statements"}, "id": "q0415", "question": "does it support kotak statements", "source": "hand-written"}
 {"category": "validation", "expect": {"topic": "bank-statements"}, "id": "q0416", "question": "the statement has no opening balance", "source": "hand-written"}
-{"category": "banking", "expect": {"topic": "bank-not-supported"}, "id": "q0417", "question": "can it read a credit card bill", "source": "hand-written"}
+{"category": "banking", "expect": {"topic": "credit-card-statements"}, "id": "q0417", "question": "can it read a credit card bill", "source": "hand-written"}
 {"category": "banking", "expect": {"topic": "bank-not-supported"}, "id": "q0418", "question": "does it read a fixed deposit statement", "source": "hand-written"}
 {"category": "banking", "expect": {"topic": "bank-statements"}, "id": "q0419", "question": "my bank statement has multiple accounts inside", "source": "hand-written"}
 {"category": "invoices", "expect": {"topic": "invoices"}, "id": "q0420", "question": "does it read purchase invoices", "source": "hand-written"}
@@ -728,15 +728,15 @@
 {"category": "multi-turn", "expect": {"topic": "password-pdf"}, "history": [{"role": "assistant", "text": "Yes. Text PDFs are read directly; image-only PDFs go through the built-in OCR reader; a mixed PDF is", "topic": "pdf-support"}], "id": "q0728", "question": "what about a password file?", "source": "multi-turn"}
 {"category": "multi-turn", "expect": {"topic": "uploading-documents"}, "history": [{"role": "assistant", "text": "Open the client's month and add documents with 'Choose files' or 'Choose folder'. You can also drag ", "topic": "uploading-documents"}], "id": "q0729", "question": "and if it fails?", "source": "multi-turn"}
 {"category": "multi-turn", "expect": {"topic": "cancel-refund-trial"}, "history": [{"role": "assistant", "text": "Starter covers 100 imported files in a calendar month at ₹999. Pro removes the monthly file limit. T", "topic": "plan-and-quota"}], "id": "q0730", "question": "can i try it first?", "source": "multi-turn"}
-{"category": "banking", "expect": {"topic": "bank-not-supported"}, "id": "q0731", "question": "does it read HDFC credit card statements", "source": "hand-written"}
+{"category": "banking", "expect": {"topic": "credit-card-statements"}, "id": "q0731", "question": "does it read HDFC credit card statements", "source": "hand-written"}
 {"category": "banking", "expect": {"topic": "bank-not-supported"}, "id": "q0732", "question": "can it read a HDFC loan statement", "source": "hand-written"}
-{"category": "banking", "expect": {"topic": "bank-not-supported"}, "id": "q0733", "question": "does it read ICICI credit card statements", "source": "hand-written"}
+{"category": "banking", "expect": {"topic": "credit-card-statements"}, "id": "q0733", "question": "does it read ICICI credit card statements", "source": "hand-written"}
 {"category": "banking", "expect": {"topic": "bank-not-supported"}, "id": "q0734", "question": "can it read a ICICI loan statement", "source": "hand-written"}
-{"category": "banking", "expect": {"topic": "bank-not-supported"}, "id": "q0735", "question": "does it read SBI credit card statements", "source": "hand-written"}
+{"category": "banking", "expect": {"topic": "credit-card-statements"}, "id": "q0735", "question": "does it read SBI credit card statements", "source": "hand-written"}
 {"category": "banking", "expect": {"topic": "bank-not-supported"}, "id": "q0736", "question": "can it read a SBI loan statement", "source": "hand-written"}
-{"category": "banking", "expect": {"topic": "bank-not-supported"}, "id": "q0737", "question": "does it read Axis credit card statements", "source": "hand-written"}
+{"category": "banking", "expect": {"topic": "credit-card-statements"}, "id": "q0737", "question": "does it read Axis credit card statements", "source": "hand-written"}
 {"category": "banking", "expect": {"topic": "bank-not-supported"}, "id": "q0738", "question": "can it read a Axis loan statement", "source": "hand-written"}
-{"category": "banking", "expect": {"topic": "bank-not-supported"}, "id": "q0739", "question": "does it read Kotak credit card statements", "source": "hand-written"}
+{"category": "banking", "expect": {"topic": "credit-card-statements"}, "id": "q0739", "question": "does it read Kotak credit card statements", "source": "hand-written"}
 {"category": "banking", "expect": {"topic": "bank-not-supported"}, "id": "q0740", "question": "can it read a Kotak loan statement", "source": "hand-written"}
 {"category": "firm-workflow", "expect": {"topic": "creating-month"}, "id": "q0741", "question": "how do i begin a new client month", "source": "hand-written"}
 {"category": "firm-workflow", "expect": {"topic": "uploading-documents"}, "id": "q0742", "question": "where do i drop my files", "source": "hand-written"}
@@ -762,7 +762,7 @@
 {"category": "gst", "expect": {"topic": "gst-returns"}, "id": "q0762", "question": "does it read the invoice wise 2b detail", "source": "hand-written"}
 {"category": "gst", "expect": {"topic": "gst-returns"}, "id": "q0763", "question": "can it read gstr 1 from tally", "source": "hand-written"}
 {"category": "multi-turn", "expect": {"topic": "bank-statements"}, "history": [{"role": "assistant", "text": "Bank statements are read into a register: date, narration, debit, credit and running balance. Statem", "topic": "bank-statements"}], "id": "q0764", "question": "and icici?", "source": "multi-turn"}
-{"category": "multi-turn", "expect": {"topic": "bank-not-supported"}, "history": [{"role": "assistant", "text": "Bank statements are read into a register: date, narration, debit, credit and running balance. Statem", "topic": "bank-statements"}], "id": "q0765", "question": "what about a credit card?", "source": "multi-turn"}
+{"category": "multi-turn", "expect": {"topic": "credit-card-statements"}, "history": [{"role": "assistant", "text": "Bank statements are read into a register: date, narration, debit, credit and running balance. Statem", "topic": "bank-statements"}], "id": "q0765", "question": "what about a credit card?", "source": "multi-turn"}
 {"category": "multi-turn", "expect": {"topic": "exporting-results"}, "history": [{"role": "assistant", "text": "Reconciliation compares two sides of the same month: a bank statement against a ledger, or the GST p", "topic": "reconciliation"}], "id": "q0766", "question": "can i export that list?", "source": "multi-turn"}
 {"category": "multi-turn", "expect": {"topic": "plan-and-quota"}, "history": [{"role": "assistant", "text": "A folder import reads up to 400 documents at a time, and a single document can be up to 100 MB. Anyt", "topic": "upload-limits"}], "id": "q0767", "question": "does it cost extra?", "source": "multi-turn"}
 {"category": "multi-turn", "expect": {"topic": "data-privacy"}, "history": [{"role": "assistant", "text": "Every document is read and checked on your own PC. Client files are never uploaded: an internet conn", "topic": "works-offline"}], "id": "q0768", "question": "is it safe?", "source": "multi-turn"}
