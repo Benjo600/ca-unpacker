@@ -467,7 +467,7 @@
 {"category": "install", "expect": {"topic": "app-wont-start"}, "id": "q0467", "question": "the installer will not run", "source": "hand-written"}
 {"category": "account", "expect": {"topic": "account-signin"}, "id": "q0468", "question": "i forgot my password, how do i get in", "source": "hand-written"}
 {"category": "billing", "expect": {"topic": "plan-and-quota"}, "id": "q0469", "question": "how do i change my plan to pro", "source": "hand-written"}
-{"category": "billing", "expect": {"topic": "billing"}, "id": "q0470", "question": "what does pro cost", "source": "hand-written"}
+{"category": "billing", "expect": {"topic": "plan-and-quota"}, "id": "q0470", "question": "what does pro cost", "source": "hand-written"}
 {"category": "billing", "expect": {"topic": "see-my-usage"}, "id": "q0471", "question": "how many files does starter allow", "source": "hand-written"}
 {"category": "billing", "expect": {"topic": "see-my-usage"}, "id": "q0472", "question": "where do i see this month's file count", "source": "hand-written"}
 {"category": "billing", "expect": {"topic": "billing"}, "id": "q0473", "question": "i need a gst invoice for my payment", "source": "hand-written"}
@@ -530,7 +530,7 @@
 {"category": "billing", "expect": {"topic": "see-my-usage"}, "id": "q0530", "question": "how many files are left this month", "source": "hand-written"}
 {"category": "billing", "expect": {"topic": "account-signin"}, "id": "q0531", "question": "can i change my email address", "source": "hand-written"}
 {"category": "billing", "expect": {"topic": "account-signin"}, "id": "q0532", "question": "i am signed out every time", "source": "hand-written"}
-{"category": "billing", "expect": {"topic": "billing"}, "id": "q0533", "question": "is there a monthly or yearly price", "source": "hand-written"}
+{"category": "billing", "expect": {"topic": "plan-and-quota"}, "id": "q0533", "question": "is there a monthly or yearly price", "source": "hand-written"}
 {"category": "billing", "expect": {"topic": "cancel-refund-trial"}, "id": "q0534", "question": "how do i stop paying next month", "source": "hand-written"}
 {"category": "billing", "expect": {"topic": "cancel-refund-trial"}, "id": "q0535", "question": "who do i speak to about a refund", "source": "hand-written"}
 {"category": "billing", "expect": {"topic": "cancel-refund-trial"}, "id": "q0536", "question": "how do i delete my account", "source": "hand-written"}
@@ -655,7 +655,7 @@
 {"category": "troubleshooting", "expect": {"topic": "adding-client"}, "id": "q0655", "question": "my client is missing from the list", "source": "hand-written"}
 {"category": "troubleshooting", "expect": {"topic": "failed-upload"}, "id": "q0656", "question": "the month shows no files", "source": "hand-written"}
 {"category": "troubleshooting", "expect": {"topic": "duplicate-files"}, "id": "q0657", "question": "i uploaded twice by mistake", "source": "hand-written"}
-{"category": "troubleshooting", "expect": {"topic": "excel-csv-xml"}, "id": "q0658", "question": "the excel opens but has no rows", "source": "hand-written"}
+{"category": "troubleshooting", "expect": {"topic": "extraction-review"}, "id": "q0658", "question": "the excel opens but has no rows", "source": "hand-written"}
 {"category": "troubleshooting", "expect": {"topic": "understanding-errors"}, "id": "q0659", "question": "it says processing already running", "source": "hand-written"}
 {"category": "billing", "expect": {"topic": "plan-and-quota"}, "id": "q0660", "question": "what happens when i hit the file limit", "source": "hand-written"}
 {"category": "billing", "expect": {"topic": "plan-and-quota"}, "id": "q0661", "question": "can i buy more files this month", "source": "hand-written"}
@@ -728,3 +728,44 @@
 {"category": "multi-turn", "expect": {"topic": "password-pdf"}, "history": [{"role": "assistant", "text": "Yes. Text PDFs are read directly; image-only PDFs go through the built-in OCR reader; a mixed PDF is", "topic": "pdf-support"}], "id": "q0728", "question": "what about a password file?", "source": "multi-turn"}
 {"category": "multi-turn", "expect": {"topic": "uploading-documents"}, "history": [{"role": "assistant", "text": "Open the client's month and add documents with 'Choose files' or 'Choose folder'. You can also drag ", "topic": "uploading-documents"}], "id": "q0729", "question": "and if it fails?", "source": "multi-turn"}
 {"category": "multi-turn", "expect": {"topic": "cancel-refund-trial"}, "history": [{"role": "assistant", "text": "Starter covers 100 imported files in a calendar month at ₹999. Pro removes the monthly file limit. T", "topic": "plan-and-quota"}], "id": "q0730", "question": "can i try it first?", "source": "multi-turn"}
+{"category": "banking", "expect": {"topic": "bank-not-supported"}, "id": "q0731", "question": "does it read HDFC credit card statements", "source": "hand-written"}
+{"category": "banking", "expect": {"topic": "bank-not-supported"}, "id": "q0732", "question": "can it read a HDFC loan statement", "source": "hand-written"}
+{"category": "banking", "expect": {"topic": "bank-not-supported"}, "id": "q0733", "question": "does it read ICICI credit card statements", "source": "hand-written"}
+{"category": "banking", "expect": {"topic": "bank-not-supported"}, "id": "q0734", "question": "can it read a ICICI loan statement", "source": "hand-written"}
+{"category": "banking", "expect": {"topic": "bank-not-supported"}, "id": "q0735", "question": "does it read SBI credit card statements", "source": "hand-written"}
+{"category": "banking", "expect": {"topic": "bank-not-supported"}, "id": "q0736", "question": "can it read a SBI loan statement", "source": "hand-written"}
+{"category": "banking", "expect": {"topic": "bank-not-supported"}, "id": "q0737", "question": "does it read Axis credit card statements", "source": "hand-written"}
+{"category": "banking", "expect": {"topic": "bank-not-supported"}, "id": "q0738", "question": "can it read a Axis loan statement", "source": "hand-written"}
+{"category": "banking", "expect": {"topic": "bank-not-supported"}, "id": "q0739", "question": "does it read Kotak credit card statements", "source": "hand-written"}
+{"category": "banking", "expect": {"topic": "bank-not-supported"}, "id": "q0740", "question": "can it read a Kotak loan statement", "source": "hand-written"}
+{"category": "firm-workflow", "expect": {"topic": "creating-month"}, "id": "q0741", "question": "how do i begin a new client month", "source": "hand-written"}
+{"category": "firm-workflow", "expect": {"topic": "uploading-documents"}, "id": "q0742", "question": "where do i drop my files", "source": "hand-written"}
+{"category": "firm-workflow", "expect": {"topic": "uploading-documents"}, "id": "q0743", "question": "how do i know upload finished", "source": "hand-written"}
+{"category": "firm-workflow", "expect": {"topic": "extraction-review"}, "id": "q0744", "question": "how do i open a file to check it", "source": "hand-written"}
+{"category": "firm-workflow", "expect": {"topic": "extraction-review"}, "id": "q0745", "question": "where do i see the parsed rows", "source": "hand-written"}
+{"category": "firm-workflow", "expect": {"topic": "extraction-review"}, "id": "q0746", "question": "how do i correct a wrong amount", "source": "hand-written"}
+{"category": "firm-workflow", "expect": {"topic": "reconciliation"}, "id": "q0747", "question": "how do i run the reconciliation", "source": "hand-written"}
+{"category": "firm-workflow", "expect": {"topic": "exporting-results"}, "id": "q0748", "question": "where do i download the workbook", "source": "hand-written"}
+{"category": "firm-workflow", "expect": {"topic": "exporting-results"}, "id": "q0749", "question": "how do i rebuild the pack", "source": "hand-written"}
+{"category": "firm-workflow", "expect": {"topic": "creating-month"}, "id": "q0750", "question": "how do i finish the month", "source": "hand-written"}
+{"category": "troubleshooting", "expect": {"topic": "understanding-errors"}, "id": "q0751", "question": "it says the file could not be read", "source": "hand-written"}
+{"category": "troubleshooting", "expect": {"topic": "extraction-review"}, "id": "q0752", "question": "the app shows a red flag on a row", "source": "hand-written"}
+{"category": "troubleshooting", "expect": {"topic": "failed-upload"}, "id": "q0753", "question": "the upload percent stays at zero", "source": "hand-written"}
+{"category": "troubleshooting", "expect": {"topic": "balance-mismatch"}, "id": "q0754", "question": "i get an error about the balance", "source": "hand-written"}
+{"category": "troubleshooting", "expect": {"topic": "exporting-results"}, "id": "q0755", "question": "the excel download fails", "source": "hand-written"}
+{"category": "troubleshooting", "expect": {"topic": "understanding-errors"}, "id": "q0756", "question": "it says the period is busy", "source": "hand-written"}
+{"category": "troubleshooting", "expect": {"topic": "slow-processing"}, "id": "q0757", "question": "the app freezes when i click import", "source": "hand-written"}
+{"category": "troubleshooting", "expect": {"topic": "account-signin"}, "id": "q0758", "question": "it logged me out during import", "source": "hand-written"}
+{"category": "gst", "expect": {"topic": "gst-returns"}, "id": "q0759", "question": "can it read gstr 2b from the gst portal download", "source": "hand-written"}
+{"category": "gst", "expect": {"topic": "reconciliation"}, "id": "q0760", "question": "does it check that 2b totals match my purchases", "source": "hand-written"}
+{"category": "gst", "expect": {"topic": "gst-returns"}, "id": "q0761", "question": "can it read a gstr 3b with only some sections", "source": "hand-written"}
+{"category": "gst", "expect": {"topic": "gst-returns"}, "id": "q0762", "question": "does it read the invoice wise 2b detail", "source": "hand-written"}
+{"category": "gst", "expect": {"topic": "gst-returns"}, "id": "q0763", "question": "can it read gstr 1 from tally", "source": "hand-written"}
+{"category": "multi-turn", "expect": {"topic": "bank-statements"}, "history": [{"role": "assistant", "text": "Bank statements are read into a register: date, narration, debit, credit and running balance. Statem", "topic": "bank-statements"}], "id": "q0764", "question": "and icici?", "source": "multi-turn"}
+{"category": "multi-turn", "expect": {"topic": "bank-not-supported"}, "history": [{"role": "assistant", "text": "Bank statements are read into a register: date, narration, debit, credit and running balance. Statem", "topic": "bank-statements"}], "id": "q0765", "question": "what about a credit card?", "source": "multi-turn"}
+{"category": "multi-turn", "expect": {"topic": "exporting-results"}, "history": [{"role": "assistant", "text": "Reconciliation compares two sides of the same month: a bank statement against a ledger, or the GST p", "topic": "reconciliation"}], "id": "q0766", "question": "can i export that list?", "source": "multi-turn"}
+{"category": "multi-turn", "expect": {"topic": "plan-and-quota"}, "history": [{"role": "assistant", "text": "A folder import reads up to 400 documents at a time, and a single document can be up to 100 MB. Anyt", "topic": "upload-limits"}], "id": "q0767", "question": "does it cost extra?", "source": "multi-turn"}
+{"category": "multi-turn", "expect": {"topic": "data-privacy"}, "history": [{"role": "assistant", "text": "Every document is read and checked on your own PC. Client files are never uploaded: an internet conn", "topic": "works-offline"}], "id": "q0768", "question": "is it safe?", "source": "multi-turn"}
+{"category": "multi-turn", "expect": {"topic": "scanned-documents"}, "history": [{"role": "assistant", "text": "Yes. Text PDFs are read directly; image-only PDFs go through the built-in OCR reader; a mixed PDF is", "topic": "pdf-support"}], "id": "q0769", "question": "what if it is scanned?", "source": "multi-turn"}
+{"category": "multi-turn", "expect": {"topic": "uploading-documents"}, "history": [{"role": "assistant", "text": "Open the client's month and add documents with 'Choose files' or 'Choose folder'. You can also drag ", "topic": "uploading-documents"}], "id": "q0770", "question": "can i undo that?", "source": "multi-turn"}
+{"category": "multi-turn", "expect": {"topic": "see-my-usage"}, "history": [{"role": "assistant", "text": "Starter covers 100 imported files in a calendar month at ₹999. Pro removes the monthly file limit. T", "topic": "plan-and-quota"}], "id": "q0771", "question": "where do i see it?", "source": "multi-turn"}

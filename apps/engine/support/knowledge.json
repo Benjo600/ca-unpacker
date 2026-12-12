@@ -97,7 +97,8 @@
         "where do i create a client for a new company",
         "can i keep separate folders for each client",
         "can i upload files for two clients at once",
-        "where do i see all my clients"
+        "where do i see all my clients",
+        "my client is missing from the list"
       ],
       "answer": "Use the client list on the left of the desk and add a client with their name. A GSTIN is optional; when you give one, it is checked for the correct format. The client profile also records the client type, which changes the tolerances the reconciliation uses. You can edit the profile later without losing any documents. To remove a client, use the delete action on its row in the desk; deleting asks you to confirm first. There is no rename action, so a wrong name is corrected by creating the client again — contact support if you need records moved rather than re-added. There is no separate client limit in the app; your plan limits how many files are imported each month.",
       "steps": [
@@ -173,7 +174,8 @@
         "can I drag and drop a folder",
         "how do I choose files",
         "can i remove a file i uploaded by mistake",
-        "does it accept a file with unicode name"
+        "does it accept a file with unicode name",
+        "how do i know upload finished"
       ],
       "answer": "Open the client's month and add documents with 'Choose files' or 'Choose folder'. You can also drag a folder onto the window. Before anything is read, the app lists what it found and flags obvious problems, so you can cancel without importing junk. Press start and each file is imported, classified and read in turn.",
       "steps": [
@@ -534,7 +536,8 @@
         "can it handle 5000 invoices in one file",
         "does it check that tax totals add up",
         "can it catch a missing invoice number",
-        "does it handle reverse charge invoices"
+        "does it handle reverse charge invoices",
+        "what if the invoice total does not match the items"
       ],
       "answer": "Sales, purchase and tax invoices are read for number, date, supplier, customer, taxable value, tax and total. GSTIN format and the invoice arithmetic are checked, and a mismatch is flagged. Credit and debit notes are recognised but deliberately not posted as purchases; the app reports them so you can handle the note yourself. A round-off line is carried into the invoice totals rather than dropped.",
       "steps": [],
@@ -566,7 +569,8 @@
         "can it read json files",
         "can it read gstr 2b json",
         "can it read a gstr 1 excel",
-        "can it read a gstr 3b pdf"
+        "can it read a gstr 3b pdf",
+        "does it read the invoice wise 2b detail"
       ],
       "answer": "GSTR-2B, GSTR-1 and GSTR-3B are read, and GSTR-2A is read into its own provisional workbook. A 2A is never substituted for a settled 2B. Every row keeps its GSTIN, invoice number and tax split so the reconciliation can match it against your books. GSTR-9 and 9C are not read.",
       "steps": [],
@@ -758,7 +762,8 @@
         "what happens if i reject a row",
         "why does a row have a warning flag",
         "can i trust the totals shown",
-        "what is a bridge row"
+        "what is a bridge row",
+        "how do i open a file to check it"
       ],
       "answer": "A file marked 'needs review' was read, but something did not add up: a missing total, a balance that does not follow, or a field the reader was unsure about. Open the file to see that row against the original page. You can approve or reject an invented row, override the document type, and record a decision with a reason; the decision is kept with the month and is not overwritten by a later re-read.",
       "steps": [
@@ -796,7 +801,8 @@
         "does it match gstr 2b",
         "can i compare bank and books entries",
         "does it match invoices against bank entries",
-        "can i see unmatched items"
+        "can i see unmatched items",
+        "does it check that 2b totals match my purchases"
       ],
       "answer": "Reconciliation compares two sides of the same month: a bank statement against a ledger, or the GST portal (2B) against your purchase register. Rows are matched on amount, date and party within a tolerance you set per client or per month. Anything left over is an exception with a plain reason (missing in books, missing on portal, duplicate, value difference). You can accept, reject or note each exception, and those decisions are remembered.",
       "steps": [
@@ -843,7 +849,9 @@
         "are there separate sheets per bank",
         "does the pack show totals per account",
         "can i get one excel per client",
-        "does the pack include the original file names"
+        "does the pack include the original file names",
+        "how do i rebuild the pack",
+        "can i export that list"
       ],
       "answer": "Finished workbooks are written to the output folder you chose in setup, and every month keeps a pack history so you can open an earlier version. From the month you can open the pack folder, open a single workbook, and export reconciliation exceptions and an audit summary. Reconciliation exports are Excel workbooks plus a PDF report. There is no CSV export.",
       "steps": [
@@ -907,7 +915,9 @@
         "the app says the month is already being processed",
         "does it tell me which files were skipped",
         "what if the gstr file is truncated",
-        "the pack is empty"
+        "the pack is empty",
+        "it says the period is busy",
+        "it says the file could not be read"
       ],
       "answer": "Every file ends with an outcome and a plain reason. Processed means rows came out and the checks passed. Needs review means rows came out but something did not add up. Unclassified means the app could not tell what the document was. Failed means the file could not be read at all, and the reason says why (damaged, locked, unsupported, too large). A warning does not stop the rest of the month, and the import summary counts every outcome exactly once.",
       "steps": [],
@@ -942,7 +952,8 @@
         "the file will not import",
         "the import finished but the file is not there",
         "what happens if i upload the wrong file",
-        "the month shows no files"
+        "the month shows no files",
+        "the upload percent stays at zero"
       ],
       "answer": "Start with the file's own reason: it is shown beside the file and in the import summary. Then check the three usual causes: the file is larger than 100 MB, the folder holds more than 400 documents, or the document is locked with a password. If the whole import refused to start, check that you are signed in and that the output folder still exists and is writable.",
       "steps": [
@@ -1123,7 +1134,8 @@
         "how do i reset my password",
         "how do i change my email",
         "forgot password",
-        "i am signed out every time"
+        "i am signed out every time",
+        "it logged me out during import"
       ],
       "answer": "Sign in with the email and password you registered. 'Email or password is incorrect' means the pair did not match; use 'Forgot password' to get a reset link. You can stay signed in offline for up to seven days, then the app asks you to reconnect to verify your plan. Your client documents are not affected by signing out; they stay on this PC.",
       "steps": [
@@ -1162,7 +1174,8 @@
         "can i buy more files this month",
         "what if i need more files",
         "does pro include unlimited clients",
-        "does that need pro"
+        "does that need pro",
+        "does it cost extra"
       ],
       "answer": "Starter covers 100 imported files in a calendar month at ₹999. Pro removes the monthly file limit. The Profile panel shows your plan and this month's count, and the count resets at the start of each month. To change plan, use 'Contact support' in this chat; the team handles the change and the app shows the new plan after your next sign-in.",
       "steps": [
