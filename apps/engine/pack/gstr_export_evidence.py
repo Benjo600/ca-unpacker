@@ -30,8 +30,8 @@ def write_evidence(
     destination: Path,
     prepared: list[tuple[str, Path, dict[str, list[int]]]],
     source_refs: list[dict],
-) -> None:
-    """Write only to pack staging. Its normal publication owns the directory swap."""
+) -> tuple[str, dict[str, str]]:
+    """Write to pack staging and return the persisted evidence and per-form IDs."""
     exports = []
     for key, payload, trace in prepared:
         indices = sorted({index for contributors in trace.values() for index in contributors})
@@ -76,3 +76,4 @@ def write_evidence(
         "exports": exports,
     }
     destination.write_text(json.dumps(result, indent=2), encoding="utf-8")
+    return result["evidence_id"], {entry["format"]: entry["export_id"] for entry in exports}
