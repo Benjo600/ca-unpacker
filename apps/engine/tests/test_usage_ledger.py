@@ -183,3 +183,36 @@ def test_month_rollover_does_not_move_unsynced_charges(tmp_path, monkeypatch):
     monkeypatch.setattr(auth, "_call_function", lambda *args: pytest.fail("Do not backdate or mischarge"))
     assert auth.flush_pending_usage()
     assert len(auth._outbox()) == 1
+
+
+def test_first_utc_month_day_keeps_old_usage_separate_from_current_charge(tmp_path, monkeypatch):
+    from datetime import date
+
+    from apps.engine.license import get_license_status
+
+    auth = _signed_in(tmp_path, monkeypatch)
+    monkeypatch.setattr(auth, "_usage_month", lambda: "2026-12")
+    auth.save_quota_cache({"files_used": 7, "file_limit": 100})
+    monkeypatch.setattr(auth, "_network_available", lambda: False)
+    assert auth.record_usage(5)["files_used"] == 12
+    held_id = auth._outbox()[0]["id"]
+
+    # Near 00:00 UTC on January 1, the PC may still be on December 31.
+    monkeypatch.setattr(auth, "_usage_month", lambda: "2027-01")
+    assert get_license_status(today=date(2026, 12, 31))["month"] == "2027-01"
+    assert auth.get_auth_state()["files_used"] == 0
+    assert auth.get_auth_state()["usage_previous_month_pending"] == 5
+
+    sent = []
+
+    def record(name, body, _session):
+        assert name == "record-usage"
+        sent.append(body)
+        return {"files_used": 1, "file_limit": 100, "plan": "starter"}
+
+    monkeypatch.setattr(auth, "_call_function", record)
+    monkeypatch.setattr(auth, "_network_available", lambda: True)
+    assert auth.record_usage(1)["files_used"] == 1
+    assert [(row["usage_month"], row["files_processed"]) for row in sent] == [("2027-01", 1)]
+    assert [row["id"] for row in auth._outbox()] == [held_id]
+    assert auth.get_auth_state()["usage_previous_month_pending"] == 5
