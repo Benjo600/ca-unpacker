@@ -1517,19 +1517,25 @@ function appendFileRow(container, file, className) {
   row.className = className;
   const details = document.createElement("div");
   details.className = "file-details";
-  const name = document.createElement("button");
-  name.type = "button";
-  name.className = "name file-preview-open";
+  // An empty key is an intake record with no registered document. Older
+  // bridges without this field keep their existing behavior.
+  const hasLibraryCopy = file.storage_key !== "";
+  const name = document.createElement(hasLibraryCopy ? "button" : "span");
+  name.className = "name";
   name.textContent = file.original_name;
-  name.title = "Preview this file";
-  if (container === reviewListEl) {
-    name.dataset.reviewFileId = String(file.id ?? file.file_id ?? "");
-    name.setAttribute("aria-describedby", "review-shortcuts");
-    name.setAttribute("aria-keyshortcuts", "ArrowUp ArrowDown Enter");
-    // Enter on a native button activates the existing preview click handler.
-    name.addEventListener("click", () => openFilePreview(file, 1, name));
-  } else {
-    name.addEventListener("click", () => openFilePreview(file, 1));
+  if (hasLibraryCopy) {
+    name.type = "button";
+    name.classList.add("file-preview-open");
+    name.title = "Preview this file";
+    if (container === reviewListEl) {
+      name.dataset.reviewFileId = String(file.id ?? file.file_id ?? "");
+      name.setAttribute("aria-describedby", "review-shortcuts");
+      name.setAttribute("aria-keyshortcuts", "ArrowUp ArrowDown Enter");
+      // Enter on a native button activates the existing preview click handler.
+      name.addEventListener("click", () => openFilePreview(file, 1, name));
+    } else {
+      name.addEventListener("click", () => openFilePreview(file, 1));
+    }
   }
   const outcome = document.createElement("span");
   const outcomeName = window.CAStatusSummary.outcomeLabel(file.parse_outcome);
@@ -1559,19 +1565,28 @@ function appendFileRow(container, file, className) {
   if (reasonLine.textContent) details.append(reasonLine);
   const actions = document.createElement("div");
   actions.className = "file-actions";
-  if (fileNeedsPassword(file)) {
-    const unlock = document.createElement("button");
-    unlock.type = "button";
-    unlock.className = "text-btn unlock-btn";
-    unlock.textContent = "Unlock";
-    unlock.addEventListener("click", (event) => {
-      event.preventDefault();
-      openUnlockModal(file);
-    });
-    actions.append(unlock);
+  if (hasLibraryCopy) {
+    if (fileNeedsPassword(file)) {
+      const unlock = document.createElement("button");
+      unlock.type = "button";
+      unlock.className = "text-btn unlock-btn";
+      unlock.textContent = "Unlock";
+      unlock.addEventListener("click", (event) => {
+        event.preventDefault();
+        openUnlockModal(file);
+      });
+      actions.append(unlock);
+    }
+    actions.append(kindSelect(file, false));
+    if (file.kind === "bank") actions.append(currencySelect(file));
+  } else if (file.parse_outcome === "failed") {
+    const retry = document.createElement("button");
+    retry.type = "button";
+    retry.className = "text-btn";
+    retry.textContent = "Choose files to re-add";
+    retry.addEventListener("click", () => pickFilesForPeriod(file.period_id));
+    actions.append(retry);
   }
-  actions.append(kindSelect(file, false));
-  if (file.kind === "bank") actions.append(currencySelect(file));
   actions.append(removeFileButton(file));
   row.append(details, actions);
   container.append(row);
@@ -6042,16 +6057,27 @@ document.getElementById("open-folder").addEventListener("click", async () => {
   if (!result.ok) showError(dumpErrorEl, result.error);
 });
 
-addFilesBtn.addEventListener("click", async () => {
-  const periodId = currentPeriod?.id;
-  const picked = await window.pywebview.api.pick_files();
-  if (!picked.ok) {
-    showError(dumpErrorEl, picked.error);
+async function pickFilesForPeriod(periodId) {
+  if (periodId == null || !viewingPeriod(periodId) || periodBusy(periodId)) return;
+  const request = periodRequest;
+  let picked;
+  try {
+    picked = await window.pywebview.api.pick_files();
+  } catch {
+    picked = null;
+  }
+  // The file dialog can outlive the view that requested it, including leaving
+  // the period and reopening it. Never apply that selection to a newer view.
+  if (request !== periodRequest || !viewingPeriod(periodId) || periodBusy(periodId)) return;
+  if (!picked?.ok) {
+    showError(dumpErrorEl, picked?.error || "Could not open the file picker. Try again.");
     return;
   }
-  if (!picked.paths.length) return;
+  if (!picked.paths?.length) return;
   await startDump(picked.paths, periodId);
-});
+}
+
+addFilesBtn.addEventListener("click", () => pickFilesForPeriod(currentPeriod?.id));
 
 addFolderBtn.addEventListener("click", async () => {
   const periodId = currentPeriod?.id;
