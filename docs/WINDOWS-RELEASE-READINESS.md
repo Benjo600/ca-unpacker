@@ -48,3 +48,15 @@ Windows version, artifact version/hash, and OCR engine alongside the result.
   as a pilot switch.
 - Record results for all the above before promoting. Local fixture success is
   not a clean-Windows installer, update, or rollback result.
+
+## Compare two unsigned builds
+
+The local batch script writes `dist/CAUnpacker-Build-Receipt.json`. The CI build
+job puts the same receipt format in its run summary without uploading an EXE.
+Compare the source commit separately, then compare the app version, Python and
+platform, resolved package versions, Inno compiler fingerprint, and recipe-file
+fingerprints before comparing candidate bytes. CI computes an app version from
+its run number, so a local build with a different version is not a byte-for-byte
+reproduction test. The receipt covers selected inputs, not the full Windows
+image or installed compiler files. It is neither a signature nor proof of a
+reproducible build; keep signing and clean-machine verification separate.

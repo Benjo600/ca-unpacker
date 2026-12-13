@@ -84,7 +84,12 @@ if not defined ISCC (
 )
 
 echo Building one-file installer...
+if exist "dist\CAUnpacker-Build-Receipt.json" del /q "dist\CAUnpacker-Build-Receipt.json"
+if exist "dist\CAUnpacker-Build-Receipt.json" goto fail
 "%ISCC%" /DAppVersion=%APP_VERSION% "installer\ca-unpacker.iss"
+if errorlevel 1 goto fail
+
+"%PY%" installer\build_receipt.py --version "%APP_VERSION%" --compiler "%ISCC%" --candidate "dist\CAUnpacker-Setup.exe" --output "dist\CAUnpacker-Build-Receipt.json"
 if errorlevel 1 goto fail
 
 if exist "dist\CAUnpacker-Windows.zip" del /q "dist\CAUnpacker-Windows.zip"
@@ -93,6 +98,7 @@ if errorlevel 1 goto fail
 
 echo.
 echo Unsigned candidate for local testing: dist\CAUnpacker-Setup.exe
+echo Build input receipt: dist\CAUnpacker-Build-Receipt.json
 echo This script did not publish or copy files to the public site.
 echo Do not distribute a candidate before publisher signature verification and release approval.
 exit /b 0
