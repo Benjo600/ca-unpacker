@@ -183,3 +183,52 @@ def test_month_rollover_does_not_move_unsynced_charges(tmp_path, monkeypatch):
     monkeypatch.setattr(auth, "_call_function", lambda *args: pytest.fail("Do not backdate or mischarge"))
     assert auth.flush_pending_usage()
     assert len(auth._outbox()) == 1
+
+
+def test_usage_ack_preserves_plan_date_until_online_quota_refresh_changes_it(tmp_path, monkeypatch):
+    from datetime import datetime as real_datetime, timezone
+
+    auth = _signed_in(tmp_path, monkeypatch)
+
+    class FixedDateTime(real_datetime):
+        @classmethod
+        def now(cls, tz=None):
+            fixed = cls(2026, 12, 13, 3, 0, tzinfo=timezone.utc)
+            return fixed.astimezone(tz) if tz is not None else fixed.replace(tzinfo=None)
+
+    monkeypatch.setattr(auth, "datetime", FixedDateTime)
+    server_paid_through = "2026-12-12"
+    used = 7
+    attempts = []
+
+    def call(name, body, session):
+        nonlocal used
+        attempts.append(name)
+        if name == "record-usage":
+            # This real API response intentionally omits the subscription date.
+            used += body["files_processed"]
+            return {"files_used": used, "file_limit": 100, "plan": "starter"}
+        assert name == "check-quota"
+        return {
+            "month": "2026-12", "files_used": used, "file_limit": 100, "plan": "starter",
+            "plan_paid_through": server_paid_through,
+        }
+
+    monkeypatch.setattr(auth, "_call_function", call)
+    auth.fetch_quota()
+    assert "ended on 2026-12-12" in auth.get_auth_state()["plan_expiry_notice"]
+
+    result = auth.record_usage(5)
+    assert result["files_used"] == 12
+    assert auth.pending_files_used() == 0
+    assert result["plan_paid_through"] == "2026-12-12"
+    assert "ended on 2026-12-12" in auth.get_auth_state()["plan_expiry_notice"]
+
+    server_paid_through = "2026-12-15"
+    auth.fetch_quota()
+    assert "ends in 2 days" in auth.get_auth_state()["plan_expiry_notice"]
+
+    server_paid_through = None
+    auth.fetch_quota()
+    assert auth.get_auth_state()["plan_expiry_notice"] is None
+    assert attempts == ["check-quota", "record-usage", "check-quota", "check-quota"]
