@@ -35,15 +35,26 @@ import { deliverPending, mailEnv, queueEmail } from "../_shared/mailer.ts";
 
 const MAX_PAGE_URL = 500;
 const MAX_APP_VERSION = 40;
+const ASSIGNEE_FILTERS = ["", "me", "none"];
 
 function cleanLine(value: unknown, limit: number): string {
   if (typeof value !== "string") return "";
   return value.replace(/[\r\n]+/g, " ").replace(/\s+/g, " ").trim().slice(0, limit);
 }
 
-/** Search text is not a PostgREST filter expression; keep it to plain words. */
+/**
+ * Search text is not a PostgREST filter expression; keep it to plain words.
+ * `_` and `%` are LIKE wildcards and are dropped, because a search that contains
+ * them would otherwise quietly match more than the caller typed.
+ */
 function cleanQuery(value: string): string {
-  return value.replace(/[^A-Za-z0-9 @._-]/g, " ").replace(/\s+/g, " ").trim().slice(0, 80);
+  return value.replace(/[^A-Za-z0-9 @.-]/g, " ").replace(/\s+/g, " ").trim().slice(0, 80);
+}
+
+/** A page address worth putting in a desk email; anything else is dropped. */
+function cleanPageUrl(value: unknown, limit: number): string {
+  const line = cleanLine(value, limit);
+  return /^https?:\/\/\S+$/i.test(line) ? line : "";
 }
 
 Deno.serve(async (req) => {
@@ -71,6 +82,14 @@ Deno.serve(async (req) => {
         return errorResponse("Unknown status", 400);
       }
       const assigned = url.searchParams.get("assigned") ?? "";
+      if (!ASSIGNEE_FILTERS.includes(assigned)) {
+        return errorResponse("Unknown assignee filter", 400);
+      }
+      if (assigned === "me" && !caller.user.email) {
+        // Silently dropping the filter would hand back the whole queue and let
+        // the caller believe it was filtered.
+        return errorResponse("Your account has no email address to filter by", 400);
+      }
       const search = cleanQuery(url.searchParams.get("q") ?? "");
       const limit = clampLimit(url.searchParams.get("limit"), 50);
 
@@ -78,13 +97,22 @@ Deno.serve(async (req) => {
         let query = admin.from("support_ticket_inbox").select(columns);
         if (scope === "org") query = query.eq("org_id", orgId);
         if (assigned === "me" && caller.user.email) {
-          query = query.eq("assigned_email", caller.user.email);
+          // Case-insensitive: an operator who assigned themselves as
+          // "Ben@Firm.com" must still see their own queue.
+          query = query.ilike("assigned_email", caller.user.email);
         } else if (assigned === "none") {
           query = query.eq("assigned_email", "");
         }
         if (search) {
+          // Quoted values, so a dot or a space in the search text cannot be read
+          // as PostgREST filter syntax.
+          const pattern = `%${search}%`;
           query = query.or(
-            `subject.ilike.%${search}%,reference.ilike.%${search}%,org_name.ilike.%${search}%`,
+            [
+              `subject.ilike."${pattern}"`,
+              `reference.ilike."${pattern}"`,
+              `org_name.ilike."${pattern}"`,
+            ].join(","),
           );
         }
         if (withStatus && statusFilter) {
@@ -103,11 +131,12 @@ Deno.serve(async (req) => {
       }
 
       // Counts describe the queue the caller is looking at, so they ignore the
-      // status filter but keep the firm and search filters.
+      // status filter but keep the firm and search filters. Newest first, so the
+      // 2000-row window is the recent queue rather than an arbitrary page of it.
       const counter = await baseQuery(
         "id, status, last_customer_at, last_agent_at, org_read_at, desk_read_at",
         false,
-      ).limit(2000);
+      ).order("updated_at", { ascending: false }).limit(2000);
       if (counter.error) {
         console.error(counter.error);
         return errorResponse("Could not load tickets", 500);
@@ -116,7 +145,12 @@ Deno.serve(async (req) => {
       const rows = (page.data ?? []) as TicketRow[];
       const all = (counter.data ?? []) as TicketRow[];
       return jsonResponse({
-        tickets: rows.map((row) => ticketListItem(row, scope)),
+        // The assignee is a desk note about an operator, so the firm's people
+        // are not handed it.
+        tickets: rows.map((row) => {
+          const item = ticketListItem(row, scope);
+          return scope === "org" ? { ...item, assigned_email: "" } : item;
+        }),
         counts: countTickets(all, scope),
         scope,
       });
@@ -180,29 +214,46 @@ Deno.serve(async (req) => {
       return errorResponse("Could not load your firm", 500);
     }
 
-    const id = crypto.randomUUID();
-    const reference = ticketReference(id);
     const now = new Date().toISOString();
     const email = cleanLine(caller.user.email, 200);
+    const pageUrl = cleanPageUrl(body.page_url, MAX_PAGE_URL);
+    const appVersion = cleanLine(body.app_version, MAX_APP_VERSION);
 
-    const { error: insertError } = await admin.from("support_tickets").insert({
-      id,
-      org_id: orgId,
-      created_by: caller.user.id,
-      reference,
-      subject,
-      category,
-      status: "open",
-      priority: category === "billing" ? "high" : "normal",
-      source: "web",
-      page_url: cleanLine(body.page_url, MAX_PAGE_URL),
-      app_version: cleanLine(body.app_version, MAX_APP_VERSION),
-      last_customer_at: now,
-      org_read_at: now,
-      desk_read_at: null,
-      created_at: now,
-      updated_at: now,
-    });
+    const insertTicket = (ticketId: string, ticketRef: string) =>
+      admin.from("support_tickets").insert({
+        id: ticketId,
+        org_id: orgId,
+        created_by: caller.user.id,
+        reference: ticketRef,
+        subject,
+        category,
+        status: "open",
+        priority: category === "billing" ? "high" : "normal",
+        source: "web",
+        page_url: pageUrl,
+        app_version: appVersion,
+        last_customer_at: now,
+        org_read_at: now,
+        desk_read_at: null,
+        created_at: now,
+        updated_at: now,
+      });
+
+    // The reference is eight hex characters of the ticket id, and the column is
+    // unique, so a busy desk can in principle land on one that is taken. One
+    // retry with a fresh id costs a round trip; failing the customer a second
+    // time is the honest end of the road.
+    let id = crypto.randomUUID();
+    let reference = ticketReference(id);
+    let insertResult: { error: { code?: string; message?: string } | null } =
+      await insertTicket(id, reference);
+    if (insertResult.error?.code === "23505") {
+      console.error("ticket reference collided; retrying", insertResult.error);
+      id = crypto.randomUUID();
+      reference = ticketReference(id);
+      insertResult = await insertTicket(id, reference);
+    }
+    const insertError = insertResult.error;
     if (insertError) {
       console.error(insertError);
       return errorResponse("Could not open the request", 500);
@@ -224,6 +275,13 @@ Deno.serve(async (req) => {
       .single();
     if (messageError) {
       console.error(messageError);
+      // The ticket row exists but its first message does not: an empty thread in
+      // the queue, still counted against today's limit. Take it back out.
+      const { error: cleanupError } = await admin
+        .from("support_tickets")
+        .delete()
+        .eq("id", id);
+      if (cleanupError) console.error(cleanupError);
       return errorResponse("Could not save the message", 500);
     }
 
@@ -247,8 +305,8 @@ Deno.serve(async (req) => {
         orgName: org?.name ?? "",
         authorEmail: email,
         body: message,
-        pageUrl: cleanLine(body.page_url, MAX_PAGE_URL),
-        appVersion: cleanLine(body.app_version, MAX_APP_VERSION),
+        pageUrl,
+        appVersion,
       },
     }, (note, err) => console.error(note, err));
     await deliverPending(admin, context, fetch, 5, (note, err) => console.error(note, err));

@@ -107,11 +107,33 @@ safely" and offers a human. That is a feature, not a failure state.
 `support-request` records a real row in `support_requests` and returns
 `SR-xxxxxxxx`. The bridge returns `ok` only when a reference comes back, the
 UI shows the reference only then, and otherwise says "Not sent" with a copy
-option. Rate limit: 5 requests per user per day.
+option. Rate limit: 5 requests per user per **Indian calendar day (IST)** — not
+UTC, which used to reset at 05:30 IST and so handed out ten requests in one
+Indian day or took the day's quota away at 00:30.
+
+- **Consent is checked three times**: the panel's tick, the bridge
+  (`consent` must be true) and the function (`body.consent !== true` → 400).
+  With the box clear nothing is sent and the panel says so.
+- **A failure says why.** A refused request (daily limit, message too short)
+  shows the service's own sentence; a signed-out customer is told to sign in
+  rather than to check their internet; only a real transport failure mentions
+  the connection. Every one of them says nothing was sent.
+- **No local outbox.** Nothing is queued on disk while offline: the text stays
+  in the panel, the send button comes back, and the customer can retry or use
+  "Copy instead". Queueing would mean claiming a request was saved before a
+  person had it.
+- **A resend is safe.** The same summary and conversation sent again within ten
+  minutes returns the request already filed (same reference, no second ticket and
+  no second count against the limit), so a lost response followed by a retry does
+  not file the request twice. The panel also times the send out and says it could
+  not confirm rather than leaving "Send" disabled.
 
 It also opens a ticket in the web support desk with the same reference, so the
 team answers it in one queue (`docs/SUPPORT-TICKETS.md`). The assistant
-transcript from that conversation is kept as an internal note on the ticket.
+transcript from that conversation is kept as an internal note on the ticket,
+clipped to the queue's message limit. If the ticket cannot be opened the customer
+still has a saved request and its reference; the request row is marked
+`ticket_missing` and the next send of the same request opens the ticket.
 
 ## Bridge contract (DesktopApi)
 
@@ -137,11 +159,15 @@ one clean message in the panel.
   summary.
 - `apps/engine/tests/test_support_store.py` — conversation isolation, id
   validation, truncation, wipe behaviour.
-- `apps/engine/tests/test_support_remote.py` — consent gating, honest
-  failure reporting, reference-only-on-save.
+- `apps/engine/tests/test_support_remote.py` — 14 tests: consent gating, honest
+  failure reporting, reference-only-on-save, and each refusal reason (daily
+  limit, server error, signed out) reaching the customer as itself.
 - `apps/desktop/tests/test_support_api.py` — bridge contract: payload key
   rejection, refusal paths, no-file-access, escalation honesty.
-- `apps/ui/tests/support-bot.test.js` — pure helpers plus index.html wiring.
+- `apps/ui/tests/support-bot.test.js` — pure helpers, index.html wiring, and the
+  escalation card: an unticked box sends nothing, a refusal re-enables Send, a
+  hung send times out instead of disabling the card, and a reference is shown
+  only when the server gave one.
 
 ## 11 December 2026 — sources and history defence
 

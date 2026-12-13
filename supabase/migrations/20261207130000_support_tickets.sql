@@ -17,9 +17,15 @@
 create table public.support_tickets (
   id uuid primary key default gen_random_uuid(),
   org_id uuid not null references public.organizations(id) on delete cascade,
+  -- A ticket outlives the person who opened it: the firm owns the thread.
   created_by uuid references public.profiles(id) on delete set null,
-  reference text not null unique,
-  subject text not null,
+  -- The handle the customer quotes. `ticketReference` in
+  -- supabase/functions/_shared/tickets.ts produces exactly this shape, so the
+  -- format is enforced here rather than trusted to every caller.
+  reference text not null unique check (reference ~ '^SR-[0-9A-F]{8}$'),
+  -- The Edge Functions refuse outside 4..120; the floor is 1 here so a legacy
+  -- desktop topic (which can be a word or two) still fits.
+  subject text not null check (char_length(subject) between 1 and 120),
   category text not null default 'question'
     check (category in ('question', 'bug', 'billing', 'documents', 'account', 'other')),
   status text not null default 'open'
@@ -32,7 +38,9 @@ create table public.support_tickets (
   page_url text not null default '',
   legacy_request_id uuid references public.support_requests(id) on delete set null,
   assigned_email text not null default '',
-  last_customer_at timestamptz,
+  -- Every ticket starts with the customer's own words, so the desk always has
+  -- something to read as unread; `isUnread` compares these to the cursors.
+  last_customer_at timestamptz not null default now(),
   last_agent_at timestamptz,
   -- The firm side and the desk side each have one read cursor, because the
   -- conversation is shared by the whole firm rather than by one person.
@@ -41,12 +49,32 @@ create table public.support_tickets (
   resolved_at timestamptz,
   closed_at timestamptz,
   created_at timestamptz not null default now(),
-  updated_at timestamptz not null default now()
+  -- Written by the Edge Functions on every mutation. Reading a thread moves a
+  -- read cursor only and deliberately leaves this alone, so opening a ticket
+  -- does not reorder the queue.
+  updated_at timestamptz not null default now(),
+  -- The forward half of the status/timestamp rule: a closed or resolved ticket
+  -- must say when. The reverse is not enforced because a public desk reply
+  -- moves a resolved ticket to `waiting_on_customer` and leaves the old
+  -- timestamp behind (a quirk of support-ticket/index.ts, not of this table).
+  constraint support_tickets_closed_at_required
+    check (status <> 'closed' or closed_at is not null),
+  constraint support_tickets_resolved_at_required
+    check (status <> 'resolved' or resolved_at is not null)
 );
 
 create index support_tickets_org_idx on public.support_tickets (org_id, updated_at desc);
 create index support_tickets_status_idx on public.support_tickets (status, updated_at desc);
+-- The desk lists every firm's queue newest first with no status filter, which
+-- neither index above can order, so it needs its own.
+create index support_tickets_updated_idx on public.support_tickets (updated_at desc);
 create index support_tickets_desk_idx on public.support_tickets (status, priority, updated_at desc);
+-- One ticket per desktop request, enforced rather than assumed: the backfill
+-- and `openTicketForRequest` both key on this column, and a duplicate would
+-- fan the thread out into two tickets with one customer.
+create unique index support_tickets_legacy_idx
+  on public.support_tickets (legacy_request_id)
+  where legacy_request_id is not null;
 
 create table public.support_ticket_messages (
   id uuid primary key default gen_random_uuid(),
@@ -89,7 +117,9 @@ create table public.support_email_outbox (
   ticket_id uuid references public.support_tickets(id) on delete cascade,
   message_id uuid references public.support_ticket_messages(id) on delete cascade,
   kind text not null check (kind in ('new_ticket', 'customer_reply', 'agent_reply')),
-  to_email text not null,
+  -- A row with no recipient would drain into nothing, so the documented rule
+  -- ("no address writes nothing") is enforced here too.
+  to_email text not null check (char_length(btrim(to_email)) > 0),
   subject text not null,
   body text not null,
   status text not null default 'pending'
@@ -97,7 +127,9 @@ create table public.support_email_outbox (
   attempts integer not null default 0,
   last_error text not null default '',
   sent_at timestamptz,
-  created_at timestamptz not null default now()
+  created_at timestamptz not null default now(),
+  constraint support_email_outbox_sent_at_required
+    check (status <> 'sent' or sent_at is not null)
 );
 
 create index support_email_outbox_pending_idx
@@ -124,6 +156,19 @@ left join lateral (
   limit 1
 ) newest on true;
 
+-- On PostgreSQL 15+ the view runs with the caller's rights, so a later
+-- mistaken `grant select on support_ticket_inbox to authenticated` fails closed
+-- (the tables have RLS and no policies) instead of handing that role every
+-- firm's queue through the view owner. Guarded so an older server still runs
+-- the rest of the migration.
+do $$
+begin
+  if current_setting('server_version_num')::integer >= 150000 then
+    execute 'alter view public.support_ticket_inbox set (security_invoker = on)';
+  end if;
+end;
+$$;
+
 revoke all on public.support_ticket_inbox from public, anon, authenticated;
 grant select on public.support_ticket_inbox to service_role;
 
@@ -147,62 +192,88 @@ grant all on sequence public.support_ticket_events_id_seq to service_role;
 grant all on sequence public.support_email_outbox_id_seq to service_role;
 
 -- Bring the requests already filed from the desktop assistant into the queue so
--- nothing a customer sent is invisible. The reference keeps the SR- form the
--- customer was shown when they filed it.
-with legacy as (
-  select
-    r.id as request_id,
-    r.user_id,
-    r.topic,
-    r.summary,
-    r.transcript,
-    r.created_at,
-    gen_random_uuid() as ticket_id,
-    p.org_id
-  from public.support_requests r
-  join public.profiles p on p.id = r.user_id
-)
+-- nothing a customer sent is invisible.
+--
+-- The reference is derived from the REQUEST id with the same rule as
+-- `ticketReference` in supabase/functions/_shared/tickets.ts, which is what the
+-- customer was shown when they filed it (support-request/index.ts). Deriving it
+-- from a fresh ticket id instead would hand every migrated request a number the
+-- customer never saw, so their quoted SR- would search to nothing.
+--
+-- `support_tickets.org_id` is not null, so a request that cannot be attributed
+-- to a firm cannot become a firm-owned ticket. The author's profile row is a
+-- cascading foreign key from support_requests.user_id, so this drops nothing
+-- today; the left join plus the explicit `org_id is not null` states that rule
+-- instead of hiding it inside an inner join.
 insert into public.support_tickets (
   id, org_id, created_by, reference, subject, category, status, source,
   legacy_request_id, last_customer_at, org_read_at, desk_read_at,
   created_at, updated_at
 )
 select
-  ticket_id,
-  org_id,
-  user_id,
-  'SR-' || upper(substr(replace(ticket_id::text, '-', ''), 1, 8)),
-  left(coalesce(nullif(btrim(topic), ''), 'Support request'), 120),
+  gen_random_uuid(),
+  p.org_id,
+  r.user_id,
+  'SR-' || upper(substr(replace(r.id::text, '-', ''), 1, 8)),
+  -- The same preference order as `buildSubject`: the topic, else the request
+  -- itself, else a plain fallback. A queue of identical "Support request" rows
+  -- is no help to the desk.
+  left(
+    coalesce(
+      nullif(btrim(regexp_replace(r.topic, '\s+', ' ', 'g')), ''),
+      nullif(left(btrim(regexp_replace(r.summary, '\s+', ' ', 'g')), 120), ''),
+      'Support request'
+    ),
+    120
+  ),
   'other',
   'open',
   'desktop',
-  request_id,
-  created_at,
-  created_at,
+  r.id,
+  r.created_at,
+  r.created_at,
   null,
-  created_at,
-  created_at
-from legacy
+  r.created_at,
+  r.created_at
+from public.support_requests r
+left join public.profiles p on p.id = r.user_id
+where p.org_id is not null
+  -- Re-running must not open a second ticket for a request that already has
+  -- one, whether this migration or `openTicketForRequest` created it.
+  and not exists (
+    select 1 from public.support_tickets t where t.legacy_request_id = r.id
+  )
 on conflict (reference) do nothing;
 
--- The customer's own words become the first turn of the thread.
+-- The customer's own words become the first turn of the thread. author_email is
+-- carried over so the desk can still reply by email if the profile is later
+-- deleted (support-ticket falls back to this address).
 insert into public.support_ticket_messages (
-  ticket_id, author_role, author_id, body, internal, via, created_at
+  ticket_id, author_role, author_id, author_email, body, internal, via, created_at
 )
 select
   t.id,
   'customer',
   t.created_by,
+  r.email,
   left(r.summary, 8000),
   false,
   'desktop',
   r.created_at
 from public.support_requests r
 join public.support_tickets t on t.legacy_request_id = r.id
-where btrim(r.summary) <> '';
+where coalesce(btrim(r.summary), '') <> ''
+  -- Only for a thread that does not already carry the request as its first turn.
+  and not exists (
+    select 1 from public.support_ticket_messages m
+    where m.ticket_id = t.id and m.author_role = 'customer'
+  );
 
 -- The assistant's side of that conversation is context for the desk, so it is
 -- kept as an internal note rather than shown back to the customer as an agent.
+-- A note is written only when there is transcript text to keep: a header with
+-- nothing under it is noise in the thread, and the body check (1..8000) is then
+-- satisfied by real content rather than by the header alone.
 insert into public.support_ticket_messages (
   ticket_id, author_role, body, internal, via, created_at
 )
@@ -212,17 +283,7 @@ select
   left(
     'Assistant transcript when the request was filed:'
       || E'\n\n'
-      || coalesce(
-        (
-          select string_agg(
-            case when item.value ->> 'role' = 'assistant' then 'Assistant: ' else 'Customer: ' end
-              || coalesce(item.value ->> 'text', ''),
-            E'\n'
-          )
-          from jsonb_array_elements(r.transcript) as item(value)
-        ),
-        ''
-      ),
+      || transcript.text,
     8000
   ),
   true,
@@ -230,10 +291,28 @@ select
   r.created_at
 from public.support_requests r
 join public.support_tickets t on t.legacy_request_id = r.id
-where jsonb_typeof(r.transcript) = 'array'
-  and jsonb_array_length(r.transcript) > 0;
+cross join lateral (
+  select string_agg(
+    case when item.value ->> 'role' = 'assistant' then 'Assistant: ' else 'Customer: ' end
+      || coalesce(item.value ->> 'text', ''),
+    E'\n'
+  ) as text
+  from jsonb_array_elements(
+    case when jsonb_typeof(r.transcript) = 'array' then r.transcript else '[]'::jsonb end
+  ) as item(value)
+) transcript
+where coalesce(regexp_replace(transcript.text, '\s+', '', 'g'), '') <> ''
+  and not exists (
+    select 1 from public.support_ticket_messages m
+    where m.ticket_id = t.id and m.internal
+  );
 
-insert into public.support_ticket_events (ticket_id, role, kind, to_value, created_at)
-select t.id, 'system', 'created', 'desktop', t.created_at
+insert into public.support_ticket_events (ticket_id, actor_email, role, kind, to_value, created_at)
+select t.id, r.email, 'system', 'created', 'desktop', t.created_at
 from public.support_tickets t
-where t.legacy_request_id is not null;
+join public.support_requests r on r.id = t.legacy_request_id
+where not exists (
+  select 1 from public.support_ticket_events e
+  where e.ticket_id = t.id and e.kind = 'created'
+);
+

@@ -39,6 +39,113 @@ export interface DeliveryNotice {
 const PORTAL_NOTE = "The reply is still on the customer's portal.";
 
 /**
+ * The server returns the newest 500 turns of a thread, so on a very long thread
+ * the oldest ones are the ones that go missing. The browser cannot page past
+ * that, but it can say so instead of pretending the thread is whole. The server
+ * says when it truncated (`messages_truncated`); the count is the fallback for
+ * an older server that did not.
+ */
+export const THREAD_MESSAGE_LIMIT = 500;
+
+export function threadLimits(
+  shown: number,
+  truncated = false,
+  limit = THREAD_MESSAGE_LIMIT,
+): {
+  shown: number;
+  atLimit: boolean;
+} {
+  const count = Number.isFinite(shown) && shown > 0 ? Math.floor(shown) : 0;
+  return { shown: count, atLimit: truncated === true || count >= limit };
+}
+
+/** What a plain "send" keypress looks like: Enter sends, Shift+Enter is a new line. */
+export function isSendKey(event: {
+  key: string;
+  shiftKey?: boolean;
+  altKey?: boolean;
+  metaKey?: boolean;
+  isComposing?: boolean;
+  keyCode?: number;
+}): boolean {
+  if (event.key !== "Enter") return false;
+  // An IME candidate window swallows Enter; sending there would cut a word in half.
+  if (event.isComposing || event.keyCode === 229) return false;
+  return !event.shiftKey && !event.altKey && !event.metaKey;
+}
+
+const NETWORK_FAILURE =
+  /(failed to fetch|load failed|network ?error|network request failed|fetch failed|err_network|err_internet|offline|connection (?:closed|refused|reset))/i;
+
+export const OFFLINE_MESSAGE =
+  "Could not reach the server. Check your connection and try again.";
+
+/**
+ * One sentence for a failed call, whatever shape the failure arrived in. A
+ * dropped connection must not surface as "Failed to fetch".
+ */
+export function describeFailure(error: unknown): string {
+  // Not `instanceof Error`: a rejection can cross a realm (an iframe) and a
+  // thrown plain object still carries a usable message.
+  const message = typeof error === "string"
+    ? error
+    : error && typeof (error as { message?: unknown }).message === "string"
+      ? String((error as { message: string }).message)
+      : "";
+  const text = message.replace(/\s+/g, " ").trim();
+  if (!text) return OFFLINE_MESSAGE;
+  if (NETWORK_FAILURE.test(text)) return OFFLINE_MESSAGE;
+  if (/^(abort(ed)?|cancell?ed)$/i.test(text)) {
+    return "The request was cancelled before it finished.";
+  }
+  return text.slice(0, 240);
+}
+
+const EVENT_LABELS: Record<string, string> = {
+  created: "Request opened",
+  status: "Status changed",
+  priority: "Priority changed",
+  assignee: "Assignee changed",
+  note: "Internal note",
+  reopened: "Reopened",
+  closed: "Closed",
+};
+
+const STATUS_WORDS: Record<string, string> = {
+  open: "Needs an answer",
+  waiting_on_customer: "Waiting on customer",
+  resolved: "Resolved",
+  closed: "Closed",
+};
+
+const PRIORITY_WORDS: Record<string, string> = {
+  low: "Low",
+  normal: "Normal",
+  high: "High",
+  urgent: "Urgent",
+};
+
+function valueWord(value: string | null | undefined): string {
+  const key = String(value ?? "").trim();
+  if (!key) return "";
+  return STATUS_WORDS[key] ?? PRIORITY_WORDS[key] ?? key.slice(0, 120);
+}
+
+/**
+ * History rows store raw column values (`waiting_on_customer`, `urgent`). An
+ * operator should read words, not enum names.
+ */
+export function describeEvent(
+  kind: string,
+  from?: string | null,
+  to?: string | null,
+): { label: string; from: string; to: string } {
+  const label = EVENT_LABELS[kind] ?? (String(kind ?? "").trim() || "Change");
+  if (kind === "created") return { label, from: "", to: "" };
+  return { label, from: valueWord(from), to: valueWord(to) };
+}
+
+/**
  * Turn the server's real delivery outcome into words an operator can trust.
  * `failed` and `undefined` never read as success.
  */

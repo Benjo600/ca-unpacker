@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { Link, NavLink, Outlet, useNavigate } from "react-router-dom";
 import { LifeBuoy, LayoutDashboard, LogOut, Shield } from "lucide-react";
 import { probeIsAdmin } from "../lib/admin";
-import { listTickets } from "../lib/support";
+import { SUPPORT_READ_EVENT, listTickets } from "../lib/support";
 import { supabase } from "../lib/supabase";
 
 export default function AppLayout() {
@@ -11,7 +11,7 @@ export default function AppLayout() {
   const [unread, setUnread] = useState(0);
 
   useEffect(() => {
-    probeIsAdmin().then(setIsAdmin);
+    probeIsAdmin().then(setIsAdmin).catch(() => setIsAdmin(false));
   }, []);
 
   useEffect(() => {
@@ -26,9 +26,20 @@ export default function AppLayout() {
     }
     void loadUnread();
     const timer = window.setInterval(() => void loadUnread(), 60_000);
+    // Opening a thread marks it read on the server; drop the badge at once
+    // instead of waiting up to a minute for the next poll.
+    const onRead = () => {
+      setUnread(0);
+      void loadUnread();
+    };
+    const onFocus = () => void loadUnread();
+    window.addEventListener(SUPPORT_READ_EVENT, onRead);
+    window.addEventListener("focus", onFocus);
     return () => {
       active = false;
       window.clearInterval(timer);
+      window.removeEventListener(SUPPORT_READ_EVENT, onRead);
+      window.removeEventListener("focus", onFocus);
     };
   }, []);
 
@@ -77,9 +88,15 @@ export default function AppLayout() {
             <LifeBuoy className="h-4 w-4 shrink-0 opacity-80" strokeWidth={2} />
             Support
             {unread > 0 ? (
-              <span className="ml-auto rounded-full bg-accent px-2 py-0.5 text-[10px] font-bold text-paper">
-                {unread}
-              </span>
+              <>
+                <span
+                  aria-hidden
+                  className="ml-auto rounded-full bg-accent px-2 py-0.5 text-[10px] font-bold text-paper"
+                >
+                  {unread}
+                </span>
+                <span className="sr-only">{unread} unread</span>
+              </>
             ) : null}
           </NavLink>
           {isAdmin ? (

@@ -54,8 +54,15 @@ export function isTicketCategory(value: unknown): value is TicketCategory {
 }
 
 /**
- * The reference a customer is shown and quotes back. Derived from the ticket id
- * so it can never be forged independently of the row it points at.
+ * The reference a customer is shown and quotes back: `SR-` plus the first eight
+ * hex characters of the row's id.
+ *
+ * It is derived from the id rather than typed in, so nobody can choose a number
+ * that does not match the row. It is not unique by construction — 32 bits can
+ * collide — the unique index on `support_tickets.reference` is what turns a
+ * collision into a failed insert instead of two tickets sharing a number. The
+ * desktop intake derives the same form from the `support_requests` id, so a
+ * customer keeps the number the assistant already showed them.
  */
 export function ticketReference(id: string): string {
   const hex = String(id ?? "").replace(/-/g, "").toLowerCase();

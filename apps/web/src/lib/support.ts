@@ -1,9 +1,21 @@
 import { supabase } from "./supabase";
 import {
   buildTicketPayload,
+  describeFailure,
   plainErrorMessage,
   type DeliveryOutcome,
 } from "./supportClient";
+
+/**
+ * Fired when a thread has been opened, so the shell's unread badge stops
+ * claiming there is something new to read.
+ */
+export const SUPPORT_READ_EVENT = "caunpacker:support-read";
+
+export function announceThreadRead(): void {
+  if (typeof window === "undefined") return;
+  window.dispatchEvent(new Event(SUPPORT_READ_EVENT));
+}
 
 export type TicketStatus = "open" | "waiting_on_customer" | "resolved" | "closed";
 export type TicketPriority = "low" | "normal" | "high" | "urgent";
@@ -120,7 +132,7 @@ async function authHeaders(): Promise<HeadersInit> {
     data: { session },
   } = await supabase.auth.getSession();
   if (!session?.access_token) {
-    throw new Error("Not signed in");
+    throw new Error("Your session has ended. Sign in again to continue.");
   }
   return {
     Authorization: `Bearer ${session.access_token}`,
@@ -141,12 +153,26 @@ async function readError(res: Response): Promise<string> {
 }
 
 async function call<T>(name: string, query = "", init?: RequestInit): Promise<T> {
-  const res = await fetch(`${functionsBaseUrl()}/${name}${query}`, {
-    ...init,
-    headers: { ...(await authHeaders()), ...(init?.headers ?? {}) },
-  });
+  const base = functionsBaseUrl();
+  if (!/^https?:\/\//.test(base)) {
+    throw new Error("Support is not available in this build. Please use the app.");
+  }
+  let res: Response;
+  try {
+    res = await fetch(`${base}/${name}${query}`, {
+      ...init,
+      headers: { ...(await authHeaders()), ...(init?.headers ?? {}) },
+    });
+  } catch (err) {
+    // A dropped connection throws a TypeError with a browser-specific log line.
+    throw new Error(describeFailure(err));
+  }
   if (!res.ok) throw new Error(await readError(res));
-  return (await res.json()) as T;
+  try {
+    return (await res.json()) as T;
+  } catch (err) {
+    throw new Error(describeFailure(err));
+  }
 }
 
 export async function listTickets(params: {
@@ -185,6 +211,8 @@ export async function fetchThread(
 ): Promise<{
   ticket: TicketDetail;
   messages: TicketMessage[];
+  /** True when the server kept the newest turns and dropped older ones. */
+  messages_truncated: boolean;
   events: TicketEvent[];
   scope: TicketScope;
 }> {
@@ -214,6 +242,16 @@ export async function runTicketAction(
     method: "POST",
     body: JSON.stringify({ id, ...payload }),
   });
+}
+
+/** The signed-in operator's email, for the one-click "assign to me". */
+export async function currentUserEmail(): Promise<string> {
+  try {
+    const { data } = await supabase.auth.getUser();
+    return data.user?.email ?? "";
+  } catch {
+    return "";
+  }
 }
 
 export function formatWhen(value: string | null | undefined): string {

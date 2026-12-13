@@ -91,6 +91,14 @@ class SupportRequestTests(unittest.TestCase):
     def tearDown(self) -> None:
         _restore_library(self)
 
+    def _signed_in(self):
+        """Pretend a session exists, so the failure paths past `auth` are reached."""
+        from apps.engine.support import remote
+
+        original = remote.auth.get_session
+        remote.auth.get_session = lambda: {"access_token": "test", "user": {"id": "u1"}}
+        self.addCleanup(lambda: setattr(remote.auth, "get_session", original))
+
     def test_consent_is_required_before_anything_is_sent(self) -> None:
         from apps.engine.support import remote
 
@@ -159,6 +167,8 @@ class SupportRequestTests(unittest.TestCase):
     def test_network_failure_is_reported_honestly(self) -> None:
         from apps.engine.support import remote
 
+        self._signed_in()
+
         def failing(name, body):
             raise RuntimeError("offline")
 
@@ -173,6 +183,95 @@ class SupportRequestTests(unittest.TestCase):
             remote.auth.call_authenticated_function = original
         self.assertFalse(result["ok"])
         self.assertIn("could not reach", result["error"].lower())
+        self.assertIn("nothing was sent", result["error"].lower())
+
+    def test_signed_out_says_sign_in_not_check_your_internet(self) -> None:
+        """The customer who was never signed in is not told their internet is down."""
+        from apps.engine.support import remote
+
+        def explode(name, body):
+            raise AssertionError("nothing may be sent while signed out")
+
+        original = remote.auth.call_authenticated_function
+        remote.auth.call_authenticated_function = explode
+        try:
+            result = remote.submit_support_request(
+                summary="The reconciliation export is empty for Nov 2026.",
+                consent=True,
+            )
+        finally:
+            remote.auth.call_authenticated_function = original
+        self.assertFalse(result["ok"])
+        self.assertIn("sign in", result["error"].lower())
+        self.assertNotIn("internet", result["error"].lower())
+
+    def test_the_daily_limit_reason_reaches_the_customer(self) -> None:
+        """A 429 is a refusal with a reason; 'check your connection' is a lie."""
+        import httpx
+
+        from apps.engine.support import remote
+
+        self._signed_in()
+        request = httpx.Request("POST", "https://example.test/functions/v1/support-request")
+        message = "You have sent several requests today. Please wait before sending another."
+
+        def limited(name, body):
+            response = httpx.Response(429, json={"error": message}, request=request)
+            raise httpx.HTTPStatusError("429", request=request, response=response)
+
+        original = remote.auth.call_authenticated_function
+        remote.auth.call_authenticated_function = limited
+        try:
+            result = remote.submit_support_request(
+                summary="The reconciliation export is empty for Nov 2026.",
+                consent=True,
+            )
+        finally:
+            remote.auth.call_authenticated_function = original
+        self.assertFalse(result["ok"])
+        self.assertIn("several requests", result["error"])
+        self.assertNotIn("internet", result["error"].lower())
+
+    def test_a_server_problem_is_not_blamed_on_the_connection(self) -> None:
+        import httpx
+
+        from apps.engine.support import remote
+
+        self._signed_in()
+        request = httpx.Request("POST", "https://example.test/functions/v1/support-request")
+
+        def broken(name, body):
+            response = httpx.Response(500, json={}, request=request)
+            raise httpx.HTTPStatusError("500", request=request, response=response)
+
+        original = remote.auth.call_authenticated_function
+        remote.auth.call_authenticated_function = broken
+        try:
+            result = remote.submit_support_request(
+                summary="The reconciliation export is empty for Nov 2026.",
+                consent=True,
+            )
+        finally:
+            remote.auth.call_authenticated_function = original
+        self.assertFalse(result["ok"])
+        self.assertIn("support service had a problem", result["error"])
+        self.assertNotIn("internet connection", result["error"].lower())
+
+    def test_a_second_send_while_one_is_in_flight_is_refused(self) -> None:
+        """One request at a time: a doubled click cannot file two requests."""
+        from apps.engine.support import remote
+
+        self._signed_in()
+        self.assertTrue(remote._SEND_LOCK.acquire(blocking=False))  # noqa: SLF001
+        try:
+            result = remote.submit_support_request(
+                summary="The reconciliation export is empty for Nov 2026.",
+                consent=True,
+            )
+        finally:
+            remote._SEND_LOCK.release()  # noqa: SLF001
+        self.assertFalse(result["ok"])
+        self.assertIn("already being sent", result["error"])
 
 
 if __name__ == "__main__":

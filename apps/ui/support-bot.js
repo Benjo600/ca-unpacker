@@ -19,6 +19,11 @@
   // screen for the rest of the session. A question now gives up after this
   // long and says so.
   const ASK_TIMEOUT_MS = 20000;
+  // Sending a support request has one more job than answering a question — it
+  // writes a ticket and queues an email — so it gets a longer leash. Without a
+  // limit a hung call left "Send request" disabled and the customer waiting for
+  // an answer that would never come.
+  const ESCALATE_TIMEOUT_MS = 45000;
 
   function withTimeout(promise, ms, onTimeout) {
     const limit = Number(ms) > 0 ? Number(ms) : ASK_TIMEOUT_MS;
@@ -129,6 +134,8 @@
     let busy = false;
     let escalated = false;
     const askTimeoutMs = Number(opts.askTimeoutMs) > 0 ? Number(opts.askTimeoutMs) : ASK_TIMEOUT_MS;
+    const escalateTimeoutMs =
+      Number(opts.escalateTimeoutMs) > 0 ? Number(opts.escalateTimeoutMs) : ESCALATE_TIMEOUT_MS;
 
     function clearNode(node) {
       if (node) node.innerHTML = "";
@@ -422,6 +429,12 @@
 
       const reference = document.createElement("p");
       reference.className = "chat-reference";
+      reference.setAttribute("aria-live", "polite");
+
+      function releaseButtons() {
+        send.disabled = false;
+        copy.disabled = false;
+      }
 
       send.addEventListener("click", async () => {
         if (!consentBox.checked) {
@@ -430,35 +443,59 @@
         }
         send.disabled = true;
         copy.disabled = true;
+        reference.textContent = "Sending…";
         const api = bridge();
         if (!api || typeof api.support_bot_escalate !== "function") {
-          reference.textContent = "This build cannot send support requests yet.";
+          reference.textContent =
+            "This build cannot send support requests yet. Use 'Copy instead' and email the team.";
+          releaseButtons();
           return;
         }
+        let result = null;
         try {
-          const result = await api.support_bot_escalate({
-            conversation_id: conversationId,
-            summary: truncate(summary.value || buildEscalationSummary(history), 1500),
-            email: email.value,
-            consent: true,
-          });
-          if (result && result.ok) {
-            reference.textContent =
-              "Request saved. Reference " + (result.reference || "received") + ". The team will reply by email.";
-            send.remove();
-            copy.remove();
-          } else {
-            reference.textContent =
-              "Not sent: " + ((result && result.error) || "the service could not be reached.") +
-              " Use 'Copy instead' and email us, or try again later.";
-            send.disabled = false;
-            copy.disabled = false;
-          }
-        } catch {
-          reference.textContent = "Not sent: the app could not reach the support service. Use 'Copy instead'.";
-          send.disabled = false;
-          copy.disabled = false;
+          result = await withTimeout(
+            api.support_bot_escalate({
+              conversation_id: conversationId,
+              summary: truncate(summary.value || buildEscalationSummary(history), 1500),
+              email: email.value,
+              // The tick, not a constant: nothing is sent unless the box is on.
+              consent: Boolean(consentBox.checked),
+            }),
+            escalateTimeoutMs
+          );
+        } catch (error) {
+          const timedOut = Boolean(error && error.message === "timeout");
+          // A reference is the only proof of a saved request. A timeout proves
+          // nothing either way, and saying "not sent" would be a guess, so it
+          // says exactly that and makes the retry safe: a repeat of the same
+          // request keeps the same reference instead of filing a second ticket.
+          reference.textContent = timedOut
+            ? "We could not confirm the request in time. Try Send again — resending the same request keeps one reference and one ticket — or use 'Copy instead'."
+            : "Not sent: the app could not reach the support service. Nothing was saved. Try again, or use 'Copy instead'.";
+          releaseButtons();
+          return;
         }
+        if (result && result.ok && result.reference) {
+          reference.textContent =
+            "Request saved. Reference " +
+            result.reference +
+            (email.value.trim()
+              ? ". The team will reply to the address you gave."
+              : ". The team will reply to the address on your account.");
+          send.remove();
+          copy.remove();
+          return;
+        }
+        if (result && result.ok) {
+          // "Saved" without a reference cannot be quoted back to a person, so it
+          // is not treated as sent.
+          reference.textContent =
+            "The request could not be confirmed with a reference, so treat it as not sent. Try again, or use 'Copy instead'.";
+        } else {
+          const why = (result && result.error) || "the service could not be reached.";
+          reference.textContent = "Not sent: " + why + " Try again, or use 'Copy instead'.";
+        }
+        releaseButtons();
       });
 
       copy.addEventListener("click", async () => {
@@ -494,10 +531,19 @@
       });
     }
     if (consentEl) {
-      consentEl.addEventListener("change", () => {
+      consentEl.addEventListener("change", async () => {
         const api = bridge();
         if (!api || typeof api.support_bot_set_consent !== "function") return;
-        api.support_bot_set_consent(Boolean(consentEl.checked));
+        const wanted = Boolean(consentEl.checked);
+        try {
+          const state = await api.support_bot_set_consent(wanted);
+          // The engine owns this preference. Show what it actually stored rather
+          // than a tick that only exists on screen.
+          if (state && typeof state.ai_consent === "boolean") consentEl.checked = state.ai_consent;
+          else if (state && state.ok === false) consentEl.checked = !wanted;
+        } catch {
+          consentEl.checked = !wanted;
+        }
       });
     }
     document.addEventListener("keydown", (event) => {
@@ -546,6 +592,7 @@
     SUGGESTIONS,
     MAX_MESSAGE,
     ASK_TIMEOUT_MS,
+    ESCALATE_TIMEOUT_MS,
     truncate,
     buildEscalationSummary,
     withTimeout,

@@ -51,9 +51,9 @@ export function mailConfigured(context: MailEnv): boolean {
   return context.key.length > 0 && context.from.length > 0;
 }
 
-function signature(ticket: EmailTicketContext, context: MailEnv): string {
+function signature(ticket: EmailTicketContext, context: MailEnv, withLink = true): string {
   const lines = [`Ticket ${ticket.reference}`];
-  if (context.webUrl) lines.push(`${context.webUrl}/app/support`);
+  if (withLink && context.webUrl) lines.push(`${context.webUrl}/app/support`);
   return lines.join("\n");
 }
 
@@ -64,25 +64,41 @@ function footer(ticket: EmailTicketContext): string {
   return notes.join("\n");
 }
 
+/**
+ * Join the blocks of an email body.
+ *
+ * Blank lines are the paragraph breaks, so they must survive: dropping every
+ * empty string (the old behaviour) glued the greeting, the message and the
+ * signature into one dense block. Only the runs of two or more blanks, and the
+ * blanks at the edges, are removed.
+ */
+function compose(lines: string[]): string {
+  return lines
+    .join("\n")
+    .replace(/[ \t]+$/gm, "")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+}
+
 /** To the desk: a new ticket arrived. */
 export function renderNewTicketEmail(
   ticket: EmailTicketContext,
   context: MailEnv,
 ): EmailMessage {
+  const lines = [
+    `A new support request arrived from ${ticket.orgName}.`,
+    "",
+    `From: ${ticket.authorEmail || "unknown"}`,
+    `Subject: ${ticket.subject}`,
+    "",
+    summariseForEmail(ticket.body),
+  ];
+  const extra = footer(ticket);
+  if (extra) lines.push("", extra);
+  lines.push("", signature(ticket, context));
   return {
     subject: `[${ticket.reference}] New support request: ${ticket.subject}`,
-    body: [
-      `A new support request arrived from ${ticket.orgName}.`,
-      "",
-      `From: ${ticket.authorEmail || "unknown"}`,
-      `Subject: ${ticket.subject}`,
-      "",
-      summariseForEmail(ticket.body),
-      "",
-      footer(ticket),
-      "",
-      signature(ticket, context),
-    ].filter((line) => line !== "").join("\n"),
+    body: compose(lines),
   };
 }
 
@@ -93,7 +109,7 @@ export function renderCustomerReplyEmail(
 ): EmailMessage {
   return {
     subject: `[${ticket.reference}] Customer replied: ${ticket.subject}`,
-    body: [
+    body: compose([
       `${ticket.orgName} added a message to ${ticket.reference}.`,
       "",
       `From: ${ticket.authorEmail || "unknown"}`,
@@ -101,7 +117,7 @@ export function renderCustomerReplyEmail(
       summariseForEmail(ticket.body),
       "",
       signature(ticket, context),
-    ].filter((line) => line !== "").join("\n"),
+    ]),
   };
 }
 
@@ -110,17 +126,17 @@ export function renderAgentReplyEmail(
   ticket: EmailTicketContext,
   context: MailEnv,
 ): EmailMessage {
+  const lines = [
+    `Support has replied to "${ticket.subject}".`,
+    "",
+    summariseForEmail(ticket.body, MIN_SUMMARY_FOR_EMAIL * 2),
+  ];
+  if (context.webUrl) lines.push("", `Read and reply: ${context.webUrl}/app/support`);
+  // The link is already above, so the signature only names the ticket.
+  lines.push("", signature(ticket, context, false));
   return {
     subject: `[${ticket.reference}] CA Unpacker support replied`,
-    body: [
-      `Support has replied to "${ticket.subject}".`,
-      "",
-      summariseForEmail(ticket.body, MIN_SUMMARY_FOR_EMAIL * 2),
-      "",
-      ...(context.webUrl ? [`Read and reply: ${context.webUrl}/app/support`] : []),
-      "",
-      signature(ticket, context),
-    ].filter((line) => line !== "").join("\n"),
+    body: compose(lines),
   };
 }
 
@@ -277,6 +293,11 @@ export async function notify(
   if (outcome.ok) {
     return { ...base, state: "sent", reason: "", will_retry: false };
   }
+  if (!outcome.claimed) {
+    // A concurrent drain took the row first, so this call cannot say it was
+    // sent. The row is still in the outbox and will be retried.
+    return { ...base, state: "queued", reason: "", will_retry: true };
+  }
   return {
     ...base,
     state: "failed",
@@ -301,6 +322,23 @@ export interface DeliveryResult {
 
 const MAX_ATTEMPTS = 5;
 
+/**
+ * A provider that accepts the connection and then says nothing must not hold a
+ * customer's reply path open. Deno and Node both expose `AbortSignal.timeout`;
+ * when they do not, the send stays unbounded rather than failing outright.
+ */
+const SEND_TIMEOUT_MS = 15_000;
+
+function sendSignal(): AbortSignal | undefined {
+  try {
+    if (typeof AbortSignal === "undefined") return undefined;
+    if (typeof AbortSignal.timeout !== "function") return undefined;
+    return AbortSignal.timeout(SEND_TIMEOUT_MS);
+  } catch {
+    return undefined;
+  }
+}
+
 async function sendWithResend(
   fetchImpl: typeof fetch,
   context: MailEnv,
@@ -316,14 +354,18 @@ async function sendWithResend(
   };
   if (replyTo) payload.reply_to = replyTo;
 
-  const response = await fetchImpl("https://api.resend.com/emails", {
+  const init: RequestInit = {
     method: "POST",
     headers: {
       Authorization: `Bearer ${context.key}`,
       "Content-Type": "application/json",
     },
     body: JSON.stringify(payload),
-  });
+  };
+  const signal = sendSignal();
+  if (signal) init.signal = signal;
+
+  const response = await fetchImpl("https://api.resend.com/emails", init);
   if (response.ok) return { ok: true, error: "" };
   let detail = `${response.status}`;
   try {
@@ -335,17 +377,108 @@ async function sendWithResend(
   return { ok: false, error: detail };
 }
 
+interface SendOutcome {
+  ok: boolean;
+  error: string;
+  attempts: number;
+  /** False when another sender owns the row, or the claim could not be made. */
+  claimed: boolean;
+}
+
+/**
+ * Take ownership of one pending row before sending it.
+ *
+ * Two drains overlap in real life: support-mail on its cron and the request path
+ * that has just queued a notification. Both read the same `pending` rows, so
+ * without a claim the customer receives the same email twice. The claim is one
+ * conditional UPDATE: `attempts` flips n -> n+1 only for the sender that read n,
+ * and PostgREST reports the rows it changed, so exactly one sender wins.
+ */
+async function claimRow(
+  db: { from: (table: string) => any },
+  id: unknown,
+  attempts: number,
+): Promise<boolean> {
+  try {
+    const { data, error } = await db
+      .from("support_email_outbox")
+      .update({ attempts: attempts + 1 })
+      .eq("id", id)
+      .eq("status", "pending")
+      .eq("attempts", attempts)
+      .select("id");
+    if (error) return false;
+    if (Array.isArray(data)) return data.length > 0;
+    return Boolean(data);
+  } catch {
+    return false;
+  }
+}
+
+/** The useful part of whatever was thrown, without trusting its realm. */
+function errorText(error: unknown): string {
+  if (error && typeof error === "object" && "message" in error) {
+    const message = (error as { message?: unknown }).message;
+    if (typeof message === "string" && message.trim()) return message;
+  }
+  if (typeof error === "string" && error.trim()) return error;
+  return "send failed";
+}
+
+/** Record a failed attempt. Never throws: the caller still needs its answer. */
+async function recordFailure(
+  db: { from: (table: string) => any },
+  id: unknown,
+  attempts: number,
+  error: unknown,
+  log: (message: string, error?: unknown) => void,
+): Promise<void> {
+  const reason = String(errorText(error))
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 500) || "send failed";
+  try {
+    const { error: writeError } = await db
+      .from("support_email_outbox")
+      .update({
+        status: attempts >= MAX_ATTEMPTS ? "failed" : "pending",
+        attempts,
+        last_error: reason,
+      })
+      .eq("id", id);
+    if (writeError) log("support email attempt was not recorded", writeError);
+  } catch (err) {
+    log("support email attempt was not recorded", err);
+  }
+}
+
 /**
  * Send one stored row and record the outcome on it. Shared by the reply path
  * (which reports to the desk) and the backlog drain (which only counts).
+ *
+ * Every attempt is written down, including one that throws. An unrecorded
+ * attempts counter leaves the row `pending` with attempts 0 for ever, and since
+ * the backlog is drained oldest-first, one such row starves every later email.
  */
 async function attemptSend(
   db: { from: (table: string) => any },
   context: MailEnv,
   fetchImpl: typeof fetch,
   row: { id: unknown; to_email: string; subject: string; body: string; attempts?: number },
-): Promise<{ ok: boolean; error: string; attempts: number }> {
-  const attempts = Number(row.attempts ?? 0) + 1;
+  log: (message: string, error?: unknown) => void = () => {},
+): Promise<SendOutcome> {
+  const read = Number(row.attempts ?? 0);
+  const current = Number.isFinite(read) && read > 0 ? Math.floor(read) : 0;
+  const attempts = current + 1;
+  if (attempts > MAX_ATTEMPTS) {
+    // A row should never sit pending this long, but never send a sixth time:
+    // retire it so it cannot block the drained window for ever.
+    await recordFailure(db, row.id, current, "too many attempts", log);
+    return { ok: false, error: "too many attempts", attempts: current, claimed: false };
+  }
+  if (!(await claimRow(db, row.id, current))) {
+    return { ok: false, error: "already being sent", attempts: current, claimed: false };
+  }
   try {
     const outcome = await sendWithResend(
       fetchImpl,
@@ -355,26 +488,21 @@ async function attemptSend(
       context.desk || undefined,
     );
     if (outcome.ok) {
-      await db.from("support_email_outbox").update({
+      const { error: writeError } = await db.from("support_email_outbox").update({
         status: "sent",
         attempts,
         last_error: "",
         sent_at: new Date().toISOString(),
       }).eq("id", row.id);
-      return { ok: true, error: "", attempts };
+      if (writeError) log("support email was sent but not marked sent", writeError);
+      return { ok: true, error: "", attempts, claimed: true };
     }
-    await db.from("support_email_outbox").update({
-      status: attempts >= MAX_ATTEMPTS ? "failed" : "pending",
-      attempts,
-      last_error: outcome.error.slice(0, 500),
-    }).eq("id", row.id);
-    return { ok: false, error: outcome.error, attempts };
+    await recordFailure(db, row.id, attempts, outcome.error, log);
+    return { ok: false, error: outcome.error, attempts, claimed: true };
   } catch (err) {
-    return {
-      ok: false,
-      error: err instanceof Error ? err.message : "send failed",
-      attempts,
-    };
+    const reason = errorText(err);
+    await recordFailure(db, row.id, attempts, reason, log);
+    return { ok: false, error: reason, attempts, claimed: true };
   }
 }
 
@@ -416,12 +544,25 @@ export async function deliverPending(
   }
 
   for (const row of rows) {
-    const outcome = await attemptSend(db, context, fetchImpl, row);
+    const outcome = await attemptSend(db, context, fetchImpl, row, log);
     if (outcome.ok) {
       result.sent += 1;
-    } else {
+    } else if (outcome.claimed) {
       result.failed += 1;
     }
+    // An unclaimed row belongs to another drain: it is neither sent nor failed
+    // here, and it still counts in `remaining` below.
+  }
+
+  try {
+    const { count, error } = await db
+      .from("support_email_outbox")
+      .select("id", { count: "exact", head: true })
+      .eq("status", "pending");
+    if (error) log("support email backlog could not be counted", error);
+    else result.remaining = Number(count ?? 0);
+  } catch (err) {
+    log("support email backlog could not be counted", err);
   }
   return result;
 }

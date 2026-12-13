@@ -12,8 +12,12 @@ export default function OpsShell() {
   const navigate = useNavigate();
 
   async function handleLogout() {
-    await supabase.auth.signOut();
-    navigate("/login", { replace: true });
+    try {
+      await supabase.auth.signOut();
+    } finally {
+      // Even if the sign-out call fails, the operator must not be stuck here.
+      navigate("/login", { replace: true });
+    }
   }
 
   return (

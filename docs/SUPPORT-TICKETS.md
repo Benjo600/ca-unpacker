@@ -1,7 +1,9 @@
 # Support tickets — the web support desk
 
-**Status:** built 7 Dec 2026, on branch `feat/support-tickets`. Not deployed, not
-merged, not clicked through by Ben yet.
+**Status:** built 7 Dec 2026; audited end to end on 13 Dec 2026 (migration, three
+Edge Functions, customer screens, desk queue, desktop handoff) and merged to
+`main`. **Not deployed**: no database, no Resend key, no cron yet. There is also
+no click-through by Ben — see "What still needs Ben" at the end.
 
 A customer support queue that lives on the web portal, for CA firms using CA
 Unpacker. It replaces "tickets are stored, nobody answers them": every request
@@ -61,6 +63,32 @@ the customer is unchanged because it is derived from the same request id. The
 migration backfills every request already filed, including the assistant
 transcript as an internal note.
 
+What that handoff promises, and what it does not:
+
+- **One request, one ticket.** The function looks for a ticket with this
+  `legacy_request_id` before inserting, so the second send of the same request
+  (a doubled click, or a retry after a lost response) reuses the ticket instead
+  of opening a duplicate. A resend of the same summary and conversation within
+  ten minutes also reuses the `support_requests` row, so it returns the same
+  reference and does not count against the limit twice.
+- **No half-created ticket.** If the customer's message cannot be stored, the
+  ticket row is deleted again (messages cascade) rather than left as an empty
+  thread in the queue. The transcript note is clipped to fit the database's
+  1–8000 body check **including** its label — before that, a long conversation
+  made the note fail in silence and the desk never saw it.
+- **Failure is recorded, not swallowed.** When the ticket cannot be opened at
+  all, the request row is marked `support_requests.status = 'ticket_missing'`
+  and the error is logged; the customer's own reference still works, and the next
+  send of the same request opens the missing ticket. The desktop is not told to
+  say "not sent" — the request *is* saved — but it is no longer silent to the
+  operator.
+- **The subject is not the web form's subject.** The desktop sends no topic, so
+  the subject is the first sentence of the summary (falling back to the summary,
+  then "Support request"), clamped to 120 characters. `tickets.ts` wants 4–120
+  for the web form; the desktop path enforces the same shape in `buildSubject`,
+  and the database enforces 1–120, so a short or overlong subject cannot be
+  stored. The category is always `other` for a desktop request.
+
 ## Endpoints
 
 | Function | Method | Purpose |
@@ -71,8 +99,18 @@ transcript as an internal note.
 | `support-ticket` | `POST {id, action, …}` | `reply`, `note`, `close`, `reopen`, `status`, `priority`, `assign` |
 | `support-mail` | `POST` | drain the email backlog (cron, or an operator) |
 
+A thread read returns the **newest** 500 messages, oldest-first, plus
+`messages_truncated: true` when older turns were left out (the screens say so).
+Desk history is the newest 200 changes. The reply endpoint reports the real
+email outcome as `email.state` (`sent`, `queued`, `not_configured`,
+`no_address`, `failed`) and every action returns the same shape.
+
 Limits: subject 4–120 characters, message 10–8000, control characters refused,
-60 customer messages per firm per day.
+60 customer messages per firm per day. These are the **web form's** rules
+(`_shared/tickets.ts`). The desktop intake is looser: 5 requests per user per
+Indian calendar day (it used to be the UTC day, whose 05:30 IST boundary allowed
+ten in one Indian day and blocked a customer from 00:30), summary 10–1500, and a
+subject derived from the summary rather than typed (see the handoff notes above).
 
 ## Email
 
@@ -112,20 +150,35 @@ email tells the customer to reply in the portal.
 
 ## Tests
 
-- `apps/web/tests/support-tickets.test.mjs` — 26 tests: reference format, message
+- `apps/web/tests/support-tickets.test.mjs` — 46 tests: reference format, message
   and subject limits, status rules, unread rule, inbox row, counts, the email
-  renderer/queue/retry paths (including "no key = nothing lost"), the four reply
-  delivery states over the real reply path (`sent`, `failed`, `not_configured`,
-  `no_address`, including "no address writes nothing"), consent as the actual
-  tick, plain customer error text, an explicit desk reopen recorded as
-  `reopened`, and the endpoints: firm scoping, another
-  firm's ticket is `404`, desk scope and desk actions refused for a customer, a
-  reply stored as a customer turn and re-opening the thread, a note kept
-  internal and never emailed.
+  renderer/queue/retry paths (including "no key = nothing lost", a send that
+  throws and a two-drain race), the five reply delivery states over the real
+  reply path (`sent`, `queued`, `failed`, `not_configured`, `no_address`,
+  including "no address writes nothing"), consent as the actual tick, plain
+  customer error text, an explicit desk reopen recorded as `reopened`, the
+  newest-turn thread read and its truncation flag, the constant-size daily
+  reply count, and the endpoints: firm scoping, another firm's ticket is `404`,
+  desk scope and desk actions refused for a customer, a reply stored as a
+  customer turn and re-opening the thread, a note kept internal and never
+  emailed, and one retry on a reference collision.
+- `apps/web/tests/support-ui.test.mjs` — 7 tests: the truncation rule, Enter vs
+  Shift+Enter vs an IME, a dropped connection read as one sentence, history in
+  words, delivery honesty, and two source guards (the customer screen filters
+  internal turns and never asks for desk scope; the desk screen posts the fields
+  the backend reads).
 - `supabase/tests/support_tickets.sql` — grants revoked for customer roles,
-  defaults, unique reference, the internal-note constraint, empty body refused,
-  the inbox view picking the newest public message. Needs a database (Docker) to
-  run; it was not executed on this machine.
+  defaults, the reference format, subject and body limits, the internal-note
+  constraint, status/timestamp consistency, the outbox recipient and `sent_at`
+  rules, the one-ticket-per-request index, a two-firm view check, the inbox view
+  picking the newest public message, and a reference-derived-from-request-id
+  invariant for the backfill. Needs a database (Docker) to run; it was not
+  executed on this machine.
+- `apps/engine/tests/test_support_remote.py` — 14 tests, including each refusal
+  reason (daily limit, server error, signed out) reaching the customer as itself.
+- `apps/ui/tests/support-bot.test.js` — the escalation card: an unticked box
+  sends nothing, a refusal re-enables Send, a hung send times out, and a
+  reference is shown only when the server gave one.
 
 ## What still needs Ben
 

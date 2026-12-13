@@ -12,12 +12,20 @@ Two things can leave the PC from here, and only when the customer says so:
   comes back.
 
 Neither function ever includes a document, a file path, an extracted row or an
-account token. Failures are silent to the chat and visible to the customer as
-"the online helper is unavailable", never as a fake answer.
+account token. A failed request is reported as not sent, never as an answer and
+never with an invented reference: the customer can try again or copy the text.
+
+There is deliberately no local outbox. This app is offline-first, but a support
+request is the one thing that cannot be queued honestly — a copy waiting on the
+disk would have to claim "saved" before a person had it. Instead the text stays
+in the panel, the failure says nothing was sent, and a second attempt is safe:
+the server recognises a resend of the same words and conversation and returns the
+reference it already created instead of filing a second request.
 """
 
 from __future__ import annotations
 
+import threading
 import time
 
 from apps.engine import auth
@@ -37,6 +45,35 @@ _BREAKER_FAILURES = 3
 _calls: list[float] = []
 _failures = 0
 _blocked_until = 0.0
+
+# One request at a time. The panel disables its own button, but the bridge is a
+# public surface and a second caller arriving mid-send would file the request
+# twice; the server deduplicates the words, and this stops the second send.
+_SEND_LOCK = threading.Lock()
+
+# The messages auth.py raises for a dead or suspended session. They are the real
+# reason a send failed and are safe to show; anything else from the transport is
+# replaced by the plain sentences below.
+_SESSION_MESSAGES = tuple(
+    value
+    for value in (
+        getattr(auth, "_SUSPENDED_MESSAGE", None),
+        getattr(auth, "_SIGN_IN_AGAIN", None),
+    )
+    if isinstance(value, str) and value
+)
+
+_SIGNED_OUT_MESSAGE = (
+    "Sign in to CA Unpacker before sending a support request. Nothing was sent."
+)
+_NETWORK_MESSAGE = (
+    "Could not reach the support service. Check your internet connection, then "
+    "try again. Nothing was sent."
+)
+_SERVER_MESSAGE = (
+    "The support service had a problem and did not confirm the request. Nothing "
+    "was sent — try again, or use 'Copy instead'."
+)
 
 
 def consent_enabled() -> bool:
@@ -115,6 +152,58 @@ def ask(question: str, history: list[dict] | None = None) -> str | None:
     return answer[:2000]
 
 
+def _signed_out() -> bool:
+    try:
+        return auth.get_session() is None
+    except Exception:
+        return True
+
+
+def _server_error_text(exc: Exception) -> str:
+    """The letter the server wrote, when it wrote one.
+
+    A rate limit or a refused message is a real answer about the request, and
+    telling the customer to "check your internet connection" sends them round the
+    same loop that just failed.
+    """
+    response = getattr(exc, "response", None)
+    if response is None:
+        return ""
+    try:
+        payload = response.json()
+    except Exception:
+        return ""
+    if not isinstance(payload, dict):
+        return ""
+    message = payload.get("error")
+    return message.strip()[:300] if isinstance(message, str) else ""
+
+
+def _describe_failure(exc: Exception) -> str:
+    """A sentence the customer can act on, chosen from what actually happened."""
+    if _signed_out():
+        return _SIGNED_OUT_MESSAGE
+    mine = str(exc or "").strip()
+    if mine in _SESSION_MESSAGES:
+        return f"{mine} Nothing was sent."
+    status = getattr(getattr(exc, "response", None), "status_code", None)
+    server_text = _server_error_text(exc)
+    if status in (400, 409, 413, 422, 429):
+        # The service refused this request on purpose and said why; quote it.
+        if server_text:
+            return server_text
+        return _SERVER_MESSAGE
+    if status in (401, 403):
+        if server_text:
+            return server_text
+        if mine:
+            return f"{mine} Nothing was sent."
+        return _SIGNED_OUT_MESSAGE
+    if isinstance(status, int) and status >= 500:
+        return _SERVER_MESSAGE
+    return _NETWORK_MESSAGE
+
+
 def submit_support_request(
     *,
     summary: str,
@@ -126,8 +215,8 @@ def submit_support_request(
     """Record a real support request. Returns ``{ok, reference, error}``.
 
     ``ok`` is only true when the server returned a reference. Anything else —
-    signed out, offline, server error — is reported honestly so the UI can say
-    the request was not sent.
+    signed out, offline, server error, rate limited — is reported honestly, with
+    the reason the customer needs, so the UI can say the request was not saved.
     """
     if not consent:
         return {"ok": False, "reference": "", "error": "Consent is required to send this request."}
@@ -158,14 +247,18 @@ def submit_support_request(
         "topic": str(topic or "")[:80],
         "consent": True,
     }
-    try:
-        result = auth.call_authenticated_function(REQUEST_FUNCTION, body)
-    except Exception:
+    if not _SEND_LOCK.acquire(blocking=False):
         return {
             "ok": False,
             "reference": "",
-            "error": "Could not reach the support service. Check your internet connection and try again.",
+            "error": "A support request is already being sent. Wait for its reference number.",
         }
+    try:
+        result = auth.call_authenticated_function(REQUEST_FUNCTION, body)
+    except Exception as exc:  # noqa: BLE001 - every failure is reported as text
+        return {"ok": False, "reference": "", "error": _describe_failure(exc)}
+    finally:
+        _SEND_LOCK.release()
     reference = str((result or {}).get("reference") or "").strip()
     if not reference:
         return {

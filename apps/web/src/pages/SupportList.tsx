@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { ChevronRight, MessageSquarePlus, Search } from "lucide-react";
 import { Alert, FieldLabel, PrimaryButton, SelectInput, TextInput } from "../components/ui";
@@ -44,17 +44,25 @@ export default function SupportList() {
   const [sendError, setSendError] = useState<string | null>(null);
   const debouncedQuery = useDebouncedValue(query, 300);
 
+  // A slow reply to an old search must never overwrite the current one.
+  const requestSeq = useRef(0);
+  // A double click or a second Enter can arrive before React re-renders.
+  const sendingRef = useRef(false);
+
   const load = useCallback(async () => {
+    const seq = ++requestSeq.current;
     setLoading(true);
     setError(null);
     try {
       const data = await listTickets({ scope: "org", status, q: debouncedQuery });
+      if (seq !== requestSeq.current) return;
       setTickets(data.tickets);
       setCounts(data.counts);
     } catch (err) {
+      if (seq !== requestSeq.current) return;
       setError(err instanceof Error ? err.message : "Could not load your requests");
     } finally {
-      setLoading(false);
+      if (seq === requestSeq.current) setLoading(false);
     }
   }, [status, debouncedQuery]);
 
@@ -62,13 +70,18 @@ export default function SupportList() {
     void load();
   }, [load]);
 
+  const filtering = status !== "" || debouncedQuery.trim() !== "";
+  const showEmpty = !loading && tickets.length === 0;
+
   async function handleSubmit(event: React.FormEvent) {
     event.preventDefault();
+    if (sendingRef.current) return;
     setSendError(null);
     if (!consent) {
       setSendError("Confirm that support may read this request.");
       return;
     }
+    sendingRef.current = true;
     setSending(true);
     try {
       const result = await createTicket({ subject, body, category, consent });
@@ -80,6 +93,7 @@ export default function SupportList() {
     } catch (err) {
       setSendError(err instanceof Error ? err.message : "Could not send the request");
     } finally {
+      sendingRef.current = false;
       setSending(false);
     }
   }
@@ -100,6 +114,7 @@ export default function SupportList() {
         <button
           type="button"
           onClick={() => setComposing((open) => !open)}
+          aria-expanded={composing}
           className="inline-flex h-11 items-center gap-2 rounded-lg bg-ink px-4 text-sm font-semibold text-paper transition hover:bg-[#0f1c17]"
         >
           <MessageSquarePlus className="h-4 w-4" strokeWidth={2} />
@@ -148,6 +163,7 @@ export default function SupportList() {
                 onChange={(event) => setBody(event.target.value)}
                 rows={6}
                 maxLength={8000}
+                minLength={10}
                 required
                 placeholder="Tell us what you expected, what the app did, and which client or period it was."
                 className="w-full rounded-lg border border-rule bg-paper-bright px-3.5 py-3 text-[15px] text-ink outline-none transition placeholder:text-mute/50 focus:border-accent focus:ring-4 focus:ring-accent/15"
@@ -165,7 +181,11 @@ export default function SupportList() {
                 answer it. Do not paste client figures you would not email.
               </span>
             </label>
-            {sendError ? <Alert variant="error">{sendError}</Alert> : null}
+            {sendError ? (
+              <div role="alert">
+                <Alert variant="error">{sendError}</Alert>
+              </div>
+            ) : null}
             <div className="sm:max-w-xs">
               <PrimaryButton type="submit" disabled={sending}>
                 {sending ? "Sending…" : "Send request"}
@@ -181,6 +201,7 @@ export default function SupportList() {
             key={filter.value || "all"}
             type="button"
             onClick={() => setStatus(filter.value)}
+            aria-pressed={status === filter.value}
             className={`rounded-full border px-3.5 py-1.5 text-xs font-semibold transition ${
               status === filter.value
                 ? "border-ink bg-ink text-paper"
@@ -206,19 +227,46 @@ export default function SupportList() {
         </div>
       </div>
 
-      {error ? <Alert variant="error">{error}</Alert> : null}
+      {error ? (
+        <div className="mb-5" role="alert">
+          <Alert variant="error">{error}</Alert>
+          <button
+            type="button"
+            onClick={() => void load()}
+            className="mt-2 inline-flex h-9 items-center rounded-lg border border-rule bg-white px-3 text-sm font-semibold text-ink transition hover:border-ink/40"
+          >
+            Try again
+          </button>
+        </div>
+      ) : null}
 
-      {loading ? (
+      {loading && tickets.length === 0 ? (
         <div className="h-40 animate-pulse rounded-xl bg-rule/40" />
-      ) : tickets.length === 0 ? (
+      ) : showEmpty ? (
         <div className="rounded-xl border border-rule/80 bg-white px-6 py-16 text-center shadow-card">
-          <p className="font-display text-xl text-ink">No requests yet</p>
-          <p className="mt-2 text-sm text-mute">
-            When you send one, the reply appears here and we email you as well.
+          <p className="font-display text-xl text-ink">
+            {filtering ? "Nothing matches this view" : "No requests yet"}
           </p>
+          <p className="mt-2 text-sm text-mute">
+            {filtering
+              ? "Try another filter, or clear the search to see every request."
+              : "When you send one, the reply appears here for anyone in your firm."}
+          </p>
+          {filtering ? (
+            <button
+              type="button"
+              onClick={() => {
+                setStatus("");
+                setQuery("");
+              }}
+              className="mt-4 inline-flex h-9 items-center rounded-lg border border-rule bg-white px-3 text-sm font-semibold text-ink transition hover:border-ink/40"
+            >
+              Clear filters
+            </button>
+          ) : null}
         </div>
       ) : (
-        <ul className="space-y-3">
+        <ul className="space-y-3" aria-busy={loading}>
           {tickets.map((ticket) => (
             <li key={ticket.id}>
               <Link
@@ -233,7 +281,9 @@ export default function SupportList() {
                 />
                 <span className="min-w-0 flex-1">
                   <span className="flex flex-wrap items-center gap-2">
-                    <span className="font-semibold text-ink">{ticket.subject}</span>
+                    <span className="break-words font-semibold text-ink">
+                      {ticket.subject}
+                    </span>
                     <span
                       className={`rounded-full border px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider ${statusTone(ticket.status)}`}
                     >
@@ -248,7 +298,7 @@ export default function SupportList() {
                   <span className="mt-1 block truncate text-sm text-mute">
                     {ticket.last_message || "No messages yet"}
                   </span>
-                  <span className="mt-1.5 block text-xs text-mute/80">
+                  <span className="mt-1.5 block text-xs text-mute">
                     <span className="mono">{ticket.reference}</span> · updated{" "}
                     {formatWhen(ticket.last_message_at ?? ticket.updated_at)}
                   </span>

@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
-import { Search } from "lucide-react";
+import { RefreshCw, Search } from "lucide-react";
 import { Alert, TextInput } from "../../components/ui";
 import {
   DESK_STATUS_LABELS,
@@ -23,6 +23,11 @@ const TABS: Array<{ value: TicketStatus | ""; label: string }> = [
   { value: "closed", label: "Closed" },
 ];
 
+/** The server caps a page at 100 rows; say so rather than look complete. */
+const PAGE_LIMIT = 100;
+/** How often the queue re-reads itself so a new request is not missed. */
+const QUEUE_POLL_MS = 45_000;
+
 export default function OpsQueue() {
   const [tickets, setTickets] = useState<TicketListItem[]>([]);
   const [counts, setCounts] = useState<TicketCounts | null>(null);
@@ -31,25 +36,48 @@ export default function OpsQueue() {
   const [query, setQuery] = useState("");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [checkedAt, setCheckedAt] = useState<number | null>(null);
   const debouncedQuery = useDebouncedValue(query, 300);
+  // A slow answer to an old tab must never replace the current page.
+  const requestSeq = useRef(0);
 
-  const load = useCallback(async () => {
-    setLoading(true);
+  const load = useCallback(async (silent = false) => {
+    const seq = ++requestSeq.current;
+    // A background check must not blank a queue the operator is reading.
+    if (!silent) setLoading(true);
     setError(null);
     try {
-      const data = await listTickets({ scope: "desk", status, assigned, q: debouncedQuery, limit: 100 });
+      const data = await listTickets({
+        scope: "desk",
+        status,
+        assigned,
+        q: debouncedQuery,
+        limit: PAGE_LIMIT,
+      });
+      if (seq !== requestSeq.current) return;
       setTickets(data.tickets);
       setCounts(data.counts);
+      setCheckedAt(Date.now());
     } catch (err) {
+      if (seq !== requestSeq.current) return;
       setError(err instanceof Error ? err.message : "Could not load the queue");
     } finally {
-      setLoading(false);
+      if (seq === requestSeq.current && !silent) setLoading(false);
     }
   }, [status, assigned, debouncedQuery]);
 
   useEffect(() => {
     void load();
   }, [load]);
+
+  // A queue that only changes when the page is reloaded is not a queue: a new
+  // request would sit unseen on an operator's screen.
+  useEffect(() => {
+    const timer = window.setInterval(() => void load(true), QUEUE_POLL_MS);
+    return () => window.clearInterval(timer);
+  }, [load]);
+
+  const moreThanAPage = counts !== null && counts.total > tickets.length && tickets.length >= PAGE_LIMIT;
 
   return (
     <div>
@@ -84,6 +112,7 @@ export default function OpsQueue() {
             key={tab.value || "all"}
             type="button"
             onClick={() => setStatus(tab.value)}
+            aria-pressed={status === tab.value}
             className={`rounded-full border px-3.5 py-1.5 text-xs font-semibold transition ${
               status === tab.value
                 ? "border-ink bg-ink text-paper"
@@ -103,6 +132,7 @@ export default function OpsQueue() {
               key={option.value || "anyone"}
               type="button"
               onClick={() => setAssigned(option.value)}
+              aria-pressed={assigned === option.value}
               className={`rounded-full px-3 py-1.5 text-xs font-semibold transition ${
                 assigned === option.value
                   ? "bg-accent/15 text-accent"
@@ -123,12 +153,44 @@ export default function OpsQueue() {
             aria-label="Search the queue"
           />
         </div>
+        <button
+          type="button"
+          onClick={() => void load()}
+          disabled={loading}
+          title="The queue checks itself every 45 seconds"
+          className="inline-flex h-11 shrink-0 items-center gap-2 rounded-lg border border-rule bg-white px-3 text-sm font-semibold text-ink transition hover:border-ink/40 disabled:cursor-not-allowed disabled:opacity-50"
+        >
+          <RefreshCw className={`h-4 w-4 ${loading ? "animate-spin" : ""}`} />
+          <span className="sr-only">Refresh the queue</span>
+          <span aria-hidden className="hidden sm:inline">
+            Refresh
+          </span>
+        </button>
       </div>
+      <p className="-mt-2 mb-5 text-xs text-mute" aria-live="polite">
+        {checkedAt
+          ? `Checked at ${new Date(checkedAt).toLocaleTimeString(undefined, {
+              hour: "2-digit",
+              minute: "2-digit",
+            })}. New requests appear here on their own.`
+          : "Checking for requests…"}
+      </p>
 
-      {error ? <Alert variant="error">{error}</Alert> : null}
+      {error ? (
+        <div className="mb-5" role="alert">
+          <Alert variant="error">{error}</Alert>
+          <button
+            type="button"
+            onClick={() => void load()}
+            className="mt-2 inline-flex h-9 items-center rounded-lg border border-rule bg-white px-3 text-sm font-semibold text-ink transition hover:border-ink/40"
+          >
+            Try again
+          </button>
+        </div>
+      ) : null}
 
       <div className="overflow-hidden rounded-xl border border-rule/80 bg-white shadow-card">
-        {loading ? (
+        {loading && tickets.length === 0 ? (
           <div className="h-48 animate-pulse bg-rule/30" />
         ) : tickets.length === 0 ? (
           <p className="px-5 py-16 text-center text-sm text-mute">
@@ -137,15 +199,20 @@ export default function OpsQueue() {
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full min-w-[980px] text-left text-sm">
+              <caption className="sr-only">
+                Support queue, {tickets.length} {tickets.length === 1 ? "request" : "requests"}
+              </caption>
               <thead>
                 <tr className="border-b border-rule bg-paper-bright text-[10px] font-bold uppercase tracking-wider text-mute">
-                  <th className="px-5 py-3.5" />
-                  <th className="px-3 py-3.5">Request</th>
-                  <th className="px-3 py-3.5">Firm</th>
-                  <th className="px-3 py-3.5">Priority</th>
-                  <th className="px-3 py-3.5">Status</th>
-                  <th className="px-3 py-3.5">Assigned</th>
-                  <th className="px-5 py-3.5">Updated</th>
+                  <th scope="col" className="px-5 py-3.5">
+                    <span className="sr-only">Unread</span>
+                  </th>
+                  <th scope="col" className="px-3 py-3.5">Request</th>
+                  <th scope="col" className="px-3 py-3.5">Firm</th>
+                  <th scope="col" className="px-3 py-3.5">Priority</th>
+                  <th scope="col" className="px-3 py-3.5">Status</th>
+                  <th scope="col" className="px-3 py-3.5">Assigned</th>
+                  <th scope="col" className="px-5 py-3.5">Updated</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-rule/80">
@@ -153,16 +220,17 @@ export default function OpsQueue() {
                   <tr key={ticket.id} className="transition hover:bg-paper-bright/80">
                     <td className="px-5 py-4">
                       <span
-                        aria-label={ticket.unread ? "Unread" : "Read"}
+                        aria-hidden
                         className={`block h-2 w-2 rounded-full ${
                           ticket.unread ? "bg-accent" : "bg-rule"
                         }`}
                       />
+                      {ticket.unread ? <span className="sr-only">Unread</span> : null}
                     </td>
-                    <td className="px-3 py-4">
+                    <td className="max-w-[26rem] px-3 py-4">
                       <Link
                         to={`/ops/${ticket.id}`}
-                        className="font-semibold text-ink no-underline hover:text-accent"
+                        className="break-words font-semibold text-ink no-underline hover:text-accent"
                       >
                         {ticket.subject}
                       </Link>
@@ -170,7 +238,7 @@ export default function OpsQueue() {
                         <span className="mono">{ticket.reference}</span> · {ticket.last_message}
                       </span>
                     </td>
-                    <td className="px-3 py-4 text-mute">{ticket.org_name || "-"}</td>
+                    <td className="px-3 py-4 break-words text-mute">{ticket.org_name || "-"}</td>
                     <td className="px-3 py-4">
                       <span
                         className={`rounded-full border px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider ${priorityTone(ticket.priority)}`}
@@ -185,7 +253,7 @@ export default function OpsQueue() {
                         {DESK_STATUS_LABELS[ticket.status]}
                       </span>
                     </td>
-                    <td className="px-3 py-4 text-xs text-mute">
+                    <td className="px-3 py-4 break-all text-xs text-mute">
                       {ticket.assigned_email || "Unassigned"}
                     </td>
                     <td className="px-5 py-4 text-xs text-mute">
@@ -198,6 +266,13 @@ export default function OpsQueue() {
           </div>
         )}
       </div>
+
+      {moreThanAPage ? (
+        <p className="mt-3 text-xs text-mute">
+          Showing the {PAGE_LIMIT} most recently updated requests. Narrow the view with a
+          tab or a search to see the rest.
+        </p>
+      ) : null}
     </div>
   );
 }

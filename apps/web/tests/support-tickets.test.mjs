@@ -34,40 +34,113 @@ const supportClient = load("apps/web/src/lib/supportClient.ts");
 
 // --- a tiny in-memory stand-in for the Supabase client ---------------------
 
-function fakeDb(tables = {}, inserts = [], updates = []) {
+/**
+ * `options` lets a test model the parts of PostgREST that matter here:
+ *   updatedRows(table)  the rows an UPDATE reports back (a conditional claim
+ *                       that changed nothing returns [])
+ *   insertError(table)  an insert that the database refuses
+ *   selectError(table)  a read that fails
+ *   deletes             a list the deletes are recorded into
+ */
+function fakeDb(tables = {}, inserts = [], updates = [], options = {}) {
   const calls = [];
+  const deletes = options.deletes ?? [];
   function from(table) {
-    const state = { table, filters: [], columns: null };
+    const state = { table, filters: [], columns: null, selectOptions: null, mode: "select" };
     calls.push(state);
     const rows = () => tables[table] ?? [];
+    const matches = (row) => state.filters.every(([kind, column, value]) => {
+      if (kind !== "eq") return true;
+      return String(row?.[column] ?? "") === String(value ?? "");
+    });
+    const dataOf = () => {
+      if (state.mode !== "update") return rows();
+      const source = options.updatedRows ? options.updatedRows(table) : rows();
+      return source.filter(matches);
+    };
+    const selectError = () => (state.mode === "select" && options.selectError
+      ? options.selectError(table)
+      : null);
+    const result = () => {
+      const error = selectError();
+      if (error) return { data: null, error, count: null };
+      const data = state.selectOptions?.head ? null : dataOf();
+      return { data, error, count: dataOf().length };
+    };
+    const first = () => {
+      const error = selectError();
+      if (error) return { data: null, error, count: null };
+      const found = rows().filter(matches);
+      return { data: found[0] ?? null, error: null, count: found.length };
+    };
     const builder = {
-      select(columns) { state.columns = columns; return builder; },
+      select(columns, selectOptions) {
+        state.columns = columns;
+        if (selectOptions) state.selectOptions = selectOptions;
+        return builder;
+      },
       eq(column, value) { state.filters.push(["eq", column, value]); return builder; },
+      ilike(column, value) { state.filters.push(["ilike", column, value]); return builder; },
       neq(column, value) { state.filters.push(["neq", column, value]); return builder; },
       gte(column, value) { state.filters.push(["gte", column, value]); return builder; },
       in(column, value) { state.filters.push(["in", column, value]); return builder; },
       or(expression) { state.filters.push(["or", expression]); return builder; },
-      order(column, options) { state.filters.push(["order", column, options]); return builder; },
+      order(column, orderOptions) { state.filters.push(["order", column, orderOptions]); return builder; },
       limit(count) { state.filters.push(["limit", count]); return builder; },
       insert(row) {
-        inserts.push({ table, row });
+        const error = options.insertError ? options.insertError(table) : null;
+        if (!error) {
+          inserts.push({ table, row });
+          // The row really exists afterwards: the next read or conditional
+          // update must be able to find it, the way a real insert behaves.
+          const stored = {
+            id: "msg-1",
+            attempts: 0,
+            ...row,
+            created_at: row.created_at ?? new Date().toISOString(),
+          };
+          (tables[table] ??= []).push(stored);
+        }
+        const single = async () => ({ data: error ? null : { id: "msg-1" }, error });
         return {
-          select: () => ({ single: async () => ({ data: { id: "msg-1" }, error: null }) }),
+          select: () => ({ single, maybeSingle: single }),
+          single,
+          maybeSingle: single,
+          then(onFulfilled, onRejected) {
+            return Promise.resolve({ data: null, error, count: null }).then(onFulfilled, onRejected);
+          },
         };
       },
       update(row) {
-        updates.push({ table, row, filters: [...state.filters] });
-        return { eq: () => Promise.resolve({ data: null, error: null }) };
+        state.mode = "update";
+        updates.push({ table, row, filters: state.filters });
+        return chain;
       },
-      maybeSingle: async () => ({ data: rows()[0] ?? null, error: null }),
-      single: async () => ({ data: rows()[0] ?? null, error: null }),
+      delete() {
+        state.mode = "delete";
+        deletes.push({ table, filters: state.filters });
+        return chain;
+      },
+      maybeSingle: async () => first(),
+      single: async () => first(),
       then(onFulfilled, onRejected) {
-        return Promise.resolve({ data: rows(), error: null }).then(onFulfilled, onRejected);
+        return Promise.resolve(result()).then(onFulfilled, onRejected);
+      },
+    };
+    // UPDATE and DELETE accept further filters and `.select()`; the claim used
+    // by the mailer needs both.
+    const chain = {
+      eq(column, value) { state.filters.push(["eq", column, value]); return chain; },
+      select() { return chain; },
+      maybeSingle: async () => result(),
+      single: async () => result(),
+      then(onFulfilled, onRejected) {
+        return Promise.resolve(result()).then(onFulfilled, onRejected);
       },
     };
     return builder;
   }
-  return { from, calls, inserts, updates };
+  return { from, calls, inserts, updates, deletes };
 }
 
 function loadFunction(file, deps, globals = {}, env = () => undefined) {
@@ -248,7 +321,7 @@ test("a queued email is sent once and marked sent", async () => {
   const db = fakeDb({
     support_email_outbox: [{
       id: 1, to_email: "ca@sharma.example", subject: "Re: SR-A1B2C3D4",
-      body: "Answer", attempts: 0,
+      body: "Answer", attempts: 0, status: "pending",
     }],
   }, [], updates);
   let calledUrl = "";
@@ -259,22 +332,27 @@ test("a queued email is sent once and marked sent", async () => {
   assert.equal(calledUrl, "https://api.resend.com/emails");
   assert.equal(result.sent, 1);
   assert.equal(result.failed, 0);
-  assert.equal(updates[0].row.status, "sent");
-  assert.equal(updates[0].row.attempts, 1);
+  // The attempt now starts by claiming the row, so the last write is the one
+  // that records the outcome.
+  const recorded = updates.at(-1);
+  assert.equal(recorded.row.status, "sent");
+  assert.equal(recorded.row.attempts, 1);
 });
 
 test("a refused send stays pending and records why", async () => {
   const updates = [];
   const db = fakeDb({
     support_email_outbox: [{
-      id: 2, to_email: "ca@sharma.example", subject: "Re: SR-A1B2C3D4", body: "Answer", attempts: 0,
+      id: 2, to_email: "ca@sharma.example", subject: "Re: SR-A1B2C3D4", body: "Answer",
+      attempts: 0, status: "pending",
     }],
   }, [], updates);
   const result = await mailer.deliverPending(db, configured, async () =>
     new Response("domain not verified", { status: 403 }));
   assert.equal(result.failed, 1);
-  assert.equal(updates[0].row.status, "pending");
-  assert.match(updates[0].row.last_error, /403/);
+  const recorded = updates.at(-1);
+  assert.equal(recorded.row.status, "pending");
+  assert.match(recorded.row.last_error, /403/);
 });
 
 // --- what the desk is told, and what a customer is told --------------------
@@ -334,8 +412,19 @@ test("a customer reads plain words, not server jargon", () => {
 
 const customer = { id: "user-1", email: "ca@sharma.example" };
 
-function ticketsFunction({ admin = false, tables = {}, inserts = [], updates = [] } = {}) {
-  const db = fakeDb(tables, inserts, updates);
+function ticketsFunction({
+  admin = false,
+  tables = {},
+  inserts = [],
+  updates = [],
+  options = {},
+  uuids = [],
+} = {}) {
+  const db = fakeDb(tables, inserts, updates, options);
+  // A fresh id per call matters for the reference-collision retry.
+  const globals = uuids.length > 0
+    ? { crypto: { randomUUID: () => uuids.shift() ?? "11111111-2222-4333-8444-555555555555" } }
+    : {};
   const handler = loadFunction("supabase/functions/support-tickets/index.ts", {
     "../_shared/auth.ts": {
       describeCaller: async () => ({ supabase: {}, user: customer, admin }),
@@ -346,7 +435,7 @@ function ticketsFunction({ admin = false, tables = {}, inserts = [], updates = [
     "../_shared/validate.ts": validate,
     "../_shared/tickets.ts": tickets,
     "../_shared/mailer.ts": mailer,
-  });
+  }, globals);
   return { handler, db };
 }
 
@@ -399,8 +488,9 @@ function ticketFunction({
   updates = [],
   env = () => undefined,
   fetchImpl = null,
+  options = {},
 } = {}) {
-  const db = fakeDb({ support_tickets: ticketRow ? [ticketRow] : [], ...tickets }, inserts, updates);
+  const db = fakeDb({ support_tickets: ticketRow ? [ticketRow] : [], ...tickets }, inserts, updates, options);
   const globals = fetchImpl ? { fetch: fetchImpl } : {};
   const handler = loadFunction("supabase/functions/support-ticket/index.ts", {
     "../_shared/auth.ts": {
@@ -557,7 +647,7 @@ test("a reply says sent only after the provider accepted it", async () => {
   const { handler, db } = ticketFunction({
     admin: true,
     ticketRow: ownTicket,
-    tickets: { profiles: [{ email: "ca@sharma.example" }] },
+    tickets: { profiles: [{ id: "user-1", email: "ca@sharma.example" }] },
     env: configuredEnv,
     fetchImpl: async () => {
       sends += 1;
@@ -583,7 +673,7 @@ test("a rejected send is reported as failed, not queued, and the reply survives"
   const { handler, db } = ticketFunction({
     admin: true,
     ticketRow: ownTicket,
-    tickets: { profiles: [{ email: "ca@sharma.example" }] },
+    tickets: { profiles: [{ id: "user-1", email: "ca@sharma.example" }] },
     env: configuredEnv,
     fetchImpl: async () => new Response("domain not verified", { status: 403 }),
   });
@@ -614,7 +704,7 @@ test("no mail configured is reported as not configured, never queued", async () 
   const { handler, db } = ticketFunction({
     admin: true,
     ticketRow: ownTicket,
-    tickets: { profiles: [{ email: "ca@sharma.example" }] },
+    tickets: { profiles: [{ id: "user-1", email: "ca@sharma.example" }] },
     env: () => undefined,
     fetchImpl: async () => {
       sends += 1;
@@ -662,4 +752,458 @@ test("a customer with no address is told nothing was emailed, and nothing is que
     1,
     "the customer still has the reply in the portal",
   );
+});
+
+// --- the backlog must never starve, and must never double-send -------------
+
+test("an email that throws is still counted, and the row stops after five attempts", async () => {
+  const updates = [];
+  const db = fakeDb({
+    support_email_outbox: [{
+      id: 7, to_email: "ca@sharma.example", subject: "s", body: "b",
+      attempts: 0, status: "pending",
+    }],
+  }, [], updates);
+  const first = await mailer.deliverPending(db, configured, async () => {
+    throw new Error("network down");
+  });
+  assert.equal(first.sent, 0);
+  assert.equal(first.failed, 1);
+  const recorded = updates.at(-1);
+  assert.equal(recorded.row.attempts, 1, "a thrown send still burns an attempt");
+  assert.equal(recorded.row.status, "pending");
+  assert.match(recorded.row.last_error, /network down/);
+
+  // The fifth attempt retires the row, so one permanently broken address can
+  // never sit at the head of the queue for ever.
+  const lastUpdates = [];
+  const nearlyDone = fakeDb({
+    support_email_outbox: [{
+      id: 8, to_email: "ca@sharma.example", subject: "s", body: "b",
+      attempts: 4, status: "pending",
+    }],
+  }, [], lastUpdates);
+  await mailer.deliverPending(nearlyDone, configured, async () => {
+    throw new Error("network down");
+  });
+  const last = lastUpdates.at(-1);
+  assert.equal(last.row.attempts, 5);
+  assert.equal(last.row.status, "failed");
+});
+
+test("a row another drain has claimed is not sent twice", async () => {
+  let sends = 0;
+  // The conditional update reports no rows: a concurrent drain owns this one.
+  const db = fakeDb({ support_email_outbox: [] }, [], [], { updatedRows: () => [] });
+  const result = await mailer.notify(db, configured, {
+    kind: "agent_reply",
+    toEmail: "ca@sharma.example",
+    ticketId: "t1",
+    messageId: "m1",
+    ticket: ticketContext,
+  }, async () => {
+    sends += 1;
+    return new Response("{}", { status: 200 });
+  });
+  assert.equal(sends, 0, "the other drain is the one that sends it");
+  assert.equal(result.state, "queued");
+  assert.equal(result.will_retry, true);
+});
+
+test("an email keeps its paragraphs, and the new ticket email carries the page and version", () => {
+  const message = mailer.renderNewTicketEmail({
+    ...ticketContext,
+    pageUrl: "https://portal.example.com/app/support",
+    appVersion: "1.4.2",
+  }, configured);
+  assert.match(message.body, /^A new support request arrived from Sharma & Co\.\n\n/);
+  assert.match(
+    message.body,
+    /\n\nRaised from: https:\/\/portal\.example\.com\/app\/support\nApp version: 1\.4\.2\n\n/,
+  );
+  assert.match(message.body, /\n\nTicket SR-A1B2C3D4\n/);
+  assert.doesNotMatch(message.body, /\n\n\n/, "no runs of blank lines");
+
+  const reply = mailer.renderCustomerReplyEmail(ticketContext, configured);
+  assert.match(reply.body, /^Sharma & Co added a message to SR-A1B2C3D4\.\n\n/);
+  assert.doesNotMatch(reply.body, /\n\n\n/);
+
+  const customerReply = mailer.renderAgentReplyEmail(ticketContext, configured);
+  assert.equal(
+    customerReply.body.match(/app\/support/g).length,
+    1,
+    "the customer is given the link once, not twice",
+  );
+});
+
+test("a long message is summarised to exactly the limit", () => {
+  const exact = "x".repeat(280);
+  assert.equal(tickets.summariseForEmail(exact).length, 280);
+  assert.equal(tickets.summariseForEmail(`${exact}y`).length, 280);
+  assert.ok(tickets.summariseForEmail(`${exact}y`).endsWith("…"));
+  assert.equal(tickets.summariseForEmail("short  line\n\n\n\nnext"), "short  line\n\nnext");
+});
+
+test("the customer is emailed the reply that was stored, not the raw request", async () => {
+  const { handler, db } = ticketFunction({
+    admin: true,
+    ticketRow: ownTicket,
+    tickets: { profiles: [{ id: "user-1", email: "ca@sharma.example" }] },
+    env: configuredEnv,
+    fetchImpl: async () => new Response("{}", { status: 200 }),
+  });
+  const messy = "  Line one.\r\n\r\n\r\n\r\nLine two,   spaced.  ";
+  const response = await handler(new Request(deskReply, {
+    method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ id: ownTicket.id, action: "reply", body: messy }),
+  }));
+  assert.equal(response.status, 200);
+
+  const stored = db.inserts.find((row) => row.table === "support_ticket_messages").row.body;
+  assert.equal(stored, "Line one.\n\nLine two,   spaced.");
+  const outbox = db.inserts.find((row) => row.table === "support_email_outbox").row.body;
+  assert.ok(outbox.includes(stored), "the email carries the stored text");
+  assert.doesNotMatch(outbox, /\r/);
+});
+
+test("a desk reply to a closed ticket clears the close stamps", async () => {
+  const { handler, db } = ticketFunction({
+    admin: true,
+    ticketRow: { ...ownTicket, status: "closed" },
+  });
+  const response = await handler(replyRequest());
+  assert.equal(response.status, 200);
+  const update = db.updates.filter((row) => row.table === "support_tickets").at(-1);
+  assert.equal(update.row.status, "waiting_on_customer");
+  assert.equal(update.row.closed_at, null, "a ticket cannot be closed and awaiting the customer");
+  assert.equal(update.row.resolved_at, null);
+});
+
+test("a long thread shows its newest turns, oldest first", async () => {
+  // Descending, the way the query asks for it: the newest 500 messages.
+  const newestFirst = [
+    { id: "m3", author_role: "agent", body: "third", internal: false, created_at: "2026-12-07T12:00:00.000Z" },
+    { id: "m2", author_role: "customer", body: "second", internal: false, created_at: "2026-12-07T11:00:00.000Z" },
+    { id: "m1", author_role: "customer", body: "first", internal: false, created_at: "2026-12-07T10:00:00.000Z" },
+  ];
+  const { handler, db } = ticketFunction({
+    ticketRow: ownTicket,
+    tickets: { support_ticket_messages: newestFirst },
+  });
+  const response = await handler(new Request(
+    `https://example.invalid/functions/v1/support-ticket?id=${ownTicket.id}&scope=org`,
+  ));
+  const payload = await response.json();
+  assert.deepEqual(payload.messages.map((message) => message.body), ["first", "second", "third"]);
+
+  const query = db.calls.filter((call) => call.table === "support_ticket_messages").at(-1);
+  const order = query.filters.find((filter) => filter[0] === "order");
+  assert.equal(order[1], "created_at");
+  assert.equal(
+    order[2].ascending,
+    false,
+    "asking for the oldest 500 silently stops showing new replies",
+  );
+  assert.equal(payload.messages_truncated, false);
+});
+
+test("a thread longer than the limit keeps the newest turns and says so", async () => {
+  const many = Array.from({ length: 501 }, (_, index) => ({
+    id: `m${index}`,
+    author_role: index % 2 === 0 ? "customer" : "agent",
+    body: `message ${index}`,
+    internal: false,
+    created_at: new Date(Date.UTC(2026, 11, 7, 12, 0, 0) - index * 60_000).toISOString(),
+  }));
+  const { handler } = ticketFunction({
+    ticketRow: ownTicket,
+    tickets: { support_ticket_messages: many },
+  });
+  const payload = await (await handler(new Request(
+    `https://example.invalid/functions/v1/support-ticket?id=${ownTicket.id}&scope=org`,
+  ))).json();
+
+  assert.equal(payload.messages.length, 500);
+  assert.equal(payload.messages_truncated, true);
+  assert.equal(payload.messages[0].body, "message 499", "the oldest kept turn comes first");
+  assert.equal(payload.messages.at(-1).body, "message 0", "the newest turn is still there");
+  assert.equal(
+    payload.messages.some((message) => message.body === "message 500"),
+    false,
+    "the oldest turn is the one that was dropped",
+  );
+});
+
+test("reading a thread reports the read cursor it just set", async () => {
+  const { handler, db } = ticketFunction({ admin: true, ticketRow: ownTicket });
+  const response = await handler(new Request(
+    `https://example.invalid/functions/v1/support-ticket?id=${ownTicket.id}&scope=desk`,
+  ));
+  const payload = await response.json();
+  const update = db.updates.find((row) => row.table === "support_tickets" && "desk_read_at" in row.row);
+  assert.ok(update, "the thread is marked read");
+  assert.equal(payload.ticket.desk_read_at, update.row.desk_read_at);
+});
+
+test("the reply limit is one firm-wide count, not a list of ticket ids", async () => {
+  const seed = (count) => Array.from({ length: count }, (_, index) => ({
+    id: `m${index}`, author_role: "customer", body: "message", internal: false,
+  }));
+
+  const busy = ticketFunction({
+    ticketRow: ownTicket,
+    tickets: { support_ticket_messages: seed(60) },
+  });
+  const refused = await busy.handler(new Request(
+    "https://example.invalid/functions/v1/support-ticket?scope=org",
+    {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ id: ownTicket.id, action: "reply", body: "Any news on this?" }),
+    },
+  ));
+  assert.equal(refused.status, 429);
+  assert.equal(busy.db.inserts.length, 0);
+
+  const countQuery = busy.db.calls.find((call) => call.table === "support_ticket_messages");
+  assert.ok(
+    countQuery.filters.some((filter) => filter[0] === "eq" &&
+      filter[1] === "support_tickets.org_id" && filter[2] === "org-A"),
+    "the firm filter is applied to the embedded ticket",
+  );
+  assert.equal(
+    countQuery.filters.some((filter) => filter[0] === "in"),
+    false,
+    "no list of ids in the URL, so the count cannot silently fail",
+  );
+
+  const roomy = ticketFunction({
+    ticketRow: ownTicket,
+    tickets: { support_ticket_messages: seed(59) },
+    env: configuredEnv,
+    fetchImpl: async () => new Response("{}", { status: 200 }),
+  });
+  const allowed = await roomy.handler(new Request(
+    "https://example.invalid/functions/v1/support-ticket?scope=org",
+    {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ id: ownTicket.id, action: "reply", body: "Any news on this?" }),
+    },
+  ));
+  assert.equal(allowed.status, 200);
+});
+
+test("an unreadable reply limit refuses the reply instead of allowing it", async () => {
+  const { handler, db } = ticketFunction({
+    ticketRow: ownTicket,
+    options: {
+      selectError: (table) => (table === "support_ticket_messages" ? { message: "boom" } : null),
+    },
+  });
+  const response = await handler(new Request(
+    "https://example.invalid/functions/v1/support-ticket?scope=org",
+    {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ id: ownTicket.id, action: "reply", body: "Any news on this?" }),
+    },
+  ));
+  assert.equal(response.status, 500);
+  assert.equal(db.inserts.length, 0, "no message is stored behind an unknown limit");
+});
+
+test("the customer never sees which operator a ticket is assigned to", async () => {
+  const inboxRow = {
+    ...ownTicket,
+    org_name: "Sharma & Co",
+    assigned_email: "ops@example.com",
+    last_body: "Please rebuild.",
+    last_message_at: "2026-12-07T11:00:00.000Z",
+  };
+  const list = ticketsFunction({ tables: { support_ticket_inbox: [inboxRow] } });
+  const payload = await (await list.handler(new Request(
+    "https://example.invalid/functions/v1/support-tickets?scope=org",
+  ))).json();
+  assert.equal(payload.tickets[0].assigned_email, "");
+
+  const thread = ticketFunction({
+    ticketRow: { ...ownTicket, assigned_email: "ops@example.com" },
+  });
+  const detail = await (await thread.handler(new Request(
+    `https://example.invalid/functions/v1/support-ticket?id=${ownTicket.id}&scope=org`,
+  ))).json();
+  assert.equal(detail.ticket.assigned_email, "");
+
+  const desk = ticketsFunction({ admin: true, tables: { support_ticket_inbox: [inboxRow] } });
+  const deskPayload = await (await desk.handler(new Request(
+    "https://example.invalid/functions/v1/support-tickets?scope=desk",
+  ))).json();
+  assert.equal(deskPayload.tickets[0].assigned_email, "ops@example.com");
+});
+
+test("an unknown assignee filter is refused, not quietly ignored", async () => {
+  const { handler } = ticketsFunction();
+  const response = await handler(new Request(
+    "https://example.invalid/functions/v1/support-tickets?scope=org&assigned=someone",
+  ));
+  assert.equal(response.status, 400);
+});
+
+test("the mine filter matches the assignee whatever its capitalisation", async () => {
+  const { handler, db } = ticketsFunction({ admin: true });
+  await handler(new Request(
+    "https://example.invalid/functions/v1/support-tickets?scope=desk&assigned=me",
+  ));
+  const inbox = db.calls.filter((call) => call.table === "support_ticket_inbox");
+  for (const call of inbox) {
+    assert.deepEqual(
+      call.filters.find((filter) => filter[1] === "assigned_email"),
+      ["ilike", "assigned_email", "ca@sharma.example"],
+    );
+  }
+});
+
+test("search text is quoted and carries no wildcards", async () => {
+  const { handler, db } = ticketsFunction();
+  await handler(new Request(
+    "https://example.invalid/functions/v1/support-tickets?scope=org&q=" +
+      encodeURIComponent("SR_100%,(x)"),
+  ));
+  const inbox = db.calls.find((call) => call.table === "support_ticket_inbox");
+  const expression = inbox.filters.find((filter) => filter[0] === "or")[1];
+  assert.equal(
+    expression,
+    'subject.ilike."%SR 100 x%",reference.ilike."%SR 100 x%",org_name.ilike."%SR 100 x%"',
+  );
+});
+
+test("a ticket whose first message could not be saved is taken back out", async () => {
+  const { handler, db } = ticketsFunction({
+    options: {
+      insertError: (table) => (table === "support_ticket_messages" ? { message: "constraint" } : null),
+    },
+  });
+  const response = await handler(new Request(
+    "https://example.invalid/functions/v1/support-tickets",
+    {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        subject: "Invoice not read", body: "The August invoice came back empty.",
+        category: "documents", consent: true,
+      }),
+    },
+  ));
+  assert.equal(response.status, 500);
+  assert.equal(db.inserts.filter((row) => row.table === "support_tickets").length, 1);
+  assert.equal(db.deletes.length, 1, "the empty thread is removed again");
+  assert.equal(db.deletes[0].table, "support_tickets");
+  assert.equal(
+    db.inserts.filter((row) => row.table === "support_email_outbox").length,
+    0,
+    "the desk is not emailed about a ticket that does not exist",
+  );
+});
+
+test("support-mail accepts the exact secret and nothing close to it", async () => {
+  const handler = loadFunction("supabase/functions/support-mail/index.ts", {
+    "../_shared/auth.ts": {
+      describeCaller: async () => ({ supabase: {}, user: customer, admin: false }),
+      serviceClient: () => fakeDb({ support_email_outbox: [] }),
+    },
+    "../_shared/cors.ts": cors,
+    "../_shared/mailer.ts": mailer,
+  }, {}, (name) => (name === "SUPPORT_MAIL_SECRET" ? "s3cret-token" : undefined));
+
+  const call = (authorization) => handler(new Request(
+    "https://example.invalid/functions/v1/support-mail",
+    { method: "POST", headers: authorization ? { Authorization: authorization } : {} },
+  ));
+  assert.equal((await call("Bearer s3cret-token")).status, 200);
+  assert.equal((await call("Bearer s3cret-toke")).status, 403);
+  assert.equal((await call("Bearer S3CRET-TOKEN")).status, 403);
+  assert.equal((await call("")).status, 403);
+});
+
+test("a close that changes nothing still reports the delivery shape the desk reads", async () => {
+  const { handler } = ticketFunction({
+    admin: true,
+    ticketRow: { ...ownTicket, status: "closed" },
+  });
+  const payload = await (await handler(new Request(deskReply, {
+    method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ id: ownTicket.id, action: "close" }),
+  }))).json();
+  assert.equal(payload.status, "closed");
+  assert.equal(payload.email.state, "none");
+  assert.equal(payload.email_queued, false);
+});
+
+test("a reference collision is retried instead of failing the customer", async () => {
+  let ticketInserts = 0;
+  const { handler, db } = ticketsFunction({
+    uuids: [
+      "aaaaaaaa-1111-4222-8333-444444444444",
+      "bbbbbbbb-1111-4222-8333-444444444444",
+    ],
+    options: {
+      insertError: (table) => {
+        if (table !== "support_tickets") return null;
+        ticketInserts += 1;
+        return ticketInserts === 1
+          ? { code: "23505", message: "duplicate key value violates unique constraint" }
+          : null;
+      },
+    },
+  });
+  const response = await handler(new Request(
+    "https://example.invalid/functions/v1/support-tickets",
+    {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        subject: "Invoice not read",
+        body: "The August invoice came back empty.",
+        category: "documents",
+        consent: true,
+      }),
+    },
+  ));
+  assert.equal(response.status, 201, "a taken reference is retried, not a 500");
+  const payload = await response.json();
+  assert.equal(payload.reference, "SR-BBBBBBBB");
+  assert.equal(payload.ticket.id, "bbbbbbbb-1111-4222-8333-444444444444");
+
+  const stored = db.inserts.filter((row) => row.table === "support_tickets");
+  assert.equal(stored.length, 1);
+  assert.equal(stored[0].row.reference, "SR-BBBBBBBB");
+  assert.equal(
+    db.inserts.find((row) => row.table === "support_ticket_messages").row.ticket_id,
+    "bbbbbbbb-1111-4222-8333-444444444444",
+    "the message points at the ticket that was actually created",
+  );
+});
+
+test("a second collision is reported, not swallowed", async () => {
+  const { handler, db } = ticketsFunction({
+    uuids: [
+      "aaaaaaaa-1111-4222-8333-444444444444",
+      "bbbbbbbb-1111-4222-8333-444444444444",
+    ],
+    options: {
+      insertError: (table) =>
+        table === "support_tickets" ? { code: "23505", message: "duplicate key value" } : null,
+    },
+  });
+  const response = await handler(new Request(
+    "https://example.invalid/functions/v1/support-tickets",
+    {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        subject: "Invoice not read",
+        body: "The August invoice came back empty.",
+        category: "documents",
+        consent: true,
+      }),
+    },
+  ));
+  assert.equal(response.status, 500);
+  assert.equal(db.inserts.length, 0);
+  assert.equal(db.deletes.length, 0, "nothing was created, so nothing is removed");
 });
