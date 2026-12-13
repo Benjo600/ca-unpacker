@@ -54,6 +54,8 @@ def preview_file(
     password: str = "",
     sheet: str = "",
     formatted: bool = True,
+    *,
+    evidence_identity: tuple[int, str] | None = None,
 ) -> dict:
     """Build one preview payload for a stored file.
 
@@ -61,9 +63,13 @@ def preview_file(
     call only and is never stored; `sheet`, `formatted` drive XLSX and JSON
     views.
     """
-    loaded = _load_records(file_id)
+    loaded = _load_records(file_id, evidence_identity=evidence_identity)
     if loaded is None:
-        return _fail("File was not found.", "missing")
+        message = (
+            "This finding no longer points to a retained source in this period."
+            if evidence_identity is not None else "File was not found."
+        )
+        return _fail(message, "missing")
     record, path = loaded
     if not path.is_file():
         return _fail("The stored source file is missing.", "missing")
@@ -78,7 +84,7 @@ def preview_file(
         "suffix": suffix,
         "size": path.stat().st_size,
         "preview_type": "unsupported",
-        "can_open_external": True,
+        "can_open_external": evidence_identity is None,
     }
 
     try:
@@ -121,12 +127,20 @@ def source_file_path(file_id: int) -> Path | None:
     return path if path.is_file() else None
 
 
-def _load_records(file_id: int) -> tuple[dict, Path] | None:
+def _load_records(
+    file_id: int, *, evidence_identity: tuple[int, str] | None = None
+) -> tuple[dict, Path] | None:
     session = get_session()
     try:
         row = session.get(StoredFile, int(file_id))
         if row is None or not row.storage_key:
             return None
+        if evidence_identity is not None:
+            # The ID can outlive a report or be reused. Resolve the exact
+            # catalog record, never a name or path from the finding.
+            period_id, digest = evidence_identity
+            if row.period_id != period_id or (row.content_sha256 or "").lower() != digest:
+                return None
         record = {
             "name": row.original_name,
             "kind": row.override_kind or row.detected_kind or "unknown",

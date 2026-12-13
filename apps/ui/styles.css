@@ -2403,6 +2403,11 @@ button.ghost:disabled:hover { background: transparent; }
   left: 2px;
 }
 
+.preflight-source-button {
+  margin-inline-start: 8px;
+  vertical-align: baseline;
+}
+
 .preview {
   margin: 0 0 20px;
 }
