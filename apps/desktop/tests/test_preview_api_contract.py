@@ -144,6 +144,30 @@ class DesktopPreviewApiContractTests(unittest.TestCase):
         self.assertEqual(result["reason"], "missing")
         self.assertNotIn("text", result)
 
+    def test_evidence_preview_rejects_a_damaged_retained_copy(self) -> None:
+        from apps.desktop.app import DesktopApi
+        from apps.engine.db import StoredFile, get_session
+        from apps.engine.library import resolve_storage_key
+
+        original = self.inbox / "source.txt"
+        original.write_bytes(b"fixture source")
+        file_id = self._store(original)
+        digest = hashlib.sha256(original.read_bytes()).hexdigest()
+        api = DesktopApi()
+        self.assertTrue(api.get_period_desk(self.period["id"])["ok"])
+        self.assertTrue(api.get_evidence_source_preview(self.period["id"], file_id, digest)["ok"])
+
+        with get_session() as session:
+            retained = resolve_storage_key(session.get(StoredFile, file_id).storage_key)
+        retained.write_bytes(b"fixture s0urce")  # Same size, different bytes.
+        result = api.get_evidence_source_preview(self.period["id"], file_id, digest)
+        self.assertFalse(result["ok"], result)
+        self.assertEqual(result["reason"], "source_changed")
+        self.assertNotIn("text", result)
+
+        retained.write_bytes(b"fixture source")
+        self.assertTrue(api.get_evidence_source_preview(self.period["id"], file_id, digest)["ok"])
+
     def test_preview_api_reports_unknown_file(self) -> None:
         from apps.desktop.app import DesktopApi
 

@@ -74,6 +74,20 @@ def preview_file(
     if not path.is_file():
         return _fail("The stored source file is missing.", "missing")
 
+    if evidence_identity is not None:
+        from apps.engine.canonical import hash_file
+
+        try:
+            if path.stat().st_size != record["size"] or hash_file(path) != evidence_identity[1]:
+                return _fail(
+                    "The retained copy no longer matches the source recorded for this finding.",
+                    "source_changed",
+                )
+        except FileNotFoundError:
+            return _fail("The stored source file is missing.", "missing")
+        except OSError:
+            return _fail("The retained source could not be verified.", "unreadable")
+
     suffix = path.suffix.lower()
     base = {
         "ok": True,
@@ -145,6 +159,7 @@ def _load_records(
             "name": row.original_name,
             "kind": row.override_kind or row.detected_kind or "unknown",
             "storage_key": row.storage_key,
+            "size": row.size,
         }
     finally:
         session.close()
