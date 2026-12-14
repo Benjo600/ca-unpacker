@@ -1464,17 +1464,22 @@ def _write_gstr_upload_files(
         dest.write_text(json.dumps(payload, indent=2), encoding="utf-8")
         prepared.append((key, dest, trace))
 
+    export_ids: dict[str, str] = {}
     if prepared:
         # Register only after all payloads and the sidecar are on disk. If the
         # sidecar fails, the existing publication seal drops all unlisted files
         # from this staging directory without touching earlier packs.
         evidence = Path(dest_dir) / GSTR_EVIDENCE_NAME
-        write_gstr_evidence(evidence, prepared, source_refs or [])
-        outputs.append(_simple_out("gstr_export_evidence", evidence.name, evidence, len(prepared)))
+        evidence_id, export_ids = write_gstr_evidence(evidence, prepared, source_refs or [])
+        evidence_output = _simple_out("gstr_export_evidence", evidence.name, evidence, len(prepared))
+        evidence_output["export_id"] = evidence_id
+        outputs.append(evidence_output)
         block["evidence_file"] = evidence.name
 
     for key, dest, _trace in prepared:
-        outputs.append(_simple_out(key, dest.name, dest, rows_in_file))
+        output = _simple_out(key, dest.name, dest, rows_in_file)
+        output["export_id"] = export_ids[key]
+        outputs.append(output)
         block["files"][key] = {
             "status": "written",
             "file": dest.name,

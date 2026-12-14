@@ -199,7 +199,7 @@ class GstrEvidencePackTests(unittest.TestCase):
         from apps.engine.dump import ingest_paths, start_job
         from apps.engine.firm import save_firm
         from apps.engine.periods import create_period
-        from apps.engine.pipeline import get_period_pack
+        from apps.engine.pipeline import get_period_pack, list_pack_versions, parse_period, restore_pack_version
         from apps.engine.tests.test_gstr_json import CLIENT_GSTIN, TALLY_PACK_XML
 
         with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, {"LOCALAPPDATA": tmp}):
@@ -224,7 +224,16 @@ class GstrEvidencePackTests(unittest.TestCase):
                 evidence_text = outputs["gstr_export_evidence"].read_text(encoding="utf-8")
                 self.assertNotIn("Tally_Sales_A.xml", evidence_text)
                 self.assertNotIn("SAL-NO-RATE", evidence_text)
-                exports = {item["format"]: item for item in json.loads(evidence_text)["exports"]}
+                evidence = json.loads(evidence_text)
+                exports = {item["format"]: item for item in evidence["exports"]}
+                expected_ids = {
+                    "gstr_export_evidence": evidence["evidence_id"],
+                    **{key: item["export_id"] for key, item in exports.items()},
+                }
+                actual_ids = {out["key"]: out.get("export_id") for out in pack["outputs"]}
+                self.assertEqual({key: actual_ids[key] for key in expected_ids}, expected_ids)
+                self.assertEqual(len(set(expected_ids.values())), 3)
+                self.assertTrue(all(UUID(value).version == 4 for value in expected_ids.values()))
                 with get_session() as session:
                     stored = {
                         row.id: row.content_sha256
@@ -276,6 +285,24 @@ class GstrEvidencePackTests(unittest.TestCase):
                         self.assertEqual(stored[row[2].value], row[3].value)
                 finally:
                     workbook.close()
+
+                # A rebuild names new artifacts, even when the eligible data
+                # and the exact portal payload bytes are unchanged. Restoring
+                # the first pack brings those artifacts and their IDs back.
+                old_json = {key: outputs[key].read_bytes() for key in exports}
+                parse_period(period["id"])
+                rebuilt = {out["key"]: out for out in get_period_pack(period["id"])["outputs"]}
+                self.assertTrue(set(expected_ids.values()).isdisjoint(
+                    rebuilt[key]["export_id"] for key in expected_ids
+                ))
+                self.assertEqual({key: Path(rebuilt[key]["path"]).read_bytes() for key in exports}, old_json)
+
+                version = list_pack_versions(period["id"])[0]
+                restore_pack_version(period["id"], version["id"])
+                restored = {out["key"]: out for out in get_period_pack(period["id"])["outputs"]}
+                self.assertEqual({key: restored[key]["export_id"] for key in expected_ids}, expected_ids)
+                self.assertEqual({key: Path(restored[key]["path"]).read_bytes() for key in exports}, old_json)
+                self.assertEqual(Path(restored["gstr_export_evidence"]["path"]).read_text(encoding="utf-8"), evidence_text)
             finally:
                 reset_engine()
 
