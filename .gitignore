@@ -52,3 +52,7 @@ tmp[0-9a-z]*/
 # The React design track is developed and tracked on feat/react-ui. main keeps
 # an apps/ui-react/ ignore so a stray 'git add -A' cannot pull it into a product
 # commit; this branch is the exception and must be able to add its sources.
+
+# Durable-runner lock files are per-machine and must never be committed.
+docs/TASK-QUEUE*.lock
+
