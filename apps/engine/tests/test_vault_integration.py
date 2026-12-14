@@ -7,6 +7,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[3]
 if str(ROOT) not in sys.path:
@@ -49,8 +50,8 @@ class VaultParseIntegrationTests(unittest.TestCase):
             period_id = None
             original_name = "invoice.pdf"
 
-        pipeline.get_file_password = lambda file_id: None
-        rows, meta = pipeline._dispatch_stored(Stored(), self.stored, "invoice")
+        with mock.patch.object(pipeline, "get_file_password", return_value=None):
+            rows, meta = pipeline._dispatch_stored(Stored(), self.stored, "invoice")
         self.assertTrue(rows, "no rows parsed from the encrypted document")
         self.assertEqual(meta.get("record_count") or len(rows), len(rows))
         # The encrypted file is unchanged by reading it.
@@ -67,8 +68,8 @@ class VaultParseIntegrationTests(unittest.TestCase):
             period_id = None
             original_name = "invoice.pdf"
 
-        pipeline.get_file_password = lambda file_id: None
-        rows, _meta = pipeline._dispatch_stored(Stored(), self.stored, "invoice")
+        with mock.patch.object(pipeline, "get_file_password", return_value=None):
+            rows, _meta = pipeline._dispatch_stored(Stored(), self.stored, "invoice")
         self.assertTrue(rows)
 
 
