@@ -5063,7 +5063,7 @@ async function chooseZipImport(paths, api, periodId) {
   const options = dialog.querySelector(".zip-import-options");
   const groups = [];
   let rowsRendered = 0;
-  let accepted = false, done = false;
+  let accepted = false, done = false, filesListed = false;
   const confirmed = new Promise(resolve => dialog.addEventListener("close", () => {
     done = true;
     resolve(accepted);
@@ -5072,7 +5072,8 @@ async function chooseZipImport(paths, api, periodId) {
   const refresh = () => {
     const count = groups.reduce((n, group) => n + selected(group).length, 0);
     const tooMany = groups.some(group => selected(group).length > group.result.max_selected);
-    submit.disabled = tooMany || (count + ordinary.length) === 0;
+    submit.disabled = !filesListed || tooMany || (count + ordinary.length) === 0;
+    if (!filesListed) return;
     status.textContent = tooMany
       ? "Too many files selected in one ZIP. Untick some files before importing."
       : count + " ZIP files selected" + (ordinary.length ? " · " + ordinary.length + " other items included" : "");
@@ -5107,6 +5108,7 @@ async function chooseZipImport(paths, api, periodId) {
       groups.push({ path, result, boxes });
       options.append(field);
     }
+    filesListed = true;
     refresh();
     if (!(await confirmed) || !viewingPeriod(periodId)) return null;
     const choices = groups.map(group => ({
