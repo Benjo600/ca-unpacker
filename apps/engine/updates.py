@@ -62,6 +62,10 @@ _TIMEOUT_MESSAGE = (
     "offline and your files are not affected. Try again when you have an "
     "internet connection."
 )
+_INVALID_RESPONSE_MESSAGE = (
+    "The update service returned an unexpected response. CA Unpacker keeps "
+    "working and your files are not affected. Try checking again."
+)
 _FAILED_TITLE = "Could not check for updates"
 _CANCELLED_MESSAGE = "Update download cancelled."
 _VERSION_RE = re.compile(r"^[0-9]+\.[0-9]+\.[0-9]+$")
@@ -242,8 +246,11 @@ def parse_latest_release(payload: Any) -> ReleaseManifest | None:
 
     if not isinstance(payload, dict):
         raise ValueError("Update response is not an object.")
-    if payload.get("update_available") is not True:
+    available = payload.get("update_available")
+    if available is False:
         return None
+    if available is not True:
+        raise ValueError("Update response is missing a valid availability flag.")
     release = payload.get("release")
     if not isinstance(release, dict):
         raise ValueError("Update response is missing release details.")
@@ -529,7 +536,7 @@ def check_for_update(force: bool = False) -> UpdateState:
     try:
         manifest = parse_latest_release(payload)
     except ValueError:
-        return _fallback_state(cache, _TRANSIENT_MESSAGE, checked_at)
+        return _unreachable_state(cache, _INVALID_RESPONSE_MESSAGE, checked_at)
 
     save_update_cache(
         {

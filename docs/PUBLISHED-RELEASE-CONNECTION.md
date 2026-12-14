@@ -18,7 +18,9 @@
    while open and online. It offers the update instead of silently installing
    it. Checks do not interrupt a download, installation, or a build awaiting
    installation. Customers who are offline see the offer on their next
-   successful check.
+   successful check. Only an explicit “no newer release” response is cached as
+   a successful check. If a reply cannot be read, the app keeps a previously
+   verified update offer or shows a retryable error instead of “up to date”.
 
 ## Staging before production
 
