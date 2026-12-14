@@ -12,6 +12,7 @@
   <link rel="stylesheet" href="react-recon.css" />
 <link rel="stylesheet" href="support-bot.css" />
   <link rel="stylesheet" href="skin/studio.css" />
+  <link rel="stylesheet" href="glossary.css" />
   <style>
     /* First-paint shell. Inline on purpose: the window must be branded before
        styles.css is even parsed, so this never depends on another file. The
@@ -368,6 +369,7 @@
         </div>
         <p class="desk-nav-context" id="desk-context" aria-live="polite">Clients</p>
         <div class="desk-nav-right">
+          <button type="button" id="glossary-launcher" class="chat-launcher" aria-haspopup="dialog" aria-controls="glossary-dialog">Glossary</button>
           <!-- The support launcher lives in the bar, not floating over the work
                surface: a fixed pill in the corner covered the last row of
                whatever list was on screen. -->
@@ -901,6 +903,22 @@
     </div>
   </aside>
 
+  <dialog id="glossary-dialog" class="modal-card" aria-labelledby="glossary-title">
+    <div class="glossary-head">
+      <div><h1 id="glossary-title">Glossary</h1><p>Look up accounting and app terms in plain English.</p></div>
+      <button id="glossary-close" type="button" class="ghost">Close</button>
+    </div>
+    <div class="glossary-filter">
+      <label for="glossary-search">Find a term</label>
+      <input id="glossary-search" type="search" placeholder="Try OCR, reconciliation, or sync" autocomplete="off" />
+      <div class="glossary-feedback">
+        <span id="glossary-count" aria-live="polite"></span>
+        <button id="glossary-clear" type="button" class="ghost" hidden>Clear search</button>
+      </div>
+    </div>
+    <div id="glossary-results" aria-label="Glossary results" tabindex="0"></div>
+  </dialog>
+
   <dialog id="support-summary" class="modal-card support-dialog" aria-labelledby="support-title">
     <h1 id="support-title">Support summary</h1>
     <p>Review and copy this if you choose to share it with support. It includes the app version and update status, not financial files, file paths, names, or logs. Nothing is sent automatically.</p>
@@ -1190,6 +1208,7 @@
   <script src="clients-view.js" defer></script>
   <script src="reports-view.js" defer></script>
   <script src="support-bot.js" defer></script>
+  <script src="glossary.js" defer></script>
   <script src="react-recon.js" defer></script>
   <script src="boot.js" defer></script>
   <script src="default-profession.js" defer></script>
