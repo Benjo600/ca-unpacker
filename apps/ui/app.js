@@ -337,6 +337,7 @@ function showPane(name) {
   paneClients.classList.toggle("hidden", name !== "clients");
   panePeriods.classList.toggle("hidden", name !== "periods");
   paneDump.classList.toggle("hidden", name !== "dump");
+  if (name !== "dump" && previewFile?.evidenceSource) closeFilePreview();
   if (paneDashboard) paneDashboard.classList.toggle("hidden", name !== "dashboard");
   if (paneRecon) paneRecon.classList.toggle("hidden", name !== "recon");
   if (paneReports) paneReports.classList.toggle("hidden", name !== "reports");
@@ -2253,6 +2254,7 @@ function renderInterruptedImport(periodId, available) {
 
 async function openPeriod(periodId, { onlyIfViewing = false } = {}) {
   if (onlyIfViewing && !viewingPeriod(periodId)) return;
+  if (previewFile?.evidenceSource && previewFile.evidenceSource.periodId !== periodId) closeFilePreview();
   const request = onlyIfViewing ? periodRequest : ++periodRequest;
   showError(dumpErrorEl, "");
   setSkippedNotice([]);
@@ -2415,7 +2417,8 @@ function renderPack(pack) {
   }
   if (preflightApi) {
     for (const issue of preflightApi.visibleIssues(pack)) {
-      packFilesEl.append(preflightLine(issue, preflightApi));
+      const sourcePeriod = pack.historical || pack.rebuild_required ? null : pack.period_id;
+      packFilesEl.append(preflightLine(issue, preflightApi, sourcePeriod));
     }
     if (blocked && (pack.outputs || []).length) {
       const note = document.createElement("p");
@@ -2486,7 +2489,7 @@ function renderPack(pack) {
   renderRecon(pack);
 }
 
-function preflightLine(issue, preflightApi) {
+function preflightLine(issue, preflightApi, periodId = null) {
   const line = document.createElement("p");
   line.className = "pack-preflight-line";
   const chip = document.createElement("span");
@@ -2505,6 +2508,25 @@ function preflightLine(issue, preflightApi) {
       const item = document.createElement("span");
       item.className = "pack-preflight-sample";
       item.textContent = preflightApi.sampleText([sample]);
+      const id = sample?.workspace_file_id;
+      const digest = sample?.source_content_sha256;
+      if (Number.isSafeInteger(periodId) && periodId > 0 && Number.isSafeInteger(id) && id > 0
+          && typeof digest === "string" && /^[a-f0-9]{64}$/i.test(digest)) {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.className = "text-btn preflight-source-button";
+        button.textContent = `Preview original · #${id}`;
+        button.setAttribute("aria-label", `Preview original: ${sample.file || "source document"} (file ${id})`);
+        button.addEventListener("click", () => {
+          if (!viewingPeriod(periodId)) return;
+          openFilePreview({
+            id,
+            original_name: sample.file,
+            evidenceSource: { periodId, digest },
+          }, 1, button);
+        });
+        item.append(button);
+      }
       list.append(item);
     }
     text.append(list);
@@ -4620,6 +4642,7 @@ function openFilePreview(file, page = 1, reviewButton = null) {
   previewTitleEl.textContent = file.original_name || file.filename || "File";
   previewMetaEl.textContent = "";
   previewPaneEl.classList.remove("hidden");
+  document.getElementById("preview-external")?.classList.toggle("hidden", Boolean(file.evidenceSource));
   if (reviewButton) document.getElementById("preview-close")?.focus();
   loadFilePreview();
 }
@@ -4657,7 +4680,9 @@ function renderPreviewLoading() {
 async function loadFilePreview() {
   if (!previewFile) return;
   const api = desktopApi();
-  if (!api || !api.get_file_preview) {
+  const evidence = previewFile.evidenceSource;
+  if (evidence && !viewingPeriod(evidence.periodId)) return;
+  if (!api || (evidence ? !api.get_evidence_source_preview : !api.get_file_preview)) {
     renderPreviewError("Update the app to preview files here.");
     return;
   }
@@ -4665,18 +4690,15 @@ async function loadFilePreview() {
   const seq = ++previewSeq;
   renderPreviewLoading();
   let result;
+  const options = [previewPage, previewPassword, previewSheet, previewFormatted];
   try {
-    result = await api.get_file_preview(
-      fileId,
-      previewPage,
-      previewPassword,
-      previewSheet,
-      previewFormatted
-    );
+    result = evidence
+      ? await api.get_evidence_source_preview(evidence.periodId, fileId, evidence.digest, ...options)
+      : await api.get_file_preview(fileId, ...options);
   } catch {
     result = { ok: false, error: "Could not open this file." };
   }
-  if (seq !== previewSeq) return;
+  if (seq !== previewSeq || (evidence && !viewingPeriod(evidence.periodId))) return;
   if (!result || !result.ok) {
     if (result && result.reason === "password_required") {
       renderPreviewPassword(result.error);
@@ -4902,13 +4924,15 @@ function renderPreviewArchive(result) {
 function renderPreviewUnsupported(result) {
   const note = previewElement("p", "preview-message");
   note.append(previewElement("strong", null, "No preview for this file type."));
-  note.append(document.createTextNode(result.note || "Open it in its own program to read it."));
+  note.append(document.createTextNode(result.note || (previewFile?.evidenceSource
+    ? "This source cannot be shown in the preview pane."
+    : "Open it in its own program to read it.")));
   previewBodyEl.append(note);
 }
 
 async function openSourceFile(file) {
   const api = desktopApi();
-  if (!api || !api.open_source_file || !file) return;
+  if (!api || !api.open_source_file || !file || file.evidenceSource) return;
   const fileId = file.id || file.file_id;
   let result;
   try {

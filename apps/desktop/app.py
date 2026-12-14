@@ -2466,6 +2466,38 @@ class DesktopApi:
         except Exception:  # noqa: BLE001 - the pane needs a message, not a traceback
             return {"ok": False, "error": "Could not open that file.", "reason": "unreadable"}
 
+    def get_evidence_source_preview(
+        self,
+        period_id: int,
+        file_id: int,
+        source_sha256: str,
+        page: int = 1,
+        password: str = "",
+        sheet: str = "",
+        formatted: bool = True,
+    ) -> dict:
+        """Preview only the retained catalog identity named by a finding."""
+        if (
+            type(period_id) is not int or period_id <= 0
+            or type(file_id) is not int or file_id <= 0
+            or not isinstance(source_sha256, str)
+            or not re.fullmatch(r"[0-9a-fA-F]{64}", source_sha256)
+        ):
+            return {"ok": False, "error": "This finding has no verified source reference.", "reason": "missing"}
+        if period_id != self._current_period_id:
+            return {"ok": False, "error": "Open this period again before previewing its source.", "reason": "missing"}
+        try:
+            return build_preview(
+                file_id,
+                int(page or 1),
+                str(password or ""),
+                str(sheet or ""),
+                bool(formatted),
+                evidence_identity=(period_id, source_sha256.lower()),
+            )
+        except Exception:  # noqa: BLE001 - the pane needs a message, not a traceback
+            return {"ok": False, "error": "Could not open the retained source.", "reason": "unreadable"}
+
     def open_source_file(self, file_id: int) -> dict:
         try:
             path = source_file_path(int(file_id))
