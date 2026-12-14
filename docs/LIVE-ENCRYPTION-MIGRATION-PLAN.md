@@ -135,7 +135,41 @@ clear instructions, no silent data loss.
 4. Confirm exports stay plaintext for now, with E-07 warning work still open.
 5. Confirm performance acceptance once measured on 400 files.
 
-## 11. Proof results — disposable dataset, 14 December 2026
+## 12. 400-document batch (measured, disposable)
+
+A disposable library imported 400 generated statement files with import encryption
+enabled (quota bypassed for the harness only):
+
+| Measure | Result |
+|---|---|
+| Documents | 400 |
+| Total size | 1.14 MB |
+| Import time | 39.16 s |
+| Rate | 10.2 documents/s |
+| Stored rows | 400 |
+| Encrypted at rest | 400 |
+| Missing storage key | 0 |
+| Plaintext bytes left in the library | 0 |
+| Outcome | done, no duplicates, nothing blocked |
+
+The batch is small in bytes and dominated by per-file overhead (copy, hash,
+classify, encrypt, verify), so 10 documents/s is the honest number for many
+small files, not a throughput claim for large ones. A separate 20 MB file round
+trip measured 0.22 s earlier.
+
+## 13. Remaining before any real-library migration
+
+1. Recovery-key screen inside the application.
+2. Fresh Windows profile recovery run.
+3. Packaged Windows end-to-end verification (installer, worker, previews,
+   snapshots, recovery).
+4. Export warnings/protection (E-07).
+5. Live catalogue/library migration readiness (import, parse, preview and
+   snapshots are covered; reconciliation and the packaged workflow are not yet
+   proven with encryption enabled end to end).
+6. Phase 6 final security verification.
+
+## 14. Proof results — disposable dataset, 14 December 2026
 
 Run on a throwaway library under a temporary `LOCALAPPDATA`, using the
 repository's synthetic documents. **No customer library was touched and the
