@@ -165,8 +165,8 @@ def export_recovery(passphrase: str) -> bytes:
     return MAGIC + b"RECOVR\0\0" + salt + nonce + AESGCM(derived).encrypt(nonce, payload, b"recovery")
 
 
-def import_recovery(passphrase: str, blob: bytes) -> dict:
-    """Replace the local keyring from a recovery export after checking it."""
+def open_recovery(passphrase: str, blob: bytes) -> dict:
+    """Decode a recovery export without installing it or writing anything."""
     from cryptography.hazmat.primitives import hashes
     from cryptography.hazmat.primitives.ciphers.aead import AESGCM
     from cryptography.hazmat.primitives.kdf.pbkdf2 import PBKDF2HMAC
@@ -186,6 +186,21 @@ def import_recovery(passphrase: str, blob: bytes) -> dict:
     data = json.loads(payload.decode("utf-8"))
     if not isinstance(data, dict) or not data.get("keys"):
         raise CryptoError("The recovery file is damaged.")
+    return data
+
+
+def verify_recovery(passphrase: str, blob: bytes) -> dict:
+    """Prove the export opens and carries the current key. Writes nothing."""
+    data = open_recovery(passphrase, blob)
+    current = keyring()["current"]
+    if current not in data["keys"]:
+        raise CryptoError("The recovery file does not contain the current key.")
+    return {"keys": sorted(data["keys"]), "current": current}
+
+
+def import_recovery(passphrase: str, blob: bytes) -> dict:
+    """Replace the local keyring from a recovery export after checking it."""
+    data = open_recovery(passphrase, blob)
     _save_raw(data)
     return {"keys": sorted(data["keys"]), "current": data["current"]}
 
@@ -198,5 +213,7 @@ __all__ = [
     "export_recovery",
     "import_recovery",
     "keyring",
+    "open_recovery",
     "rotate",
+    "verify_recovery",
 ]

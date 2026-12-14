@@ -1,0 +1,172 @@
+# Live encryption migration — design and risk plan
+
+Design only. No code has been changed for this plan. Branch `darshan-branch`,
+HEAD `797ee30`, verified against origin. Main untouched.
+
+## 1. What is stored today
+
+| Item | Location | Current state |
+|---|---|---|
+| Imported documents | `%LOCALAPPDATA%\CAUnpacker\files\...` via `files`, `storage_key` | Plaintext copy of the original |
+| Catalogue | `CAUnpacker\app.db` (SQLite, WAL) | Plaintext, including client name, GSTIN, `files.original_name`, `extracted_rows.payload_json` (all financial fields) |
+| Previews and crops | `CAUnpacker\cache\previews`, `cache\crops` | Plaintext PNG/JPG of client pages |
+| Pack snapshots | `CAUnpacker\packs\...` (safety snapshots) | Plaintext copies of exports |
+| Exports | User-chosen folder | Plaintext by design |
+| Backups | Chosen folder | **Already encrypted** (Phase 5) |
+| Keys | `CAUnpacker\keys\library.key` | AES keyring, DPAPI-wrapped, rotation + passphrase recovery |
+
+## 2. Goal and honest limit
+
+Goal: a stolen disk, copied library folder or support pull yields no readable
+client document, page image or catalogue row. Limit: while the app is signed in
+and running, decrypted bytes exist in memory and briefly in app-private staging.
+Encryption at rest is not protection against a process running as that user.
+
+## 3. Key architecture
+
+- Reuse the Phase 5 keyring (AES-256, DPAPI-wrapped, rotation, recovery export).
+  Add `data_key_id` to every encrypted artefact so rotation is safe.
+- Every file blob: magic `CAENC1` + `FILESEG1`, key id, per-file random nonce,
+  segment index as AAD, plaintext length and SHA-256 inside the header so
+  integrity is checked before use.
+- The catalogue uses the same key id; SQLCipher derives its key from the ring.
+- **Migration is blocked until a recovery export has been saved.** Losing the
+  Windows profile without it means the library is unreadable. This is the main
+  operational risk and must be an explicit user step, not a dialog nobody reads.
+
+## 4. File encryption and read paths
+
+- Encrypt on import at the point where the verified copy is written, so the
+  plaintext never lands in the library.
+- Reads decrypt **only** into app-private staging (`private_staging`), never
+  system temp; staging is deleted after parse/preview. The parser sandbox
+  already works this way.
+- Keep `files.size` as the plaintext size; hash the plaintext on read to verify.
+- Journal table `encryption_journal(storage_key, state, plaintext_sha256,
+  key_id, updated_at)` drives a resumable migration: `pending → encrypted →
+  verified → original_removed`.
+
+## 5. Catalogue encryption
+
+**Chosen: whole-database encryption with SQLCipher** through
+`sqlcipher3-wheels`. Verified today: wheels exist for both the local Python
+3.11 and the shipped Python 3.13 on Windows (`cp311`/`cp313 win_amd64`). This
+keeps every existing query, index and reconciliation path unchanged, which is
+the only option that does not risk silent behaviour changes.
+
+Migration uses `sqlcipher_export()` into `app.db.enc`, verifies row counts and
+spot-checked payloads, then swaps atomically. The plaintext `app.db` is kept as
+`app.db.premaintenance` until two successful launches and a verified backup.
+WAL and `synchronous=NORMAL` stay. Downgrade to a build without SQLCipher must
+refuse with a clear message rather than open a broken file.
+
+Fallback if the SQLCipher bundle fails on the build machine: field-level
+encryption of `clients.name`, `clients.gstin`, `files.original_name`,
+`extracted_rows.payload_json` with a blind index for name search. This is more
+code and more behaviour change; it is the fallback, not the plan.
+
+## 6. Previews, OCR, parsing, reconciliation, backups
+
+- Previews/crops encrypted at write and decrypted in memory for display.
+- OCR intermediates stay in private staging and are removed; nothing new on disk.
+- Parsing already receives a decrypted copy in staging through the sandbox.
+- Reconciliation reads `payload_json` from the DB, so it is covered by the
+  database encryption; no algorithm change.
+- Backups already encrypt the library; after migration they must record that the
+  source was encrypted and restore must produce a working encrypted library.
+- Exports remain plaintext (separate decision E-07) and keep the warning work
+  outstanding.
+
+## 7. Migration sequence (resumable, reversible)
+
+0. **Preflight**: app closed (single-writer lock), free space ≥ 1.3× library,
+   encrypted backup created **and verified**, recovery export saved, manifest
+   written.
+1. **Files**: encrypt each blob to a temp name, decrypt-verify the hash, fsync,
+   rename into place, mark `verified`, then remove the plaintext. Interruption
+   at any step resumes from the journal; a plaintext original is never removed
+   before its encrypted copy is verified.
+2. **Derived data**: re-encrypt previews/crops; prune anything stale.
+3. **Catalogue last**: export to SQLCipher, verify counts and sample rows, swap,
+   keep the plaintext file aside.
+4. **Post-checks**: open with the app, import one test document, build one pack,
+   run one reconciliation on a copy.
+5. **Cleanup**: after two clean launches, delete the plaintext DB copy and
+   journal entries, then take a fresh verified backup.
+
+**Rollback**: before step 5, `app.db.premaintenance` plus plaintext originals in
+the encrypted backup restore the previous state. After step 5, rollback is from
+the pre-migration backup only — which is why it is verified before anything is
+touched. A failed key check puts the app in read-only "repair" mode: no writes,
+clear instructions, no silent data loss.
+
+## 8. Tests required
+
+1. Encrypt/decrypt round trip, wrong key, tampered header, truncated segment.
+2. Migration interrupted after each journal state; resume completes; no data
+   loss; no duplicate rows.
+3. Original removed only after verified copy; failure path keeps it.
+4. Catalogue migration: row counts equal, sample payloads identical, search and
+   reconciliation unchanged, WAL behaves.
+5. Restart after migration; second launch; downgrade refusal.
+6. Backup created before migration restores to a working encrypted library.
+7. Wrong recovery key refused; correct recovery key restores on a fresh profile.
+8. Unicode and 100 MB document; 400-file batch timing recorded.
+9. Full regression plus the existing 1,973-test suite.
+
+## 9. Risks
+
+| Risk | Mitigation |
+|---|---|
+| Data loss mid-migration | Journal, verify-before-delete, pre-migration verified backup |
+| Key loss or profile reset | Mandatory recovery export before migration |
+| SQLCipher bundling in PyInstaller | Build and cold-start test on Windows before rollout; fallback design ready |
+| Performance (encrypt/decrypt per file) | Measure import of 400 files; accept a stated budget |
+| Support burden and downgrade | Version gate with a clear refusal message; documented recovery |
+| Backup contains pre-migration key | Key is in the DPAPI keyring; recovery export is separate and required |
+
+## 10. Decisions needed before implementation
+
+1. Approve **SQLCipher** as the catalogue approach (or choose the field-level
+   fallback).
+2. Approve **mandatory recovery-key export** before migration starts.
+3. Confirm the plaintext-DB retention (two clean launches) and that deleting it
+   afterwards is acceptable.
+4. Confirm exports stay plaintext for now, with E-07 warning work still open.
+5. Confirm performance acceptance once measured on 400 files.
+
+## 11. Proof results — disposable dataset, 14 December 2026
+
+Run on a throwaway library under a temporary `LOCALAPPDATA`, using the
+repository's synthetic documents. **No customer library was touched and the
+migration is not wired into import, parse, preview or export yet.**
+
+`apps/engine/tests/test_vault_migration.py` — 10 tests, all passing:
+
+| Proof | Result |
+|---|---|
+| File encrypt → verify → replace → restore | plaintext restored byte-identical |
+| Failure during verification | original left untouched, no half-replaced file |
+| Interrupted run with a leftover temp file | resumed, temp replaced cleanly |
+| Re-running on an encrypted file | re-verified from the journal, no double work |
+| Different keyring | decryption refused |
+| Recovery export | verified without writing; wrong passphrase refused |
+| Database migration | 3 tables / 15 rows, counts and row digests equal; plaintext SQLite cannot open the result |
+| Plaintext cleanup | refused without a journal record; allowed after parity |
+| 20 MB file round trip | **0.22 s** (~90 MB/s) |
+| 8 small documents encrypted + verified | **0.27 s** (~30 docs/s, per-file overhead dominant) |
+
+Command-line gate (`scripts/migrate_library.py`) on the same disposable library:
+a verified backup plus a verified recovery key allowed a dry run that listed the
+file and changed nothing; a wrong passphrase stopped before any change.
+
+### What is deliberately not done yet
+
+1. **Runtime wiring.** Import still writes plaintext; parse, preview and
+   reconciliation still expect a plaintext path. Until that is switched and
+   tested, migrating a live library would make it unreadable.
+2. **No real library migrated**, and none should be until the wiring, the full
+   regression suite and a fresh-profile recovery test pass.
+3. Large-batch timing (400 files) is not yet measured; only the figures above.
+4. The planned mandatory-recovery-key UI step is a CLI gate here, not a screen.
+
