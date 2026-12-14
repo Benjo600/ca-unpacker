@@ -87,8 +87,14 @@ and export warnings/protection (E-07).
 
 ### Recovery-key screen checkpoint
 
-- 19 new engine/bridge tests: export, verification, restore, wrong passphrase,
-  cancellation, key identifiers only.
-- Full suite: **2023 passed, 0 failed, 10 skipped, 255 subtests**.
-- Produced by the first watched headless run, verified and committed under
-  supervision because the run stopped before committing.
+- 20 new tests: 10 engine (`test_recovery_key.py`), 9 desktop bridge
+  (`test_recovery_api.py`) and 1 UI script (`recovery.test.js`). They cover
+  export, verification, restore, rotation merge, different-library refusal,
+  wrong passphrase, damaged and oversized files, cancellation, provenance and
+  key identifiers only.
+- Full suite: **2023 passed, 0 failed, 10 skipped, 255 subtests**, run as the
+  desktop suite plus three engine chunks on the final tree; all 23 UI node
+  test files pass.
+- The screen was previewed in Edge at desktop size in dark and light themes.
+  Ben still needs to click through it on a Windows PC; a real second Windows
+  profile recovery run is also outstanding.

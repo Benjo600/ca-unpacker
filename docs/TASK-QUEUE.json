@@ -77,11 +77,10 @@
       "commit": "9120727",
       "pushed": true,
       "exit_code": 0,
-      "blocked_reason": "no commit",
       "log_tail": "## The Problem\nThe recovery-key screen is built, and its engine, desktop bridge, and UI tests pass. The full application test suite is still running to confirm nothing else broke.\n\n## The Solution\nOnce the full suite finishes, I will record the result, commit the work on the working branch, and update the task queue.\n",
       "verified": {
         "full_suite": "2023 passed, 0 failed, 10 skipped, 255 subtests",
-        "new_tests": 19
+        "new_tests": 20
       }
     },
     {
