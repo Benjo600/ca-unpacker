@@ -69,7 +69,8 @@ test("Escape/cancel never starts an import; ordinary files bypass the chooser", 
 });
 
 test("the native file picker and File Explorer drop both call the same intake", () => {
-  const picker = source.slice(source.indexOf('addFilesBtn.addEventListener("click"'), source.indexOf('addFolderBtn.addEventListener("click"'));
+  const picker = source.slice(source.indexOf("async function pickFilesForPeriod"), source.indexOf('addFolderBtn.addEventListener("click"'));
+  assert.match(picker, /addFilesBtn\.addEventListener\("click", \(\) => pickFilesForPeriod\(currentPeriod\?\.id\)\)/);
   const drop = source.slice(source.indexOf("async function handleDumpDrop"), source.indexOf("const wipeModal"));
   assert.match(picker, /pick_files\(\)[\s\S]*startDump\(picked.paths, periodId\)/);
   assert.match(drop, /pathsFromDropEvent\(event\)[\s\S]*startDump\(paths, periodId\)/);
