@@ -54,6 +54,8 @@ def preview_file(
     password: str = "",
     sheet: str = "",
     formatted: bool = True,
+    *,
+    evidence_identity: tuple[int, str] | None = None,
 ) -> dict:
     """Build one preview payload, decrypting an encrypted source into staging.
 
@@ -61,9 +63,13 @@ def preview_file(
     app-private staging for this call and removed afterwards, on success or
     failure. A plaintext source is used as it is.
     """
-    loaded = _load_records(file_id)
+    loaded = _load_records(file_id, evidence_identity=evidence_identity)
     if loaded is None:
-        return _fail("File was not found.", "missing")
+        message = (
+            "This finding no longer points to a retained source in this period."
+            if evidence_identity is not None else "File was not found."
+        )
+        return _fail(message, "missing")
     record, path = loaded
     if not path.is_file():
         return _fail("The stored source file is missing.", "missing")
@@ -72,9 +78,28 @@ def preview_file(
 
     try:
         with vault_access.readable(path) as preview_path:
+            # Evidence findings verify the readable source, which is the same
+            # byte stream the preview renders: the stored original for a
+            # plaintext file, or the temporary decrypted copy for a vault file.
+            if evidence_identity is not None:
+                from apps.engine.canonical import hash_file
+
+                try:
+                    if (
+                        preview_path.stat().st_size != record["size"]
+                        or hash_file(preview_path) != evidence_identity[1]
+                    ):
+                        return _fail(
+                            "The retained copy no longer matches the source recorded for this finding.",
+                            "source_changed",
+                        )
+                except FileNotFoundError:
+                    return _fail("The stored source file is missing.", "missing")
+                except OSError:
+                    return _fail("The retained source could not be verified.", "unreadable")
             return _preview_loaded(
                 record, preview_path, file_id, page=page, password=password,
-                sheet=sheet, formatted=formatted,
+                sheet=sheet, formatted=formatted, evidence_identity=evidence_identity,
             )
     except Exception as exc:
         # Wrong key, corrupted ciphertext, or staging failure: one honest
@@ -91,6 +116,8 @@ def _preview_loaded(
     password: str = "",
     sheet: str = "",
     formatted: bool = True,
+    *,
+    evidence_identity: tuple[int, str] | None = None,
 ) -> dict:
     if not path.is_file():
         return _fail("The stored source file is missing.", "missing")
@@ -105,7 +132,7 @@ def _preview_loaded(
         "suffix": suffix,
         "size": path.stat().st_size,
         "preview_type": "unsupported",
-        "can_open_external": True,
+        "can_open_external": evidence_identity is None,
     }
 
     try:
@@ -148,16 +175,25 @@ def source_file_path(file_id: int) -> Path | None:
     return path if path.is_file() else None
 
 
-def _load_records(file_id: int) -> tuple[dict, Path] | None:
+def _load_records(
+    file_id: int, *, evidence_identity: tuple[int, str] | None = None
+) -> tuple[dict, Path] | None:
     session = get_session()
     try:
         row = session.get(StoredFile, int(file_id))
         if row is None or not row.storage_key:
             return None
+        if evidence_identity is not None:
+            # The ID can outlive a report or be reused. Resolve the exact
+            # catalog record, never a name or path from the finding.
+            period_id, digest = evidence_identity
+            if row.period_id != period_id or (row.content_sha256 or "").lower() != digest:
+                return None
         record = {
             "name": row.original_name,
             "kind": row.override_kind or row.detected_kind or "unknown",
             "storage_key": row.storage_key,
+            "size": row.size,
         }
     finally:
         session.close()

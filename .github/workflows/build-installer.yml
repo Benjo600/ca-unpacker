@@ -92,6 +92,7 @@ jobs:
         run: choco install innosetup -y --no-progress
 
       - name: Build installer
+        id: inno
         shell: pwsh
         run: |
           $iscc = @(
@@ -102,6 +103,7 @@ jobs:
           & $iscc "/DAppVersion=$($env:CI_VERSION)" installer\ca-unpacker.iss
           if ($LASTEXITCODE -ne 0) { throw "Inno Setup failed" }
           if (-not (Test-Path dist\CAUnpacker-Setup.exe)) { throw "Setup exe missing after build" }
+          "compiler=$iscc" >> $env:GITHUB_OUTPUT
         env:
           CI_VERSION: ${{ steps.version.outputs.version }}
 
@@ -115,3 +117,12 @@ jobs:
           "Unsigned candidate bytes: $size" >> $env:GITHUB_STEP_SUMMARY
           "Unsigned candidate SHA-256: $digest" >> $env:GITHUB_STEP_SUMMARY
           "Candidate was not uploaded, signed or released." >> $env:GITHUB_STEP_SUMMARY
+          $receipt = python installer/build_receipt.py --version "$env:CI_VERSION" --compiler "$env:INNO_COMPILER" --candidate $path
+          if ($LASTEXITCODE -ne 0) { throw "Could not record unsigned build inputs" }
+          '### Build inputs for comparison' >> $env:GITHUB_STEP_SUMMARY
+          '```json' >> $env:GITHUB_STEP_SUMMARY
+          $receipt >> $env:GITHUB_STEP_SUMMARY
+          '```' >> $env:GITHUB_STEP_SUMMARY
+        env:
+          CI_VERSION: ${{ steps.version.outputs.version }}
+          INNO_COMPILER: ${{ steps.inno.outputs.compiler }}

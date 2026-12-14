@@ -1,0 +1,52 @@
+/* Practice Desk tokens: same contrast and controls as the rest of the app. */
+#glossary-launcher { flex: 0 0 auto; }
+#glossary-dialog {
+  width: min(680px, calc(100vw - 24px));
+  max-height: min(780px, calc(100dvh - 32px));
+  padding: 0;
+  overflow: hidden;
+  color: var(--color-text);
+  background: var(--color-surface);
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-lg, 12px);
+}
+#glossary-dialog[open] {
+  display: grid;
+  grid-template-rows: auto auto minmax(0, 1fr);
+}
+#glossary-dialog [hidden] { display: none !important; }
+#glossary-dialog::backdrop { background: rgba(0, 0, 0, 0.64); }
+.glossary-head {
+  display: flex; justify-content: space-between; align-items: start;
+  gap: 16px; padding: 20px 22px 12px;
+}
+.glossary-head h1 { margin: 0; font-size: 1.45rem; }
+.glossary-head p { margin: 5px 0 0; color: var(--color-text-secondary); }
+#glossary-close { min-width: 66px; }
+.glossary-filter { padding: 0 22px 12px; border-bottom: 1px solid var(--color-border); }
+.glossary-filter label { display: block; margin: 0 0 5px; font-weight: 600; }
+.glossary-filter input {
+  display: block; width: 100%; min-height: 36px;
+  box-sizing: border-box; border: 1px solid var(--color-border-strong);
+}
+.glossary-feedback {
+  display: flex; justify-content: space-between; align-items: center;
+  min-height: 30px; color: var(--color-text-secondary); font-size: 0.86rem;
+}
+#glossary-clear { padding: 3px 8px; }
+#glossary-results { overflow: auto; overscroll-behavior: contain; padding: 0 22px 16px; }
+#glossary-results section h2 {
+  margin: 16px 0 4px; font-size: 1rem; color: var(--color-text);
+}
+#glossary-results dl { margin: 0; }
+#glossary-results dl > div {
+  display: grid; grid-template-columns: minmax(126px, 34%) minmax(0, 1fr);
+  gap: 14px; padding: 9px 0; border-bottom: 1px solid var(--color-border);
+}
+#glossary-results dt { font-weight: 650; }
+#glossary-results dd { margin: 0; line-height: 1.45; color: var(--color-text-secondary); }
+@media (max-width: 560px) {
+  .glossary-head, .glossary-filter, #glossary-results { padding-inline: 14px; }
+  #glossary-results dl > div { display: block; }
+  #glossary-results dd { margin-top: 4px; }
+}

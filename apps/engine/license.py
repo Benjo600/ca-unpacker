@@ -3,7 +3,7 @@ from __future__ import annotations
 import hashlib
 import os
 import sys
-from datetime import date
+from datetime import date, datetime, timezone
 
 from apps.engine.settings import load_settings, save_settings
 
@@ -99,7 +99,7 @@ def get_license_status(today: date | None = None) -> dict:
             "file_limit": limit,
             "files_used": used,
             "files_remaining": remaining,
-            "month": _month_key(today),
+            "month": state.get("usage_month") or datetime.now(timezone.utc).strftime("%Y-%m"),
             "activated": True,
             "auth_mode": "supabase",
             "signed_in": True,

@@ -162,10 +162,10 @@ def get_job(job_id: int) -> dict | None:
     return read(job_id)
 
 
-def ingest_paths(job_id: int, paths: list[str]) -> dict:
+def ingest_paths(job_id: int, paths: list[str], *, zip_selections=None) -> dict:
     from apps.engine.dump import ingest_paths as run
 
-    return run(job_id, paths)
+    return run(job_id, paths, zip_selections=zip_selections) if zip_selections else run(job_id, paths)
 
 
 def list_period_files(period_id: int) -> list[dict]:
@@ -2205,7 +2205,20 @@ class DesktopApi:
             session.close()
         return {"ok": True}
 
-    def start_dump(self, period_id: int, paths: list[str]) -> dict:
+    def list_zip_import_members(self, path: str) -> dict:
+        from apps.engine.archives import zip_members
+
+        if not isinstance(path, str) or Path(path).suffix.lower() != ".zip":
+            return {"ok": False, "error": "Choose a ZIP file."}
+        refusal = self._refuse_unpicked([path], "ZIP files")
+        if refusal:
+            return refusal
+        try:
+            return {"ok": True, **zip_members(Path(self._normalise_path(path)))}
+        except ValueError as exc:
+            return {"ok": False, "error": str(exc)}
+
+    def start_dump(self, period_id: int, paths: list[str], zip_selections=None) -> dict:
         blocked = self._integrity_refusal()
         if blocked:
             return blocked
@@ -2218,11 +2231,37 @@ class DesktopApi:
             return refusal
         if not paths:
             return {"ok": False, "error": "No files or folders were chosen."}
+        selections = {}
+        if zip_selections is not None:
+            from apps.engine.archives import MAX_ARCHIVE_ENTRIES, MAX_ARCHIVE_HEADERS
+
+            supplied = {self._normalise_path(path) for path in paths}
+            if not isinstance(zip_selections, list) or len(zip_selections) > len(supplied):
+                return {"ok": False, "error": "Choose the ZIP files again."}
+            for choice in zip_selections:
+                if not isinstance(choice, dict):
+                    return {"ok": False, "error": "Choose the ZIP files again."}
+                path, snapshot, members = choice.get("path"), choice.get("snapshot"), choice.get("members")
+                if (not isinstance(path, str) or Path(path).suffix.lower() != ".zip"
+                        or not isinstance(snapshot, str) or not 1 <= len(snapshot) <= 150
+                        or not isinstance(members, list) or not 1 <= len(members) <= MAX_ARCHIVE_ENTRIES
+                        or any(type(i) is not int or not 0 <= i < MAX_ARCHIVE_HEADERS for i in members)
+                        or len(members) != len(set(members))):
+                    return {"ok": False, "error": "Choose the ZIP files again."}
+                key = self._normalise_path(path)
+                if key not in supplied or key in selections:
+                    return {"ok": False, "error": "Choose the ZIP files again."}
+                selections[key] = {"snapshot": snapshot, "members": members}
         try:
             # The worker walks folders, expands archives, and charges quota
             # against the actual count. Never run those disk operations twice.
             assert_can_ingest(0)
-            job = _admit_job(int(period_id), lambda job_id: ingest_paths(job_id, paths))
+            def run(job_id):
+                if selections:
+                    return ingest_paths(job_id, paths, zip_selections=selections)
+                return ingest_paths(job_id, paths)
+
+            job = _admit_job(int(period_id), run)
         except ValueError as exc:
             return {"ok": False, "error": str(exc)}
         # Remembered here (not in the worker) so the folder is offered again
@@ -2601,6 +2640,38 @@ class DesktopApi:
             return {"ok": False, "error": "Could not open that file.", "reason": "unreadable"}
         except Exception:  # noqa: BLE001 - the pane needs a message, not a traceback
             return {"ok": False, "error": "Could not open that file.", "reason": "unreadable"}
+
+    def get_evidence_source_preview(
+        self,
+        period_id: int,
+        file_id: int,
+        source_sha256: str,
+        page: int = 1,
+        password: str = "",
+        sheet: str = "",
+        formatted: bool = True,
+    ) -> dict:
+        """Preview only the retained catalog identity named by a finding."""
+        if (
+            type(period_id) is not int or period_id <= 0
+            or type(file_id) is not int or file_id <= 0
+            or not isinstance(source_sha256, str)
+            or not re.fullmatch(r"[0-9a-fA-F]{64}", source_sha256)
+        ):
+            return {"ok": False, "error": "This finding has no verified source reference.", "reason": "missing"}
+        if period_id != self._current_period_id:
+            return {"ok": False, "error": "Open this period again before previewing its source.", "reason": "missing"}
+        try:
+            return build_preview(
+                file_id,
+                int(page or 1),
+                str(password or ""),
+                str(sheet or ""),
+                bool(formatted),
+                evidence_identity=(period_id, source_sha256.lower()),
+            )
+        except Exception:  # noqa: BLE001 - the pane needs a message, not a traceback
+            return {"ok": False, "error": "Could not open the retained source.", "reason": "unreadable"}
 
     def open_source_file(self, file_id: int) -> dict:
         try:

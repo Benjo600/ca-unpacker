@@ -1,39 +1,45 @@
-# Update pipeline — how a push reaches every installed app
+# How a reviewed Windows update reaches an installed app
 
-![update flow](update-flow.svg)
+A push to GitHub does **not** send an update to customers. The installer
+workflow tests the code and, on eligible main runs, builds an unsigned
+candidate and records its digest. It does not upload an installer, tag a
+release, sign anything, or publish to customers.
 
-```mermaid
-flowchart TB
-    P["You or Darshan push to GitHub<br/>feat: = new feature · fix: = existing feature update · anything else = small update"]
-    P --> CI{"GitHub Actions<br/>build-installer workflow"}
-    CI -->|push is docs/web/landing only| SKIP["No build, no noise"]
-    CI -->|"code changed"| BUILD["Bump version to 0.11.<run number><br/>PyInstaller app + updater helper<br/>Inno Setup one-file installer"]
-    BUILD --> REL["Publish prerelease v0.11.X on GitHub Releases<br/>body carries the exact size + sha256"]
-    REL --> TAB["Admin dashboard — New features tab:<br/>Auto-built installers ready to test"]
-    TAB --> TEST["Install the build on a machine<br/>and try one real job"]
-    TEST -->|not good| BAD["Skip this build — CI<br/>publishes a better one next push"]
-    TEST -->|good| DRAFT['Create release draft' button<br/>version, url, size, sha256 and notes pre-filled]
-    DRAFT --> PUB2["Publish — second confirmation,<br/>withdraws the previous release"]
-    PUB2 --> POPUP["Every signed-in app pops:<br/>NEW UPDATE AVAILABLE"]
-    POPUP --> NOW["Install now: download → verify size + sha256 twice<br/>→ silent install → reopen, still signed in"]
-    POPUP --> LATER["Later: stays away until the<br/>app is closed and reopened"<br/>]
-    BAD -.->|next push| P
-```
+1. Build from the reviewed source and follow the
+   [installer signing and publishing gate](verified-installer-release.md).
+   Verify a signed installer on clean Windows and record its exact version,
+   size, SHA-256 and verified publisher before making it available.
+2. On a dedicated staging project, enter the immutable reviewed asset in
+   **Admin → Releases**. A draft is not an update offer. Publishing on
+   staging allows the customer dashboard and an older installed app there to
+   see the same active version. See [published release connection](PUBLISHED-RELEASE-CONNECTION.md).
+3. A signed-in installed app offers the update after a successful check. A
+   customer chooses when to install; the helper rechecks the asset before
+   launching it. Updating or withdrawing a staging offer does not modify
+   production, and withdrawal does not downgrade a copy that already
+   installed it.
 
-## Roles
+## Verify an interrupted update on staging
 
-| Step | Who | Where |
-| --- | --- | --- |
-| Push feature/fix commits | you + Darshan | GitHub `main` (or branches, then merged) |
-| Build installer | GitHub Actions (automatic) | `.github/workflows/build-installer.yml` |
-| Test the build | founder | a Windows machine with the previous version |
-| Publish the release | founder | dashboard `/admin/releases` |
-| Receive the update | every signed-in customer | desktop app, `Install now` / `Later` |
+Use a clean Windows VM snapshot, an older signed app, a reviewed signed
+upgrade, and a synthetic account. Create a sample client pack before testing
+and record its known row count, saved evidence and export checksum.
 
-## Safety rails
+- Start downloading the approved release. Cancel it, or separately interrupt
+  the network before it finishes. The current app should remain open and
+  the sample pack should still open.
+- Restore the connection. In the account panel, retry and download without
+  choosing **Install now** in the popup. The verified download should wait
+  for a new install choice rather than reusing the old one.
+- Choose Install for the approved update and check that the app restarts on
+  the expected version. Reopen the same sample pack and verify retained rows,
+  source evidence and the original export. Record Windows version, exact
+  app and installer versions, signed digest, and each result.
+- Restore the VM snapshot between scenarios. If the installed upgrade itself
+  fails, preserve its logs and don't claim recovery or rollback from a
+  cancelled-download test.
 
-- The app refuses downloads whose **size or SHA-256** does not match the release record — verified again inside the update helper just before installing.
-- Only HTTPS links on `github.com` / `objects.githubusercontent.com` / `github-releases.githubusercontent.com` are accepted.
-- Prereleases on GitHub never install anywhere: installed apps only take versions **published in the Supabase control plane**.
-- Publishing withdraws the previous release automatically, so exactly one is live.
-- Mandatory releases (a flagged draft) drop the `Later` button and pause new imports until installed; existing packs stay open.
+The local UI tests check consent and retry using synthetic states. They do
+not prove that a real network interruption or installer failure preserves
+customer data. Keep the signed Windows/staging verification open until the
+above checks have run.

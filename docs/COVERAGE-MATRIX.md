@@ -104,7 +104,7 @@ sample of that shape exists.
 | GSTR-2B | Tested | `parsers/gstr.py`; `test_gstr_json.py` |
 | GSTR-1 | Tested | Same file, `kind="gstr_1"` |
 | GSTR-3B | Tested | Same file, `kind="gstr_3b"`. Carries section 3.1(a) outward taxable supplies net of credit notes only; exempt/nil and reverse-charge rows are **not** invented — a sale with a taxable value but no stated tax is excluded with a reason, counted separately as "maybe exempt or reverse charge" in the report, and named there so the CA can confirm it |
-| GST upload lineage | Tested locally | The unchanged GSTR-1 and GSTR-3B upload files ship beside `GSTR_Export_Evidence.json`, not for upload. The sidecar stores per-export UUIDs, SHA-256 of the exact file bytes and contributing source references without source paths. Coverage includes synthetic Tally intake through SQLite and pack publication (`test_gstr_export_evidence.py`), not portal acceptance. |
+| GST upload lineage | Tested locally | The unchanged GSTR-1 and GSTR-3B upload files ship beside `GSTR_Export_Evidence.json`, not for upload. The sidecar stores per-export UUIDs, SHA-256 of the exact file bytes and contributing source references without source paths. The pack output list exposes the same IDs for the sidecar and both upload files without changing their bytes. Coverage includes synthetic Tally intake through SQLite and pack publication (`test_gstr_export_evidence.py`), not portal acceptance. |
 | File Review duplicate numbering | Tested locally | Repeated supplier/document numbers are review prompts, not deletion instructions. GSTR-2B bills, portal notes, and identified debit notes are checked separately; only the matching input rows are referenced. No register, reconciliation total, or portal payload is changed (`test_file_review.py`). |
 | Period workbook source references | Tested locally | File Review checklist and GST Cannot Include sheets add an Evidence Sources tab with local catalog file IDs and recorded intake digests, without external file links. GST exclusions retain exact extractor order. File Review cross-checks retain exact comparison input rows and gap boundary transactions where recorded; missing mappings are explicit rather than inferred. Other workbooks are unchanged (`test_file_review.py`, `test_gstr_export_evidence.py`). |
 | Bank and reconciliation workbook source references | Tested locally | Bank Statement Cleaned adds exact catalog refs and compact parser-ordinal ranges after review filtering; inferred rows are expressly not printed evidence. Master Reconciliation Grid adds exact Books/GSTR-2B contributors and any unconfirmed bank-hint candidate for the Grid and Unmatched worksheets. Existing data sheets are unchanged (`test_pack_integrity.py`, `test_stage8_gate.py`). |
@@ -225,7 +225,7 @@ sample of that shape exists.
 | 22 | Financial statement extraction | Not implemented | BS/P&L not parsed |
 | 23 | Data validation | Tested | GSTIN checksum, HSN rate, invoice math, balance check; a repeated invoice number is flagged `duplicate_invoice` on the repeated register rows (the same count the pre-flight report states), and a CGST+SGST split on a supply between two different GSTIN states is flagged `interstate_cgst_sgst` (advisory: the tax heads are never rewritten). `preflight.py:flag_register_rows`, `test_pack_output_quality.py` |
 | 24 | Error detection | Tested | Preflight + file review, plain-language reasons |
-| 25 | Missing-field detection | Tested | `file_review.py`, preflight issues |
+| 25 | Missing-field detection | Tested | `file_review.py`, preflight issues. Live Preflight samples with both a catalog ID and an intake digest can open the same-period record in the in-app source pane only when the retained bytes still match the intake digest; older, historical or unlinked samples stay plain text. Covered by desktop bridge and JS tests, not a packaged Windows check. |
 | 26 | Data normalisation | Tested | Dates and text read and normalised in `canonical.py` (`test_canonical.py`, `test_folder_health.py`); a comma decimal separator is not handled |
 | 27 | Excel export | Tested | `pack/*_xlsx.py`. Column widths are sized from the text Excel actually draws for the value and its number format, so a rupee amount with its suffix cannot render as `#####` and a long file or sheet name cannot bleed into the next column (`pack/formatting.py:render_cell_text`, `pack/style.py:set_widths`). Money keeps Indian lakh/crore grouping at three tiers and a negative prints with a literal minus before the symbol (`-₹1,68,372.50`); the tiering was measured against Excel 16, which rejects a fourth section and adds the minus itself (`pack/formatting.py:INR_MONEY_FORMAT`, `test_pack_output_quality.py:MoneyFormatTests`). Every workbook of one pack prints one local `generated` stamp, the same moment `pack_summary.json` records (`timestamps.py`, `test_pack_output_quality.py`). Pack folders are `<client>/<period>`, numbered only when another period already holds that name; a period still stored under the old numbered name (for example `Jul 2026 (8)`) takes the clean name back on its next pack, and only when that folder is free or holds nothing but this app's own outputs (`test_settings.py`). |
 | 28 | CSV export | Not implemented | No CSV writer; reconciliation exports are Excel + PDF |
@@ -288,6 +288,12 @@ Bulk intake limits and regression coverage: [Bulk import boundaries](BULK-IMPORT
 ## Evidence review v1
 
 See [the review rules and coverage](evidence-review-rules.md). The client follow-up queue surfaces private, source-linked observations after a pack is built. This is not a statutory rules engine or an ITR submission check.
+
+## Desktop terminology help
+
+| Feature | Status | Evidence / limit |
+|---|---|---|
+| Searchable glossary | Tested (web UI) | Desktop toolbar → Glossary. Search 16 local definitions by label, abbreviation, or meaning. No account lookup, document access, network or changes to review results. Covered by `apps/ui/tests/glossary.test.js`; packaged Windows verification remains separate. |
 
 ## 13. Security controls
 

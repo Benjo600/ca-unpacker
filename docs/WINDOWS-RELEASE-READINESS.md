@@ -20,9 +20,10 @@ the installed engine when available. The bank tests check amounts, missing
 rows, and evidence-backed totals on known statements. Do not commit a real
 client's files or export the workstation's live library as evidence.
 
-For a packaged Windows smoke test, import a separate anonymized set: a native
-bank statement, password-protected native PDF and scan, a clear phone photo,
-and a deliberately unreadable scan. Record per file: known row count, wrong
+For a packaged Windows smoke test, generate the
+[synthetic import kit](WINDOWS-IMPORT-SMOKE-KIT.md): a native bank statement,
+password-protected native PDF and scan, a clear photo, and a deliberately
+unreadable scan. Record per file: known row count, wrong
 amounts, missed rows, source evidence that opens, whether poor images were held
 out, and whether opening + credits - debits agrees with stated closing. No known
 wrong figures or skipped rows may pass silently. Verify warning text is visible
@@ -48,3 +49,15 @@ Windows version, artifact version/hash, and OCR engine alongside the result.
   as a pilot switch.
 - Record results for all the above before promoting. Local fixture success is
   not a clean-Windows installer, update, or rollback result.
+
+## Compare two unsigned builds
+
+The local batch script writes `dist/CAUnpacker-Build-Receipt.json`. The CI build
+job puts the same receipt format in its run summary without uploading an EXE.
+Compare the source commit separately, then compare the app version, Python and
+platform, resolved package versions, Inno compiler fingerprint, and recipe-file
+fingerprints before comparing candidate bytes. CI computes an app version from
+its run number, so a local build with a different version is not a byte-for-byte
+reproduction test. The receipt covers selected inputs, not the full Windows
+image or installed compiler files. It is neither a signature nor proof of a
+reproducible build; keep signing and clean-machine verification separate.

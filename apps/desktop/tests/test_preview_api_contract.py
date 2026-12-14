@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import os
 import shutil
 import tempfile
@@ -59,6 +60,7 @@ class DesktopPreviewApiContractTests(unittest.TestCase):
                 original_name=source.name,
                 size=source.stat().st_size,
                 storage_key=key,
+                content_sha256=hashlib.sha256(source.read_bytes()).hexdigest(),
                 detected_kind="bank",
             )
             session.add(row)
@@ -95,6 +97,76 @@ class DesktopPreviewApiContractTests(unittest.TestCase):
 
         self.assertTrue(result["ok"], result)
         self.assertEqual(result["preview_type"], "text")
+
+    def test_evidence_preview_keeps_same_name_sources_distinct_and_checks_catalog_identity(self) -> None:
+        from apps.desktop.app import DesktopApi
+        from apps.engine.db import StoredFile, get_session
+        from apps.engine.library import resolve_storage_key
+        from apps.engine.periods import create_period
+
+        api = DesktopApi()
+        files = []
+        for name, copy_text in (("first", "original alpha"), ("second", "original beta")):
+            parent = self.inbox / name
+            parent.mkdir()
+            source = parent / "Same name.txt"
+            source.write_text(copy_text, encoding="utf-8")
+            files.append((self._store(source), hashlib.sha256(source.read_bytes()).hexdigest(), copy_text))
+        first, second = files
+        self.assertFalse(api.get_evidence_source_preview(self.period["id"], first[0], first[1])["ok"])
+        self.assertTrue(api.get_period_desk(self.period["id"])["ok"])
+        for file_id, digest, expected in files:
+            result = api.get_evidence_source_preview(self.period["id"], file_id, digest)
+            self.assertTrue(result["ok"], result)
+            self.assertEqual(result["file_id"], file_id)
+            self.assertEqual(result["name"], "Same name.txt")
+            self.assertEqual(result["text"], expected)
+            self.assertFalse(result["can_open_external"])
+        second_period = create_period(self.period["client_id"], "Aug 2026")
+        self.assertTrue(api.get_period_desk(second_period["id"])["ok"])
+        for period_id in (self.period["id"], second_period["id"]):
+            result = api.get_evidence_source_preview(period_id, first[0], first[1])
+            self.assertEqual(result["reason"], "missing")
+            self.assertNotIn("text", result)
+        self.assertTrue(api.get_period_desk(self.period["id"])["ok"])
+        for period_id, file_id, digest in (
+            (self.period["id"], first[0], second[1]),
+            (self.period["id"], 424242, first[1]),
+            (self.period["id"], first[0], ""),
+        ):
+            result = api.get_evidence_source_preview(period_id, file_id, digest)
+            self.assertFalse(result["ok"], result)
+            self.assertNotIn("text", result)
+        with get_session() as session:
+            stored_path = resolve_storage_key(session.get(StoredFile, first[0]).storage_key)
+        stored_path.unlink()
+        result = api.get_evidence_source_preview(self.period["id"], first[0], first[1])
+        self.assertEqual(result["reason"], "missing")
+        self.assertNotIn("text", result)
+
+    def test_evidence_preview_rejects_a_damaged_retained_copy(self) -> None:
+        from apps.desktop.app import DesktopApi
+        from apps.engine.db import StoredFile, get_session
+        from apps.engine.library import resolve_storage_key
+
+        original = self.inbox / "source.txt"
+        original.write_bytes(b"fixture source")
+        file_id = self._store(original)
+        digest = hashlib.sha256(original.read_bytes()).hexdigest()
+        api = DesktopApi()
+        self.assertTrue(api.get_period_desk(self.period["id"])["ok"])
+        self.assertTrue(api.get_evidence_source_preview(self.period["id"], file_id, digest)["ok"])
+
+        with get_session() as session:
+            retained = resolve_storage_key(session.get(StoredFile, file_id).storage_key)
+        retained.write_bytes(b"fixture s0urce")  # Same size, different bytes.
+        result = api.get_evidence_source_preview(self.period["id"], file_id, digest)
+        self.assertFalse(result["ok"], result)
+        self.assertEqual(result["reason"], "source_changed")
+        self.assertNotIn("text", result)
+
+        retained.write_bytes(b"fixture source")
+        self.assertTrue(api.get_evidence_source_preview(self.period["id"], file_id, digest)["ok"])
 
     def test_preview_api_reports_unknown_file(self) -> None:
         from apps.desktop.app import DesktopApi

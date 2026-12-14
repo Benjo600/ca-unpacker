@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import atexit
 import gzip
+import os
 import re
 import stat
 import tarfile
@@ -199,7 +200,51 @@ def _write_member(source, destination: Path, limit: int, running: list[int]) -> 
     return ""
 
 
-def _expand_zip(archive: Path, destination: Path, check_cancel=None) -> Expansion:
+def _zip_snapshot(handle) -> str:
+    file_stat = os.fstat(handle.fileno())
+    return f"{file_stat.st_dev}:{file_stat.st_ino}:{file_stat.st_size}:{file_stat.st_mtime_ns}:{file_stat.st_ctime_ns}"
+
+
+def _zip_member(info, used: set[str]) -> tuple[str | None, str]:
+    if info.is_dir() or stat.S_ISLNK(info.external_attr >> 16):
+        return None, ""
+    name = _safe_name(info.filename, used)
+    if name is None:
+        return None, "hidden or unusable name"
+    if name.startswith("~nested~"):
+        return None, "archives inside archives are not expanded"
+    if info.file_size > MAX_MEMBER_BYTES:
+        return None, "larger than 100 MB"
+    if info.flag_bits & 0x1:
+        return None, "password-protected member"
+    return name, ""
+
+
+def zip_members(path: Path) -> dict:
+    """List usable member names, without opening any compressed member."""
+    try:
+        with path.open("rb") as handle:
+            stamp = _zip_snapshot(handle)
+            if os.fstat(handle.fileno()).st_size > MAX_ARCHIVE_INPUT_BYTES:
+                raise ArchiveLimit("the archive is larger than 400 MB")
+            _check_zip_directory(handle)
+            with zipfile.ZipFile(handle) as bundle:
+                if any(marker in bundle.NameToInfo for marker in _DOCUMENT_MARKERS):
+                    raise ArchiveLimit("this file is an Office document, not a ZIP bundle")
+                used: set[str] = set()
+                members = []
+                for index, info in enumerate(bundle.infolist()):
+                    name, _ = _zip_member(info, used)
+                    if name is not None:
+                        members.append({"index": index, "name": info.filename, "size": info.file_size})
+                if _zip_snapshot(handle) != stamp:
+                    raise ArchiveLimit("the archive changed; choose it again")
+    except (ArchiveLimit, zipfile.BadZipFile, OSError, RuntimeError) as exc:
+        raise ValueError("Could not list ZIP files. Choose a readable ZIP within the import limits.") from exc
+    return {"members": members, "snapshot": stamp, "max_selected": MAX_ARCHIVE_ENTRIES}
+
+
+def _expand_zip(archive: Path, destination: Path, check_cancel=None, selection=None) -> Expansion:
     result = Expansion(archive)
     running = [0]
     used: set[str] = set()
@@ -208,12 +253,18 @@ def _expand_zip(archive: Path, destination: Path, check_cancel=None) -> Expansio
             handle = readers.enter_context(archive.open("rb"))
             _check_zip_directory(handle)
             bundle = readers.enter_context(zipfile.ZipFile(handle))
+            if selection and _zip_snapshot(handle) != selection["snapshot"]:
+                raise ValueError("The ZIP changed after you chose its files. Choose it again. No files were imported.")
+            selected = set(selection["members"]) if selection else None
+            found = set()
             for index, info in enumerate(bundle.infolist()):
                 if check_cancel is not None:
                     check_cancel()
                 if index >= MAX_ARCHIVE_HEADERS:
                     result.skipped.append("archive has too many entries")
                     break
+                if selected is not None and index not in selected:
+                    continue
                 if info.is_dir() or stat.S_ISLNK(info.external_attr >> 16):
                     continue
                 if len(result.paths) >= MAX_ARCHIVE_ENTRIES:
@@ -221,28 +272,24 @@ def _expand_zip(archive: Path, destination: Path, check_cancel=None) -> Expansio
                         f"stopped after {MAX_ARCHIVE_ENTRIES} files inside the archive"
                     )
                     break
-                name = _safe_name(info.filename, used)
+                name, problem = _zip_member(info, used)
                 if name is None:
-                    result.skipped.append(f"skipped {info.filename}: hidden or unusable name")
+                    if problem:
+                        result.skipped.append(f"skipped {info.filename}: {problem}")
                     continue
-                if name.startswith("~nested~"):
-                    result.skipped.append(
-                        f"skipped {info.filename}: archives inside archives are not expanded"
-                    )
-                    continue
-                if info.file_size > MAX_MEMBER_BYTES:
-                    result.skipped.append(f"skipped {info.filename}: larger than 100 MB")
-                    continue
+                found.add(index)
                 target = destination / name
-                if info.flag_bits & 0x1:
-                    result.skipped.append(f"skipped {info.filename}: password-protected member")
-                    continue
                 with bundle.open(info) as source:
                     problem = _write_member(source, target, MAX_MEMBER_BYTES, running)
                 if problem:
                     result.skipped.append(f"skipped {info.filename}: {problem}")
                     continue
                 result.paths.append(target)
+            if selection and (
+                found != selected or len(result.paths) != len(selected)
+                or _zip_snapshot(handle) != selection["snapshot"]
+            ):
+                raise ValueError("Could not read the selected ZIP files. Choose the ZIP again. No files were imported.")
     except (ArchiveLimit, zipfile.BadZipFile, OSError, RuntimeError) as exc:
         result.error = f"the archive could not be opened: {exc}"
     return result
@@ -322,7 +369,7 @@ def _expand_gzip(archive: Path, destination: Path) -> Expansion:
     return result
 
 
-def expand(archive: Path, *, staging_stack: ExitStack | None = None, check_cancel=None) -> Expansion:
+def expand(archive: Path, *, staging_stack: ExitStack | None = None, check_cancel=None, selection=None) -> Expansion:
     """Expand one archive into a newly created temporary directory."""
 
     archive = Path(archive)
@@ -349,6 +396,9 @@ def expand(archive: Path, *, staging_stack: ExitStack | None = None, check_cance
     else:
         return Expansion(archive, error="the archive format is not recognised")
 
+    if selection and kind != "zip":
+        raise ValueError("The ZIP changed after you chose its files. Choose it again.")
+
     try:
         staging = private_staging.TemporaryDirectory("archive")
     except OSError:
@@ -356,7 +406,7 @@ def expand(archive: Path, *, staging_stack: ExitStack | None = None, check_cance
     destination = Path(staging.name)
     try:
         if kind == "zip":
-            result = _expand_zip(archive, destination, check_cancel)
+            result = _expand_zip(archive, destination, check_cancel, selection)
         elif kind == "tar":
             result = _expand_tar(archive, destination, check_cancel, compressed=compressed)
         else:
@@ -378,7 +428,7 @@ def expand(archive: Path, *, staging_stack: ExitStack | None = None, check_cance
 
 def expand_paths(
     paths: list[Path], *, max_files: int | None = None, max_bytes: int | None = None,
-    check_cancel=None, staging: ExitStack | None = None,
+    check_cancel=None, staging: ExitStack | None = None, selections: dict | None = None,
 ) -> tuple[list[Path], list[dict]]:
     """Replace every archive in an intake list with the files inside it.
 
@@ -410,16 +460,21 @@ def expand_paths(
                 raise ValueError(f"This batch exceeds {limit} MiB. Choose a smaller batch. No files were imported.")
         flattened.append(path)
 
+    pending = dict(selections or {})
     for path in paths:
+        key = os.path.normcase(os.path.abspath(path))
+        selection = pending.pop(key, None)
         if check_cancel is not None:
             check_cancel()
-        if not is_archive(path):
+        if selection is None and not is_archive(path):
             add(path)
             continue
         try:
-            result = expand(path, staging_stack=staging, check_cancel=check_cancel)
+            result = expand(path, staging_stack=staging, check_cancel=check_cancel, selection=selection)
         except OSError:
             result = Expansion(path, error="the archive became unavailable during import")
+        if selection and not result.ok:
+            raise ValueError("Could not open the selected ZIP. Choose it again. No files were imported.")
         reports.append({
             "archive": Path(path).name,
             "files": len(result.paths),
@@ -436,4 +491,6 @@ def expand_paths(
             pass
         else:
             add(path)
+    if pending:
+        raise ValueError("A selected ZIP is no longer available. Choose it again. No files were imported.")
     return flattened, reports

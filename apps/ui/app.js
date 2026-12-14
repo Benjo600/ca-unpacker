@@ -265,7 +265,7 @@ let updateState = null;
 let updatePollTimer = null;
 let updateCheckTimer = null;
 let updateLaterDismissed = false;
-let updateAutoInstallPending = false;
+let updateAutoInstallVersion = "";
 let updatePopupDismissedVersion = "";
 
 const UPDATE_CHECK_INTERVAL_MS = 5 * 60 * 1000;
@@ -337,6 +337,7 @@ function showPane(name) {
   paneClients.classList.toggle("hidden", name !== "clients");
   panePeriods.classList.toggle("hidden", name !== "periods");
   paneDump.classList.toggle("hidden", name !== "dump");
+  if (name !== "dump" && previewFile?.evidenceSource) closeFilePreview();
   if (paneDashboard) paneDashboard.classList.toggle("hidden", name !== "dashboard");
   if (paneRecon) paneRecon.classList.toggle("hidden", name !== "recon");
   if (paneReports) paneReports.classList.toggle("hidden", name !== "reports");
@@ -1517,19 +1518,25 @@ function appendFileRow(container, file, className) {
   row.className = className;
   const details = document.createElement("div");
   details.className = "file-details";
-  const name = document.createElement("button");
-  name.type = "button";
-  name.className = "name file-preview-open";
+  // An empty key is an intake record with no registered document. Older
+  // bridges without this field keep their existing behavior.
+  const hasLibraryCopy = file.storage_key !== "";
+  const name = document.createElement(hasLibraryCopy ? "button" : "span");
+  name.className = "name";
   name.textContent = file.original_name;
-  name.title = "Preview this file";
-  if (container === reviewListEl) {
-    name.dataset.reviewFileId = String(file.id ?? file.file_id ?? "");
-    name.setAttribute("aria-describedby", "review-shortcuts");
-    name.setAttribute("aria-keyshortcuts", "ArrowUp ArrowDown Enter");
-    // Enter on a native button activates the existing preview click handler.
-    name.addEventListener("click", () => openFilePreview(file, 1, name));
-  } else {
-    name.addEventListener("click", () => openFilePreview(file, 1));
+  if (hasLibraryCopy) {
+    name.type = "button";
+    name.classList.add("file-preview-open");
+    name.title = "Preview this file";
+    if (container === reviewListEl) {
+      name.dataset.reviewFileId = String(file.id ?? file.file_id ?? "");
+      name.setAttribute("aria-describedby", "review-shortcuts");
+      name.setAttribute("aria-keyshortcuts", "ArrowUp ArrowDown Enter");
+      // Enter on a native button activates the existing preview click handler.
+      name.addEventListener("click", () => openFilePreview(file, 1, name));
+    } else {
+      name.addEventListener("click", () => openFilePreview(file, 1));
+    }
   }
   const outcome = document.createElement("span");
   const outcomeName = window.CAStatusSummary.outcomeLabel(file.parse_outcome);
@@ -1559,19 +1566,28 @@ function appendFileRow(container, file, className) {
   if (reasonLine.textContent) details.append(reasonLine);
   const actions = document.createElement("div");
   actions.className = "file-actions";
-  if (fileNeedsPassword(file)) {
-    const unlock = document.createElement("button");
-    unlock.type = "button";
-    unlock.className = "text-btn unlock-btn";
-    unlock.textContent = "Unlock";
-    unlock.addEventListener("click", (event) => {
-      event.preventDefault();
-      openUnlockModal(file);
-    });
-    actions.append(unlock);
+  if (hasLibraryCopy) {
+    if (fileNeedsPassword(file)) {
+      const unlock = document.createElement("button");
+      unlock.type = "button";
+      unlock.className = "text-btn unlock-btn";
+      unlock.textContent = "Unlock";
+      unlock.addEventListener("click", (event) => {
+        event.preventDefault();
+        openUnlockModal(file);
+      });
+      actions.append(unlock);
+    }
+    actions.append(kindSelect(file, false));
+    if (file.kind === "bank") actions.append(currencySelect(file));
+  } else if (file.parse_outcome === "failed") {
+    const retry = document.createElement("button");
+    retry.type = "button";
+    retry.className = "text-btn";
+    retry.textContent = "Choose files to re-add";
+    retry.addEventListener("click", () => pickFilesForPeriod(file.period_id));
+    actions.append(retry);
   }
-  actions.append(kindSelect(file, false));
-  if (file.kind === "bank") actions.append(currencySelect(file));
   actions.append(removeFileButton(file));
   row.append(details, actions);
   container.append(row);
@@ -1650,18 +1666,14 @@ function renderLicense(license) {
     return;
   }
   if (nameEl) nameEl.textContent = license.plan_label || "";
-  // The plan quota is a monthly import allowance, not the size of the library.
-  // Say so, because the dashboard shows a different (lifetime) document count.
-  // It is also the firm's whole month, not the selected client's: a rail beside
-  // a client holding 27 documents read "35 of 100 files imported this month".
-  if (license.file_limit == null) {
-    el.textContent = "Unlimited files imported this month";
-  } else {
-    el.textContent = `${license.files_used} of ${license.file_limit} files imported across all clients this month`;
-  }
-  el.title =
-    "Files imported by every client on this PC since the 1st of this month, against your plan. " +
-    "Re-importing the same file does not count twice.";
+  const usage = window.CADeskUI.monthlyUsageText({
+    used: license.files_used,
+    limit: license.file_limit,
+    month: license.month,
+    signedIn: license.signed_in,
+  });
+  el.textContent = usage.text;
+  el.title = usage.title;
   const copy = document.getElementById("license-copy");
   if (copy) {
     copy.textContent =
@@ -1715,29 +1727,26 @@ function renderQuotaBanner(state) {
 
   const used = Number(auth.files_used || 0);
   const limit = auth.file_limit;
-  // The quota counts this calendar month; the Clients screen counts everything
-  // kept on the PC. They are different numbers on purpose, so say so rather
-  // than leaving the two to look like they disagree. It is also the firm's
-  // whole month — every client, not the one in view.
-  quotaTextEl.title =
-    "Files imported by every client on this PC this month, against your plan. " +
-    "Documents kept from earlier months stay in the library and are not counted again.";
-  if (limit == null) {
-    quotaTextEl.textContent = "Unlimited files imported this month";
+  const suspended = auth.plan === "suspended";
+  const usage = window.CADeskUI.monthlyUsageText({
+    used,
+    limit,
+    month: auth.usage_month,
+    signedIn: true,
+    pending: auth.usage_pending,
+    heldFromPreviousMonths: auth.usage_previous_month_pending,
+    suspended,
+  });
+  quotaTextEl.textContent = usage.text;
+  quotaTextEl.title = usage.title;
+  if (limit == null || suspended) {
     if (profileMeterEl) profileMeterEl.hidden = true;
-  } else {
-    quotaTextEl.textContent = `${used} of ${limit} files imported across all clients this month`;
-    if (profileMeterEl && profileMeterFillEl) {
-      profileMeterEl.hidden = false;
-      const ratio = limit > 0 ? Math.min(1, used / limit) : 0;
-      profileMeterFillEl.style.width = `${Math.round(ratio * 100)}%`;
-      profileMeterFillEl.classList.toggle("near-limit", ratio >= 0.8 && ratio < 1);
-      profileMeterFillEl.classList.toggle("at-limit", ratio >= 1);
-    }
-  }
-  const pending = Number(auth.usage_pending || 0);
-  if (pending > 0) {
-    quotaTextEl.textContent += ` · ${pending} waiting to sync`;
+  } else if (profileMeterEl && profileMeterFillEl) {
+    profileMeterEl.hidden = false;
+    const ratio = limit > 0 ? Math.min(1, used / limit) : 0;
+    profileMeterFillEl.style.width = `${Math.round(ratio * 100)}%`;
+    profileMeterFillEl.classList.toggle("near-limit", ratio >= 0.8 && ratio < 1);
+    profileMeterFillEl.classList.toggle("at-limit", ratio >= 1);
   }
 
 }
@@ -1858,6 +1867,7 @@ function clearUpdateTimers() {
     updateCheckTimer = null;
   }
   stopUpdatePolling();
+  updateAutoInstallVersion = "";
 }
 
 function setUpdateButton(button, visible) {
@@ -1931,7 +1941,7 @@ function renderUpdatePopup(view) {
   if (!updatePopupEl) return;
   const popupEligible =
     (view.status === "available" || view.status === "ready") &&
-    !updateAutoInstallPending &&
+    !updateAutoInstallVersion &&
     (view.mandatory || view.version !== updatePopupDismissedVersion);
   if (!popupEligible) {
     updatePopupEl.classList.add("hidden");
@@ -1946,7 +1956,7 @@ function renderUpdatePopup(view) {
     setUpdateButton(updatePopupLaterBtn, !view.mandatory);
   }
   if (updatePopupInstallBtn) {
-    updatePopupInstallBtn.disabled = updateAutoInstallPending;
+    updatePopupInstallBtn.disabled = Boolean(updateAutoInstallVersion);
   }
   updatePopupEl.classList.remove("hidden");
 }
@@ -1960,8 +1970,8 @@ function applyUpdateResult(result) {
   } else {
     updateState = (result && result.update) || null;
   }
-  renderUpdateCard(updateState);
   considerAutoInstall();
+  renderUpdateCard(updateState);
   syncUpdatePolling();
 }
 
@@ -1972,6 +1982,7 @@ async function refreshUpdateState(force) {
     return null;
   }
   if (!isUpdateSignedIn()) {
+    updateAutoInstallVersion = "";
     updateState = null;
     renderUpdateCard(null);
     stopUpdatePolling();
@@ -1986,17 +1997,19 @@ async function refreshUpdateState(force) {
     if (!result || result.ok === false) {
       const message = result && result.error ? String(result.error) : "";
       updateState = force && message ? { status: "error", error: message } : null;
+      considerAutoInstall();
       renderUpdateCard(updateState);
       syncUpdatePolling();
       return updateState;
     }
     updateLaterDismissed = false;
     updateState = result.update || null;
-    renderUpdateCard(updateState);
     considerAutoInstall();
+    renderUpdateCard(updateState);
     syncUpdatePolling();
     return updateState;
   } catch {
+    updateAutoInstallVersion = "";
     updateState = null;
     renderUpdateCard(null);
     stopUpdatePolling();
@@ -2005,12 +2018,19 @@ async function refreshUpdateState(force) {
 }
 
 async function runUpdateAction(method) {
+  if (method === "cancel_update_download") updateAutoInstallVersion = "";
   const api = desktopApi();
-  if (!api || typeof api[method] !== "function") return;
+  if (!api || typeof api[method] !== "function") {
+    updateAutoInstallVersion = "";
+    renderUpdateCard(updateState);
+    return;
+  }
   try {
     applyUpdateResult(await api[method]());
   } catch {
-    // Keep the current card; the next poll or check can recover.
+    // A new attempt needs a new decision if the bridge did not acknowledge this one.
+    updateAutoInstallVersion = "";
+    renderUpdateCard(updateState);
   }
 }
 
@@ -2047,14 +2067,14 @@ async function installUpdateWithConfirm(confirmFirst) {
 }
 
 function considerAutoInstall() {
-  if (
-    updateAutoInstallPending &&
-    updateState &&
-    updateState.status === "ready"
-  ) {
-    updateAutoInstallPending = false;
-    installUpdateWithConfirm(false);
-  }
+  if (!updateAutoInstallVersion) return;
+  if (updateState?.version === updateAutoInstallVersion &&
+      updateState.status === "downloading") return;
+  const ready = updateState?.version === updateAutoInstallVersion &&
+    updateState.status === "ready";
+  // One decision applies only to the active attempt for this exact version.
+  updateAutoInstallVersion = "";
+  if (ready) installUpdateWithConfirm(false);
 }
 
 function dismissUpdateCard() {
@@ -2253,6 +2273,7 @@ function renderInterruptedImport(periodId, available) {
 
 async function openPeriod(periodId, { onlyIfViewing = false } = {}) {
   if (onlyIfViewing && !viewingPeriod(periodId)) return;
+  if (previewFile?.evidenceSource && previewFile.evidenceSource.periodId !== periodId) closeFilePreview();
   const request = onlyIfViewing ? periodRequest : ++periodRequest;
   showError(dumpErrorEl, "");
   setSkippedNotice([]);
@@ -2415,7 +2436,8 @@ function renderPack(pack) {
   }
   if (preflightApi) {
     for (const issue of preflightApi.visibleIssues(pack)) {
-      packFilesEl.append(preflightLine(issue, preflightApi));
+      const sourcePeriod = pack.historical || pack.rebuild_required ? null : pack.period_id;
+      packFilesEl.append(preflightLine(issue, preflightApi, sourcePeriod));
     }
     if (blocked && (pack.outputs || []).length) {
       const note = document.createElement("p");
@@ -2486,7 +2508,7 @@ function renderPack(pack) {
   renderRecon(pack);
 }
 
-function preflightLine(issue, preflightApi) {
+function preflightLine(issue, preflightApi, periodId = null) {
   const line = document.createElement("p");
   line.className = "pack-preflight-line";
   const chip = document.createElement("span");
@@ -2505,6 +2527,25 @@ function preflightLine(issue, preflightApi) {
       const item = document.createElement("span");
       item.className = "pack-preflight-sample";
       item.textContent = preflightApi.sampleText([sample]);
+      const id = sample?.workspace_file_id;
+      const digest = sample?.source_content_sha256;
+      if (Number.isSafeInteger(periodId) && periodId > 0 && Number.isSafeInteger(id) && id > 0
+          && typeof digest === "string" && /^[a-f0-9]{64}$/i.test(digest)) {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.className = "text-btn preflight-source-button";
+        button.textContent = `Preview original · #${id}`;
+        button.setAttribute("aria-label", `Preview original: ${sample.file || "source document"} (file ${id})`);
+        button.addEventListener("click", () => {
+          if (!viewingPeriod(periodId)) return;
+          openFilePreview({
+            id,
+            original_name: sample.file,
+            evidenceSource: { periodId, digest },
+          }, 1, button);
+        });
+        item.append(button);
+      }
       list.append(item);
     }
     text.append(list);
@@ -4620,6 +4661,7 @@ function openFilePreview(file, page = 1, reviewButton = null) {
   previewTitleEl.textContent = file.original_name || file.filename || "File";
   previewMetaEl.textContent = "";
   previewPaneEl.classList.remove("hidden");
+  document.getElementById("preview-external")?.classList.toggle("hidden", Boolean(file.evidenceSource));
   if (reviewButton) document.getElementById("preview-close")?.focus();
   loadFilePreview();
 }
@@ -4657,7 +4699,9 @@ function renderPreviewLoading() {
 async function loadFilePreview() {
   if (!previewFile) return;
   const api = desktopApi();
-  if (!api || !api.get_file_preview) {
+  const evidence = previewFile.evidenceSource;
+  if (evidence && !viewingPeriod(evidence.periodId)) return;
+  if (!api || (evidence ? !api.get_evidence_source_preview : !api.get_file_preview)) {
     renderPreviewError("Update the app to preview files here.");
     return;
   }
@@ -4665,18 +4709,15 @@ async function loadFilePreview() {
   const seq = ++previewSeq;
   renderPreviewLoading();
   let result;
+  const options = [previewPage, previewPassword, previewSheet, previewFormatted];
   try {
-    result = await api.get_file_preview(
-      fileId,
-      previewPage,
-      previewPassword,
-      previewSheet,
-      previewFormatted
-    );
+    result = evidence
+      ? await api.get_evidence_source_preview(evidence.periodId, fileId, evidence.digest, ...options)
+      : await api.get_file_preview(fileId, ...options);
   } catch {
     result = { ok: false, error: "Could not open this file." };
   }
-  if (seq !== previewSeq) return;
+  if (seq !== previewSeq || (evidence && !viewingPeriod(evidence.periodId))) return;
   if (!result || !result.ok) {
     if (result && result.reason === "password_required") {
       renderPreviewPassword(result.error);
@@ -4902,13 +4943,15 @@ function renderPreviewArchive(result) {
 function renderPreviewUnsupported(result) {
   const note = previewElement("p", "preview-message");
   note.append(previewElement("strong", null, "No preview for this file type."));
-  note.append(document.createTextNode(result.note || "Open it in its own program to read it."));
+  note.append(document.createTextNode(result.note || (previewFile?.evidenceSource
+    ? "This source cannot be shown in the preview pane."
+    : "Open it in its own program to read it.")));
   previewBodyEl.append(note);
 }
 
 async function openSourceFile(file) {
   const api = desktopApi();
-  if (!api || !api.open_source_file || !file) return;
+  if (!api || !api.open_source_file || !file || file.evidenceSource) return;
   const fileId = file.id || file.file_id;
   let result;
   try {
@@ -5041,6 +5084,86 @@ async function pathsFromDropEvent(event) {
   return paths;
 }
 
+let zipImportChoosing = false;
+
+async function chooseZipImport(paths, api, periodId) {
+  const ordinary = paths.filter(path => !String(path).toLowerCase().endsWith(".zip"));
+  const zips = paths.filter(path => String(path).toLowerCase().endsWith(".zip"));
+  if (!zips.length) return { paths, choices: [] };
+  if (!api?.list_zip_import_members) throw new Error("ZIP selection needs the desktop app. Update the app and try again.");
+  const dialog = document.createElement("dialog");
+  dialog.className = "modal-card settings-dialog";
+  dialog.setAttribute("aria-labelledby", "zip-import-title");
+  dialog.innerHTML = '<h2 id="zip-import-title">Choose files from ZIP</h2>'
+    + '<p>Tick only the files you want to import. Unticked files are not processed.</p>'
+    + '<p role="status">Reading the ZIP file list…</p>'
+    + '<div class="zip-import-options" style="max-height: min(55vh, 28rem); overflow: auto"></div>'
+    + '<div class="drop-actions"><button type="button" class="ghost" autofocus>Cancel</button>'
+    + '<button type="button" disabled>Import selected files</button></div>';
+  document.body.append(dialog);
+  const [cancel, submit] = dialog.querySelectorAll("button");
+  const status = dialog.querySelector('[role="status"]');
+  const options = dialog.querySelector(".zip-import-options");
+  const groups = [];
+  let rowsRendered = 0;
+  let accepted = false, done = false, filesListed = false;
+  const confirmed = new Promise(resolve => dialog.addEventListener("close", () => {
+    done = true;
+    resolve(accepted);
+  }, { once: true }));
+  const selected = group => group.boxes.filter(box => box.checked).map(box => box.memberIndex);
+  const refresh = () => {
+    const count = groups.reduce((n, group) => n + selected(group).length, 0);
+    const tooMany = groups.some(group => selected(group).length > group.result.max_selected);
+    submit.disabled = !filesListed || tooMany || (count + ordinary.length) === 0;
+    if (!filesListed) return;
+    status.textContent = tooMany
+      ? "Too many files selected in one ZIP. Untick some files before importing."
+      : count + " ZIP files selected" + (ordinary.length ? " · " + ordinary.length + " other items included" : "");
+  };
+  cancel.addEventListener("click", () => dialog.close());
+  submit.addEventListener("click", () => { accepted = true; dialog.close(); });
+  dialog.showModal();
+  try {
+    for (const path of zips) {
+      const result = await api.list_zip_import_members(path);
+      if (done || !viewingPeriod(periodId)) return null;
+      if (!result?.ok) throw new Error(result?.error || "Could not list ZIP files.");
+      const field = document.createElement("fieldset");
+      const legend = document.createElement("legend");
+      legend.textContent = String(path).split(/[\\/]/).pop();
+      field.append(legend);
+      const resultRows = Array.isArray(result.members) ? result.members : [];
+      rowsRendered += resultRows.length;
+      if (rowsRendered > 2000) throw new Error("This selection has too many ZIP entries to review at once. Choose fewer archives.");
+      if (!resultRows.length) field.append("No selectable files in this ZIP.");
+      const boxes = resultRows.map(member => {
+        const line = document.createElement("label");
+        line.style.display = "block";
+        const box = document.createElement("input");
+        box.type = "checkbox";
+        box.memberIndex = member.index;
+        box.addEventListener("change", refresh);
+        line.append(box, " " + member.name);
+        field.append(line);
+        return box;
+      });
+      groups.push({ path, result, boxes });
+      options.append(field);
+    }
+    filesListed = true;
+    refresh();
+    if (!(await confirmed) || !viewingPeriod(periodId)) return null;
+    const choices = groups.map(group => ({
+      path: group.path, snapshot: group.result.snapshot, members: selected(group),
+    })).filter(choice => choice.members.length);
+    return { paths: ordinary.concat(choices.map(choice => choice.path)), choices };
+  } finally {
+    if (dialog.open) dialog.close();
+    dialog.remove();
+  }
+}
+
 async function startDump(paths, periodId = currentPeriod?.id) {
   if (!viewingPeriod(periodId) || periodBusy(periodId)) return;
   if (!devMode && authState && !authState.signed_in) {
@@ -5051,13 +5174,31 @@ async function startDump(paths, periodId = currentPeriod?.id) {
     showError(dumpErrorEl, "No files or folders were chosen.");
     return;
   }
+  if (zipImportChoosing) return;
+  let choices = [];
+  if (paths.some(path => String(path).toLowerCase().endsWith(".zip"))) {
+    zipImportChoosing = true;
+    try {
+      const picked = await chooseZipImport(paths, window.pywebview.api, periodId);
+      if (!picked || !viewingPeriod(periodId) || periodBusy(periodId)) return;
+      paths = picked.paths;
+      choices = picked.choices;
+    } catch (error) {
+      if (viewingPeriod(periodId)) showError(dumpErrorEl, error?.message || "Could not list ZIP files.");
+      return;
+    } finally {
+      zipImportChoosing = false;
+    }
+  }
   showError(dumpErrorEl, "");
   setDumpStatus({ tone: "progress", text: "Sorting…" });
   pendingImports.add(periodId);
   setDumpBusy();
   let result;
   try {
-    result = await window.pywebview.api.start_dump(periodId, paths);
+    result = choices.length
+      ? await window.pywebview.api.start_dump(periodId, paths, choices)
+      : await window.pywebview.api.start_dump(periodId, paths);
   } catch {
     result = { ok: false, error: "Could not start this import. Try again with a smaller selection." };
   } finally {
@@ -6044,16 +6185,27 @@ document.getElementById("open-folder").addEventListener("click", async () => {
   if (!result.ok) showError(dumpErrorEl, result.error);
 });
 
-addFilesBtn.addEventListener("click", async () => {
-  const periodId = currentPeriod?.id;
-  const picked = await window.pywebview.api.pick_files();
-  if (!picked.ok) {
-    showError(dumpErrorEl, picked.error);
+async function pickFilesForPeriod(periodId) {
+  if (periodId == null || !viewingPeriod(periodId) || periodBusy(periodId)) return;
+  const request = periodRequest;
+  let picked;
+  try {
+    picked = await window.pywebview.api.pick_files();
+  } catch {
+    picked = null;
+  }
+  // The file dialog can outlive the view that requested it, including leaving
+  // the period and reopening it. Never apply that selection to a newer view.
+  if (request !== periodRequest || !viewingPeriod(periodId) || periodBusy(periodId)) return;
+  if (!picked?.ok) {
+    showError(dumpErrorEl, picked?.error || "Could not open the file picker. Try again.");
     return;
   }
-  if (!picked.paths.length) return;
+  if (!picked.paths?.length) return;
   await startDump(picked.paths, periodId);
-});
+}
+
+addFilesBtn.addEventListener("click", () => pickFilesForPeriod(currentPeriod?.id));
 
 addFolderBtn.addEventListener("click", async () => {
   const periodId = currentPeriod?.id;
@@ -6747,7 +6899,7 @@ if (updateLaterBtn) {
 if (updatePopupInstallBtn) {
   updatePopupInstallBtn.addEventListener("click", () => {
     if (!updateState || updateState.status !== "ready") {
-      updateAutoInstallPending = true;
+      updateAutoInstallVersion = updateState?.version || "";
       runUpdateAction("download_update");
       return;
     }
@@ -6984,7 +7136,7 @@ document.addEventListener("keydown", (event) => {
     }
     return;
   }
-  if (isTypingTarget(event.target)) return;
+  if (event.defaultPrevented || event.isComposing || document.querySelector("dialog[open], .modal:not(.hidden):not([hidden])") || isTypingTarget(event.target)) return;
   if (
     previewPaneEl &&
     !previewPaneEl.classList.contains("hidden") &&

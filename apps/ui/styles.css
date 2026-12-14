@@ -2547,6 +2547,11 @@ button.ghost:disabled:hover { background: transparent; }
   left: 2px;
 }
 
+.preflight-source-button {
+  margin-inline-start: 8px;
+  vertical-align: baseline;
+}
+
 .preview {
   margin: 0 0 20px;
 }
@@ -5298,3 +5303,49 @@ select.kind-pick {
   .folder-processing-icon { animation: none !important; }
   .folder-processing-unmeasured .folder-processing-meter { display: none; }
 }
+
+.shortcuts-card {
+  box-sizing: border-box;
+  color: var(--ink);
+  border-right: 0;
+  border-bottom: 0;
+  border-left: 0;
+  position: fixed;
+  margin: auto;
+  inset: 0;
+  width: min(580px, calc(100% - 32px));
+  max-height: calc(100% - 32px);
+  overflow: auto;
+}
+.shortcuts-card::backdrop { background: rgb(18 28 22 / 62%); }
+.shortcut-keys { margin: 1rem 0; }
+.shortcut-keys > div {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: center;
+  gap: .65rem;
+  padding: .45rem 0;
+}
+.shortcut-keys dt { min-width: 0; }
+.shortcut-keys dd { margin: 0; text-align: right; white-space: nowrap; }
+.shortcut-keys small { display: block; }
+.shortcut-keys kbd {
+  padding: .13em .42em;
+  border: 1px solid currentColor;
+  border-radius: .3rem;
+  font: inherit;
+  font-size: .9em;
+}
+
+/* Workspace settings keep the existing review preference and native actions. */
+.settings-dialog {
+  width: min(620px, calc(100% - 36px));
+  max-height: calc(100% - 36px);
+  padding: clamp(18px, 4vw, 32px);
+}
+.settings-intro { margin: .4rem 0 1rem; }
+.settings-section { padding: .9rem 0; border-top: 1px solid var(--line, #c5c9c2); }
+.settings-section h2 { font: inherit; font-weight: 700; margin: 0 0 .55rem; }
+.settings-section > .mute-note { margin: .38rem 0; }
+.settings-folder { margin: .4rem 0 .6rem; overflow-wrap: anywhere; font-size: .88rem; }
+.settings-dialog .drop-actions { margin-top: .55rem; }

@@ -1,4 +1,4 @@
-import { FormEvent, useState } from "react";
+import { FormEvent, useRef, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { pathAfterAuth } from "../lib/postAuth";
 import { supabase } from "../lib/supabase";
@@ -10,37 +10,43 @@ export default function Signup() {
   const [error, setError] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
+  const submitting = useRef(false);
   const [searchParams] = useSearchParams();
   const navigate = useNavigate();
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
+    if (submitting.current) return;
+    submitting.current = true;
     setError(null);
     setMessage(null);
     setLoading(true);
 
-    const emailRedirectTo = window.location.origin + "/login";
+    try {
+      const emailRedirectTo = window.location.origin + "/login";
+      const { data, error: signUpError } = await supabase.auth.signUp({
+        email,
+        password,
+        options: { data: { firm_name: firmName }, emailRedirectTo },
+      });
 
-    const { data, error: signUpError } = await supabase.auth.signUp({
-      email,
-      password,
-      options: { data: { firm_name: firmName }, emailRedirectTo },
-    });
+      if (signUpError) {
+        setError(signUpError.message);
+        return;
+      }
+      if (data.session) {
+        const next = await pathAfterAuth(searchParams);
+        navigate(next, { replace: true });
+        return;
+      }
 
-    setLoading(false);
-
-    if (signUpError) {
-      setError(signUpError.message);
-      return;
+      setMessage("Check your email to confirm your account, then log in.");
+    } catch {
+      setError("Could not create the account. Check your connection and try again.");
+    } finally {
+      submitting.current = false;
+      setLoading(false);
     }
-
-    if (data.session) {
-      const next = await pathAfterAuth(searchParams);
-      navigate(next, { replace: true });
-      return;
-    }
-
-    setMessage("Check your email to confirm your account, then log in.");
   }
 
   return (
@@ -93,8 +99,8 @@ export default function Signup() {
                 onChange={(e) => setFirmName(e.target.value)}
               />
             </div>
-            {error && <p className="error">{error}</p>}
-            {message && <p className="success">{message}</p>}
+            {error && <p className="error" role="alert">{error}</p>}
+            {message && <p className="success" role="status">{message}</p>}
             <button type="submit" className="btn btn-ink" disabled={loading}>
               {loading ? "Creating…" : "Sign up"}
             </button>

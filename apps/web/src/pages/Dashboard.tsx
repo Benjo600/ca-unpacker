@@ -27,6 +27,7 @@ export default function Dashboard() {
   const [account, setAccount] = useState<AccountSnapshot | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
+  const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
     let disposed = false;
@@ -54,7 +55,7 @@ export default function Dashboard() {
       document.removeEventListener("visibilitychange", refresh);
       window.clearInterval(timer);
     };
-  }, []);
+  }, [attempt]);
 
   const barWidth = useMemo(() => {
     if (!account) return 0;
@@ -65,11 +66,26 @@ export default function Dashboard() {
     return <div className="h-64 animate-pulse rounded-xl bg-rule/40" />;
   }
 
-  if (error || !account) {
-    return (
-      <Alert variant="error">{error || "Could not load your account."}</Alert>
-    );
-  }
+  const loadFailure = (
+    <div role="alert" className="mb-5 space-y-2">
+      <Alert variant="error">
+        {account
+          ? "Could not refresh your account. Showing the last loaded information."
+          : error || "Could not load your account."}
+      </Alert>
+      <button
+        type="button"
+        className="rounded-md border border-rule bg-white px-4 py-2 text-sm"
+        onClick={() => {
+          if (!account) setLoading(true);
+          setAttempt((value) => value + 1);
+        }}
+      >
+        Retry account refresh
+      </button>
+    </div>
+  );
+  if (!account) return loadFailure;
 
   const expiryNotice = account.plan === "suspended" ? null : planExpiryNotice(account.paidThrough);
   const remainingLabel =
@@ -81,6 +97,7 @@ export default function Dashboard() {
 
   return (
     <div>
+      {error && loadFailure}
       <header className="mb-10 flex flex-wrap items-start justify-between gap-4">
         <div>
           <p className="text-[11px] font-bold uppercase tracking-[0.16em] text-accent">

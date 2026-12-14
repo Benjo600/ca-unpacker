@@ -421,6 +421,7 @@ def collect_inbox(raw_paths: list[str]) -> tuple[list[Path], bool]:
 def preflight_paths(
     raw_paths: list[str], *, allow_missing: bool = False,
     check_cancel: Callable[[], None] | None = None, staging: ExitStack | None = None,
+    zip_selections: dict | None = None,
 ) -> IntakePreflight:
     collected: list[Path] = []
     seen: set[str] = set()
@@ -448,7 +449,7 @@ def preflight_paths(
 
     collected, archive_reports = archives.expand_paths(
         collected, max_files=MAX_FOLDER_FILES, max_bytes=MAX_BATCH_BYTES,
-        check_cancel=check_cancel, staging=staging,
+        check_cancel=check_cancel, staging=staging, selections=zip_selections,
     )
     return IntakePreflight(
         paths=collected,
@@ -566,10 +567,31 @@ def _as_naive_utc(value: datetime | None) -> datetime | None:
     return value
 
 
-def _mark_interrupted(job: Job) -> None:
+def _mark_interrupted(session, job: Job) -> None:
     job.status = "failed"
     job.error_message = INTERRUPTED_MESSAGE
     job.finished_at = utcnow()
+
+    # A restart frees the job, but its unregistered rows still appear in File
+    # Review. Explain what happened without moving bytes, clearing copy intents,
+    # or touching previously registered files or completed diagnoses.
+    unregistered = session.query(StoredFile).filter(
+        StoredFile.job_id == job.id,
+        StoredFile.period_id == job.period_id,
+        StoredFile.storage_key == "",
+        StoredFile.processed_at.is_(None),
+    )
+    for row in unregistered:
+        if row.pending_copy_key and row.pending_copy_sha256:
+            message = "Import stopped before adding this file. Check for a local copy."
+        else:
+            message = "Import stopped before adding this file. Re-add the original if available."
+        row.classify_reason = message
+        persist_file_outcome(
+            row,
+            failed_file_outcome("interrupted_intake", message),
+            processed_at=job.finished_at,
+        )
 
 
 _JOB_ADMISSION = RLock()
@@ -620,7 +642,7 @@ def _reconcile_interrupted_work_locked(grace_minutes: int) -> int:
             created = _as_naive_utc(job.created_at)
             if created is not None and created > cutoff:
                 continue
-            _mark_interrupted(job)
+            _mark_interrupted(session, job)
             failed += 1
         if failed:
             session.commit()
@@ -653,7 +675,7 @@ def _fail_stale_jobs(session, period_id: int) -> None:
         created = _as_naive_utc(job.created_at)
         if created is not None and created > cutoff:
             continue
-        _mark_interrupted(job)
+        _mark_interrupted(session, job)
         changed = True
     if changed:
         session.commit()
@@ -886,12 +908,12 @@ def copy_verified(source: Path, dest: Path) -> tuple[str | None, str | None]:
 
 
 
-def ingest_paths(job_id: int, paths: list[str]) -> dict:
+def ingest_paths(job_id: int, paths: list[str], *, zip_selections: dict | None = None) -> dict:
     with _claim_job(job_id):
-        return _ingest_paths_claimed(job_id, paths)
+        return _ingest_paths_claimed(job_id, paths, zip_selections)
 
 
-def _ingest_paths_claimed(job_id: int, paths: list[str]) -> dict:
+def _ingest_paths_claimed(job_id: int, paths: list[str], zip_selections: dict | None = None) -> dict:
     from sqlalchemy import case, func
     from apps.engine import auth
 
@@ -911,7 +933,7 @@ def _ingest_paths_claimed(job_id: int, paths: list[str]) -> dict:
             if job_cancel_requested(job_id):
                 raise JobCancelled()
 
-        preflight = preflight_paths(paths, allow_missing=True, check_cancel=check_cancel, staging=staging)
+        preflight = preflight_paths(paths, allow_missing=True, check_cancel=check_cancel, staging=staging, zip_selections=zip_selections)
         to_copy, already_present, verified_present = _split_already_present(
             session, period.id, preflight.paths, check_cancel
         )

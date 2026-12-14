@@ -12,6 +12,7 @@
   <link rel="stylesheet" href="react-recon.css" />
 <link rel="stylesheet" href="support-bot.css" />
   <link rel="stylesheet" href="skin/studio.css" />
+  <link rel="stylesheet" href="glossary.css" />
   <style>
     /* First-paint shell. Inline on purpose: the window must be branded before
        styles.css is even parsed, so this never depends on another file. The
@@ -280,10 +281,10 @@
 
       <p class="rail-section">Practice</p>
       <nav class="rail-nav" aria-label="Practice">
-        <button type="button" class="rail-nav-item is-active" id="nav-documents" aria-current="page">Documents</button>
-        <button type="button" class="rail-nav-item" id="nav-dashboard">Dashboard</button>
-        <button type="button" class="rail-nav-item" id="nav-recon">Reconciliation</button>
-        <button type="button" class="rail-nav-item" id="nav-reports">Reports</button>
+        <button type="button" class="rail-nav-item is-active" id="nav-documents" aria-keyshortcuts="Control+Shift+1" aria-current="page">Documents</button>
+        <button type="button" class="rail-nav-item" id="nav-dashboard" aria-keyshortcuts="Control+Shift+2">Dashboard</button>
+        <button type="button" class="rail-nav-item" id="nav-recon" aria-keyshortcuts="Control+Shift+3">Reconciliation</button>
+        <button type="button" class="rail-nav-item" id="nav-reports" aria-keyshortcuts="Control+Shift+4">Reports</button>
         <span class="rail-sr-only" id="nav-label">Clients</span>
       </nav>
 
@@ -342,6 +343,7 @@
             </div>
           </div>
           <button type="button" class="rail-link" id="guide-open">Help / How to use</button>
+          <button type="button" class="rail-link" id="shortcuts-open" aria-haspopup="dialog" aria-keyshortcuts="F1">Keyboard shortcuts</button>
           <button type="button" class="rail-link" id="support-open">Support summary</button>
           <button type="button" class="rail-link" id="license-open">Licence</button>
           <button type="button" class="rail-link" id="settings-open" aria-haspopup="dialog">Settings</button>
@@ -368,6 +370,7 @@
         </div>
         <p class="desk-nav-context" id="desk-context" aria-live="polite">Clients</p>
         <div class="desk-nav-right">
+          <button type="button" id="glossary-launcher" class="chat-launcher" aria-haspopup="dialog" aria-controls="glossary-dialog">Glossary</button>
           <!-- The support launcher lives in the bar, not floating over the work
                surface: a fixed pill in the corner covered the last row of
                whatever list was on screen. -->
@@ -431,6 +434,7 @@
         <div class="client-search-row">
           <input
             id="client-search"
+            aria-keyshortcuts="/"
             class="ui-input"
             type="text"
             placeholder="Type a name or GSTIN"
@@ -552,9 +556,9 @@
       </header>
 
       <div id="drop-zone" class="drop-zone">
-        <p class="drop-title">Drop files or whole folders here</p>
+        <p class="drop-title">Drop files, ZIPs, or whole folders here</p>
         <p class="drop-copy">Add files, Add folder, or drag a client month from Explorer. Nested folders are unpacked. Bank PDFs, invoices, GSTR JSON and Tally exports can go in together. For spreadsheets, use .xlsx or .csv.</p>
-        <p class="drop-copy" id="import-file-limits">Up to <strong>400 files per import</strong> and <strong>2,000 documents per period</strong>. For larger folders, import smaller batches. If the period is full, use another period.</p>
+        <p class="drop-copy" id="import-file-limits">Up to <strong>400 files per import</strong> and <strong>2,000 documents per period</strong>. You can choose which files to import from a ZIP you add directly. For larger folders, import smaller batches. If the period is full, use another period.</p>
         <div class="drop-actions">
           <button type="button" class="ui-btn ui-btn-primary" id="add-files" aria-describedby="import-file-limits">Add files</button>
           <button type="button" class="ghost" id="add-folder" aria-describedby="import-file-limits">Add folder</button>
@@ -901,6 +905,22 @@
     </div>
   </aside>
 
+  <dialog id="glossary-dialog" class="modal-card" aria-labelledby="glossary-title">
+    <div class="glossary-head">
+      <div><h1 id="glossary-title">Glossary</h1><p>Look up accounting and app terms in plain English.</p></div>
+      <button id="glossary-close" type="button" class="ghost">Close</button>
+    </div>
+    <div class="glossary-filter">
+      <label for="glossary-search">Find a term</label>
+      <input id="glossary-search" type="search" placeholder="Try OCR, reconciliation, or sync" autocomplete="off" />
+      <div class="glossary-feedback">
+        <span id="glossary-count" aria-live="polite"></span>
+        <button id="glossary-clear" type="button" class="ghost" hidden>Clear search</button>
+      </div>
+    </div>
+    <div id="glossary-results" aria-label="Glossary results" tabindex="0"></div>
+  </dialog>
+
   <dialog id="support-summary" class="modal-card support-dialog" aria-labelledby="support-title">
     <h1 id="support-title">Support summary</h1>
     <p>Review and copy this if you choose to share it with support. It includes the app version and update status, not financial files, file paths, names, or logs. Nothing is sent automatically.</p>
@@ -915,6 +935,9 @@
   <dialog id="settings-dialog" class="modal-card settings-dialog" aria-labelledby="settings-title">
     <p class="eyebrow">This PC</p>
     <h1 id="settings-title">Settings</h1>
+    <p class="mute-note settings-intro">Manage this PC’s review defaults, output folder and support tools.</p>
+    <section class="settings-section" aria-labelledby="settings-processing-title">
+      <h2 id="settings-processing-title">Processing &amp; review</h2>
     <form id="default-profession-form">
       <label for="default-profession">Default profession</label>
       <select id="default-profession" class="ui-select" aria-describedby="default-profession-help" disabled>
@@ -924,9 +947,24 @@
       <p id="default-profession-error" class="error" role="alert" hidden></p>
       <p id="default-profession-status" class="mute-note" role="status"></p>
       <div class="drop-actions">
-        <button type="submit" id="default-profession-save" class="ui-btn ui-btn-primary" disabled>Save profession</button>
+        <button type="submit" id="default-profession-save" class="ui-btn ui-btn-primary" disabled>Save</button>
+
       </div>
     </form>
+      <p class="mute-note" id="settings-import-limits" hidden></p>
+    </section>
+    <section class="settings-section" aria-labelledby="settings-storage-title">
+      <h2 id="settings-storage-title">Storage &amp; exports</h2>
+      <p class="mute-note">Choose where new exports are saved. This does not move existing files.</p>
+      <p id="settings-output-folder" class="settings-folder"></p>
+      <button type="button" class="ghost" id="settings-change-output">Change output folder</button>
+    </section>
+    <section class="settings-section" aria-labelledby="settings-diagnostics-title">
+      <h2 id="settings-diagnostics-title">Diagnostics</h2>
+      <p class="mute-note" id="settings-app-version" hidden></p>
+      <p class="mute-note">Open a local support summary. Nothing is sent automatically.</p>
+      <button type="button" class="ghost" id="settings-open-support">Open support summary</button>
+    </section>
     <section class="settings-section" aria-labelledby="recovery-settings-title">
       <h2 id="recovery-settings-title">Recovery key</h2>
       <p class="mute-note">The encryption key used on this PC is tied to your Windows account. A recovery key file restores access after a Windows reset or on another PC.</p>
@@ -936,7 +974,7 @@
       </div>
     </section>
     <div class="drop-actions settings-actions">
-      <button type="button" class="ghost" id="settings-close">Close</button>
+      <button type="button" class="ghost" id="settings-close" autofocus>Close</button>
     </div>
   </dialog>
 
@@ -1048,6 +1086,28 @@
       </div>
     </div>
   </div>
+
+  <dialog id="shortcuts-dialog" class="modal-card shortcuts-card" aria-labelledby="shortcuts-heading">
+    <header>
+      <p class="eyebrow">Windows workspace</p>
+      <h2 id="shortcuts-heading">Keyboard shortcuts</h2>
+      <p class="mute-note">Jump to a part of your desk without taking your hands off the keyboard.</p>
+    </header>
+    <dl class="shortcut-keys">
+      <div><dt>Open this guide</dt><dd><kbd>F1</kbd></dd></div>
+      <div><dt>Find a client <small>On the client list</small></dt><dd><kbd>/</kbd></dd></div>
+      <div><dt>Documents</dt><dd><kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>1</kbd></dd></div>
+      <div><dt>Dashboard</dt><dd><kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>2</kbd></dd></div>
+      <div><dt>Reconciliation</dt><dd><kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>3</kbd></dd></div>
+      <div><dt>Reports</dt><dd><kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>4</kbd></dd></div>
+      <div><dt>Back or forward in the workspace</dt><dd><kbd>Alt</kbd> + <kbd>←</kbd> / <kbd>→</kbd></dd></div>
+      <div><dt>Refresh the current screen</dt><dd><kbd>Ctrl</kbd> + <kbd>R</kbd> or <kbd>F5</kbd></dd></div>
+      <div><dt>Move between review files <small>With a file name focused</small></dt><dd><kbd>↑</kbd> / <kbd>↓</kbd></dd></div>
+      <div><dt>Open the selected original</dt><dd><kbd>Enter</kbd></dd></div>
+      <div><dt>Close preview and return to the file</dt><dd><kbd>Esc</kbd></dd></div>
+    </dl>
+    <form method="dialog" class="drop-actions"><button type="submit" class="ghost" autofocus>Close</button></form>
+  </dialog>
 
   <div id="delete-period-modal" class="modal hidden">
     <div class="modal-card">
@@ -1254,10 +1314,13 @@
   <script src="clients-view.js" defer></script>
   <script src="reports-view.js" defer></script>
   <script src="support-bot.js" defer></script>
+  <script src="glossary.js" defer></script>
   <script src="react-recon.js" defer></script>
   <script src="boot.js" defer></script>
   <script src="default-profession.js" defer></script>
+  <script src="workspace-settings.js" defer></script>
   <script src="recovery.js" defer></script>
   <script src="app.js" defer></script>
+  <script src="keyboard-shortcuts.js" defer></script>
 </body>
 </html>
