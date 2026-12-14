@@ -1,4 +1,4 @@
-import { FormEvent, useState } from "react";
+import { FormEvent, useRef, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { pathAfterAuth } from "../lib/postAuth";
 import { supabase } from "../lib/supabase";
@@ -8,6 +8,7 @@ export default function Login() {
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
+  const submitting = useRef(false);
   const [searchParams] = useSearchParams();
   const navigate = useNavigate();
 
@@ -15,24 +16,26 @@ export default function Login() {
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
+    if (submitting.current) return;
+    submitting.current = true;
     setError(null);
     setLoading(true);
 
-    const { error: signInError } =
-      await supabase.auth.signInWithPassword({
-        email,
-        password,
-      });
+    try {
+      const { error: signInError } = await supabase.auth.signInWithPassword({ email, password });
+      if (signInError) {
+        setError(signInError.message);
+        return;
+      }
 
-    setLoading(false);
-
-    if (signInError) {
-      setError(signInError.message);
-      return;
+      const next = await pathAfterAuth(searchParams);
+      navigate(next, { replace: true });
+    } catch {
+      setError("Could not sign in. Check your connection and try again.");
+    } finally {
+      submitting.current = false;
+      setLoading(false);
     }
-
-    const next = await pathAfterAuth(searchParams);
-    navigate(next, { replace: true });
   }
 
   return (
@@ -71,7 +74,7 @@ export default function Login() {
                 onChange={(e) => setPassword(e.target.value)}
               />
             </div>
-            {error && <p className="error">{error}</p>}
+            {error && <p className="error" role="alert">{error}</p>}
             <button type="submit" className="btn btn-ink" disabled={loading}>
               {loading ? "Signing in…" : "Log in"}
             </button>
