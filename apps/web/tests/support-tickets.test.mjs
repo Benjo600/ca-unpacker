@@ -12,7 +12,7 @@ function load(file, require = (name) => { throw new Error(name); }, globals = {}
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
   }).outputText;
   vm.runInNewContext(js, {
-    exports: module.exports, module, require, Response, Request, Headers, URL, console, fetch,
+    exports: module.exports, module, require, Response, Request, Headers, URL, TextDecoder, TextEncoder, console, fetch,
     crypto: { randomUUID: () => "11111111-2222-4333-8444-555555555555" },
     ...globals,
   });

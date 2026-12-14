@@ -10,7 +10,7 @@ function load(file, require = (name) => { throw new Error(name); }, globals = {}
   const js = ts.transpileModule(fs.readFileSync(new URL(file, root), "utf8").replaceAll("import.meta.env.", "__testEnv."), {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
   }).outputText;
-  vm.runInNewContext(js, { exports: module.exports, module, require, Response, Request, Headers, URL, AbortController, setTimeout, clearTimeout, console, __testEnv: {}, ...globals });
+  vm.runInNewContext(js, { exports: module.exports, module, require, Response, Request, Headers, URL, TextDecoder, TextEncoder, AbortController, setTimeout, clearTimeout, console, __testEnv: {}, ...globals });
   return module.exports;
 }
 const shared = "supabase/functions/_shared/";
