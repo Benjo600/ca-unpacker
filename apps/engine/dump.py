@@ -421,6 +421,7 @@ def collect_inbox(raw_paths: list[str]) -> tuple[list[Path], bool]:
 def preflight_paths(
     raw_paths: list[str], *, allow_missing: bool = False,
     check_cancel: Callable[[], None] | None = None, staging: ExitStack | None = None,
+    zip_selections: dict | None = None,
 ) -> IntakePreflight:
     collected: list[Path] = []
     seen: set[str] = set()
@@ -448,7 +449,7 @@ def preflight_paths(
 
     collected, archive_reports = archives.expand_paths(
         collected, max_files=MAX_FOLDER_FILES, max_bytes=MAX_BATCH_BYTES,
-        check_cancel=check_cancel, staging=staging,
+        check_cancel=check_cancel, staging=staging, selections=zip_selections,
     )
     return IntakePreflight(
         paths=collected,
@@ -907,12 +908,12 @@ def copy_verified(source: Path, dest: Path) -> tuple[str | None, str | None]:
 
 
 
-def ingest_paths(job_id: int, paths: list[str]) -> dict:
+def ingest_paths(job_id: int, paths: list[str], *, zip_selections: dict | None = None) -> dict:
     with _claim_job(job_id):
-        return _ingest_paths_claimed(job_id, paths)
+        return _ingest_paths_claimed(job_id, paths, zip_selections)
 
 
-def _ingest_paths_claimed(job_id: int, paths: list[str]) -> dict:
+def _ingest_paths_claimed(job_id: int, paths: list[str], zip_selections: dict | None = None) -> dict:
     from sqlalchemy import case, func
     from apps.engine import auth
 
@@ -932,7 +933,7 @@ def _ingest_paths_claimed(job_id: int, paths: list[str]) -> dict:
             if job_cancel_requested(job_id):
                 raise JobCancelled()
 
-        preflight = preflight_paths(paths, allow_missing=True, check_cancel=check_cancel, staging=staging)
+        preflight = preflight_paths(paths, allow_missing=True, check_cancel=check_cancel, staging=staging, zip_selections=zip_selections)
         to_copy, already_present, verified_present = _split_already_present(
             session, period.id, preflight.paths, check_cancel
         )
