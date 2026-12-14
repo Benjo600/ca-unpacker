@@ -70,3 +70,10 @@ and export warnings/protection (E-07).
 - Three import tests pass: encrypted stored copy parses, failed encryption
   stores nothing and keeps the source, and no plaintext is left in the library.
 - Full suite: **1988 passed, 0 failed, 10 skipped, 255 subtests**.
+
+### Encrypted preview checkpoint
+
+- Nine preview tests pass: encrypted PDF, image, spreadsheet and JSON, plaintext
+  compatibility, wrong key, corrupted ciphertext, staging cleanup and an
+  interrupted render.
+- Full suite: **1997 passed, 0 failed, 10 skipped, 255 subtests**.

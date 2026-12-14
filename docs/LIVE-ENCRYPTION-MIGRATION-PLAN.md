@@ -181,6 +181,15 @@ file and changed nothing; a wrong passphrase stopped before any change.
   the normal dispatch and the stored ciphertext is unchanged by reading.
 - Preview, snapshots, UI recovery, batch timing and packaged proof remain open.
 
+### Encrypted previews (verified)
+
+`preview_file` loads the record, decrypts an encrypted source into app-private
+staging with its original suffix, renders, and removes the copy on success,
+failure or an interrupted render. Nine tests cover PDF, image, spreadsheet and
+JSON previews from encrypted sources, plaintext compatibility, wrong-key
+refusal, corrupted ciphertext, no staging leftovers and an interrupted render.
+No preview writes into the customer library.
+
 ### Import-level encryption (verified)
 
 Three tests on a disposable library: an imported copy is encrypted (no `%PDF`

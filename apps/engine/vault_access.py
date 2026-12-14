@@ -22,7 +22,9 @@ def readable(path: Path) -> Iterator[Path]:
         yield source
         return
     with private_staging.TemporaryDirectory("parse") as folder:
-        plain = Path(folder) / (source.stem + ".plain")
+        # Keep the original suffix: renderers and sniffers use it, and the name
+        # must not reveal the customer's file name.
+        plain = Path(folder) / ("decrypted" + source.suffix)
         vault.decrypt_file(source, plain)
         try:
             yield plain

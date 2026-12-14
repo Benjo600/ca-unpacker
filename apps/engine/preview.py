@@ -55,16 +55,43 @@ def preview_file(
     sheet: str = "",
     formatted: bool = True,
 ) -> dict:
-    """Build one preview payload for a stored file.
+    """Build one preview payload, decrypting an encrypted source into staging.
 
-    `page` is 1-based and only meaningful for PDFs. `password` is used for this
-    call only and is never stored; `sheet`, `formatted` drive XLSX and JSON
-    views.
+    The stored file is never modified. An encrypted source is decrypted into
+    app-private staging for this call and removed afterwards, on success or
+    failure. A plaintext source is used as it is.
     """
     loaded = _load_records(file_id)
     if loaded is None:
         return _fail("File was not found.", "missing")
     record, path = loaded
+    if not path.is_file():
+        return _fail("The stored source file is missing.", "missing")
+
+    from apps.engine import vault_access
+
+    try:
+        with vault_access.readable(path) as preview_path:
+            return _preview_loaded(
+                record, preview_path, file_id, page=page, password=password,
+                sheet=sheet, formatted=formatted,
+            )
+    except Exception as exc:
+        # Wrong key, corrupted ciphertext, or staging failure: one honest
+        # refusal, never a crash and never a change to the stored file.
+        _log.warning("Preview could not open the stored source (%s).", type(exc).__name__)
+        return _fail("The stored copy could not be opened safely.", "unreadable")
+
+
+def _preview_loaded(
+    record: dict,
+    path: Path,
+    file_id: int,
+    page: int = 1,
+    password: str = "",
+    sheet: str = "",
+    formatted: bool = True,
+) -> dict:
     if not path.is_file():
         return _fail("The stored source file is missing.", "missing")
 
