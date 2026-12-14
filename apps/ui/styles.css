@@ -5159,3 +5159,36 @@ select.kind-pick {
   .folder-processing-icon { animation: none !important; }
   .folder-processing-unmeasured .folder-processing-meter { display: none; }
 }
+
+.shortcuts-card {
+  box-sizing: border-box;
+  color: var(--ink);
+  border-right: 0;
+  border-bottom: 0;
+  border-left: 0;
+  position: fixed;
+  margin: auto;
+  inset: 0;
+  width: min(580px, calc(100% - 32px));
+  max-height: calc(100% - 32px);
+  overflow: auto;
+}
+.shortcuts-card::backdrop { background: rgb(18 28 22 / 62%); }
+.shortcut-keys { margin: 1rem 0; }
+.shortcut-keys > div {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: center;
+  gap: .65rem;
+  padding: .45rem 0;
+}
+.shortcut-keys dt { min-width: 0; }
+.shortcut-keys dd { margin: 0; text-align: right; white-space: nowrap; }
+.shortcut-keys small { display: block; }
+.shortcut-keys kbd {
+  padding: .13em .42em;
+  border: 1px solid currentColor;
+  border-radius: .3rem;
+  font: inherit;
+  font-size: .9em;
+}

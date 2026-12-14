@@ -7043,7 +7043,7 @@ document.addEventListener("keydown", (event) => {
     }
     return;
   }
-  if (isTypingTarget(event.target)) return;
+  if (event.defaultPrevented || event.isComposing || document.querySelector("dialog[open], .modal:not(.hidden):not([hidden])") || isTypingTarget(event.target)) return;
   if (
     previewPaneEl &&
     !previewPaneEl.classList.contains("hidden") &&

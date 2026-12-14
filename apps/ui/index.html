@@ -281,10 +281,10 @@
 
       <p class="rail-section">Practice</p>
       <nav class="rail-nav" aria-label="Practice">
-        <button type="button" class="rail-nav-item is-active" id="nav-documents" aria-current="page">Documents</button>
-        <button type="button" class="rail-nav-item" id="nav-dashboard">Dashboard</button>
-        <button type="button" class="rail-nav-item" id="nav-recon">Reconciliation</button>
-        <button type="button" class="rail-nav-item" id="nav-reports">Reports</button>
+        <button type="button" class="rail-nav-item is-active" id="nav-documents" aria-keyshortcuts="Control+Shift+1" aria-current="page">Documents</button>
+        <button type="button" class="rail-nav-item" id="nav-dashboard" aria-keyshortcuts="Control+Shift+2">Dashboard</button>
+        <button type="button" class="rail-nav-item" id="nav-recon" aria-keyshortcuts="Control+Shift+3">Reconciliation</button>
+        <button type="button" class="rail-nav-item" id="nav-reports" aria-keyshortcuts="Control+Shift+4">Reports</button>
         <span class="rail-sr-only" id="nav-label">Clients</span>
       </nav>
 
@@ -343,6 +343,7 @@
             </div>
           </div>
           <button type="button" class="rail-link" id="guide-open">Help / How to use</button>
+          <button type="button" class="rail-link" id="shortcuts-open" aria-haspopup="dialog" aria-keyshortcuts="F1">Keyboard shortcuts</button>
           <button type="button" class="rail-link" id="support-open">Support summary</button>
           <button type="button" class="rail-link" id="license-open">Licence</button>
           <button type="button" class="rail-link" id="settings-open" aria-haspopup="dialog">Settings</button>
@@ -433,6 +434,7 @@
         <div class="client-search-row">
           <input
             id="client-search"
+            aria-keyshortcuts="/"
             class="ui-input"
             type="text"
             placeholder="Type a name or GSTIN"
@@ -1003,6 +1005,28 @@
     </div>
   </div>
 
+  <dialog id="shortcuts-dialog" class="modal-card shortcuts-card" aria-labelledby="shortcuts-heading">
+    <header>
+      <p class="eyebrow">Windows workspace</p>
+      <h2 id="shortcuts-heading">Keyboard shortcuts</h2>
+      <p class="mute-note">Jump to a part of your desk without taking your hands off the keyboard.</p>
+    </header>
+    <dl class="shortcut-keys">
+      <div><dt>Open this guide</dt><dd><kbd>F1</kbd></dd></div>
+      <div><dt>Find a client <small>On the client list</small></dt><dd><kbd>/</kbd></dd></div>
+      <div><dt>Documents</dt><dd><kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>1</kbd></dd></div>
+      <div><dt>Dashboard</dt><dd><kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>2</kbd></dd></div>
+      <div><dt>Reconciliation</dt><dd><kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>3</kbd></dd></div>
+      <div><dt>Reports</dt><dd><kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>4</kbd></dd></div>
+      <div><dt>Back or forward in the workspace</dt><dd><kbd>Alt</kbd> + <kbd>←</kbd> / <kbd>→</kbd></dd></div>
+      <div><dt>Refresh the current screen</dt><dd><kbd>Ctrl</kbd> + <kbd>R</kbd> or <kbd>F5</kbd></dd></div>
+      <div><dt>Move between review files <small>With a file name focused</small></dt><dd><kbd>↑</kbd> / <kbd>↓</kbd></dd></div>
+      <div><dt>Open the selected original</dt><dd><kbd>Enter</kbd></dd></div>
+      <div><dt>Close preview and return to the file</dt><dd><kbd>Esc</kbd></dd></div>
+    </dl>
+    <form method="dialog" class="drop-actions"><button type="submit" class="ghost" autofocus>Close</button></form>
+  </dialog>
+
   <div id="delete-period-modal" class="modal hidden">
     <div class="modal-card">
       <p class="eyebrow">Delete period</p>
@@ -1213,5 +1237,6 @@
   <script src="boot.js" defer></script>
   <script src="default-profession.js" defer></script>
   <script src="app.js" defer></script>
+  <script src="keyboard-shortcuts.js" defer></script>
 </body>
 </html>
