@@ -956,12 +956,16 @@ def _save_current_quota(session: dict, cache: dict) -> dict:
     with _AUTH_LOCK:
         if not _session_is_current(session):
             raise _InvalidSession(_SIGN_IN_AGAIN)
-        if "plan_paid_through" not in cache:
-            # Usage-record responses and older servers need not send the date.
-            previous = load_quota_cache().get("plan_paid_through")
-            if previous:
-                cache = {**cache, "plan_paid_through": previous}
-        return save_quota_cache(cache)
+        return save_quota_cache(_with_cached_paid_through(cache))
+
+
+def _with_cached_paid_through(cache: dict) -> dict:
+    if "plan_paid_through" in cache:
+        return cache
+    # Usage acknowledgements and older servers can omit the date. Omission
+    # differs from an explicit null, which clears an admin-set date.
+    previous = load_quota_cache().get("plan_paid_through")
+    return {**cache, "plan_paid_through": previous} if previous else cache
 
 
 def load_quota_cache() -> dict:
@@ -1152,7 +1156,7 @@ def flush_pending_usage(session: dict | None = None) -> bool:
                 patch = {_USAGE_OUTBOX: remaining}
                 if generation and row["month"] == _usage_month():
                     patch["auth_quota_cache"] = {
-                        **_quota_payload({**result, "month": row["month"]}),
+                        **_quota_payload(_with_cached_paid_through({**result, "month": row["month"]})),
                         "generation": generation,
                     }
                 save_settings(patch)
