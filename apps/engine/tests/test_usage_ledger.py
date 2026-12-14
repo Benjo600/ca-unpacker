@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import sys
 from pathlib import Path
 
@@ -20,11 +21,11 @@ def _clean_network_cache(monkeypatch):
     monkeypatch.setattr(auth, "_network_cache", None)
 
 
-def _signed_in(tmp_path, monkeypatch):
+def _signed_in(tmp_path, monkeypatch, access_token='header.payload.sig'):
     monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
     from apps.engine import auth
 
-    auth.login_via_tokens("header.payload.sig", "refresh-token")
+    auth.login_via_tokens(access_token, "refresh-token")
     auth.save_quota_cache(
         {
             "files_used": 7,
@@ -265,3 +266,69 @@ def test_usage_ack_preserves_plan_date_until_online_quota_refresh_changes_it(tmp
     auth.fetch_quota()
     assert auth.get_auth_state()["plan_expiry_notice"] is None
     assert attempts == ["check-quota", "record-usage", "check-quota", "check-quota"]
+
+
+def test_two_desktop_caches_converge_after_offline_queue_and_lost_ack(tmp_path, monkeypatch):
+    subject = "00000000-0000-4000-8000-000000000093"
+    claims = base64.urlsafe_b64encode(f'{{"sub":"{subject}"}}'.encode()).decode().rstrip("=")
+    fake_token = f"header.{claims}.sig"
+    auth = _signed_in(tmp_path / "device-a", monkeypatch, fake_token)
+    month = "2026-12"
+    receipts: dict[str, int] = {}
+    attempts: list[str] = []
+    used = 0
+    lost_ack = False
+
+    monkeypatch.setattr(auth, "_usage_month", lambda: month)
+
+    def call(name, body, session):
+        nonlocal used, lost_ack
+        assert auth._usage_owner(session) == subject
+        if name == "check-quota":
+            return {"files_used": used, "file_limit": 100, "plan": "starter", "month": month}
+        assert name == "record-usage"
+        assert body["usage_month"] == month
+        receipt = body["operation_id"]
+        count = body["files_processed"]
+        attempts.append(receipt)
+        if receipt not in receipts:
+            receipts[receipt] = count
+            used += count
+        else:
+            assert receipts[receipt] == count
+        if count == 2 and not lost_ack:
+            lost_ack = True
+            raise httpx.RequestError("response lost after commit")
+        return {"files_used": used, "file_limit": 100, "plan": "starter"}
+
+    monkeypatch.setattr(auth, "_call_function", call)
+    # Each settings directory stands in for an independent desktop. The
+    # backend below is shared between them, but there's no hosted account.
+    auth.fetch_quota()
+    monkeypatch.setattr(auth, "_network_available", lambda: False)
+    assert auth.record_usage(2)["files_used"] == 2
+    assert auth.get_auth_state()["usage_pending"] == 2
+    assert used == 0
+
+    _signed_in(tmp_path / "device-b", monkeypatch, fake_token)
+    auth.fetch_quota()
+    assert auth.record_usage(3)["files_used"] == 3
+    assert auth.get_auth_state()["usage_pending"] == 0
+    assert used == 3
+
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "device-a"))
+    auth.fetch_quota()
+    assert used == 5
+    assert auth.get_auth_state()["usage_pending"] == 2
+
+    auth.fetch_quota()
+    assert auth.get_auth_state()["files_used"] == 5
+    assert auth.get_auth_state()["usage_pending"] == 0
+    assert attempts[0] != attempts[1] == attempts[2]
+    assert sorted(receipts.values()) == [2, 3]
+
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "device-b"))
+    auth.fetch_quota()
+    assert auth.get_auth_state()["files_used"] == 5
+    assert auth.get_auth_state()["usage_pending"] == 0
+    assert len(attempts) == 3
