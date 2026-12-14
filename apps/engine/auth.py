@@ -19,6 +19,7 @@ from apps.engine.auth_config import (
 )
 from apps.engine.license import STARTER_LIMIT, _QUOTA_MESSAGE
 from apps.engine.settings import load_settings, save_settings
+from apps.engine import security_log
 from apps.version import APP_VERSION
 
 # ``httpx`` and ``cryptography`` are imported inside the functions that talk to
@@ -49,6 +50,7 @@ _AUTH_SETTING_KEYS = (
     "auth_quota_cache",
     "auth_usage_outbox",
     "auth_pending_usage",
+    "auth_session_created_at",
 )
 
 _BANNED_BODY_KEYS = frozenset(
@@ -80,6 +82,131 @@ _NO_CONNECTION_MESSAGE = "Could not reach the server. Check your internet connec
 _HTTP_TIMEOUT = 12.0
 _EXISTING_USER_HINTS = ("already registered", "already exists", "user_already_exists")
 _WEAK_PASSWORD_HINTS = ("weak_password", "should be at least", "password is too short")
+
+# --- Phase 2 session and sign-in limits -------------------------------------
+# A token whose expiry is further away than this is not a token the auth server
+# issued with the reviewed configuration. Treating it as expired forces a
+# refresh, which the server must accept before the session is used again. This
+# refuses a locally fabricated "valid for a year" token without trusting the
+# JWT signature at all.
+_MAX_ACCESS_TOKEN_LIFETIME_SECONDS = 24 * 3600
+# Absolute lifetime of a saved sign-in, regardless of refresh-token rotation.
+# "Keep me signed in" should not mean "signed in for ever" on a machine a
+# colleague may later use.
+SESSION_ABSOLUTE_DAYS = 30
+# Local brute-force backoff: after this many definitive rejections, the app
+# waits before trying the server again. It is defence in depth, not a
+# replacement for the auth server's own rate limit.
+LOCAL_FAILURE_LIMIT = 5
+_LOCAL_BACKOFF_BASE_SECONDS = 15.0
+_LOCAL_BACKOFF_MAX_SECONDS = 900.0
+_LOCAL_BACKOFF_MEMORY_HOURS = 24
+_THROTTLE_FILE = "login_throttle.json"
+_FAILURE_LOCK = threading.Lock()
+
+
+def _now() -> float:
+    """Clock indirection so tests can move time without sleeping."""
+    return time.time()
+
+
+def _attempt_key(email: str) -> str:
+    return hashlib.sha256((email or "").strip().lower().encode("utf-8")).hexdigest()
+
+
+def _throttle_path():
+    from apps.engine.settings import get_library_path
+
+    return get_library_path() / _THROTTLE_FILE
+
+
+def _load_failures() -> dict[str, dict]:
+    """Attempt history survives a restart; stale accounts are forgotten."""
+    import json
+
+    try:
+        data = json.loads(_throttle_path().read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(data, dict):
+        return {}
+    now = _now()
+    clean: dict[str, dict] = {}
+    for key, entry in data.items():
+        if not isinstance(entry, dict):
+            continue
+        try:
+            seen = float(entry.get("seen", 0.0))
+        except (TypeError, ValueError):
+            continue
+        if now - seen > _LOCAL_BACKOFF_MEMORY_HOURS * 3600:
+            continue
+        clean[str(key)[:64]] = entry
+    return clean
+
+
+def _save_failures(state: dict[str, dict]) -> None:
+    import json
+    import os
+
+    try:
+        path = _throttle_path()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        # Keep the file bounded even if many addresses were tried.
+        if len(state) > 100:
+            newest = sorted(
+                state.items(), key=lambda item: float(item[1].get("seen", 0.0)),
+                reverse=True,
+            )[:100]
+            state = dict(newest)
+        temp = path.with_suffix(path.suffix + ".tmp")
+        temp.write_text(json.dumps(state, sort_keys=True), encoding="utf-8")
+        os.replace(temp, path)
+    except OSError:
+        # No disk is not a reason to skip the in-process wait below.
+        return
+
+
+def _backoff_remaining(email: str) -> float:
+    key = _attempt_key(email)
+    with _FAILURE_LOCK:
+        entry = _load_failures().get(key)
+        if not entry:
+            return 0.0
+        return max(0.0, float(entry.get("next_at", 0.0)) - _now())
+
+
+def _note_failure(email: str) -> None:
+    key = _attempt_key(email)
+    with _FAILURE_LOCK:
+        state = _load_failures()
+        entry = state.setdefault(key, {"count": 0.0, "next_at": 0.0, "seen": 0.0})
+        entry["count"] = float(entry.get("count", 0.0)) + 1
+        entry["seen"] = _now()
+        if entry["count"] >= LOCAL_FAILURE_LIMIT:
+            over = entry["count"] - LOCAL_FAILURE_LIMIT
+            delay = min(
+                _LOCAL_BACKOFF_BASE_SECONDS * (2 ** min(over, 6)),
+                _LOCAL_BACKOFF_MAX_SECONDS,
+            )
+            entry["next_at"] = _now() + delay
+        _save_failures(state)
+
+
+def _clear_failures(email: str) -> None:
+    with _FAILURE_LOCK:
+        state = _load_failures()
+        if state.pop(_attempt_key(email), None) is not None:
+            _save_failures(state)
+
+
+def reset_failure_state() -> None:
+    """Tests and a successful sign-in use this to forget attempt history."""
+    with _FAILURE_LOCK:
+        try:
+            _throttle_path().unlink()
+        except OSError:
+            pass
 
 # Two-factor (authenticator app) messages. Every one of these is read by a CA
 # on the sign-in screen, so each says what to do next and nothing else.
@@ -240,14 +367,44 @@ def _access_expired(access_token: str, leeway_seconds: int = 60) -> bool:
     exp = _jwt_exp(access_token)
     if exp is None:
         return True
-    return datetime.now(timezone.utc).timestamp() >= exp - leeway_seconds
+    now = _now()
+    if exp - now > _MAX_ACCESS_TOKEN_LIFETIME_SECONDS:
+        # Implausible lifetime: not trusted, so a refresh is required.
+        return True
+    return now >= exp - leeway_seconds
 
 
 def get_session() -> dict | None:
+    global _memory_session
     with _AUTH_LOCK:
         if _memory_session is not None:
-            return dict(_memory_session)
-        return _get_session_unlocked()
+            session = dict(_memory_session)
+            if _session_too_old(session.get("created_at")):
+                _memory_session = None
+                security_log.record(security_log.SESSION_EXPIRED, reason="absolute_age")
+                return None
+            return session
+        session = _get_session_unlocked()
+    if session is None:
+        return None
+    if _session_too_old(session.get("created_at")):
+        with _AUTH_LOCK:
+            _clear_session()
+        security_log.record(security_log.SESSION_EXPIRED, email=session.get("email", ""),
+                            reason="absolute_age")
+        return None
+    return session
+
+
+def _session_too_old(created_at: object) -> bool:
+    """A saved sign-in older than the absolute limit must not be reused."""
+    if not created_at:
+        return False
+    try:
+        stamp = float(created_at)
+    except (TypeError, ValueError):
+        return False
+    return _now() - stamp > SESSION_ABSOLUTE_DAYS * 86400
 
 
 def _get_session_unlocked() -> dict | None:
@@ -263,11 +420,18 @@ def _get_session_unlocked() -> dict | None:
         generation = uuid.uuid4().hex
         save_settings({"auth_generation": generation, "auth_quota_cache": {}})
     email = (data.get("auth_email") or "").strip() or _email_from_jwt(access)
+    created_at = data.get("auth_session_created_at")
+    if not created_at:
+        # A session saved by an older build gets a start time now: nobody is
+        # signed out by upgrading, and the limit applies from here on.
+        created_at = _now()
+        save_settings({"auth_session_created_at": created_at})
     return {
         "access_token": access,
         "refresh_token": refresh,
         "email": email,
         "generation": generation,
+        "created_at": created_at,
     }
 
 
@@ -366,6 +530,7 @@ def login_via_tokens(
                     "auth_refresh_token_enc": _encrypt_refresh_token(refresh),
                     "auth_email": email,
                     "auth_generation": uuid.uuid4().hex,
+                    "auth_session_created_at": _now(),
                     "auth_quota_cache": {},
                 }
             )
@@ -378,6 +543,7 @@ def login_via_tokens(
                 "email": email,
                 "generation": uuid.uuid4().hex,
                 "ephemeral": True,
+                "created_at": _now(),
             }
             save_settings(
                 {
@@ -391,6 +557,8 @@ def login_via_tokens(
             )
     # A completed sign-in replaces any half-finished attempt.
     _clear_pending_mfa()
+    _clear_failures(email)
+    security_log.record(security_log.LOGIN_SUCCEEDED, email=email)
     return get_auth_state()
 
 
@@ -407,12 +575,31 @@ def sign_in_with_password(
     address = (email or "").strip()
     secret = password or ""
     if not address or not secret:
+        security_log.record(security_log.LOGIN_FAILED, email=address, reason="missing_fields")
         raise ValueError(_INVALID_CREDENTIALS_MESSAGE)
+    remaining = _backoff_remaining(address)
+    if remaining > 0:
+        security_log.record(
+            security_log.LOGIN_BLOCKED, email=address, reason="local_backoff",
+            detail=f"wait {int(remaining)}s",
+        )
+        raise ValueError(_RATE_LIMITED_MESSAGE)
     _clear_pending_mfa()
-    payload = _post_password_auth(
-        "/auth/v1/token?grant_type=password",
-        {"email": address, "password": secret},
-    )
+    try:
+        payload = _post_password_auth(
+            "/auth/v1/token?grant_type=password",
+            {"email": address, "password": secret},
+        )
+    except ValueError as exc:
+        message = str(exc)
+        if message == _INVALID_CREDENTIALS_MESSAGE:
+            _note_failure(address)
+            security_log.record(security_log.LOGIN_FAILED, email=address,
+                                reason="invalid_credentials")
+        elif message == _RATE_LIMITED_MESSAGE:
+            security_log.record(security_log.LOGIN_BLOCKED, email=address,
+                                reason="server_rate_limit")
+        raise
     tokens = _session_tokens(payload)
     if tokens is None:
         raise ValueError(_INVALID_CREDENTIALS_MESSAGE)
@@ -487,6 +674,7 @@ def send_password_reset(email: str) -> None:
     address = (email or "").strip()
     if not address:
         return None
+    security_log.record(security_log.PASSWORD_RESET_REQUESTED, email=address)
     try:
         from urllib.parse import urlencode
 
@@ -597,7 +785,13 @@ def verify_mfa_code(code: str) -> dict:
         "access_token": pending["access_token"],
         "refresh_token": pending["refresh_token"],
     }
-    access, refresh = _challenge_and_verify(pending["factor_id"], digits, session)
+    try:
+        access, refresh = _challenge_and_verify(pending["factor_id"], digits, session)
+    except ValueError as exc:
+        security_log.record(security_log.MFA_FAILED, email=pending.get("email", ""),
+                            reason="code_rejected")
+        raise
+    security_log.record(security_log.MFA_VERIFIED, email=pending.get("email", ""))
     remember = bool(pending.get("remember", True))
     _clear_pending_mfa()
     return login_via_tokens(access, refresh, remember)
@@ -659,7 +853,9 @@ def mfa_enroll_confirm(factor_id: str, code: str) -> dict:
     if not digits:
         raise ValueError(_MFA_CODE_REQUIRED)
     access, refresh = _challenge_and_verify(factor, digits, session)
-    return login_via_tokens(access, refresh)
+    result = login_via_tokens(access, refresh)
+    security_log.record(security_log.MFA_ENROLLED, email=session.get("email", ""))
+    return result
 
 
 def mfa_disable(factor_id: str) -> dict:
@@ -676,6 +872,7 @@ def mfa_disable(factor_id: str) -> dict:
     if status >= 400 and status != 404:
         # 404 means it is already gone, which is the outcome asked for.
         raise _mfa_error(status, payload)
+    security_log.record(security_log.MFA_DISABLED, email=session.get("email", ""))
     return mfa_status()
 
 
@@ -794,6 +991,7 @@ def logout() -> None:
     with _AUTH_LOCK:
         session = get_session()
         _clear_session()
+    security_log.record(security_log.LOGOUT, email=(session or {}).get("email", ""))
     if session and _network_available():
         try:
             _post_auth(

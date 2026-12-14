@@ -101,3 +101,21 @@ S-08.
 only be neutralised by a new build. Development runs are unaffected, and an
 unprovisioned signing key does not block anyone, so no customer can be locked
 out by this change alone.
+
+## 6. Remediation record — phase 2, authentication and authorisation
+
+Audit and threat model: `docs/AUTH-THREAT-MODEL.md`.
+
+| Change | Evidence |
+|---|---|
+| Redacted, hash-chained, rotating security event log (sign-in, failures, blocks, MFA changes, logout, expiry, reset requests) | `apps/engine/security_log.py`; 28 phase-2 tests, including chain-tamper proofs |
+| Local per-account backoff after five definitive rejections, persisted across restarts | `auth.py`; a two-process test proves the wait survives a restart, and `login_throttle.json` is written beside the library |
+| 24-hour plausibility cap on access-token expiry | `auth.py`; forged long-lived tokens force a refresh |
+| 30-day absolute saved-session lifetime, with a no-lockout migration | `auth.py`; tests prove a valid legacy session survives with the same account and tokens |
+| Authorisation wiring contracts for hosted functions and RLS | `apps/engine/tests/test_edge_authz_contracts.py` (10 checks) |
+
+Not claimed fixed: A-05 (deep-link state binding, needs hosted change), A-11
+(no MFA backup codes), A-12 (shared Windows profile vaults), A-13 (hosted
+settings unverified). Tenant isolation remains argued from policies, not
+observed against staging.
+

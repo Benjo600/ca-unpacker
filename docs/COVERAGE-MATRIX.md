@@ -298,5 +298,6 @@ See [the review rules and coverage](evidence-review-rules.md). The client follow
 | 3 | Update authenticity | Partial | `apps/desktop/updater.py` requires size, SHA-256 and a pinned Authenticode publisher; the trust list is empty, so automatic install refuses until Ben provisions a certificate. |
 | 4 | Browser sign-in handoff | Partial | Route-validated deep link with DPAPI storage; not yet state-bound. See [Browser auth review](BROWSER-AUTH-REVIEW.md). |
 | 5 | Parser isolation | Not implemented | Parsing runs in the desktop process except OCR. See [Parser isolation review](PARSER-ISOLATION-REVIEW.md). |
+| 6 | Sign-in throttling, session age and security events | Implemented | Local per-account backoff, 24-hour token plausibility cap, 30-day absolute session limit, and a redacted security log. See [Auth threat model](AUTH-THREAT-MODEL.md); 21 tests. |
 
-Totals for this section: 2 implemented, 2 partial, 1 not implemented. No line here claims the product is secure.
+Totals for this section: 3 implemented, 2 partial, 1 not implemented. No line here claims the product is secure.
