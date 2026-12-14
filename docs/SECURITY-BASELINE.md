@@ -119,3 +119,20 @@ Not claimed fixed: A-05 (deep-link state binding, needs hosted change), A-11
 settings unverified). Tenant isolation remains argued from policies, not
 observed against staging.
 
+## 7. Remediation record — phase 4, API and customer data
+
+Audit and evidence: `docs/API-DATA-SECURITY.md`.
+
+| Change | Evidence |
+|---|---|
+| Request bodies capped at 64 KB while streaming, with a 413 response | `supabase/functions/_shared/validate.ts`; contract test refuses any function that reads a raw body |
+| Admin release errors no longer echo database constraint text | `admin-save-release`; contract test refuses internal messages |
+| Local period ids validated before reaching the database | `periods.get_period`; adversarial test |
+| Local injection, IDOR and path-escape tests | `apps/engine/tests/test_api_data_security.py` (7 tests) |
+| API and database authorisation contracts | `apps/engine/tests/test_api_contracts.py` (15 tests) |
+
+Still unverified: hosted functions were not executed here (no Deno), cross-
+tenant access has not been attempted against staging, quota endpoints rely on
+platform rate limits, and CORS remains wildcard while authentication stays
+bearer-token only.
+
