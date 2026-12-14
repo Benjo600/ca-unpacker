@@ -288,3 +288,15 @@ Bulk intake limits and regression coverage: [Bulk import boundaries](BULK-IMPORT
 ## Evidence review v1
 
 See [the review rules and coverage](evidence-review-rules.md). The client follow-up queue surfaces private, source-linked observations after a pack is built. This is not a statutory rules engine or an ITR submission check.
+
+## 13. Security controls
+
+| # | Control | Status | Evidence / limit |
+|---|---|---|---|
+| 1 | Application file-integrity verification | Implemented, awaits signing key | `apps/engine/integrity.py`; verification runs in the background at startup and document work waits for it; 52 integrity tests and 10 gate tests cover missing, modified and replaced files, bad signature, tampered manifest, version change, upgrade, rollback and recovery. An unprovisioned key does not block a build; once a key is pinned, a failed check refuses processing. |
+| 2 | Dependency vulnerability scanning | Implemented (CI) | `.github/workflows/security.yml` runs pip-audit on runtime and build requirements plus npm audit; local runs on 14 Dec 2026 found no known vulnerabilities. |
+| 3 | Update authenticity | Partial | `apps/desktop/updater.py` requires size, SHA-256 and a pinned Authenticode publisher; the trust list is empty, so automatic install refuses until Ben provisions a certificate. |
+| 4 | Browser sign-in handoff | Partial | Route-validated deep link with DPAPI storage; not yet state-bound. See [Browser auth review](BROWSER-AUTH-REVIEW.md). |
+| 5 | Parser isolation | Not implemented | Parsing runs in the desktop process except OCR. See [Parser isolation review](PARSER-ISOLATION-REVIEW.md). |
+
+Totals for this section: 2 implemented, 2 partial, 1 not implemented. No line here claims the product is secure.

@@ -22,6 +22,7 @@ import webview
 from sqlalchemy import func
 
 from apps.desktop import updater
+from apps.desktop.integrity_gate import start_background_check, verification_refusal
 from apps.desktop.protocol import ensure_registered
 from apps.engine import updates
 from apps.engine.clients import (
@@ -1423,6 +1424,9 @@ class DesktopApi:
             }
 
     def run_reconciliation(self, period_id: int, workflow_id: str) -> dict:
+        blocked = self._integrity_refusal()
+        if blocked:
+            return blocked
         try:
             period_key = int(period_id)
         except (TypeError, ValueError):
@@ -1481,6 +1485,9 @@ class DesktopApi:
         workflow_id: str,
         ruleset_id: int | None = None,
     ) -> dict:
+        blocked = self._integrity_refusal()
+        if blocked:
+            return blocked
         try:
             period_key = int(period_id)
         except (TypeError, ValueError):
@@ -1982,6 +1989,13 @@ class DesktopApi:
                 refused.append(str(path))
         return refused
 
+    def _integrity_refusal(self) -> dict | None:
+        """Refuse document work until the startup integrity check has passed."""
+        message = verification_refusal()
+        if not message:
+            return None
+        return {"ok": False, "error": message}
+
     def _refuse_unpicked(self, paths, noun: str) -> dict | None:
         if not isinstance(paths, (list, tuple)):
             return {"ok": False, "error": f"No {noun} were given."}
@@ -2175,6 +2189,9 @@ class DesktopApi:
         return {"ok": True}
 
     def start_dump(self, period_id: int, paths: list[str]) -> dict:
+        blocked = self._integrity_refusal()
+        if blocked:
+            return blocked
         try:
             updates.assert_update_allows_ingest()
         except ValueError as exc:
@@ -2406,6 +2423,9 @@ class DesktopApi:
             return {"ok": False, "error": str(exc)}
 
     def restore_pack_version(self, period_id: int, snapshot_id: str) -> dict:
+        blocked = self._integrity_refusal()
+        if blocked:
+            return blocked
         try:
             result = restore_pack_version(int(period_id), str(snapshot_id))
         except (OSError, ValueError) as exc:
@@ -3244,6 +3264,11 @@ def main() -> None:
                 "try again."
             )
         return
+
+    # Verify the installed program in the background: hashing a real bundle
+    # takes about 25 seconds, so the window is not held back. Document
+    # processing waits for the result via DesktopApi._integrity_refusal.
+    start_background_check()
 
     try:
         init_library()
