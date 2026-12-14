@@ -125,6 +125,7 @@ from apps.engine.private_staging import cleanup_stale
 from apps.engine.privacy_logs import diagnostic
 from apps.engine.profiles import profession_options, profile_options
 from apps.engine.preview import preview_file as build_preview, source_file_path
+from apps.engine import recovery_key
 from apps.engine.wipe import wipe_all
 from apps.version import APP_VERSION
 
@@ -785,6 +786,10 @@ def _dialog_folder():
     return getattr(webview, "FileDialog", None).FOLDER if hasattr(webview, "FileDialog") else webview.FOLDER_DIALOG
 
 
+def _dialog_save():
+    return getattr(webview, "FileDialog", None).SAVE if hasattr(webview, "FileDialog") else webview.SAVE_DIALOG
+
+
 def _picker_start_dir() -> str:
     """Where a file or folder picker should open.
 
@@ -817,6 +822,18 @@ def _pick_paths(dialog_type, start: str, **options) -> list[str]:
             last_error = exc
             continue
     raise last_error if last_error is not None else TypeError("The picker could not open.")
+
+
+def _first_picked(picked) -> str:
+    """The first path a save dialog returned, across pywebview versions."""
+    if not picked:
+        return ""
+    if isinstance(picked, str):
+        return picked.strip()
+    try:
+        return str(picked[0]).strip()
+    except (IndexError, TypeError):
+        return ""
 
 
 def _remember_import_folder(paths: list[str]) -> None:
@@ -2454,6 +2471,105 @@ class DesktopApi:
         except ValueError as exc:
             return {"ok": False, "error": str(exc)}
         return {"ok": True, "snapshot_retention_days": value}
+
+    # -- recovery key ------------------------------------------------------
+    #
+    # The DPAPI-wrapped keyring cannot follow a Windows profile to another PC.
+    # The screen saves the same keyring wrapped with a passphrase, and restores
+    # it after checking the passphrase. Neither method returns key material.
+
+    def get_recovery_status(self) -> dict:
+        try:
+            return {"ok": True, **recovery_key.status()}
+        except Exception:
+            return {
+                "ok": False,
+                "error": "Could not check the recovery key on this PC.",
+            }
+
+    def export_recovery_key(self, passphrase: str = "") -> dict:
+        try:
+            recovery_key.check_passphrase(passphrase)
+        except ValueError as exc:
+            return {"ok": False, "error": str(exc)}
+        if _WINDOW is None:
+            return {"ok": False, "error": "Window is not ready."}
+        try:
+            picked = _WINDOW.create_file_dialog(
+                _dialog_save(),
+                directory=_picker_start_dir(),
+                save_filename=recovery_key.suggested_filename(),
+                file_types=(
+                    "CA Unpacker recovery key (*.carecovery)",
+                    "All files (*.*)",
+                ),
+            )
+        except Exception as exc:
+            return {"ok": False, "error": f"Could not open the save dialog. {exc}"}
+        target = _first_picked(picked)
+        if not target:
+            return {"ok": False, "cancelled": True}
+        try:
+            return {"ok": True, **recovery_key.export_to(target, passphrase)}
+        except ValueError as exc:
+            return {"ok": False, "error": str(exc)}
+        except OSError:
+            return {
+                "ok": False,
+                "error": "Could not save the recovery key in that folder.",
+            }
+
+    def pick_recovery_file(self) -> dict:
+        if _WINDOW is None:
+            return {"ok": False, "path": "", "error": "Window is not ready."}
+        try:
+            picked = _pick_paths(
+                _dialog_open(),
+                _picker_start_dir(),
+                allow_multiple=False,
+                file_types=(
+                    "CA Unpacker recovery key (*.carecovery)",
+                    "All files (*.*)",
+                ),
+            )
+        except Exception as exc:
+            return {"ok": False, "path": "", "error": str(exc)}
+        if not picked:
+            return {"ok": False, "path": "", "cancelled": True}
+        path = str(picked[0])
+        self._grant_paths([path])
+        return {"ok": True, "path": path}
+
+    def verify_recovery_file(self, path: str = "", passphrase: str = "") -> dict:
+        if self._check_provenance([path]):
+            return {
+                "ok": False,
+                "error": "Choose the recovery key file again from this window.",
+            }
+        try:
+            return {"ok": True, **recovery_key.verify_from(path, passphrase)}
+        except ValueError as exc:
+            return {"ok": False, "error": str(exc)}
+        except OSError:
+            return {"ok": False, "error": "Could not read that recovery key file."}
+
+    def import_recovery_file(
+        self, path: str = "", passphrase: str = "", replace: bool = False
+    ) -> dict:
+        if self._check_provenance([path]):
+            return {
+                "ok": False,
+                "error": "Choose the recovery key file again from this window.",
+            }
+        try:
+            return {
+                "ok": True,
+                **recovery_key.import_from(path, passphrase, replace=bool(replace)),
+            }
+        except ValueError as exc:
+            return {"ok": False, "error": str(exc)}
+        except OSError:
+            return {"ok": False, "error": "Could not read that recovery key file."}
 
     def set_file_password(self, file_id: int, password: str) -> dict:
         if not str(password or "").strip():

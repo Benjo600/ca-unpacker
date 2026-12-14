@@ -221,3 +221,10 @@ rotation that keeps old archives readable, and a passphrase recovery export and
 import. Covered by 10 tests (round trip, wrong key, rotation, recovery, backup
 restore, tamper refusal, unsafe path).
 
+The recovery export is now available in the application: Settings › Recovery key
+saves a verified `.carecovery` file, checks one without writing, and restores it
+over an unreadable keyring. A same-library restore merges keys so rotation is not
+undone; a different library is refused until the user confirms the replacement.
+Covered by 10 engine, 9 bridge and 1 UI tests; a real second Windows profile run
+is still outstanding.
+

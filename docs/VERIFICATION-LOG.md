@@ -84,3 +84,11 @@ and export warnings/protection (E-07).
   rotation, wrong key, corrupted snapshot, legacy warning, staging cleanup.
 - The updated pipeline recovery test proves the earlier pack by restoring it.
 - Full suite: **2004 passed, 0 failed, 10 skipped, 255 subtests**.
+
+### Recovery-key screen checkpoint
+
+- 19 new engine/bridge tests: export, verification, restore, wrong passphrase,
+  cancellation, key identifiers only.
+- Full suite: **2023 passed, 0 failed, 10 skipped, 255 subtests**.
+- Produced by the first watched headless run, verified and committed under
+  supervision because the run stopped before committing.

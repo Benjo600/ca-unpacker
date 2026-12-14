@@ -924,10 +924,74 @@
       <p id="default-profession-error" class="error" role="alert" hidden></p>
       <p id="default-profession-status" class="mute-note" role="status"></p>
       <div class="drop-actions">
-        <button type="submit" id="default-profession-save" class="ui-btn ui-btn-primary" disabled>Save</button>
-        <button type="button" class="ghost" id="settings-close" autofocus>Close</button>
+        <button type="submit" id="default-profession-save" class="ui-btn ui-btn-primary" disabled>Save profession</button>
       </div>
     </form>
+    <section class="settings-section" aria-labelledby="recovery-settings-title">
+      <h2 id="recovery-settings-title">Recovery key</h2>
+      <p class="mute-note">The encryption key used on this PC is tied to your Windows account. A recovery key file restores access after a Windows reset or on another PC.</p>
+      <p id="recovery-settings-status" class="mute-note recovery-status" role="status">Checking the recovery key…</p>
+      <div class="drop-actions">
+        <button type="button" class="ui-btn" id="recovery-open">Save or restore a recovery key</button>
+      </div>
+    </section>
+    <div class="drop-actions settings-actions">
+      <button type="button" class="ghost" id="settings-close">Close</button>
+    </div>
+  </dialog>
+
+  <dialog id="recovery-dialog" class="modal-card settings-dialog recovery-dialog" aria-labelledby="recovery-title" aria-describedby="recovery-lede">
+    <p class="eyebrow">Encryption</p>
+    <h1 id="recovery-title">Recovery key</h1>
+    <p class="lede recovery-lede" id="recovery-lede">The encryption key used on this PC is tied to your Windows account. If Windows is reset or you move to another PC, that key cannot be read. A recovery key file plus its passphrase restores access. Keep the file and the passphrase separately.</p>
+    <div class="recovery-modes" role="tablist" aria-label="Recovery key action">
+      <button type="button" role="tab" id="recovery-mode-save" aria-selected="true" aria-controls="recovery-save-panel">Save a key</button>
+      <button type="button" role="tab" id="recovery-mode-restore" aria-selected="false" aria-controls="recovery-restore-panel" tabindex="-1">Restore this PC</button>
+    </div>
+
+    <section role="tabpanel" id="recovery-save-panel" aria-labelledby="recovery-mode-save">
+      <form id="recovery-save-form" autocomplete="off">
+        <label for="recovery-passphrase">Recovery passphrase</label>
+        <input id="recovery-passphrase" type="password" autocomplete="new-password" maxlength="1024" aria-describedby="recovery-passphrase-help" />
+        <p class="mute-note" id="recovery-passphrase-help">Use at least 12 characters. A phrase you can remember is better than a short password. The app never stores this passphrase.</p>
+        <label for="recovery-passphrase-confirm">Repeat passphrase</label>
+        <input id="recovery-passphrase-confirm" type="password" autocomplete="new-password" maxlength="1024" />
+        <p id="recovery-save-error" class="error" role="alert" hidden></p>
+        <p id="recovery-save-status" class="mute-note" role="status"></p>
+        <p id="recovery-saved-to" class="recovery-path" hidden></p>
+        <ul id="recovery-save-warnings" class="recovery-warnings" hidden></ul>
+        <div class="drop-actions">
+          <button type="submit" id="recovery-save" class="ui-btn ui-btn-primary">Save recovery key…</button>
+        </div>
+      </form>
+    </section>
+
+    <section role="tabpanel" id="recovery-restore-panel" aria-labelledby="recovery-mode-restore" hidden>
+      <form id="recovery-restore-form" autocomplete="off">
+        <label for="recovery-file">Recovery key file</label>
+        <div class="recovery-file-row">
+          <input id="recovery-file" type="text" readonly placeholder="No file chosen" aria-describedby="recovery-file-help" />
+          <button type="button" class="ui-btn" id="recovery-browse">Choose file…</button>
+        </div>
+        <p class="mute-note" id="recovery-file-help">Choose the recovery key file you saved earlier, then enter its passphrase.</p>
+        <label for="recovery-restore-passphrase">Recovery passphrase</label>
+        <input id="recovery-restore-passphrase" type="password" autocomplete="current-password" maxlength="1024" />
+        <p id="recovery-restore-error" class="error" role="alert" hidden></p>
+        <p id="recovery-restore-status" class="mute-note" role="status"></p>
+        <label class="recovery-confirm" id="recovery-replace-wrap" hidden>
+          <input id="recovery-replace-confirm" type="checkbox" />
+          <span>I understand this replaces the encryption keys on this PC. Documents encrypted with the current keys may stop opening.</span>
+        </label>
+        <div class="drop-actions">
+          <button type="button" id="recovery-verify" class="ui-btn">Check file</button>
+          <button type="submit" id="recovery-import" class="ui-btn ui-btn-primary" disabled>Restore access</button>
+        </div>
+      </form>
+    </section>
+
+    <div class="drop-actions settings-actions">
+      <button type="button" class="ghost" id="recovery-close">Close</button>
+    </div>
   </dialog>
 
   <div id="license-modal" class="modal hidden">
@@ -1193,6 +1257,7 @@
   <script src="react-recon.js" defer></script>
   <script src="boot.js" defer></script>
   <script src="default-profession.js" defer></script>
+  <script src="recovery.js" defer></script>
   <script src="app.js" defer></script>
 </body>
 </html>

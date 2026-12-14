@@ -1583,6 +1583,150 @@ button.link:disabled:hover { background: transparent; }
 .settings-dialog .ui-select { display: block; width: 100%; }
 .settings-dialog [role="status"]:empty { margin: 0; }
 
+/* Settings is one docket with two independent jobs: the default profession
+   form and the recovery key. The rule between them keeps Save profession from
+   reading as if it also saved the recovery state. */
+.settings-section {
+  margin-top: 22px;
+  padding-top: 18px;
+  border-top: 1px solid var(--line);
+}
+
+.settings-section h2 {
+  margin: 0 0 6px;
+}
+
+.settings-actions {
+  margin-top: 18px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+}
+
+.recovery-status {
+  margin-bottom: 12px;
+}
+
+.recovery-status.is-missing {
+  color: var(--color-warning);
+}
+
+.recovery-status.is-ok {
+  color: var(--color-success);
+}
+
+.recovery-dialog {
+  width: min(540px, calc(100% - 48px));
+}
+
+.recovery-lede {
+  margin-bottom: 18px;
+}
+
+.recovery-modes {
+  display: flex;
+  gap: 2px;
+  margin: 0 0 18px;
+  border-bottom: 1px solid var(--line);
+}
+
+.recovery-modes button {
+  margin: 0;
+  padding: 8px 12px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  border-radius: 0;
+  background: transparent;
+  color: var(--color-text-secondary);
+  font-family: var(--font-sans);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.recovery-modes button:hover {
+  color: var(--color-text);
+  background: var(--surface-hover);
+}
+
+.recovery-modes button[aria-selected="true"] {
+  color: var(--color-text);
+  border-bottom-color: var(--tab);
+}
+
+.recovery-modes button:focus-visible {
+  outline: 2px solid var(--color-focus);
+  outline-offset: 2px;
+}
+
+.recovery-file-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 8px;
+  align-items: center;
+}
+
+.recovery-file-row input {
+  min-width: 0;
+  text-overflow: ellipsis;
+}
+
+.recovery-file-row button {
+  margin-top: 0;
+  white-space: nowrap;
+}
+
+.recovery-path {
+  margin: -4px 0 12px;
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: var(--color-text-secondary);
+  overflow-wrap: anywhere;
+}
+
+.recovery-warnings {
+  margin: 0 0 14px;
+  padding: 10px 12px 10px 28px;
+  border-left: 3px solid var(--color-warning);
+  background: var(--surface-attention);
+  color: var(--color-text);
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.recovery-warnings li + li {
+  margin-top: 6px;
+}
+
+.recovery-confirm {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+  margin: 0 0 14px;
+  padding: 10px 12px;
+  border: 1px solid var(--color-error);
+  background: var(--wash-bad);
+  color: var(--color-text);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.45;
+}
+
+.recovery-confirm[hidden] {
+  display: none;
+}
+
+.recovery-confirm input[type="checkbox"] {
+  width: 15px;
+  height: 15px;
+  flex: 0 0 auto;
+  margin: 2px 0 0;
+  padding: 0;
+  border: none;
+  background: none;
+  accent-color: var(--color-error);
+}
+
 /* Support summary: the same centred docket as Settings. It used to be an
    unstyled <dialog>, which the browser drew as a tall bordered box pinned to
    the left with no dimmed backdrop and a clipped bottom edge. */

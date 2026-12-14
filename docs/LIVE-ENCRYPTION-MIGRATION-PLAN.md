@@ -1,7 +1,8 @@
 # Live encryption migration — design and risk plan
 
-Design only. No code has been changed for this plan. Branch `darshan-branch`,
-HEAD `797ee30`, verified against origin. Main untouched.
+Design snapshot. This file started as a design only; dated proof and
+implementation records are appended in sections 12–14. The original plan was
+written on branch `darshan-branch`, HEAD `797ee30`; main was untouched.
 
 ## 1. What is stored today
 
@@ -159,7 +160,8 @@ trip measured 0.22 s earlier.
 
 ## 13. Remaining before any real-library migration
 
-1. Recovery-key screen inside the application.
+1. ~~Recovery-key screen inside the application.~~ **Done 14 December 2026** —
+   Settings › Recovery key saves and restores a passphrase-wrapped key file.
 2. Fresh Windows profile recovery run.
 3. Packaged Windows end-to-end verification (installer, worker, previews,
    snapshots, recovery).
@@ -196,13 +198,34 @@ file and changed nothing; a wrong passphrase stopped before any change.
 
 ### What is deliberately not done yet
 
-1. **Preview integration.** Previews still render from a plaintext path; encrypted
-   documents cannot yet be previewed until the preview read path is wired.
-2. **Pack snapshots** under `packs/` remain plaintext.
-3. **Recovery-key export UI** is a command-line gate, not a screen.
-4. **400-document batch timing** and a fresh-Windows-profile recovery run have
-   not been performed.
-5. **Packaged application workflow** has not been demonstrated end to end.
+1. **Fresh-Windows-profile recovery** has not been run on a real second Windows
+   profile. The synthetic unreadable-keyring case passes (see below).
+2. **Packaged application workflow** has not been demonstrated end to end.
+
+### Recovery-key screen (implemented, tests passing)
+
+`apps/engine/recovery_key.py` owns the file flow and the Settings screen calls it
+through four bridge methods. The export is written through a temporary file,
+read back and verified before it is reported as saved. A restore first proves
+the passphrase and reports what it will do; key material never crosses the
+bridge and the passphrase is never stored.
+
+- A missing or unreadable keyring (the fresh-profile case) is replaced by the
+  export. A readable keyring from the same library is merged, so a later
+  rotation key survives an older restore and the current key is not downgraded.
+- A different library (the same key id with different bytes) is refused unless
+  the screen's explicit replacement confirmation is ticked.
+- Files over 1 MB, empty files, damaged files and wrong passphrases are refused
+  with a plain message.
+- Saving inside the app's library returns a warning, because a reset can remove
+  both copies.
+- The Settings line shows the last save or restore and whether the saved file is
+  still at that location.
+
+Evidence: 10 engine tests (`test_recovery_key.py`), 9 bridge tests
+(`test_recovery_api.py`) and the UI script test (`recovery.test.js`). No
+customer library was used; all libraries were disposable. The window itself is
+awaiting Ben's visual confirmation on a Windows PC.
 
 ### Integration progress (same day, after the proof)
 

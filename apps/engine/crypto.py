@@ -205,6 +205,93 @@ def import_recovery(passphrase: str, blob: bytes) -> dict:
     return {"keys": sorted(data["keys"]), "current": data["current"]}
 
 
+def _local_keyring_or_none() -> dict | None:
+    """The readable keyring, or None when this profile has no usable key file.
+
+    A copied library on a new Windows profile still carries the old DPAPI-sealed
+    key file. That file exists but cannot be opened here, and it must be treated
+    like a missing keyring so a recovery export can replace it.
+    """
+    try:
+        return _load_raw()
+    except CryptoError:
+        return None
+
+
+def inspect_recovery(passphrase: str, blob: bytes) -> dict:
+    """Describe what restoring *blob* would do here, without changing anything.
+
+    Key identifiers are safe to show: every encrypted blob already carries one.
+    Key bytes are never returned.
+    """
+    data = open_recovery(passphrase, blob)
+    local = _local_keyring_or_none()
+    conflicts = 0
+    same_library = False
+    if local is not None:
+        conflicts = sum(
+            1
+            for key_id, value in data["keys"].items()
+            if key_id in local["keys"] and local["keys"][key_id] != value
+        )
+        local_current = local.get("current")
+        same_library = (
+            local_current in data["keys"]
+            and local["keys"].get(local_current) == data["keys"].get(local_current)
+        )
+    return {
+        "keys": sorted(data["keys"]),
+        "current": data["current"],
+        "local_keyring_readable": local is not None,
+        "local_keys": len(local["keys"]) if local is not None else 0,
+        "same_library": same_library,
+        "needs_replace": conflicts > 0,
+    }
+
+
+def restore_recovery(passphrase: str, blob: bytes, *, replace: bool = False) -> dict:
+    """Put a recovery export's keys back without losing newer local keys.
+
+    A readable keyring from the same library is merged, so keys added by a later
+    rotation stay usable and the current key is never downgraded. A keyring that
+    cannot be opened on this profile is replaced, which is the fresh-Windows-
+    profile case. A different library (the same key id with different bytes) is
+    refused unless the caller has explicitly confirmed the replacement.
+    """
+    data = open_recovery(passphrase, blob)
+    local = _local_keyring_or_none()
+    if local is not None:
+        conflicts = any(
+            key_id in local["keys"] and local["keys"][key_id] != value
+            for key_id, value in data["keys"].items()
+        )
+        if conflicts and not replace:
+            raise CryptoError(
+                "This recovery key belongs to a different library. Restoring it "
+                "would replace this PC's keys, so documents encrypted with them "
+                "may stop opening. Confirm the replacement first."
+            )
+        if not conflicts:
+            merged = dict(local)
+            merged["keys"] = {**local["keys"], **data["keys"]}
+            if merged.get("current") not in merged["keys"]:
+                merged["current"] = data["current"]
+            _save_raw(merged)
+            return {
+                "keys": sorted(merged["keys"]),
+                "current": merged["current"],
+                "merged": True,
+                "replaced": False,
+            }
+    _save_raw(data)
+    return {
+        "keys": sorted(data["keys"]),
+        "current": data["current"],
+        "merged": False,
+        "replaced": True,
+    }
+
+
 __all__ = [
     "CryptoError",
     "MAGIC",
@@ -212,8 +299,10 @@ __all__ = [
     "encrypt",
     "export_recovery",
     "import_recovery",
+    "inspect_recovery",
     "keyring",
     "open_recovery",
+    "restore_recovery",
     "rotate",
     "verify_recovery",
 ]
