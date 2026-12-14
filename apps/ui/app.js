@@ -5041,6 +5041,84 @@ async function pathsFromDropEvent(event) {
   return paths;
 }
 
+let zipImportChoosing = false;
+
+async function chooseZipImport(paths, api, periodId) {
+  const ordinary = paths.filter(path => !String(path).toLowerCase().endsWith(".zip"));
+  const zips = paths.filter(path => String(path).toLowerCase().endsWith(".zip"));
+  if (!zips.length) return { paths, choices: [] };
+  if (!api?.list_zip_import_members) throw new Error("ZIP selection needs the desktop app. Update the app and try again.");
+  const dialog = document.createElement("dialog");
+  dialog.className = "modal-card settings-dialog";
+  dialog.setAttribute("aria-labelledby", "zip-import-title");
+  dialog.innerHTML = '<h2 id="zip-import-title">Choose files from ZIP</h2>'
+    + '<p>Tick only the files you want to import. Unticked files are not processed.</p>'
+    + '<p role="status">Reading the ZIP file list…</p>'
+    + '<div class="zip-import-options" style="max-height: min(55vh, 28rem); overflow: auto"></div>'
+    + '<div class="drop-actions"><button type="button" class="ghost" autofocus>Cancel</button>'
+    + '<button type="button" disabled>Import selected files</button></div>';
+  document.body.append(dialog);
+  const [cancel, submit] = dialog.querySelectorAll("button");
+  const status = dialog.querySelector('[role="status"]');
+  const options = dialog.querySelector(".zip-import-options");
+  const groups = [];
+  let rowsRendered = 0;
+  let accepted = false, done = false;
+  const confirmed = new Promise(resolve => dialog.addEventListener("close", () => {
+    done = true;
+    resolve(accepted);
+  }, { once: true }));
+  const selected = group => group.boxes.filter(box => box.checked).map(box => box.memberIndex);
+  const refresh = () => {
+    const count = groups.reduce((n, group) => n + selected(group).length, 0);
+    const tooMany = groups.some(group => selected(group).length > group.result.max_selected);
+    submit.disabled = tooMany || (count + ordinary.length) === 0;
+    status.textContent = tooMany
+      ? "Too many files selected in one ZIP. Untick some files before importing."
+      : count + " ZIP files selected" + (ordinary.length ? " · " + ordinary.length + " other items included" : "");
+  };
+  cancel.addEventListener("click", () => dialog.close());
+  submit.addEventListener("click", () => { accepted = true; dialog.close(); });
+  dialog.showModal();
+  try {
+    for (const path of zips) {
+      const result = await api.list_zip_import_members(path);
+      if (done || !viewingPeriod(periodId)) return null;
+      if (!result?.ok) throw new Error(result?.error || "Could not list ZIP files.");
+      const field = document.createElement("fieldset");
+      const legend = document.createElement("legend");
+      legend.textContent = String(path).split(/[\\/]/).pop();
+      field.append(legend);
+      const resultRows = Array.isArray(result.members) ? result.members : [];
+      rowsRendered += resultRows.length;
+      if (rowsRendered > 2000) throw new Error("This selection has too many ZIP entries to review at once. Choose fewer archives.");
+      if (!resultRows.length) field.append("No selectable files in this ZIP.");
+      const boxes = resultRows.map(member => {
+        const line = document.createElement("label");
+        line.style.display = "block";
+        const box = document.createElement("input");
+        box.type = "checkbox";
+        box.memberIndex = member.index;
+        box.addEventListener("change", refresh);
+        line.append(box, " " + member.name);
+        field.append(line);
+        return box;
+      });
+      groups.push({ path, result, boxes });
+      options.append(field);
+    }
+    refresh();
+    if (!(await confirmed) || !viewingPeriod(periodId)) return null;
+    const choices = groups.map(group => ({
+      path: group.path, snapshot: group.result.snapshot, members: selected(group),
+    })).filter(choice => choice.members.length);
+    return { paths: ordinary.concat(choices.map(choice => choice.path)), choices };
+  } finally {
+    if (dialog.open) dialog.close();
+    dialog.remove();
+  }
+}
+
 async function startDump(paths, periodId = currentPeriod?.id) {
   if (!viewingPeriod(periodId) || periodBusy(periodId)) return;
   if (!devMode && authState && !authState.signed_in) {
@@ -5051,13 +5129,31 @@ async function startDump(paths, periodId = currentPeriod?.id) {
     showError(dumpErrorEl, "No files or folders were chosen.");
     return;
   }
+  if (zipImportChoosing) return;
+  let choices = [];
+  if (paths.some(path => String(path).toLowerCase().endsWith(".zip"))) {
+    zipImportChoosing = true;
+    try {
+      const picked = await chooseZipImport(paths, window.pywebview.api, periodId);
+      if (!picked || !viewingPeriod(periodId) || periodBusy(periodId)) return;
+      paths = picked.paths;
+      choices = picked.choices;
+    } catch (error) {
+      if (viewingPeriod(periodId)) showError(dumpErrorEl, error?.message || "Could not list ZIP files.");
+      return;
+    } finally {
+      zipImportChoosing = false;
+    }
+  }
   showError(dumpErrorEl, "");
   setDumpStatus({ tone: "progress", text: "Sorting…" });
   pendingImports.add(periodId);
   setDumpBusy();
   let result;
   try {
-    result = await window.pywebview.api.start_dump(periodId, paths);
+    result = choices.length
+      ? await window.pywebview.api.start_dump(periodId, paths, choices)
+      : await window.pywebview.api.start_dump(periodId, paths);
   } catch {
     result = { ok: false, error: "Could not start this import. Try again with a smaller selection." };
   } finally {
