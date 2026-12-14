@@ -52,7 +52,16 @@ def main(argv: list[str] | None = None) -> int:
         from apps.engine.pipeline import _dispatch
         from apps.engine.pdf_extract import using_password
 
-        password = request.get("password") or None
+        sealed = request.get("password_sealed") or ""
+        if sealed:
+            from apps.engine.auth import decrypt_from_storage
+
+            opened = decrypt_from_storage(sealed)
+            if not opened:
+                raise ValueError("The document password could not be read securely.")
+            password = opened
+        else:
+            password = None
         if password:
             with using_password(password):
                 rows, meta = _dispatch(

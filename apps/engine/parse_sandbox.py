@@ -150,7 +150,15 @@ def isolated_dispatch(
     if not source.is_file():
         raise ParseSandboxError("The file is no longer on disk.")
 
-    workdir = Path(tempfile.mkdtemp(prefix="caunpacker-parse-"))
+    from apps.engine import private_staging
+    from apps.engine.auth import encrypt_for_storage
+
+    # The worker request carries the document password. Keep it inside the
+    # app-private staging area (not system temp) and store the password sealed,
+    # so a crash or an abandoned folder leaves no readable password behind.
+    sealed = encrypt_for_storage(password) if password else ""
+    staging = private_staging.TemporaryDirectory("parse")
+    workdir = Path(staging.name)
     request_path = workdir / "request.json"
     result_path = workdir / "result.json"
     try:
@@ -159,7 +167,7 @@ def isolated_dispatch(
             "kind": str(kind),
             "filename": str(filename),
             "client_id": client_id,
-            "password": password or "",
+            "password_sealed": sealed,
             "workdir": str(workdir / "work"),
         }
         request_path.write_text(json.dumps(request), encoding="utf-8")

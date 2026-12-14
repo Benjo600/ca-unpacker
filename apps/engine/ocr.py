@@ -738,7 +738,7 @@ def _reread_row_amounts_cached(
 
     from PIL import Image
 
-    with tempfile.TemporaryDirectory(prefix="caunpacker_row_reread_") as tmp:
+    with private_staging.TemporaryDirectory("raster") as tmp:
         prepared = _prepare_image(Path(path), Path(tmp))
         if prepared is None:
             return []

@@ -149,6 +149,37 @@ class TestPipelineWiring:
             pipeline._dispatch_stored(Stored(), tmp_path / "a.pdf", "invoice")
 
 class TestFailureModes:
+    def test_the_request_file_never_contains_a_plaintext_password(
+        self, sandbox_env, monkeypatch
+    ) -> None:
+        import json as jsonlib
+        import subprocess as sp
+
+        from apps.engine import private_staging
+
+        captured: dict = {}
+        real_popen = sp.Popen
+
+        def spy(command, **kwargs):
+            request_path = Path(command[-2])
+            captured["dir"] = request_path.parent
+            captured["raw"] = request_path.read_text(encoding="utf-8")
+            captured["payload"] = jsonlib.loads(captured["raw"])
+            return real_popen(command, **kwargs)
+
+        monkeypatch.setattr(sp, "Popen", spy)
+        parse_sandbox.isolated_dispatch(
+            _invoice(), "invoice", "Acme.pdf", password="hunter22-secret"
+        )
+        payload = captured["payload"]
+        staging_root = private_staging._root(create=False)
+        assert str(captured["dir"]).startswith(str(staging_root)), (
+            "the parser work folder is not inside app-private staging"
+        )
+        assert "hunter22-secret" not in captured["raw"]
+        assert "password" not in payload
+        assert payload.get("password_sealed")
+
     def test_a_hanging_parse_is_killed(self, sandbox_env, monkeypatch) -> None:
         monkeypatch.setenv("CA_UNPACKER_PARSE_WORKER_TEST", "delay:10")
         started = time.monotonic()

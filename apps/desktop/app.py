@@ -3273,6 +3273,13 @@ def main() -> None:
     try:
         init_library()
         cleanup_stale()
+        try:
+            from apps.engine.legacy_preview_cache import prune_old_previews
+            from apps.engine.settings import get_snapshot_retention_days
+
+            prune_old_previews(get_snapshot_retention_days())
+        except Exception as exc:  # housekeeping must not stop startup
+            _log.warning("Could not prune old previews: %s", exc)
         if not _require_cloud_auth():
             get_engine()
             # A pending sign-in link holds session tokens: one left over from a

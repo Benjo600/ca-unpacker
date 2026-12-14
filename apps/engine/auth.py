@@ -988,6 +988,9 @@ def _mfa_error(status: int, payload: dict, enrolling: bool = False) -> ValueErro
 
 def logout() -> None:
     _clear_pending_mfa()
+    from apps.engine.pdf_passwords import clear_all_passwords
+
+    clear_all_passwords()
     with _AUTH_LOCK:
         session = get_session()
         _clear_session()

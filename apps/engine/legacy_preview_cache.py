@@ -47,3 +47,42 @@ def purge_previews(file_ids: Iterable[int]) -> None:
                     continue
         except OSError:
             continue
+
+def prune_old_previews(days: int, *, now: float | None = None) -> int:
+    """Delete rendered previews older than the retention window.
+
+    Previews are regenerable derivatives of client documents. They were removed
+    only when their source file was removed, so a closed period left page images
+    on disk indefinitely. Returns the number removed.
+    """
+    import time
+
+    try:
+        window = max(1, int(days))
+    except (TypeError, ValueError):
+        window = 30
+    cutoff = (now if now is not None else time.time()) - window * 86400
+    library = get_library_path()
+    root = library / "cache"
+    removed = 0
+    try:
+        if not all(_regular(path.lstat(), directory=True) for path in (library, root)):
+            return 0
+    except OSError:
+        return 0
+    for folder in (root / "previews", root / "crops"):
+        try:
+            if not _regular(folder.lstat(), directory=True):
+                continue
+        except OSError:
+            continue
+        for path in folder.iterdir():
+            try:
+                info = path.lstat()
+                if not _regular(info, directory=False) or info.st_mtime >= cutoff:
+                    continue
+                path.unlink()
+                removed += 1
+            except OSError:
+                continue
+    return removed
