@@ -1052,6 +1052,12 @@ def _ingest_paths_claimed(job_id: int, paths: list[str]) -> dict:
                             copy_error = (
                                 "The file could not be encrypted before it was stored."
                             )
+                            # A failed encryption must not leave the plaintext
+                            # library copy behind as if it were stored.
+                            try:
+                                dest.unlink(missing_ok=True)
+                            except OSError:
+                                pass
             if copy_error or sha256 is None:
                 try:
                     partial.unlink(missing_ok=True)

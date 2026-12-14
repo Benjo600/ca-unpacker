@@ -64,3 +64,9 @@ and export warnings/protection (E-07).
 - Not covered by tests and not implemented: encrypted previews, encrypted pack
   snapshots, recovery-key UI, 400-document timing, fresh-profile recovery,
   packaged end-to-end workflow, and import-level failure/interruption tests.
+
+### Import-level encryption checkpoint
+
+- Three import tests pass: encrypted stored copy parses, failed encryption
+  stores nothing and keeps the source, and no plaintext is left in the library.
+- Full suite: **1988 passed, 0 failed, 10 skipped, 255 subtests**.

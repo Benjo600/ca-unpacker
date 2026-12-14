@@ -181,4 +181,13 @@ file and changed nothing; a wrong passphrase stopped before any change.
   the normal dispatch and the stored ciphertext is unchanged by reading.
 - Preview, snapshots, UI recovery, batch timing and packaged proof remain open.
 
+### Import-level encryption (verified)
+
+Three tests on a disposable library: an imported copy is encrypted (no `%PDF`
+in the first bytes), the parse then succeeds with at least one row, and the
+source file the customer chose is unchanged; a simulated encryption failure
+leaves nothing in the library and does not damage the source; a second failure
+check confirms no plaintext bytes are left behind. The import path now removes
+its plaintext copy when encryption fails.
+
 
