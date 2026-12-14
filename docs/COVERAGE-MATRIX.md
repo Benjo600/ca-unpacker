@@ -288,3 +288,10 @@ Bulk intake limits and regression coverage: [Bulk import boundaries](BULK-IMPORT
 ## Evidence review v1
 
 See [the review rules and coverage](evidence-review-rules.md). The client follow-up queue surfaces private, source-linked observations after a pack is built. This is not a statutory rules engine or an ITR submission check.
+
+
+## Desktop terminology help
+
+| Feature | Status | Evidence / limit |
+|---|---|---|
+| Searchable glossary | Tested (web UI) | Desktop toolbar → Glossary. Search 16 local definitions by label, abbreviation, or meaning. No account lookup, document access, network or changes to review results. Covered by `apps/ui/tests/glossary.test.js`; packaged Windows verification remains separate. |
