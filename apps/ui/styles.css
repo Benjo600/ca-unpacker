@@ -5192,3 +5192,16 @@ select.kind-pick {
   font: inherit;
   font-size: .9em;
 }
+
+/* Workspace settings keep the existing review preference and native actions. */
+.settings-dialog {
+  width: min(620px, calc(100% - 36px));
+  max-height: calc(100% - 36px);
+  padding: clamp(18px, 4vw, 32px);
+}
+.settings-intro { margin: .4rem 0 1rem; }
+.settings-section { padding: .9rem 0; border-top: 1px solid var(--line, #c5c9c2); }
+.settings-section h2 { font: inherit; font-weight: 700; margin: 0 0 .55rem; }
+.settings-section > .mute-note { margin: .38rem 0; }
+.settings-folder { margin: .4rem 0 .6rem; overflow-wrap: anywhere; font-size: .88rem; }
+.settings-dialog .drop-actions { margin-top: .55rem; }

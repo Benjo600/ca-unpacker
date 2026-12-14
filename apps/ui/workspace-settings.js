@@ -1,0 +1,53 @@
+(function (root, factory) {
+  const api = factory();
+  if (typeof module === "object" && module.exports) module.exports = api;
+  else api.bindWorkspaceSettings(root.document);
+})(typeof window === "object" ? window : globalThis, function () {
+  "use strict";
+
+  function bindWorkspaceSettings(doc) {
+    const el = id => doc?.getElementById(id);
+    const open = el("settings-open");
+    const dialog = el("settings-dialog");
+    const close = el("settings-close");
+    if (!open || !dialog || !close) return;
+
+    const settingsOutput = el("settings-output-folder");
+    const settingsVersion = el("settings-app-version");
+    const settingsLimits = el("settings-import-limits");
+    const refresh = () => {
+      const path = el("output-path")?.value?.trim();
+      const version = el("update-version")?.textContent?.trim();
+      const limits = el("import-file-limits")?.textContent?.trim();
+      if (settingsOutput) settingsOutput.textContent = path || "No output folder selected";
+      if (settingsVersion) {
+        settingsVersion.hidden = !version;
+        settingsVersion.textContent = version ? "Installed version " + version : "";
+      }
+      if (settingsLimits) {
+        settingsLimits.hidden = !limits;
+        settingsLimits.textContent = limits || "";
+      }
+    };
+    open.addEventListener("click", refresh);
+    const connect = (shortcut, action) => {
+      const button = el(shortcut);
+      const original = el(action);
+      if (!button) return;
+      if (!original) {
+        button.disabled = true;
+        return;
+      }
+      button.addEventListener("click", () => {
+        // A profession save in flight owns the dialog and must not be interrupted.
+        if (!dialog.open || close.disabled || original.disabled) return;
+        dialog.close();
+        original.click();
+      });
+    };
+    connect("settings-change-output", "change-output");
+    connect("settings-open-support", "support-open");
+  }
+
+  return { bindWorkspaceSettings };
+});

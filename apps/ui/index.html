@@ -935,6 +935,9 @@
   <dialog id="settings-dialog" class="modal-card settings-dialog" aria-labelledby="settings-title">
     <p class="eyebrow">This PC</p>
     <h1 id="settings-title">Settings</h1>
+    <p class="mute-note settings-intro">Manage this PC’s review defaults, output folder and support tools.</p>
+    <section class="settings-section" aria-labelledby="settings-processing-title">
+      <h2 id="settings-processing-title">Processing &amp; review</h2>
     <form id="default-profession-form">
       <label for="default-profession">Default profession</label>
       <select id="default-profession" class="ui-select" aria-describedby="default-profession-help" disabled>
@@ -945,9 +948,26 @@
       <p id="default-profession-status" class="mute-note" role="status"></p>
       <div class="drop-actions">
         <button type="submit" id="default-profession-save" class="ui-btn ui-btn-primary" disabled>Save</button>
-        <button type="button" class="ghost" id="settings-close" autofocus>Close</button>
+
       </div>
     </form>
+      <p class="mute-note" id="settings-import-limits" hidden></p>
+    </section>
+    <section class="settings-section" aria-labelledby="settings-storage-title">
+      <h2 id="settings-storage-title">Storage &amp; exports</h2>
+      <p class="mute-note">Choose where new exports are saved. This does not move existing files.</p>
+      <p id="settings-output-folder" class="settings-folder"></p>
+      <button type="button" class="ghost" id="settings-change-output">Change output folder</button>
+    </section>
+    <section class="settings-section" aria-labelledby="settings-diagnostics-title">
+      <h2 id="settings-diagnostics-title">Diagnostics</h2>
+      <p class="mute-note" id="settings-app-version" hidden></p>
+      <p class="mute-note">Open a local support summary. Nothing is sent automatically.</p>
+      <button type="button" class="ghost" id="settings-open-support">Open support summary</button>
+    </section>
+    <div class="drop-actions">
+      <button type="button" class="ghost" id="settings-close" autofocus>Close</button>
+    </div>
   </dialog>
 
   <div id="license-modal" class="modal hidden">
@@ -1236,6 +1256,7 @@
   <script src="react-recon.js" defer></script>
   <script src="boot.js" defer></script>
   <script src="default-profession.js" defer></script>
+  <script src="workspace-settings.js" defer></script>
   <script src="app.js" defer></script>
   <script src="keyboard-shortcuts.js" defer></script>
 </body>
