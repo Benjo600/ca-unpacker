@@ -465,8 +465,8 @@ def _parse_period_locked(period_id: int, job_id: int | None = None) -> dict | No
                     raise JobCancelled()
             kind = file_kind(stored)
             if not stored.storage_key:
-                if stored.parse_reason_code == "source_missing":
-                    continue  # Keep the original moved-file diagnosis from intake.
+                if stored.parse_reason_code in {"source_missing", "interrupted_intake"}:
+                    continue  # Keep the original intake diagnosis.
                 persist_file_outcome(
                     stored,
                     failed_file_outcome(

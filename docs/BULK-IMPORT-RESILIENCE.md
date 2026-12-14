@@ -18,6 +18,13 @@ Current per-workspace defaults (not a throughput guarantee):
   Look in the file list for the problem. A source that already copied is kept;
   choose its type and retry when appropriate. Cancellation stops between files
   and scan checkpoints, not in the middle of a native parser call.
+- When a crash interrupts an import, File Review explains which files were
+  not added. Re-add an available original if copying never finished, or use
+  the read-only local-copy check where a copy was recorded but not registered.
+  That check does not add files, resume a job or record usage. A failed file
+  with no registered copy now offers the normal file picker rather than a
+  broken preview. Choosing an original starts a new import; it does not
+  silently replace or delete the interrupted record.
 - Each archive is expanded once per import; the job releases its temporary
   copies even when the import is rejected or cancelled.
 

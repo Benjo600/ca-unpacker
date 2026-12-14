@@ -63,7 +63,12 @@ def test_desktop_check_is_account_and_period_scoped_and_read_only(tmp_path, monk
         # Opening a period checks metadata only; it doesn't hash anything.
         with monkeypatch.context() as no_hash:
             no_hash.setattr(dump, "_sha256_of", unexpected_side_effect)
-            assert bridge.get_period_desk(period)["interrupted_copy_check_available"] is True
+            desk = bridge.get_period_desk(period)
+            assert desk["interrupted_copy_check_available"] is True
+            missing, = desk["files"]
+            assert missing["parse_outcome"] == "failed"
+            assert missing["parse_reason_code"] == "interrupted_intake"
+            assert "Check for a local copy" in missing["classify_reason"]
         outcome = bridge.check_interrupted_import(period)
         assert outcome == {"ok": True, "verified_local_copy": True}
         payload = json.dumps(outcome)

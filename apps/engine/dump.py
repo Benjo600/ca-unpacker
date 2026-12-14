@@ -566,10 +566,31 @@ def _as_naive_utc(value: datetime | None) -> datetime | None:
     return value
 
 
-def _mark_interrupted(job: Job) -> None:
+def _mark_interrupted(session, job: Job) -> None:
     job.status = "failed"
     job.error_message = INTERRUPTED_MESSAGE
     job.finished_at = utcnow()
+
+    # A restart frees the job, but its unregistered rows still appear in File
+    # Review. Explain what happened without moving bytes, clearing copy intents,
+    # or touching previously registered files or completed diagnoses.
+    unregistered = session.query(StoredFile).filter(
+        StoredFile.job_id == job.id,
+        StoredFile.period_id == job.period_id,
+        StoredFile.storage_key == "",
+        StoredFile.processed_at.is_(None),
+    )
+    for row in unregistered:
+        if row.pending_copy_key and row.pending_copy_sha256:
+            message = "Import stopped before adding this file. Check for a local copy."
+        else:
+            message = "Import stopped before adding this file. Re-add the original if available."
+        row.classify_reason = message
+        persist_file_outcome(
+            row,
+            failed_file_outcome("interrupted_intake", message),
+            processed_at=job.finished_at,
+        )
 
 
 _JOB_ADMISSION = RLock()
@@ -620,7 +641,7 @@ def _reconcile_interrupted_work_locked(grace_minutes: int) -> int:
             created = _as_naive_utc(job.created_at)
             if created is not None and created > cutoff:
                 continue
-            _mark_interrupted(job)
+            _mark_interrupted(session, job)
             failed += 1
         if failed:
             session.commit()
@@ -653,7 +674,7 @@ def _fail_stale_jobs(session, period_id: int) -> None:
         created = _as_naive_utc(job.created_at)
         if created is not None and created > cutoff:
             continue
-        _mark_interrupted(job)
+        _mark_interrupted(session, job)
         changed = True
     if changed:
         session.commit()

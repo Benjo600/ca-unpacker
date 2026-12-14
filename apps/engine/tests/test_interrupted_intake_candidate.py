@@ -36,7 +36,7 @@ def crash_at_publish(path, target):
         os._exit(42)
     return replace(path, target)
 Path.replace = crash_at_publish
-dump.ingest_paths(int(sys.argv[1]), [sys.argv[2]])
+dump.ingest_paths(int(sys.argv[1]), [sys.argv[2], *sys.argv[4:]])
 """
 
 
@@ -63,20 +63,43 @@ def test_verified_bytes_are_identifiable_both_sides_of_publish(isolated_intake, 
     source, client, period, charges = isolated_intake
     job_id = dump.start_job(period)["id"]
     expected = hashlib.sha256(source.read_bytes()).hexdigest()
+    untouched = source.with_name("unstarted.csv")
+    untouched.write_bytes(b"Date,Description,Amount\n2026-07-04,Untouched,20\n")
     reset_engine()
 
     child = subprocess.run(
-        [sys.executable, "-c", _CHILD, str(job_id), str(source), cut], timeout=30
+        [sys.executable, "-c", _CHILD, str(job_id), str(source), cut, str(untouched)],
+        timeout=30,
     )
     assert child.returncode == 42
     source.unlink()  # the originals may have come from an expired archive or moved inbox
     assert dump.verified_interrupted_copy_candidates(job_id) == []
     assert dump.reconcile_interrupted_work() == 1
+    state = dump.get_job(job_id)
+    by_name = {row["original_name"]: row for row in state["files"]}
+    assert state["status"] == "failed"
+    assert by_name[source.name]["parse_outcome"] == "failed"
+    assert by_name[source.name]["parse_reason_code"] == "interrupted_intake"
+    assert "Check for a local copy" in by_name[source.name]["classify_reason"]
+    assert by_name[untouched.name]["parse_outcome"] == "failed"
+    assert by_name[untouched.name]["parse_reason_code"] == "interrupted_intake"
+    assert "Re-add the original" in by_name[untouched.name]["classify_reason"]
+
     candidate, = dump.verified_interrupted_copy_candidates(job_id)
     path = resolve_storage_key(candidate.artifact_key)
     assert candidate.artifact_key.split("/")[:2] == [str(client), str(period)]
     assert path.name.endswith(".incoming") == (cut == "before")
     assert candidate.sha256 == hashlib.sha256(path.read_bytes()).hexdigest() == expected
+    assert dump.verified_interrupted_copy_candidates(job_id) == [candidate]
+    assert dump.reconcile_interrupted_work() == 0
+
+    # Rebuilding the period must not replace the next steps with a generic
+    # copy error or treat the candidate as a registered document.
+    dump.parse_period_banks(period)
+    reparsed = {row["original_name"]: row for row in dump.list_period_files(period)}
+    for name in (source.name, untouched.name):
+        for field in ("parse_outcome", "parse_reason_code", "classify_reason"):
+            assert reparsed[name][field] == by_name[name][field]
     assert dump.verified_interrupted_copy_candidates(job_id) == [candidate]
     assert charges == []
 
