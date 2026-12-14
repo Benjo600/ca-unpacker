@@ -265,7 +265,7 @@ let updateState = null;
 let updatePollTimer = null;
 let updateCheckTimer = null;
 let updateLaterDismissed = false;
-let updateAutoInstallPending = false;
+let updateAutoInstallVersion = "";
 let updatePopupDismissedVersion = "";
 
 const UPDATE_CHECK_INTERVAL_MS = 5 * 60 * 1000;
@@ -1874,6 +1874,7 @@ function clearUpdateTimers() {
     updateCheckTimer = null;
   }
   stopUpdatePolling();
+  updateAutoInstallVersion = "";
 }
 
 function setUpdateButton(button, visible) {
@@ -1947,7 +1948,7 @@ function renderUpdatePopup(view) {
   if (!updatePopupEl) return;
   const popupEligible =
     (view.status === "available" || view.status === "ready") &&
-    !updateAutoInstallPending &&
+    !updateAutoInstallVersion &&
     (view.mandatory || view.version !== updatePopupDismissedVersion);
   if (!popupEligible) {
     updatePopupEl.classList.add("hidden");
@@ -1962,7 +1963,7 @@ function renderUpdatePopup(view) {
     setUpdateButton(updatePopupLaterBtn, !view.mandatory);
   }
   if (updatePopupInstallBtn) {
-    updatePopupInstallBtn.disabled = updateAutoInstallPending;
+    updatePopupInstallBtn.disabled = Boolean(updateAutoInstallVersion);
   }
   updatePopupEl.classList.remove("hidden");
 }
@@ -1976,8 +1977,8 @@ function applyUpdateResult(result) {
   } else {
     updateState = (result && result.update) || null;
   }
-  renderUpdateCard(updateState);
   considerAutoInstall();
+  renderUpdateCard(updateState);
   syncUpdatePolling();
 }
 
@@ -1988,6 +1989,7 @@ async function refreshUpdateState(force) {
     return null;
   }
   if (!isUpdateSignedIn()) {
+    updateAutoInstallVersion = "";
     updateState = null;
     renderUpdateCard(null);
     stopUpdatePolling();
@@ -2002,17 +2004,19 @@ async function refreshUpdateState(force) {
     if (!result || result.ok === false) {
       const message = result && result.error ? String(result.error) : "";
       updateState = force && message ? { status: "error", error: message } : null;
+      considerAutoInstall();
       renderUpdateCard(updateState);
       syncUpdatePolling();
       return updateState;
     }
     updateLaterDismissed = false;
     updateState = result.update || null;
-    renderUpdateCard(updateState);
     considerAutoInstall();
+    renderUpdateCard(updateState);
     syncUpdatePolling();
     return updateState;
   } catch {
+    updateAutoInstallVersion = "";
     updateState = null;
     renderUpdateCard(null);
     stopUpdatePolling();
@@ -2021,12 +2025,19 @@ async function refreshUpdateState(force) {
 }
 
 async function runUpdateAction(method) {
+  if (method === "cancel_update_download") updateAutoInstallVersion = "";
   const api = desktopApi();
-  if (!api || typeof api[method] !== "function") return;
+  if (!api || typeof api[method] !== "function") {
+    updateAutoInstallVersion = "";
+    renderUpdateCard(updateState);
+    return;
+  }
   try {
     applyUpdateResult(await api[method]());
   } catch {
-    // Keep the current card; the next poll or check can recover.
+    // A new attempt needs a new decision if the bridge did not acknowledge this one.
+    updateAutoInstallVersion = "";
+    renderUpdateCard(updateState);
   }
 }
 
@@ -2063,14 +2074,14 @@ async function installUpdateWithConfirm(confirmFirst) {
 }
 
 function considerAutoInstall() {
-  if (
-    updateAutoInstallPending &&
-    updateState &&
-    updateState.status === "ready"
-  ) {
-    updateAutoInstallPending = false;
-    installUpdateWithConfirm(false);
-  }
+  if (!updateAutoInstallVersion) return;
+  if (updateState?.version === updateAutoInstallVersion &&
+      updateState.status === "downloading") return;
+  const ready = updateState?.version === updateAutoInstallVersion &&
+    updateState.status === "ready";
+  // One decision applies only to the active attempt for this exact version.
+  updateAutoInstallVersion = "";
+  if (ready) installUpdateWithConfirm(false);
 }
 
 function dismissUpdateCard() {
@@ -6795,7 +6806,7 @@ if (updateLaterBtn) {
 if (updatePopupInstallBtn) {
   updatePopupInstallBtn.addEventListener("click", () => {
     if (!updateState || updateState.status !== "ready") {
-      updateAutoInstallPending = true;
+      updateAutoInstallVersion = updateState?.version || "";
       runUpdateAction("download_update");
       return;
     }
