@@ -297,7 +297,7 @@ See [the review rules and coverage](evidence-review-rules.md). The client follow
 | 2 | Dependency vulnerability scanning | Implemented (CI) | `.github/workflows/security.yml` runs pip-audit on runtime and build requirements plus npm audit; local runs on 14 Dec 2026 found no known vulnerabilities. |
 | 3 | Update authenticity | Partial | `apps/desktop/updater.py` requires size, SHA-256 and a pinned Authenticode publisher; the trust list is empty, so automatic install refuses until Ben provisions a certificate. |
 | 4 | Browser sign-in handoff | Partial | Route-validated deep link with DPAPI storage; not yet state-bound. See [Browser auth review](BROWSER-AUTH-REVIEW.md). |
-| 5 | Parser isolation | Not implemented | Parsing runs in the desktop process except OCR. See [Parser isolation review](PARSER-ISOLATION-REVIEW.md). |
+| 5 | Parser isolation | Implemented for resilience, not a tenant boundary | Each parse runs in a throwaway child process with a wall-clock limit, a Windows memory job cap, a private temp folder and a result-size limit; installed builds re-execute their own executable as the worker. The child still reads files as the same Windows user. See [Parser isolation review](PARSER-ISOLATION-REVIEW.md); 16 tests. |
 | 6 | Sign-in throttling, session age and security events | Implemented | Local per-account backoff, 24-hour token plausibility cap, 30-day absolute session limit, and a redacted security log. See [Auth threat model](AUTH-THREAT-MODEL.md); 21 tests. |
 
 Totals for this section: 3 implemented, 2 partial, 1 not implemented. No line here claims the product is secure.

@@ -1,63 +1,85 @@
-# Parser isolation — review and plan
+# Parser isolation — Phase 3 audit and implementation
 
-Reviewed 14 December 2026 on `darshan-branch` @ `34aedc1`. Read-only review; no
-parsing behaviour was changed in this phase.
+Reviewed and extended 14 December 2026 on `darshan-branch`, base commit
+`b54c816`. Read-only audit first, then one implementation: per-document process
+isolation.
 
-## What exists today
+## 1. What the audit found
 
-- Every document type except OCR is parsed **inside the desktop process**. A
-  hostile or merely enormous PDF, spreadsheet, XML or archive shares the app's
-  memory and CPU.
-- Input is classified by magic bytes, not extension, so a renamed executable is
-  not parsed as a document.
-- Archive expansion is bounded: entry count, per-member size, total expanded
-  size, header size, and safe Windows names (`apps/engine/archives.py`).
-- XML entity expansion is refused for Tally and GST inputs; JSON and XML reads
-  are bounded.
-- OCR already runs as a **subprocess** with a 45-second timeout and no window
-  (`apps/engine/ocr.py`).
-- Import work is already fenced by a single-writer library lock and a stale
-  worker check, so a second import cannot start over a live one.
-
-## Why it matters here
-
-ANTARDOC ingests documents from outside the firm — supplier invoices, client
-statements, downloaded GST returns. A crafted file is a realistic input, not a
-hypothetical. Today the worst case is the whole app hanging or dying mid-import,
-possibly with a half-written pack. The existing bounded reads and size caps
-reduce the chance but do not contain a crash inside a parser.
-
-## Proposed change
-
-Move each parse into a short-lived worker process with hard limits, reusing the
-pattern OCR already proves:
-
-| Control | Target |
+| Area | Before Phase 3 |
 |---|---|
-| Wall clock | Per-file deadline (e.g. 90 s), killed on expiry |
-| Memory | Job object / cgroup-style cap per worker; exceed => file fails, app survives |
-| Disk | Worker writes only inside its own staging folder |
-| Failure unit | One file fails; the batch continues and records a review row |
-| Credentials | Worker receives no tokens, no auth files, no library path beyond its input copy |
-| Output | Structured result back over a pipe; no shared mutable state |
+| Execution model | Every format except OCR parsed **inside the desktop process**, in the same memory and with the same credentials as the app |
+| Time bounds | Cooperative deadline (`parse_budget.py`): checked between pages and rows. A parser stuck inside one call is not interrupted |
+| Memory bounds | None per file; the whole import shares the app's address space |
+| Archive handling | Bounded before extraction: entry count, per-member size, total expanded size, header size, Windows-safe names, fresh temp folder per run (`archives.py`) |
+| PDF pages | Capped at 500 pages; reading is bounded |
+| OCR | Already a subprocess with a 45-second timeout (`ocr.py`) |
+| XML | Entity expansion refused; bounded reads for Tally and GSTR |
+| Spreadsheets | Read as data by openpyxl; macros are not executed. Formula **output** is escaped (`pack/style.py`) |
+| Paths | Archive members sanitised; storage keys resolved through the library, never joined from document text |
+| Temp files | Import intermediates in app-private staging; archive work folders are per-run and created by the app |
+| Cancellation | Cooperative, checked at the same points as the deadline |
 
-Rollout: PDF first (largest share, most parser code), then spreadsheets, then
-XML/JSON; keep the in-process path behind a flag until the worker path has run
-on the Windows acceptance machine for one full regression cycle.
+## 2. What was implemented
 
-## Tests to add with that change
+`apps/engine/parse_worker.py` + `apps/engine/parse_sandbox.py`:
 
-1. A malformed PDF, CSV, XLSX and XML each fail as a review row; the app stays
-   responsive and the batch completes.
-2. A decompression-bomb archive is refused by the existing budget before a
-   worker starts.
-3. A file exceeding the memory cap is killed and does not take the app down.
-4. A worker that ignores its deadline is terminated and recorded.
-5. Cancelling an import stops workers and leaves no partial pack.
-6. An interrupted run (kill the app) resumes without duplicate usage.
+- **One document, one process.** Every parse now runs in a child process with a
+  request file and a result file; the parent never executes parser code on the
+  document. A crash, a hang or a corrupt result is one failed document, not a
+  failed import.
+- **Wall-clock limit.** 180 s default; the parent kills the child and the file
+  goes to review with a plain sentence.
+- **Memory cap.** On Windows the child is placed in a job object with a process
+  memory limit (1.5 GB default) and kill-on-close, so an abandoned worker dies
+  with the app.
+- **Result cap.** 32 MB. An oversized result is refused rather than written to
+  the database.
+- **Private working directory.** A fresh `caunpacker-parse-*` folder is the
+  child's working directory and TEMP, and is deleted afterwards.
+- **Environment whitelist.** The child receives Windows basics and
+  `LOCALAPPDATA`; no auth URL, token, Supabase key, API secret or arbitrary
+  `CA_UNPACKER_*` variable. A test asserts this.
+- **Installed builds.** The app re-executes its own executable with
+  `--parse-worker`, handled in `frozen_entry.py` before any window code runs, so
+  isolation also works where no Python interpreter is installed.
+- **Default.** Always on in installed builds; opt-in for source runs
+  (`CA_UNPACKER_ISOLATE_PARSERS=1`), so development stays fast while tests drive
+  the real path.
 
-## Honest limitation
+Wiring: `pipeline._dispatch_stored` routes through the sandbox and converts a
+sandbox refusal into the existing per-file parse error, so the review queue,
+outcomes and Excel packs behave as before.
 
-Worker isolation on Windows is best-effort: a user with administrator rights can
-still interfere. The goal is to contain malformed input, not to defend the
-machine from its own administrator.
+## 3. Evidence
+
+- `apps/engine/tests/test_parse_sandbox.py` (16 tests): a real invoice parses to
+  byte-identical rows and metadata in the child and in-process; a hanging child
+  is killed inside the limit; a crash becomes a safe sentence with no absolute
+  path; an oversized result is refused; a missing file is refused before a
+  worker starts; the temp folder is removed; the child environment carries no
+  secrets; the pipeline passes kind, filename and password and honours the
+  refusal.
+- The same bank and pack suites pass with isolation forced on (23 and 5 tests),
+  with the expected extra process time.
+- The installed executable was rebuilt from this tree and started as
+  `CAUnpacker.exe --parse-worker <request> <result>`; it parsed a real invoice
+  with no Python interpreter involved.
+- Full regression suite: **1,936 passed, 0 failed, 10 skipped, 252 subtests**.
+
+## 4. Unresolved risks (stated, not hidden)
+
+1. **Same user, same files.** The child can read anything the Windows user can
+   read. This contains malformed input and parser crashes; it is not an
+   operating-system sandbox and not a tenant boundary.
+2. **No per-file CPU quota.** The limit is wall-clock; a child that spins still
+   consumes a core until the deadline.
+3. **Windows memory cap is best effort.** If the job object cannot be created,
+   the parse still runs with the time and result limits only.
+4. **Password crosses to the child** in its private request file, which is
+   deleted afterwards; it never appears in argv, logs or the result.
+5. **Cooperative cancellation inside a call** is still limited; the deadline now
+   has a hard backstop at process level.
+6. **Macros** remain unexecuted by design, but embedded objects and unusual
+   spreadsheet features are read by openpyxl/AnyDoc and should be exercised with
+   a hostile corpus before a pilot.
