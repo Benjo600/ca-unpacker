@@ -282,8 +282,26 @@
     return { client_id: "", period_id: "", source: "none" };
   }
 
+  function monthlyUsageText({ used, limit, month, signedIn, pending = 0, heldFromPreviousMonths = 0, suspended = false }) {
+    const period = /^\d{4}-\d{2}$/.test(month || "") ? `${month}${signedIn ? " UTC" : ""}` : "this month";
+    const title = signedIn
+      ? "Firm-wide monthly usage across connected devices. Counts may differ until pending imports sync."
+      : "Monthly files imported on this PC.";
+    if (suspended) return { text: "Account suspended. File import is blocked.", title };
+    const count = Number(used) || 0;
+    let text = limit == null
+      ? `${count} files imported · ${period} · unlimited plan`
+      : `${count} of ${limit} files imported · ${period}`;
+    const held = Math.max(0, Number(heldFromPreviousMonths) || 0);
+    const syncing = Math.max(0, (Number(pending) || 0) - held);
+    if (syncing) text += ` · ${syncing} waiting to sync`;
+    if (held) text += ` · ${held} held from earlier months`;
+    return { text, title };
+  }
+
   return {
     RAIL_PAGES,
+    monthlyUsageText,
     railPageForPane,
     railNavState,
     NO_PROFILE,

@@ -91,6 +91,27 @@ customer account, service key, or production tenant as a shortcut.
    real change, **Save date** is disabled for an unchanged value with no new
    audit entry, and there is no change to usage or plan access. Do not edit dates through a direct database write for this scenario.
 
+### Staging evidence receipt
+
+Copy this receipt for the exact candidate. It starts at **Not run**; a local
+pass is not a hosted pass. Use sanitized labels rather than tenant or device IDs.
+
+- Candidate web commit / desktop commit / signed installer SHA-256:
+- Verified Windows publisher and Windows version:
+- Staging alias / migrations and functions confirmed / reviewer / UTC time:
+- Desktop A and B: verified distinct Windows profiles and registered devices:
+- Evidence location (restricted; no raw tokens, customer data, or file contents):
+
+| Scenario | Expected hosted evidence | Observed / evidence reference | Result |
+| --- | --- | --- | --- |
+| UTC rollover: previously committed receipt | One original receipt in the previous month; no new current-month charge | — | Not run |
+| UTC rollover: previously unseen offline import | Old receipt held and visible; new one-file import adds exactly one | — | Not run |
+| Two-device reconnect | Both desktops and dashboard read 5/100; two receipts; pending reaches zero | — | Not run |
+| Admin date change | Both surfaces reflect expired, today, renewed, disconnected cached, and cleared states; no usage/access changes | — | Not run |
+
+Record which parts were actually completed. Leave the parent task open if any
+scenario was skipped, was run only on a mock, or was run against another build.
+
 For every scenario record UTC timestamps, expected and observed totals/notice
 on each surface, receipt counts and their month, and pass/fail/not-run. Use
 fictional labels or redacted evidence: no customer data, tokens, document
