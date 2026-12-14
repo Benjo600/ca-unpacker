@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import vm from "node:vm";
 import test from "node:test";
-import ts from "typescript";
+import ts from "typescript-legacy";
 
 const root = new URL("../../../", import.meta.url);
 

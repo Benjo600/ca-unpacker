@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import test from "node:test";
 import vm from "node:vm";
-import ts from "typescript";
+import ts from "typescript-legacy";
 
 // Render both route components with just their hook inputs and the auth adapter
 // substituted. Dispatch the actual form handler, not a copy of its logic.
