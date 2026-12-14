@@ -2,6 +2,7 @@ import { type FormEvent, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import AuthShell from "../components/AuthShell";
 import { Alert } from "../components/ui";
+import { recoveryCompletionNotice } from "../lib/recoveryCompletion";
 import {
   getRecoveryAccountId,
   getRecoveryClient,
@@ -17,6 +18,7 @@ export default function ResetPassword() {
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
+  const [passwordChanged, setPasswordChanged] = useState(false);
 
   useEffect(() => subscribeToRecovery(setAccountId), []);
 
@@ -46,7 +48,7 @@ export default function ResetPassword() {
 
   async function setNewPassword(e: FormEvent) {
     e.preventDefault();
-    if (!accountId || busy) return;
+    if (!accountId || busy || passwordChanged) return;
     setError("");
     setNotice("");
     if (password.length < 8 || password !== confirmation) {
@@ -66,12 +68,10 @@ export default function ResetPassword() {
         setError("Could not change the password. Try a different password or request a new link.");
         return;
       }
+      setPasswordChanged(true);
       setPassword("");
       setConfirmation("");
-      const { error: signOutError } = await client.auth.signOut();
-      setNotice(signOutError
-        ? "Password updated. Sign out on this browser before handing it to anyone else."
-        : "Password updated. Sign in with your new password.");
+      setNotice(await recoveryCompletionNotice(() => client.auth.signOut()));
     } catch {
       setError("Could not finish the reset. Check your connection and try again.");
     } finally {
@@ -82,10 +82,12 @@ export default function ResetPassword() {
   return (
     <AuthShell
       title="Reset your password"
-      subtitle={accountId ? "Choose a new password for your account." : "Request an email link to set a new password."}
+      subtitle={passwordChanged
+        ? "Your password was changed."
+        : accountId ? "Choose a new password for your account." : "Request an email link to set a new password."}
       footer={<Link to="/login" className="font-semibold text-accent">Back to log in</Link>}
     >
-      {accountId ? (
+      {passwordChanged ? null : accountId ? (
         <form className="space-y-4" onSubmit={setNewPassword}>
           <label className="block">
             New password
