@@ -1666,18 +1666,14 @@ function renderLicense(license) {
     return;
   }
   if (nameEl) nameEl.textContent = license.plan_label || "";
-  // The plan quota is a monthly import allowance, not the size of the library.
-  // Say so, because the dashboard shows a different (lifetime) document count.
-  // It is also the firm's whole month, not the selected client's: a rail beside
-  // a client holding 27 documents read "35 of 100 files imported this month".
-  if (license.file_limit == null) {
-    el.textContent = "Unlimited files imported this month";
-  } else {
-    el.textContent = `${license.files_used} of ${license.file_limit} files imported across all clients this month`;
-  }
-  el.title =
-    "Files imported by every client on this PC since the 1st of this month, against your plan. " +
-    "Re-importing the same file does not count twice.";
+  const usage = window.CADeskUI.monthlyUsageText({
+    used: license.files_used,
+    limit: license.file_limit,
+    month: license.month,
+    signedIn: license.signed_in,
+  });
+  el.textContent = usage.text;
+  el.title = usage.title;
   const copy = document.getElementById("license-copy");
   if (copy) {
     copy.textContent =
@@ -1731,29 +1727,26 @@ function renderQuotaBanner(state) {
 
   const used = Number(auth.files_used || 0);
   const limit = auth.file_limit;
-  // The quota counts this calendar month; the Clients screen counts everything
-  // kept on the PC. They are different numbers on purpose, so say so rather
-  // than leaving the two to look like they disagree. It is also the firm's
-  // whole month — every client, not the one in view.
-  quotaTextEl.title =
-    "Files imported by every client on this PC this month, against your plan. " +
-    "Documents kept from earlier months stay in the library and are not counted again.";
-  if (limit == null) {
-    quotaTextEl.textContent = "Unlimited files imported this month";
+  const suspended = auth.plan === "suspended";
+  const usage = window.CADeskUI.monthlyUsageText({
+    used,
+    limit,
+    month: auth.usage_month,
+    signedIn: true,
+    pending: auth.usage_pending,
+    heldFromPreviousMonths: auth.usage_previous_month_pending,
+    suspended,
+  });
+  quotaTextEl.textContent = usage.text;
+  quotaTextEl.title = usage.title;
+  if (limit == null || suspended) {
     if (profileMeterEl) profileMeterEl.hidden = true;
-  } else {
-    quotaTextEl.textContent = `${used} of ${limit} files imported across all clients this month`;
-    if (profileMeterEl && profileMeterFillEl) {
-      profileMeterEl.hidden = false;
-      const ratio = limit > 0 ? Math.min(1, used / limit) : 0;
-      profileMeterFillEl.style.width = `${Math.round(ratio * 100)}%`;
-      profileMeterFillEl.classList.toggle("near-limit", ratio >= 0.8 && ratio < 1);
-      profileMeterFillEl.classList.toggle("at-limit", ratio >= 1);
-    }
-  }
-  const pending = Number(auth.usage_pending || 0);
-  if (pending > 0) {
-    quotaTextEl.textContent += ` · ${pending} waiting to sync`;
+  } else if (profileMeterEl && profileMeterFillEl) {
+    profileMeterEl.hidden = false;
+    const ratio = limit > 0 ? Math.min(1, used / limit) : 0;
+    profileMeterFillEl.style.width = `${Math.round(ratio * 100)}%`;
+    profileMeterFillEl.classList.toggle("near-limit", ratio >= 0.8 && ratio < 1);
+    profileMeterFillEl.classList.toggle("at-limit", ratio >= 1);
   }
 
 }

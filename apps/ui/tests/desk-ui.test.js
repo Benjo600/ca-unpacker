@@ -464,3 +464,15 @@ assert.match(
 );
 
 console.log("desk-ui behavior tests passed");
+
+const { monthlyUsageText } = require("../desk-ui.js");
+const rolloverUsage = monthlyUsageText({
+  used: 1, limit: 100, month: "2027-01", signedIn: true, pending: 7, heldFromPreviousMonths: 5,
+});
+assert.equal(rolloverUsage.text, "1 of 100 files imported · 2027-01 UTC · 2 waiting to sync · 5 held from earlier months");
+assert.match(rolloverUsage.title, /firm-wide monthly usage across connected devices/i);
+assert.equal(monthlyUsageText({ used: 23, limit: null, month: "2027-01", signedIn: true }).text,
+  "23 files imported · 2027-01 UTC · unlimited plan");
+assert.doesNotMatch(monthlyUsageText({ used: 0, limit: 100, month: "2026-12", signedIn: false }).text, /UTC/);
+assert.equal(monthlyUsageText({ used: 0, limit: 0, signedIn: true, suspended: true }).text,
+  "Account suspended. File import is blocked.");

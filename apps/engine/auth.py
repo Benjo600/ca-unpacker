@@ -1037,27 +1037,42 @@ def _outbox() -> list[dict]:
             and 1 <= r["files"] <= 400] if isinstance(rows, list) else []
 
 
+def _usage_pending_counts(session: dict | None, month: str) -> tuple[int, int]:
+    if not session:
+        return 0, 0
+    owner = _usage_owner(session)
+    current = other = 0
+    for row in _outbox():
+        if row.get("owner") != owner:
+            continue
+        if row.get("month") == month:
+            current += row["files"]
+        else:
+            other += row["files"]
+    return current, other
+
+
 def pending_files_used(*, all_months: bool = False) -> int:
     """Local count awaiting confirmation; other accounts' rows are excluded."""
-    session = get_session()
-    if not session:
+    current, other = _usage_pending_counts(get_session(), _usage_month())
+    return current + other if all_months else current
+
+
+def _cached_files_used(cache: dict, month: str) -> int:
+    cached_month = cache.get("month") or str(cache.get("synced_at") or "")[:7]
+    if cached_month != month:
         return 0
-    owner = _usage_owner(session)
-    return sum(
-        r["files"] for r in _outbox()
-        if r.get("owner") == owner and (all_months or r.get("month") == _usage_month())
-        and type(r.get("files")) is int and 1 <= r["files"] <= 400
-    )
+    try:
+        return int(cache.get("files_used") or 0)
+    except (TypeError, ValueError):
+        return 0
 
 
 def effective_files_used(cache: dict | None = None) -> int:
     data = load_quota_cache() if cache is None else cache
-    try:
-        recorded = int(data.get("files_used") or 0)
-    except (TypeError, ValueError):
-        recorded = 0
-    month = data.get("month") or str(data.get("synced_at") or "")[:7]
-    return (recorded if month == _usage_month() else 0) + pending_files_used()
+    month = _usage_month()
+    current, _ = _usage_pending_counts(get_session(), month)
+    return _cached_files_used(data, month) + current
 
 
 def saved_login_unreadable() -> bool:
@@ -1311,7 +1326,9 @@ def _get_auth_state_locked() -> dict:
     # a quota call or a heartbeat records the truth moments later.
     offline = session is not None and _network_available_cached() is False
     plan = str(cache.get("plan") or "starter")
-    files_used = effective_files_used(cache)
+    month = _usage_month()
+    pending_current, pending_other = _usage_pending_counts(session, month)
+    files_used = _cached_files_used(cache, month) + pending_current
     file_limit = cache.get("file_limit")
     if file_limit is not None:
         file_limit = int(file_limit)
@@ -1323,7 +1340,9 @@ def _get_auth_state_locked() -> dict:
         "email": session.get("email") if session else None,
         "plan": plan,
         "files_used": files_used,
-        "usage_pending": pending_files_used(all_months=True),
+        "usage_month": month,
+        "usage_pending": pending_current + pending_other,
+        "usage_previous_month_pending": pending_other,
         "file_limit": file_limit,
         "files_remaining": remaining,
         "offline": offline,
