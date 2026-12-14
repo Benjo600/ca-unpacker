@@ -1036,6 +1036,22 @@ def _ingest_paths_claimed(job_id: int, paths: list[str]) -> dict:
                         partial.replace(dest)
                     except OSError:
                         copy_error = "Could not publish the verified library copy."
+                    if not copy_error:
+                        # Optional import-time encryption. The copy is verified
+                        # first; encryption verifies its own output before the
+                        # plaintext is replaced, and a refusal fails this file
+                        # rather than storing unverified bytes.
+                        try:
+                            from apps.engine import vault_migrate
+
+                            if os.environ.get(
+                                "CA_UNPACKER_ENCRYPT_IMPORTS", ""
+                            ).strip().lower() in {"1", "on", "true", "yes"}:
+                                vault_migrate.migrate_file(dest, files_root().parent)
+                        except Exception:
+                            copy_error = (
+                                "The file could not be encrypted before it was stored."
+                            )
             if copy_error or sha256 is None:
                 try:
                     partial.unlink(missing_ok=True)

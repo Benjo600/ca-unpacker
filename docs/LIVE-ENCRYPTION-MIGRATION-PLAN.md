@@ -162,11 +162,23 @@ file and changed nothing; a wrong passphrase stopped before any change.
 
 ### What is deliberately not done yet
 
-1. **Runtime wiring.** Import still writes plaintext; parse, preview and
-   reconciliation still expect a plaintext path. Until that is switched and
-   tested, migrating a live library would make it unreadable.
-2. **No real library migrated**, and none should be until the wiring, the full
-   regression suite and a fresh-profile recovery test pass.
-3. Large-batch timing (400 files) is not yet measured; only the figures above.
-4. The planned mandatory-recovery-key UI step is a CLI gate here, not a screen.
+1. **Preview integration.** Previews still render from a plaintext path; encrypted
+   documents cannot yet be previewed until the preview read path is wired.
+2. **Pack snapshots** under `packs/` remain plaintext.
+3. **Recovery-key export UI** is a command-line gate, not a screen.
+4. **400-document batch timing** and a fresh-Windows-profile recovery run have
+   not been performed.
+5. **Packaged application workflow** has not been demonstrated end to end.
+
+### Integration progress (same day, after the proof)
+
+- Import can encrypt each verified copy when
+  `CA_UNPACKER_ENCRYPT_IMPORTS=1`; a failure to encrypt fails that file rather
+  than storing unverified bytes. Off by default.
+- Parsing reads through `vault_access.readable`: an encrypted file is decrypted
+  into app-private staging for the operation and removed afterwards; a
+  plaintext file passes through. Tests prove an encrypted invoice parses through
+  the normal dispatch and the stored ciphertext is unchanged by reading.
+- Preview, snapshots, UI recovery, batch timing and packaged proof remain open.
+
 

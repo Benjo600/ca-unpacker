@@ -54,3 +54,13 @@ report invents a count.
 
 **Outstanding, not complete:** live document and catalogue encryption (E-01),
 and export warnings/protection (E-07).
+
+### Phase 5 integration checkpoint
+
+- Encrypted parsing (`vault_access`), optional import-time encryption, and the
+  migration engine proof.
+- Full suite on the integration tree: **1985 passed, 0 failed, 10 skipped,
+  255 subtests**.
+- Not covered by tests and not implemented: encrypted previews, encrypted pack
+  snapshots, recovery-key UI, 400-document timing, fresh-profile recovery,
+  packaged end-to-end workflow, and import-level failure/interruption tests.
