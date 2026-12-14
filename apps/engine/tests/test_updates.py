@@ -233,6 +233,11 @@ class ParseLatestReleaseTests(_TempLocalAppData):
     def test_no_update_returns_none(self) -> None:
         self.assertIsNone(self.updates.parse_latest_release({"update_available": False}))
 
+    def test_no_update_requires_explicit_boolean(self) -> None:
+        for malformed in ({}, {"update_available": None}, {"update_available": "false"}, {"update_available": 0}):
+            with self.subTest(malformed=malformed), self.assertRaises(ValueError):
+                self.updates.parse_latest_release(malformed)
+
     def test_unknown_keys_are_ignored(self) -> None:
         payload = _payload(extra_field="ignored")
         payload["surprise"] = True
@@ -426,6 +431,26 @@ class CheckForUpdateTests(_TempLocalAppData):
         )
         state = self.updates.check_for_update()
         self.assertFalse(state.mandatory)
+
+    def test_unreadable_reply_is_retryable_and_does_not_cache_no_update(self) -> None:
+        with mock.patch.object(self.updates, "_latest_release_call", return_value={}):
+            result = self.updates.check_for_update(force=True)
+        self.assertEqual(result.status, "error")
+        self.assertTrue(result.error)
+        self.assertTrue(result.checked_at)
+        self.assertEqual(self.updates.load_update_cache(), {})
+        calls = self.fake_release_call({"update_available": False})
+        self.assertEqual(self.updates.check_for_update().status, "idle")
+        self.assertEqual(len(calls), 1)
+
+    def test_unreadable_reply_preserves_last_verified_release(self) -> None:
+        self.set_version("0.10.0")
+        previous = self.seed_cache(_release(), age_hours=24)
+        self.fake_release_call({"update_available": None})
+        result = self.updates.check_for_update(force=True)
+        self.assertEqual(result.status, "available")
+        self.assertEqual(result.version, "0.11.0")
+        self.assertEqual(self.updates.load_update_cache(), previous)
 
     def test_cached_result_avoids_a_second_call(self) -> None:
         self.set_version("0.10.0")
