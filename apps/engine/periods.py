@@ -90,9 +90,15 @@ def list_periods(client_id: int) -> list[dict]:
 
 
 def get_period(period_id: int) -> dict | None:
+    try:
+        key = int(period_id)
+    except (TypeError, ValueError):
+        return None
+    if key <= 0:
+        return None
     session = get_session()
     try:
-        row = session.get(Period, period_id)
+        row = session.get(Period, key)
         if row is None:
             return None
         return _period_dict(row)

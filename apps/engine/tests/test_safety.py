@@ -377,8 +377,11 @@ class PipelineUndoTests(SafetyCase):
         # One live pack only: the earlier copy sits in the snapshot area, never
         # next to the current Excels.
         self.assertEqual(sorted(bytes_of(dest)), sorted(first_bytes))
-        archived = safety.snapshots_root() / versions[0]["id"] / "content"
-        self.assertEqual(bytes_of(archived), first_bytes)
+        # The earlier copy is encrypted at rest, so prove it by restoring it to a
+        # scratch folder rather than reading ciphertext directly.
+        scratch = Path(tempfile.mkdtemp()) / "recovered"
+        safety.restore_snapshot(versions[0]["id"], scratch)
+        self.assertEqual(bytes_of(scratch), first_bytes)
 
         restore_pack_version(period["id"], versions[0]["id"])
 

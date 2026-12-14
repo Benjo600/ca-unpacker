@@ -37,6 +37,10 @@ Name: "desktopicon"; Description: "Create a desktop shortcut"; GroupDescription:
 
 [Files]
 Source: "..\dist\CAUnpacker\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+; The signed integrity manifest is copied last so an interrupted upgrade leaves a
+; tree that fails its check with a clear reinstall message instead of a mixed,
+; silently trusted one. See docs/INTEGRITY-PROTECTION-DESIGN.md.
+Source: "..\dist\CAUnpacker\integrity\*"; DestDir: "{app}\integrity"; Flags: ignoreversion
 
 [Icons]
 Name: "{autoprograms}\{#AppName}"; Filename: "{app}\{#AppExeName}"

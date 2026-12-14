@@ -73,6 +73,10 @@ if not exist "dist\CAUnpackerUpdater.exe" (
 copy /y "dist\CAUnpackerUpdater.exe" "dist\CAUnpacker\CAUnpackerUpdater.exe" >nul
 if errorlevel 1 goto fail
 
+echo Writing the application integrity manifest ...
+"%PY%" scripts\build_manifest.py --root dist\CAUnpacker --version %APP_VERSION%
+if errorlevel 1 goto fail
+
 set "ISCC="
 if exist "%LocalAppData%\Programs\Inno Setup 6\ISCC.exe" set "ISCC=%LocalAppData%\Programs\Inno Setup 6\ISCC.exe"
 if exist "%ProgramFiles(x86)%\Inno Setup 6\ISCC.exe" set "ISCC=%ProgramFiles(x86)%\Inno Setup 6\ISCC.exe"

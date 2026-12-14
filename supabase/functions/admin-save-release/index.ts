@@ -54,7 +54,11 @@ Deno.serve(async (req) => {
       if (code === "P0001") return errorResponse("Only drafts can be edited", 409);
       if (code === "P0002") return errorResponse("Release not found", 404);
       if (code === "22023" || code === "23505" || code === "23514") {
-        return errorResponse(error.message || "Invalid release", 400);
+        // Constraint text can name columns and values; return a fixed sentence
+        // that still tells the operator which kind of problem it was.
+        if (code === "23505") return errorResponse("A release with that version already exists", 409);
+        if (code === "23514") return errorResponse("Some release details are not allowed", 400);
+        return errorResponse("Invalid release details", 400);
       }
       console.error(error);
       return errorResponse("Failed to save the release", 500);

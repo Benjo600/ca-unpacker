@@ -289,9 +289,22 @@ Bulk intake limits and regression coverage: [Bulk import boundaries](BULK-IMPORT
 
 See [the review rules and coverage](evidence-review-rules.md). The client follow-up queue surfaces private, source-linked observations after a pack is built. This is not a statutory rules engine or an ITR submission check.
 
-
 ## Desktop terminology help
 
 | Feature | Status | Evidence / limit |
 |---|---|---|
 | Searchable glossary | Tested (web UI) | Desktop toolbar → Glossary. Search 16 local definitions by label, abbreviation, or meaning. No account lookup, document access, network or changes to review results. Covered by `apps/ui/tests/glossary.test.js`; packaged Windows verification remains separate. |
+
+## 13. Security controls
+
+| # | Control | Status | Evidence / limit |
+|---|---|---|---|
+| 1 | Application file-integrity verification | Implemented, awaits signing key | `apps/engine/integrity.py`; verification runs in the background at startup and document work waits for it; 52 integrity tests and 10 gate tests cover missing, modified and replaced files, bad signature, tampered manifest, version change, upgrade, rollback and recovery. An unprovisioned key does not block a build; once a key is pinned, a failed check refuses processing. |
+| 2 | Dependency vulnerability scanning | Implemented (CI) | `.github/workflows/security.yml` runs pip-audit on runtime and build requirements plus npm audit; local runs on 14 Dec 2026 found no known vulnerabilities. |
+| 3 | Update authenticity | Partial | `apps/desktop/updater.py` requires size, SHA-256 and a pinned Authenticode publisher; the trust list is empty, so automatic install refuses until Ben provisions a certificate. |
+| 4 | Browser sign-in handoff | Partial | Route-validated deep link with DPAPI storage; not yet state-bound. See [Browser auth review](BROWSER-AUTH-REVIEW.md). |
+| 5 | Parser isolation | Implemented for resilience, not a tenant boundary | Each parse runs in a throwaway child process with a wall-clock limit, a Windows memory job cap, a private temp folder and a result-size limit; installed builds re-execute their own executable as the worker. The child still reads files as the same Windows user. See [Parser isolation review](PARSER-ISOLATION-REVIEW.md); 16 tests. |
+| 6 | Sign-in throttling, session age and security events | Implemented | Local per-account backoff, 24-hour token plausibility cap, 30-day absolute session limit, and a redacted security log. See [Auth threat model](AUTH-THREAT-MODEL.md); 21 tests. |
+| 7 | Encryption key recovery | Implemented, visual and real-profile runs outstanding | `apps/engine/recovery_key.py` and Settings › Recovery key. 10 engine, 9 bridge and 1 UI tests cover a verified save, restore over an unreadable keyring, same-library merge after rotation, refusal of a different library until explicitly confirmed, wrong passphrase, damaged and oversized files, and a warning when the file is saved inside the app's library. Ben still needs to click through the screen and a real second Windows profile has not been run. See [Live encryption migration](LIVE-ENCRYPTION-MIGRATION-PLAN.md). |
+
+Totals for this section: 4 implemented, 2 partial, 1 not implemented. No line here claims the product is secure.

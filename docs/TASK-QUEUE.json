@@ -1,0 +1,112 @@
+{
+  "programme": "ANTARDOC cybersecurity",
+  "branch": "darshan-branch",
+  "last_verified_commit": "f73fa52",
+  "main_commit_at_checkpoint": "34aedc1",
+  "rules": [
+    "work only on darshan-branch",
+    "never push to main",
+    "never migrate the real customer library without explicit approval",
+    "commit only verified changes",
+    "do not tick Tandem tasks before verification"
+  ],
+  "completed": [
+    {
+      "phase": 1,
+      "commit": "8619b4e",
+      "summary": "integrity manifest, dependency scanning, stale fixture"
+    },
+    {
+      "phase": 2,
+      "commit": "b54c816",
+      "summary": "session limits, throttling, security log"
+    },
+    {
+      "phase": 3,
+      "commit": "61cfade",
+      "summary": "parser isolation"
+    },
+    {
+      "phase": 4,
+      "commit": "3c668a4",
+      "summary": "API and customer data contracts"
+    },
+    {
+      "phase": 5,
+      "commit": "797ee30",
+      "summary": "encrypted backups, sealed parser passwords, temp fixes"
+    },
+    {
+      "phase": 5,
+      "commit": "0a12ab4",
+      "summary": "migration engine proof"
+    },
+    {
+      "phase": 5,
+      "commit": "cb0971c",
+      "summary": "encrypted parsing, optional encrypted import"
+    },
+    {
+      "phase": 5,
+      "commit": "11cf1a1",
+      "summary": "import encryption tests and plaintext-leftover fix"
+    },
+    {
+      "phase": 5,
+      "commit": "960a6c0",
+      "summary": "encrypted previews"
+    },
+    {
+      "phase": 5,
+      "commit": "acf5027",
+      "summary": "encrypted snapshots"
+    },
+    {
+      "phase": 5,
+      "commit": "f73fa52",
+      "summary": "400-document batch measurement"
+    }
+  ],
+  "pending": [
+    {
+      "id": "recovery-ui",
+      "task": "Recovery-key export and recovery screen",
+      "status": "done",
+      "started_at": "2026-12-14T14:29:42Z",
+      "finished_at": "2026-12-14T14:54:33Z",
+      "commit": "9120727",
+      "pushed": true,
+      "exit_code": 0,
+      "log_tail": "## The Problem\nThe recovery-key screen is built, and its engine, desktop bridge, and UI tests pass. The full application test suite is still running to confirm nothing else broke.\n\n## The Solution\nOnce the full suite finishes, I will record the result, commit the work on the working branch, and update the task queue.\n",
+      "verified": {
+        "full_suite": "2023 passed, 0 failed, 10 skipped, 255 subtests",
+        "new_tests": 20
+      }
+    },
+    {
+      "id": "fresh-profile",
+      "task": "Fresh Windows profile recovery run",
+      "status": "pending"
+    },
+    {
+      "id": "packaged-e2e",
+      "task": "Packaged installer and parser-worker end-to-end verification",
+      "status": "pending"
+    },
+    {
+      "id": "export-warnings",
+      "task": "Export warnings and protection",
+      "status": "pending"
+    },
+    {
+      "id": "catalogue-readiness",
+      "task": "Live catalogue/library encryption readiness",
+      "status": "pending"
+    },
+    {
+      "id": "phase6",
+      "task": "Phase 6 final security verification",
+      "status": "pending"
+    }
+  ]
+}

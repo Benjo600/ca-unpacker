@@ -5930,6 +5930,8 @@ window.CADefaultProfession.bindDefaultProfession(document, desktopApi, async () 
   }
 });
 
+window.CARecovery.bindRecovery(document, desktopApi);
+
 document.getElementById("pick-output").addEventListener("click", chooseOutputFolder);
 document.getElementById("change-output").addEventListener("click", async () => {
   const path = await chooseOutputFolder();

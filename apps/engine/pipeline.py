@@ -826,7 +826,7 @@ def _parse_period_locked(period_id: int, job_id: int | None = None) -> dict | No
         live_dir = dest_dir
         # Keep the earlier version as a user-selectable snapshot.
         try:
-            safety.snapshot(live_dir, reason="before-rewrite")
+            safety.snapshot(live_dir, reason="before-rewrite", encrypt=True)
         except OSError as exc:
             raise RuntimeError(
                 "Packing stopped before it started: this PC could not keep a copy of the "
@@ -1582,15 +1582,28 @@ def _dispatch_stored(stored: StoredFile, path: Path, kind: str) -> tuple[list[di
         finally:
             session.close()
     password = get_file_password(stored.id)
-    if password:
-        try:
-            from apps.engine.pdf_extract import using_password
-        except Exception:
-            using_password = None
-        if using_password is not None:
-            with using_password(password):
-                return _dispatch(path, kind, stored.original_name, client_id)
-    return _dispatch(path, kind, stored.original_name, client_id)
+    from apps.engine import parse_sandbox, vault_access
+
+    with vault_access.readable(path) as readable_path:
+        path = readable_path
+        if parse_sandbox.isolation_enabled():
+            # One document, one throwaway process: a hang, a crash or a
+            # decompression bomb becomes this file's failure, not the import's.
+            try:
+                return parse_sandbox.isolated_dispatch(
+                    path, kind, stored.original_name, client_id, password
+                )
+            except parse_sandbox.ParseSandboxError as exc:
+                raise ValueError(str(exc)) from None
+        if password:
+            try:
+                from apps.engine.pdf_extract import using_password
+            except Exception:
+                using_password = None
+            if using_password is not None:
+                with using_password(password):
+                    return _dispatch(path, kind, stored.original_name, client_id)
+        return _dispatch(path, kind, stored.original_name, client_id)
 
 
 def _recover_password_unknowns(session, files: list[StoredFile], cancelled=None) -> None:

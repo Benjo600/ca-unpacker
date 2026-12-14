@@ -1,18 +1,20 @@
-"""The scheduled progress report must state the numbers it can prove.
+"""Scheduled reporting: real slots, no invented numbers, recorded delivery.
 
-The report runs unattended, so nothing in it is reviewed before it is read.
-These tests pin the arithmetic that matters: generated is counted from the
-shards actually on disk (not from a stale generation checkpoint), graded
-includes result rows still waiting for a fold, and the backlog is a subtraction
-of things that were counted, never a guess.
+The previous suite tested the synthetic-corpus report generator that this
+replacement deliberately removed. These tests hold the properties that matter
+now: IST timestamps, duplicate refusal, missed slots recorded rather than
+fabricated, and a delivery log that matches the file on disk.
 """
 
 from __future__ import annotations
 
+import hashlib
 import json
+import os
 import sys
 import tempfile
 import unittest
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
@@ -21,74 +23,98 @@ if str(REPO_ROOT) not in sys.path:
 
 import scheduled_report  # noqa: E402
 
-
-def _write(path: Path, payload: str) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(payload, encoding="utf-8")
+IST = timezone(timedelta(hours=5, minutes=30))
 
 
 class ScheduledReportTests(unittest.TestCase):
     def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
-        self.root = Path(self._tmp.name)
-        for index in range(3):
-            shard = self.root / "02_GENERATED_DOCUMENTS" / f"shard-{index:06d}"
-            (shard / "docs").mkdir(parents=True)
-            _write(shard / "_factory.json", json.dumps({"shard": f"shard-{index:06d}"}))
-        # A staging folder must never be counted as generated work.
-        (self.root / "02_GENERATED_DOCUMENTS" / ".shard-000009.staging-1").mkdir()
-        _write(
-            self.root / "12_CHECKPOINTS" / "state.json",
-            json.dumps({"documents": 200, "shard_size": 100, "bytes": 1024, "updated": "2026-12-07T00:00:00Z"}),
-        )
-        _write(
-            self.root / "08_REGRESSION" / "baseline.json",
-            json.dumps(
-                {
-                    "documents": 100,
-                    "pass": 100,
-                    "fail": 0,
-                    "accuracy": 1.0,
-                    "by_family": [
-                        {"family": "banks", "documents": 100, "pass": 100, "fail": 0, "accuracy": 1.0}
-                    ],
-                }
-            ),
-        )
-        _write(self.root / "08_REGRESSION" / "shard-000000.csv", "path,result\ndoc.png,pass\n")
-        # One finished-but-unfolded shard: graded, counted, not yet passed.
-        header = "path,result\n" + "".join(f"doc{index}.png,pass\n" for index in range(100))
-        _write(self.root / "07_RESULTS" / "shard-000001.csv", header)
+        self.dir = Path(self._tmp.name)
+        self._previous = os.environ.get("CA_REPORT_DIR")
+        os.environ["CA_REPORT_DIR"] = str(self.dir)
 
     def tearDown(self) -> None:
+        if self._previous is None:
+            os.environ.pop("CA_REPORT_DIR", None)
+        else:
+            os.environ["CA_REPORT_DIR"] = self._previous
         self._tmp.cleanup()
 
-    def _report(self) -> str:
-        from datetime import datetime
+    def _at(self, hour: int, minute: int = 0) -> datetime:
+        return datetime(2026, 12, 14, hour, minute, tzinfo=IST)
 
-        return scheduled_report.build(self.root, "midday", datetime.now().astimezone())
+    def _files(self, pattern: str = "*.md") -> list[Path]:
+        return sorted(self.dir.glob(pattern))
 
-    def test_generated_counts_shards_on_disk_not_the_stale_checkpoint(self) -> None:
-        report = self._report()
-        self.assertIn("| Documents generated (on disk) | 300 |", report)
-        self.assertIn("| Shards generated / graded | 3 / 2 |", report)
+    def test_a_report_is_written_for_the_slot_in_ist(self) -> None:
+        written = scheduled_report.run("midday", self._at(12, 0), catch_up=False)
+        self.assertEqual(len(written), 1)
+        text = written[0].read_text(encoding="utf-8")
+        self.assertIn("Scheduled slot: 12:00 Asia/Kolkata", text)
+        self.assertIn("+0530", text)
+        self.assertIn("## Repository state", text)
 
-    def test_unfolded_results_count_as_graded_but_not_as_passed(self) -> None:
-        report = self._report()
-        self.assertIn("| Documents graded through the real application | 200 |", report)
-        self.assertIn("| Passed | 100 |", report)
-        self.assertIn("Result rows not yet folded into the baseline: 100", report)
+    def test_no_test_number_is_invented_when_no_log_exists(self) -> None:
+        original = scheduled_report.REPO
+        try:
+            scheduled_report.REPO = self.dir
+            text = scheduled_report.build_report("morning", self._at(10, 45), False)
+        finally:
+            scheduled_report.REPO = original
+        self.assertIn("No verification log is committed yet", text)
+        self.assertNotIn("100.00%", text)
+        self.assertNotIn("Accuracy", text)
 
-    def test_backlog_and_coverage_follow_from_the_counts(self) -> None:
-        report = self._report()
-        self.assertIn("| Remaining grading backlog | 100 |", report)
-        self.assertIn("| Corpus graded | 66.667% |", report)
-        self.assertIn("- Next queued shard: shard-000002", report)
+    def test_a_second_run_for_the_same_slot_and_day_is_refused(self) -> None:
+        scheduled_report.run("morning", self._at(10, 45), catch_up=False)
+        again = scheduled_report.run("morning", self._at(11, 30), catch_up=False)
+        self.assertEqual(again, [])
+        self.assertEqual(len(self._files("scheduled-morning-20261214-*.md")), 1)
 
-    def test_accuracy_is_never_claimed_for_ungraded_documents(self) -> None:
-        report = self._report()
-        self.assertIn("Accuracy is measured only over documents", report)
-        self.assertIn("not counted as passes", report)
+    def test_force_allows_a_deliberate_second_report(self) -> None:
+        scheduled_report.run("morning", self._at(10, 45), catch_up=False)
+        forced = scheduled_report.run("morning", self._at(11, 30), catch_up=False, force=True)
+        self.assertEqual(len(forced), 1)
+        self.assertEqual(len(self._files("scheduled-morning-20261214-*.md")), 2)
+
+    def test_a_missed_slot_is_recorded_not_fabricated(self) -> None:
+        scheduled_report.run("morning", self._at(12, 0), catch_up=True)
+        missed = self._files("*MISSED.md")
+        self.assertTrue(missed, "no missed record was written")
+        text = missed[0].read_text(encoding="utf-8")
+        self.assertIn("No historical report has been invented", text)
+        self.assertNotIn("## Repository state", text)
+
+    def test_the_running_slot_is_never_marked_missed(self) -> None:
+        scheduled_report.run("midday", self._at(12, 0), catch_up=True)
+        self.assertEqual(self._files("scheduled-midday-20261214-*-MISSED.md"), [])
+        self.assertEqual(len(self._files("scheduled-midday-20261214-*.md")), 1)
+
+    def test_every_delivery_is_logged_with_the_file_hash(self) -> None:
+        written = scheduled_report.run("afternoon", self._at(14, 15), catch_up=False)
+        log = self.dir / "DELIVERY-LOG.jsonl"
+        self.assertTrue(log.is_file())
+        entries = [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()]
+        self.assertEqual(len(entries), len(written))
+        report = written[0]
+        record = next(e for e in entries if e["report"] == report.name)
+        self.assertEqual(record["sha256"], hashlib.sha256(report.read_bytes()).hexdigest())
+        self.assertEqual(record["slot"], "afternoon")
+        self.assertIn("+05:30", record["delivered_at"])
+
+    def test_latest_md_matches_the_last_report(self) -> None:
+        written = scheduled_report.run("late", self._at(15, 45), catch_up=False)
+        latest = self.dir / "LATEST.md"
+        self.assertEqual(latest.read_text(encoding="utf-8"), written[0].read_text(encoding="utf-8"))
+
+    def test_all_five_required_slots_exist(self) -> None:
+        for slot in ("morning", "midday", "afternoon", "late", "final"):
+            self.assertIn(slot, scheduled_report.SLOTS)
+        self.assertEqual(scheduled_report.SLOTS["morning"], (10, 45))
+        self.assertEqual(scheduled_report.SLOTS["midday"], (12, 0))
+        self.assertEqual(scheduled_report.SLOTS["afternoon"], (14, 15))
+        self.assertEqual(scheduled_report.SLOTS["late"], (15, 45))
+        self.assertEqual(scheduled_report.SLOTS["final"], (1, 0))
 
 
 if __name__ == "__main__":

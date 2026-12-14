@@ -57,11 +57,11 @@ def preview_file(
     *,
     evidence_identity: tuple[int, str] | None = None,
 ) -> dict:
-    """Build one preview payload for a stored file.
+    """Build one preview payload, decrypting an encrypted source into staging.
 
-    `page` is 1-based and only meaningful for PDFs. `password` is used for this
-    call only and is never stored; `sheet`, `formatted` drive XLSX and JSON
-    views.
+    The stored file is never modified. An encrypted source is decrypted into
+    app-private staging for this call and removed afterwards, on success or
+    failure. A plaintext source is used as it is.
     """
     loaded = _load_records(file_id, evidence_identity=evidence_identity)
     if loaded is None:
@@ -74,19 +74,53 @@ def preview_file(
     if not path.is_file():
         return _fail("The stored source file is missing.", "missing")
 
-    if evidence_identity is not None:
-        from apps.engine.canonical import hash_file
+    from apps.engine import vault_access
 
-        try:
-            if path.stat().st_size != record["size"] or hash_file(path) != evidence_identity[1]:
-                return _fail(
-                    "The retained copy no longer matches the source recorded for this finding.",
-                    "source_changed",
-                )
-        except FileNotFoundError:
-            return _fail("The stored source file is missing.", "missing")
-        except OSError:
-            return _fail("The retained source could not be verified.", "unreadable")
+    try:
+        with vault_access.readable(path) as preview_path:
+            # Evidence findings verify the readable source, which is the same
+            # byte stream the preview renders: the stored original for a
+            # plaintext file, or the temporary decrypted copy for a vault file.
+            if evidence_identity is not None:
+                from apps.engine.canonical import hash_file
+
+                try:
+                    if (
+                        preview_path.stat().st_size != record["size"]
+                        or hash_file(preview_path) != evidence_identity[1]
+                    ):
+                        return _fail(
+                            "The retained copy no longer matches the source recorded for this finding.",
+                            "source_changed",
+                        )
+                except FileNotFoundError:
+                    return _fail("The stored source file is missing.", "missing")
+                except OSError:
+                    return _fail("The retained source could not be verified.", "unreadable")
+            return _preview_loaded(
+                record, preview_path, file_id, page=page, password=password,
+                sheet=sheet, formatted=formatted, evidence_identity=evidence_identity,
+            )
+    except Exception as exc:
+        # Wrong key, corrupted ciphertext, or staging failure: one honest
+        # refusal, never a crash and never a change to the stored file.
+        _log.warning("Preview could not open the stored source (%s).", type(exc).__name__)
+        return _fail("The stored copy could not be opened safely.", "unreadable")
+
+
+def _preview_loaded(
+    record: dict,
+    path: Path,
+    file_id: int,
+    page: int = 1,
+    password: str = "",
+    sheet: str = "",
+    formatted: bool = True,
+    *,
+    evidence_identity: tuple[int, str] | None = None,
+) -> dict:
+    if not path.is_file():
+        return _fail("The stored source file is missing.", "missing")
 
     suffix = path.suffix.lower()
     base = {
