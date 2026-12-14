@@ -20,9 +20,10 @@ the installed engine when available. The bank tests check amounts, missing
 rows, and evidence-backed totals on known statements. Do not commit a real
 client's files or export the workstation's live library as evidence.
 
-For a packaged Windows smoke test, import a separate anonymized set: a native
-bank statement, password-protected native PDF and scan, a clear phone photo,
-and a deliberately unreadable scan. Record per file: known row count, wrong
+For a packaged Windows smoke test, generate the
+[synthetic import kit](WINDOWS-IMPORT-SMOKE-KIT.md): a native bank statement,
+password-protected native PDF and scan, a clear photo, and a deliberately
+unreadable scan. Record per file: known row count, wrong
 amounts, missed rows, source evidence that opens, whether poor images were held
 out, and whether opening + credits - debits agrees with stated closing. No known
 wrong figures or skipped rows may pass silently. Verify warning text is visible
