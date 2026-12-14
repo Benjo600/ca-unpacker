@@ -826,7 +826,7 @@ def _parse_period_locked(period_id: int, job_id: int | None = None) -> dict | No
         live_dir = dest_dir
         # Keep the earlier version as a user-selectable snapshot.
         try:
-            safety.snapshot(live_dir, reason="before-rewrite")
+            safety.snapshot(live_dir, reason="before-rewrite", encrypt=True)
         except OSError as exc:
             raise RuntimeError(
                 "Packing stopped before it started: this PC could not keep a copy of the "

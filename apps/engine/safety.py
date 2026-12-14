@@ -28,6 +28,8 @@ SNAPSHOTS_DIR_NAME = "snapshots"
 TRASH_DIR_NAME = "trash"
 CONTENT_DIR_NAME = "content"
 MANIFEST_NAME = "manifest.json"
+FORMAT_NAME = "format.json"
+VAULT_FORMAT = "vault-v1"
 DAILY_REASON = "daily-packs-root"
 DEFAULT_RETENTION_DAYS = 30
 _RESTORE_LOCK = threading.RLock()
@@ -123,7 +125,7 @@ def _valid_id(entry_id: str) -> str:
     return text
 
 
-def _write_manifest(folder: Path, manifest: dict) -> None:
+def _write_manifest(folder: Path, manifest: dict, *, encrypt: bool = False) -> None:
     folder.mkdir(parents=True, exist_ok=True)
     target = folder / MANIFEST_NAME
     scratch = folder / f"{MANIFEST_NAME}.tmp"
@@ -132,9 +134,29 @@ def _write_manifest(folder: Path, manifest: dict) -> None:
         handle.flush()
         os.fsync(handle.fileno())
     scratch.replace(target)
+    if encrypt:
+        _encrypt_file_in_place(target, folder / f"{MANIFEST_NAME}.vault")
+        _write_format_marker(folder, manifest)
 
 
 def _read_manifest(folder: Path) -> dict | None:
+    marker = _read_format_marker(folder)
+    if marker == VAULT_FORMAT:
+        path = folder / f"{MANIFEST_NAME}.vault"
+        if not path.is_file():
+            return None
+        try:
+            import json as _json
+
+            from apps.engine import private_staging, vault
+
+            with private_staging.TemporaryDirectory("workbook") as tmp:
+                plain = Path(tmp) / "manifest.json"
+                vault.decrypt_file(path, plain)
+                data = _json.loads(plain.read_text(encoding="utf-8"))
+        except Exception:
+            return None
+        return data if isinstance(data, dict) else None
     path = folder / MANIFEST_NAME
     _check_ancestors(path)
     if not path.is_file():
@@ -144,6 +166,53 @@ def _read_manifest(folder: Path) -> dict | None:
     except (OSError, json.JSONDecodeError):
         return None
     return data if isinstance(data, dict) else None
+
+
+def _write_format_marker(folder: Path, manifest: dict) -> None:
+    marker = {
+        "format": VAULT_FORMAT,
+        "id": str(manifest.get("id") or folder.name),
+        "created_at": str(manifest.get("created_at") or ""),
+    }
+    path = folder / FORMAT_NAME
+    scratch = folder / f"{FORMAT_NAME}.tmp"
+    scratch.write_text(json.dumps(marker, indent=2), encoding="utf-8")
+    scratch.replace(path)
+
+
+def _read_format_marker(folder: Path) -> str:
+    path = folder / FORMAT_NAME
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return ""
+    return str(data.get("format") or "") if isinstance(data, dict) else ""
+
+
+def _encrypt_file_in_place(path: Path, target: Path | None = None) -> None:
+    """Encrypt one snapshot file, verifying the output before replacing it."""
+    from apps.engine import vault
+
+    target = target or path
+    scratch = path.with_name(path.name + ".enc-tmp")
+    info = vault.encrypt_file(path, scratch)
+    check = path.with_name(path.name + ".verify")
+    try:
+        got = vault.decrypt_file(scratch, check)
+    finally:
+        check.unlink(missing_ok=True)
+    if got != info["sha256"]:
+        scratch.unlink(missing_ok=True)
+        raise ValueError("A snapshot file did not verify after encryption.")
+    os.replace(scratch, target)
+    if target != path:
+        path.unlink(missing_ok=True)
+
+
+def snapshot_is_encrypted(snapshot_id: str) -> bool:
+    """Whether this snapshot is stored encrypted (legacy ones are not)."""
+    folder = snapshots_root() / _valid_id(snapshot_id)
+    return _read_format_marker(folder) == VAULT_FORMAT
 
 
 def _folder_report(path: Path) -> tuple[list[str], int]:
@@ -208,6 +277,7 @@ def snapshot(
     reason: str = "manual",
     now: datetime | None = None,
     purge_first: bool = True,
+    encrypt: bool = False,
 ) -> dict | None:
     """Copy a pack folder into the snapshot area with a small JSON manifest.
 
@@ -235,8 +305,13 @@ def snapshot(
             "file_count": len(names),
             "byte_count": total,
             "files": names,
+            "encrypted": bool(encrypt),
         }
-        _write_manifest(folder, manifest)
+        if encrypt:
+            for item in content.rglob("*"):
+                if item.is_file():
+                    _encrypt_file_in_place(item)
+        _write_manifest(folder, manifest, encrypt=encrypt)
     except BaseException:
         shutil.rmtree(folder, ignore_errors=True)
         raise
@@ -556,6 +631,7 @@ def restore_snapshot(
     if not content.is_dir():
         raise ValueError("That version is incomplete and cannot be restored.")
     destination = Path(target)
+    encrypted = _read_format_marker(folder) == VAULT_FORMAT
     with _RESTORE_LOCK:
         recover_interrupted_restore(destination)
         previous = (
@@ -565,7 +641,23 @@ def restore_snapshot(
             else None
         )
         try:
-            _swap_in(content, destination)
+            if encrypted:
+                from apps.engine import private_staging, vault
+
+                with private_staging.TemporaryDirectory("workbook") as tmp:
+                    staging = Path(tmp) / "content"
+                    staging.mkdir()
+                    for item in content.rglob("*"):
+                        if not item.is_file():
+                            continue
+                        out = staging / item.relative_to(content)
+                        out.parent.mkdir(parents=True, exist_ok=True)
+                        # Raises on a wrong key, corruption or a hash mismatch
+                        # before anything is swapped into the live folder.
+                        vault.decrypt_file(item, out)
+                    _swap_in(staging, destination)
+            else:
+                _swap_in(content, destination)
         except UnsafeSafetyPath:
             raise
         except OSError as exc:
@@ -578,6 +670,13 @@ def restore_snapshot(
         "path": str(destination),
         "restored_at": (now or utcnow()).isoformat(),
         "pre_restore_snapshot_id": previous["id"] if previous else None,
+        "encrypted": encrypted,
+        "warning": (
+            ""
+            if encrypted
+            else "This is an older unencrypted snapshot; it was stored before "
+                 "encryption was added. It restores as it is."
+        ),
     }
 
 
