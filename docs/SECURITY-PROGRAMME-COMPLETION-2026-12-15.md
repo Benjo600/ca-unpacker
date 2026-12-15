@@ -10,6 +10,15 @@ product is "secure". Automated tests prove specified behaviour on disposable
 data. Genuine Windows, installer-signing and hosted-staging gates are listed
 separately and are not marked complete.
 
+## Release classification (15 December 2026)
+
+| Dimension | Status |
+|---|---|
+| Code complete for cybersecurity scope | **Yes** — all internally actionable findings are implemented with tests |
+| Internally verified | **Yes** — full suite 2100 passed, 0 failed, 10 skipped, 259 subtests; 31 UI test files; targeted security tests; pip-audit clean; package install/reinstall/launch/encrypted workflow/uninstall verified on this Windows machine |
+| Externally validated | **No** — no signed installer run on a clean VM, no genuine second Windows account run, no hosted staging verification |
+| Approved for release | **No (Hold)** — signing identities and Ben's required approvals/gates remain outstanding; current artifact is unsigned and unprovisioned |
+
 ## 1. Programme areas and evidence
 
 | # | Area | Status | Evidence |
@@ -20,7 +29,7 @@ separately and are not marked complete.
 | 4 | API and database security | Implemented in source; hosted execution unverified | Capped 64 KB request bodies, fixed admin error text, local identifier validation, RLS/authz contracts; `docs/API-DATA-SECURITY.md`; 7 local adversarial + 15 contract/authorization tests. Hosted Supabase staging with two disposable accounts is still required. |
 | 5 | Encryption and data protection | Implemented as opt-in readiness; real library not migrated | Encrypted documents, previews, snapshots, backups, key rotation and recovery-key flow; E-02/E-03/E-06/E-08/E-09 fixed; `docs/ENCRYPTION-DATA-PROTECTION-AUDIT.md`. New: SQLCipher catalogue runtime/migration (`catalogue.py`, `db.py`, `migrations.py`, `vault_migrate.py`) and import-classification fix; `test_catalogue_encryption.py` (4), `test_vault_migration.py` (10), `test_fresh_profile_recovery.py` (2). No real customer library migrated. |
 | 6 | Recovery-key and fresh Windows profile recovery | Implemented; automated disposable copy passes; real second account/visual check outstanding | `recovery_key.py`, Settings screen (`recovery.js`), 10 engine + 9 bridge + 1 UI tests; automated fresh-profile copy proves unreadable DPAPI key refused/replaced by recovery file, rotated keys restored, document/snapshot/backup opened. Ben's visual review and a real second Windows account remain human gates. |
-| 7 | Packaged Windows installer and parser-worker verification | Unsigned candidate from final HEAD verified end to end; signed release gates open | `scripts/verify_packaged_app.py`, `packaged_smoke.py`, `docs/PACKAGED-VERIFICATION-EVIDENCE.md`. Current unsigned 0.11.0 candidate built from `4eb982c` with Python 3.13.17/PyInstaller 6.22.3/Inno 6.7.4: 2,830 manifest files, packaged worker parse, encrypted import+catalogue, pack, reconciliation, preview, encrypted snapshot, backup/restore and recovery passed; uninstall exit 0. Authenticode/signing, wrong-publisher refusal and clean-VM acceptance remain outstanding. |
+| 7 | Packaged Windows installer and parser-worker verification | Unsigned candidate from final hardening commit verified end to end; signed release gates open | `scripts/verify_packaged_app.py`, `packaged_smoke.py`, `docs/PACKAGED-VERIFICATION-EVIDENCE.md`. Current unsigned 0.11.0 candidate built from `6fdf42a` with Python 3.13.17/PyInstaller 6.22.3/Inno 6.7.4: 2,830 manifest files, install/reinstall, packaged worker parse, encrypted import+catalogue, pack, reconciliation, preview, encrypted snapshot, backup/restore, recovery, normal launch and uninstall passed. Authenticode/signing, wrong-publisher refusal, signed upgrade/rollback and clean-VM acceptance remain outstanding. |
 | 8 | Export warnings and catalogue encryption readiness | Implemented; exports stay plaintext; visual notice check outstanding | `export_notice.py`, bridge methods, `apps/ui/export-notice.js`; one-time pending acknowledgement per profile on first external pack/report, no client data stored; 6 engine + 3 bridge + 1 UI script tests. Catalogue readiness above. Export password protection is not promised. |
 | 9 | Final security verification | Automated verification recorded; human gates explicit | This file, `docs/VERIFICATION-LOG.md`, `docs/TASK-QUEUE.json`; full suite and packaged candidate results recorded there. Outstanding gates are deliberately not marked done. |
 
@@ -30,24 +39,34 @@ separately and are not marked complete.
   failed, 10 skipped, 259 subtests passed** (15m22s); previous security-tree
   run before the concurrent roadmap merge was **2077 passed, 0 failed, 10
   skipped, 259 subtests**.
-- Resumed-session verification on final public HEAD `4eb982c`: full Python
-  suite **2091 passed, 0 failed, 10 skipped, 259 subtests passed** (13m56s);
-  **145 targeted security/packaging/integrity tests passed**; updater/release
-  tests **37 passed, 1 skipped**; all 31 desktop UI Node test files passed; and
-  `pip-audit -r requirements.txt --strict` found no known vulnerabilities; the
-  committed tree contained no service-role or private-key secret shapes.
-- Unsigned packaged installer candidate from `4eb982c` (Python 3.13.17,
+- Final hardening and acceptance pass on code commit `6fdf42a`: full Python
+  suite **2100 passed, 0 failed, 10 skipped, 259 subtests passed** (13m52s);
+  targeted changed-area tests **158 passed**; all 31 desktop UI Node test files
+  passed; `pip-audit -r requirements.txt --strict` found no known
+  vulnerabilities; secret-shape scan matched none; the committed tree contained
+  no service-role or private-key secret shapes.
+- Unsigned packaged installer candidate from `6fdf42a` (Python 3.13.17,
   PyInstaller 6.22.3, Inno Setup 6.7.4, deterministic inputs): installer
-  `192,681,834` bytes, SHA-256
-  `00e3f3f29b3d6a98af44c6e0939326af08acd21b1af215f693d1efc2fb9f2154`;
-  installed, checked 2,830 manifest files, ran the packaged parser-worker and
-  full encrypted workflow, and uninstalled cleanly. Exact hashes and limits in
-  `docs/PACKAGED-VERIFICATION-EVIDENCE.md`.
+  `192,688,812` bytes, SHA-256
+  `9b78e2140ebaeb8bb9fb556640445457a809674c8e3542ed537e21639adca19d`;
+  build-receipt recipe hashes match; install and reinstall exit 0; 2,830
+  manifest files checked; packaged parser-worker, encrypted import/catalogue,
+  pack, reconciliation, preview, encrypted snapshot, 37-file backup/restore,
+  recovery, normal launched window and uninstall all passed. Exact hashes and
+  limits in `docs/PACKAGED-VERIFICATION-EVIDENCE.md`.
 - Current release-gate state verified directly: Authenticode status is
   `NotSigned` for the installer, desktop executable and updater helper;
   `TRUSTED_PUBLISHER_CERTIFICATES` and `TRUSTED_MANIFEST_KEYS` are empty; the
   manifest key id is `unprovisioned`. See
   `docs/BEN-RELEASE-GATES-ACTION-LIST.md`.
+- Error-handling, logging, permissions, temporary-file and customer-data review:
+  customer intermediates stay in app-private staging or memory (`private_staging`
+  purposes, private parser working directories with whitelisted environment);
+  resume/startup failure logs now record exception type only, not exception
+  text or customer paths; passphrase leakage tests pass; destructive library
+  wipe attempts zero-overwrite of regular files before removal; no new
+  network/exfiltration path was added and all packaged test profiles were
+  disposable.
 - No real customer library, profile or production service was touched.
 
 ## 3. Outstanding genuine gates (not hidden)
@@ -78,7 +97,7 @@ Exact inputs and actions Ben must supply for every gate are listed in
 
 | Finding | Final state | Evidence / remaining gate |
 |---|---|---|
-| S-01 file integrity | Implemented, tamper-evident | Signed-manifest gate, startup background check, processing refusal; awaits Ed25519 key provisioning and independent signing-chain validation. |
+| S-01 file integrity | Implemented, tamper-evident | Signed-manifest gate, startup background check, processing refusal, plus runtime re-check once per session before first document/pack action and forced before every update install; awaits Ed25519 key provisioning and independent signing-chain validation. |
 | S-02 signed release path | **Blocked on Ben** | Publisher trust list and manifest trust anchor empty; certificate/key purchase or provisioning, pinning, signing and clean-VM acceptance required. |
 | S-03 supply-chain scanning | Implemented in CI | `security.yml` pip-audit/npm audit/secret-shape checks; local `pip-audit` clean; native OCR/PDF binaries still outside scan scope. |
 | S-04 browser handoff | **Blocked on hosted change** | Route validation + DPAPI storage present; state-bound authorization-code + PKCE on hosted auth page remains open (Ben/staging). |
@@ -90,13 +109,14 @@ Exact inputs and actions Ben must supply for every gate are listed in
 | E-01 encryption at rest | Implemented as opt-in readiness; real library not migrated | Documents, previews, snapshots, backups, SQLCipher catalogue, migration/rotation/recovery tested on disposable data; real-library migration and rollout require explicit approval. |
 | E-02 parser password in temp | Fixed | Private staging + DPAPI-sealed request; tests prove no plaintext password/crash leftovers. |
 | E-03 OCR temp | Fixed | Private staging cleanup and tests. |
-| E-04 non-Windows token fallback | Documented residual | Windows shipped build uses DPAPI; non-Windows fallback is not a supported shipping platform. |
-| E-05 secure erase | Documented residual | Software overwrite cannot guarantee SSD/COW erasure; rely on BitLocker/device disposal. |
+| E-04 non-Windows token fallback | Fixed | Persisting secrets now requires Windows DPAPI and refuses elsewhere; legacy ciphertext remains readable. |
+| E-05 secure erase | Fixed (best effort) | Library wipe overwrites regular files with zeroes + fsync before deletion; SSD/COW/snapshot limits documented, rely on BitLocker/device disposal. |
 | E-06 backup/restore | Fixed (module) | Encrypted verified backup/restore tests; no UI button; fresh-profile restoration proven. |
 | E-07 export protection | Warning implemented; exports remain plaintext | One-time acknowledgement per profile; password-protected exports not promised (product decision). |
 | E-08 in-memory passwords | Fixed | Logout clears held passwords; redaction tests. |
 | E-09 preview cache age | Fixed | Old previews/crops pruned at startup using retention setting. |
 | E-10 auth salt rotation | Documented residual | On Windows DPAPI is the token key; salt rotation signs users out and remains a documented process control. |
+| Recovery missing-keyring edge | Fixed | Opening Recovery status on an encrypted library with no key file refuses instead of creating an unrelated keyring; recovery file restore replaces it. |
 
 ## 5. Rollback notes
 

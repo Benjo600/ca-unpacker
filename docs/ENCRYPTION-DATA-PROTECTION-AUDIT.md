@@ -214,7 +214,9 @@ are verified.
 | E-09 | Fixed | Previews and crops older than the snapshot-retention window are pruned at startup. |
 | E-01 | **Implemented as opt-in readiness; real library not migrated** | Encrypted documents (`CA_UNPACKER_ENCRYPT_IMPORTS=1`) and the SQLCipher catalogue (`CA_UNPACKER_ENCRYPT_CATALOGUE=1`, or `scripts/migrate_library.py`) now have runtime support across import, parse, preview, snapshots, reconciliation, export, backup/restore and recovery-key restore. Tests use disposable libraries only. Existing plaintext libraries still open unchanged; no real customer library was migrated. |
 | E-07 | **Implemented as warning and guidance** | The first pack/report written outside the library sets a pending notice; Settings/profile acknowledgement is stored once and the window shows an explicit plaintext-export warning until acknowledged. Exports remain plaintext by design; no password-protected export is claimed. |
-| E-04, E-05, E-10 | Documented | Non-Windows fallback, secure-erase limits, and salt rotation are recorded; no code change. |
+| E-04 | **Fixed** | Persisting secrets/tokens without Windows DPAPI now refuses with a clear error; old ciphertext can still be read for compatibility. Tested by `test_non_windows_refuses_to_persist_secrets`. |
+| E-05 | **Fixed (best effort)** | Library wipe overwrites ordinary regular files with zeroes and fsync before deletion, skipping linked/unreadable paths; SSD/COW limits remain documented. Tested by `test_wipe_overwrites_regular_files_before_deleting_the_folder`. |
+| E-10 | Documented | On Windows DPAPI is the token key; legacy `auth_salt` rotation signs users out and remains a documented process control. |
 
 Key management delivered with E-06: AES-256 keys in a DPAPI-wrapped keyring,
 rotation that keeps old archives readable, and a passphrase recovery export and
@@ -252,4 +254,14 @@ is still outstanding.
   snapshot, backup and recovery in one run. Still not done: migrating the real
   customer library (requires explicit approval) and enabling the opt-in flags
   for production rollout.
+- **Recovery edge hardening (15 December 2026):** opening the Recovery key
+  status on a copied encrypted library with a *missing* keyring no longer
+  creates a fresh unrelated keyring; it reports the keyring missing so the user
+  is routed to restore the matching recovery file. Tested in
+  `test_recovery_key.py`.
+- **E-04/E-05 hardening (15 December 2026):** non-Windows secret persistence now
+  refuses instead of using the salt-beside-ciphertext fallback; library wipe
+  overwrites regular files before deletion with documented SSD/COW limits.
+  Resume/startup warning logs now record only the exception type, not messages
+  or customer paths.
 

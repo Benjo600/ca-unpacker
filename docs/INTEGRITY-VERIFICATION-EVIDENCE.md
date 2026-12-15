@@ -65,8 +65,11 @@ app itself stays open so exports and existing data remain reachable.
    happened. Until it does, this is an internal control, not a certified one.
 2. A local administrator can patch the verifier itself. The control is
    tamper-evident, not tamper-proof.
-3. Verification runs at startup only. Re-checking before an update install and
-   before the first pack export of a session is designed but not implemented.
+3. Startup verification is now backed by a runtime re-check: once per session
+   before the first integrity-gated document action/pack export, and forced
+   before every update install. Tests cover tampering after a clean startup and
+   an update refused when the forced re-check fails. This remains tamper-evident
+   (a local administrator can still patch the verifier), not tamper-proof.
 4. The manifest is not bound to the machine or to a monotonic release counter,
    so an attacker with the release key could sign an older, smaller file list.
    Mitigations: key custody, mandatory-entry minimum, and version matching.

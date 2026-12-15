@@ -1,11 +1,11 @@
 {
   "programme": "ANTARDOC cybersecurity",
   "branch": "darshan-branch",
-  "last_verified_commit": "4eb982c",
+  "last_verified_commit": "6fdf42a",
   "main_commit_at_checkpoint": "0f69103",
   "outstanding_risks": [
     "Release signing key (Ed25519 manifest key) and Authenticode publisher certificate are not provisioned; signed installer/release remains unverified (needs Ben).",
-    "The current unsigned candidate from final public HEAD 4eb982c was verified only on this Windows machine; Authenticode signing, wrong-publisher refusal, clean-VM upgrade/rollback, release metadata signing and independent signing-chain validation remain outstanding.",
+    "The current unsigned candidate from final hardening code commit 6fdf42a was verified only on this Windows machine; Authenticode signing, wrong-publisher refusal, signed-version upgrade/rollback, clean-VM acceptance, release metadata signing and independent signing-chain validation remain outstanding.",
     "Hosted Supabase edge functions, RLS cross-tenant isolation, admin MFA and auth settings have not been verified against staging (needs Ben).",
     "Browser sign-in handoff still needs state-bound authorization-code + PKCE on the hosted auth page (needs Ben).",
     "Two Windows accounts sharing one Windows profile are not a filesystem tenant boundary; documented residual risk.",
@@ -105,6 +105,11 @@
       "phase": 6,
       "commit": "4eb982c",
       "summary": "reproducible build inputs integrated; final-HEAD unsigned candidate re-verified"
+    },
+    {
+      "phase": 6,
+      "commit": "6fdf42a",
+      "summary": "runtime integrity rechecks, secure wipe, DPAPI-only secret persistence, missing-keyring recovery guard and log privacy hardening"
     }
   ],
   "pending": [
@@ -206,6 +211,8 @@
         "packaged": "unsigned 0.11.0 candidate install/manifest/worker/encryption/pack/reconciliation/preview/snapshot/backup/recovery/uninstall passed; hashes in docs/PACKAGED-VERIFICATION-EVIDENCE.md",
         "reporting": "10:45 IST report generated and delivered with SHA-256 log entry; other required slots active with verified nextDueAt",
         "resumed_final_head": "HEAD 4eb982c fast-forwarded preserving colleague work; 145 targeted security tests + 37 updater/release tests (1 skipped) + all 31 UI files passed; pip-audit clean; final-HEAD unsigned candidate 00e3f3f2… rebuilt with Python 3.13.17/PyInstaller 6.22.3/Inno 6.7.4 and installed/verified/uninstalled; Authenticode NotSigned and trust lists empty",
+        "final_hardening_pass": "commit 6fdf42a: full suite 2100 passed, 0 failed, 10 skipped, 259 subtests (13m52s); targeted changed-area 158 passed; UI 31 files; pip-audit clean; unsigned candidate SHA-256 9b78e214… installed/reinstalled/launched/verified/uninstalled; runtime integrity rechecks and E-04/E-05/recovery/logging fixes tested",
+        "release_classification": "code complete and internally verified; not externally validated; not approved for release (Hold)",
         "outstanding": "signing identities, clean Windows VM signed acceptance, Ben visual checks, real second Windows account recovery and hosted staging remain human/hosted gates; exact checklist in docs/BEN-RELEASE-GATES-ACTION-LIST.md"
       }
     }

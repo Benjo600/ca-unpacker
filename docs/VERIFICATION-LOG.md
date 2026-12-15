@@ -208,3 +208,39 @@ and export warnings/protection (E-07).
   `docs/SECURITY-PROGRAMME-COMPLETION-2026-12-15.md`; remaining gates are
   external (Ben identities/visual/second-account/clean-VM/staging), not missing
   automated code.
+
+## Final hardening and acceptance pass — commit `6fdf42a` (15 December 2026)
+
+- Fixed remaining internally actionable findings:
+  - **S-01 integrity limitation:** runtime re-check once per session before the
+    first integrity-gated document/pack action, and a forced re-check before
+    every update install; tampering after clean startup blocks document work or
+    update launch.
+  - **E-04:** secret/session persistence off Windows now refuses instead of
+    using the salt-beside-ciphertext fallback; legacy ciphertext can still be
+    read.
+  - **E-05:** library wipe overwrites ordinary regular files with zeroes and
+    fsync before deletion; linked/unreadable paths are skipped; SSD/COW limits
+    remain documented.
+  - **Recovery edge:** opening Recovery status on a copied encrypted library
+    with a missing key file no longer creates a fresh unrelated keyring; it
+    reports the missing keyring and routes to recovery-file restore.
+  - **Logging privacy:** resume/startup failure warnings now record exception
+    type only, never exception messages or customer paths.
+- New/updated tests for these behaviours; targeted run on the changed files:
+  **158 passed**; all 31 desktop UI Node test files passed; `pip-audit -r
+  requirements.txt --strict`: **no known vulnerabilities found**; secret-shape
+  scan matched none (JWT role `anon`).
+- Full Python suite on final code commit `6fdf42a`: **2100 passed, 0 failed,
+  10 skipped, 259 subtests passed** (13m52s).
+- Fresh unsigned installer rebuilt from `6fdf42a`: `192,688,812` bytes, SHA-256
+  `9b78e2140ebaeb8bb9fb556640445457a809674c8e3542ed537e21639adca19d`;
+  build receipt recipe hashes matched; install exit 0, reinstall exit 0,
+  packaged worker/encrypted workflow/backup/recovery/uninstall passed, and a
+  normal installed launch stayed alive with a visible `CA Unpacker` window and
+  no crash diagnostics. Authenticode remains `NotSigned`; trust maps empty;
+  key id `unprovisioned`.
+- Release classification: code complete and internally verified; **not**
+  externally validated (no signed clean-VM/second-account/staging run) and
+  **not approved for release** (Hold). Exact Ben dependencies remain in
+  `docs/BEN-RELEASE-GATES-ACTION-LIST.md`.

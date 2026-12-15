@@ -1,7 +1,7 @@
 # Ben release-gates action list — cybersecurity completion
 
-Checked on 15 December 2026 against `darshan-branch` at
-`4eb982cef6d4a67e31e35fafea130f4d5c403f2d`. This lists every external gate
+Checked on 15 December 2026 against `darshan-branch` code commit
+`6fdf42adbbbaccef6eadd90d722aced76cb1a775` (latest hardening pass). This lists every external gate
 still blocking a signed release. None of these blocks are caused by missing
 application code; they need Ben's identity, machine, account or hosted access.
 Do not send private keys, certificates, passwords or service-role keys in chat
@@ -9,16 +9,19 @@ or commit them to the repository.
 
 ## Current local checkpoint (for reference)
 
-- Unsigned candidate `0.11.0`: `dist\CAUnpacker-Setup.exe`, `192,681,834`
+- Unsigned candidate `0.11.0`: `dist\CAUnpacker-Setup.exe`, `192,688,812`
   bytes, SHA-256
-  `00e3f3f29b3d6a98af44c6e0939326af08acd21b1af215f693d1efc2fb9f2154`.
-- Built locally with Python 3.13.17, PyInstaller 6.22.3, Inno Setup 6.7.4;
-  build receipt recipe hashes match the repository; deterministic build inputs
-  (`PYTHONHASHSEED=0`, `SOURCE_DATE_EPOCH` from the commit) were set.
+  `9b78e2140ebaeb8bb9fb556640445457a809674c8e3542ed537e21639adca19d`.
+- Built locally from final hardening code commit `6fdf42a` with Python 3.13.17,
+  PyInstaller 6.22.3, Inno Setup 6.7.4; build receipt recipe hashes match the
+  repository; deterministic build inputs (`PYTHONHASHSEED=0`,
+  `SOURCE_DATE_EPOCH` from the commit) were set.
 - Installed into a disposable folder and verified: **2,830** manifest files
-  checked, packaged parser worker, encrypted import and SQLite catalogue,
-  preview, pack, reconciliation, encrypted snapshot, backup/restore,
-  recovery-key restore and uninstall all passed.
+  checked, install and reinstall/repair, normal launched window, packaged parser
+  worker, encrypted import and SQLite catalogue, preview, pack, reconciliation,
+  encrypted snapshot, backup/restore, recovery-key restore and uninstall all
+  passed. Signed version upgrade and rollback remain untestable until a signed
+  previous release and publisher identity exist.
 - Authenticode status of `CAUnpacker-Setup.exe`, `CAUnpacker.exe` and
   `CAUnpackerUpdater.exe`: **NotSigned**. `TRUSTED_PUBLISHER_CERTIFICATES` is empty;
   `TRUSTED_MANIFEST_KEYS` is empty; integrity manifest key id is

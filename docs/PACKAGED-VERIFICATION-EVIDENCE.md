@@ -74,10 +74,37 @@ predates the merge" gap for the current HEAD, but it is still **unsigned** and
 must not be distributed. A signed candidate must be rebuilt/signed from the
 final reviewed commit using Ben's identities.
 
+## Hardening build re-verification — commit `6fdf42a` (15 December 2026)
+
+The final hardening commit (`6fdf42a`: runtime integrity re-checks, secure wipe,
+DPAPI-only secret persistence, missing-keyring recovery guard and log privacy)
+was rebuilt from the reviewed source and re-verified end to end. This
+supersedes the `4eb982c` candidate above.
+
+| Measure | Value |
+|---|---|
+| Source commit | `6fdf42adbbbaccef6eadd90d722aced76cb1a775` |
+| Build environment | Python 3.13.17, PyInstaller 6.22.3, Inno Setup 6.7.4, `PYTHONHASHSEED=0`, commit `SOURCE_DATE_EPOCH=1797318820` |
+| Installer bytes | `192,688,812` |
+| Installer SHA-256 | `9b78e2140ebaeb8bb9fb556640445457a809674c8e3542ed537e21639adca19d` |
+| Bundle `CAUnpacker.exe` bytes / SHA-256 | `20,071,873` / `31044a200ea158cf63c5dc21b788c16d50d82ee1a10f890e6caf0ba4dba3bd94` |
+| Integrity manifest | 2,830 mandatory files, unsigned/unprovisioned (`manifest_ok_unsigned`, key id `unprovisioned`) |
+| Build receipt | every recipe hash matched the repository; Python 3.13.17; Inno compiler fingerprint `f02fa0e5…` matched |
+| Authenticode | `NotSigned` for installer, desktop exe and updater helper; both trust maps empty |
+| Disposable install / reinstall | install exit `0` (54.2 s); reinstall over existing installation exit `0` |
+| Packaged smoke | exit `0`; 13 rows via packaged parser worker; encrypted import + SQLCipher catalogue; pack/reconciliation/preview; encrypted snapshot; 37-file backup/restore; recovery-key restore; no staging leftovers (31.86 s; total harness 144.78 s) |
+| Normal launch | installed executable launched with a disposable profile; process stayed alive with a visible window titled `CA Unpacker`; no crash diagnostics file written |
+| Uninstall | exit `0`; installed test copy removed |
+
+Signed **version upgrade** and **rollback** still cannot be exercised here:
+there is no previous signed release or trusted publisher certificate. The
+reinstall-over-existing check above verifies the installer replacement path,
+not a signed-version upgrade or publisher withdrawal test.
+
 ## Limits and follow-up
 
-1. The verified candidate now matches current HEAD `4eb982c`, including the
-   merged roadmap commits and reproducibility inputs. Any further commit
+1. The verified candidate now matches final hardening code commit `6fdf42a`
+   (the earlier `4eb982c` candidate is superseded). Any further code commit
    invalidates the artifact bytes and requires a fresh candidate; signing and
    clean-VM acceptance remain outstanding.
 2. No release signing key or Authenticode certificate was provisioned; the

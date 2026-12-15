@@ -52,11 +52,13 @@ files).
    `run_reconciliation`, `start_recon_run` and `restore_pack_version` refuse to
    run until the check has finished and passed. This is the gate that matters:
    a failed check cannot process client documents.
-3. **Before an update is installed** (designed, not yet implemented). Re-verify
-   the running install, then the downloaded installer (existing checksum +
-   publisher path).
-4. **Runtime re-check before the first pack export of a session** (designed,
-   not yet implemented).
+3. **Before an update is installed** — implemented: `UpdateController` forces a
+   synchronous runtime re-check of the running install before handing any
+   installer to the helper (existing checksum + publisher path still apply).
+4. **Runtime re-check before the first document action/pack export of a
+   session** — implemented: the first integrity-gated desktop entry action
+   re-hashes the installed program once per session; tampering after startup is
+   refused before document work or pack export.
 5. Development runs (`sys.frozen` false) are unaffected; tests run with
    fixtures.
 
