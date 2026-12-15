@@ -56,6 +56,20 @@ class BuildContractTests(unittest.TestCase):
             "the manifest must be written after every program file is in place",
         )
 
+    def test_ci_windows_build_writes_the_integrity_manifest_before_installer(self) -> None:
+        workflow = _read(".github/workflows/build-installer.yml")
+        self.assertIn("scripts/build_manifest.py", workflow)
+        self.assertLess(
+            workflow.index("Copy-Item dist\\CAUnpackerUpdater.exe"),
+            workflow.index("scripts/build_manifest.py"),
+            "CI must write the manifest after every program file is in place",
+        )
+        self.assertLess(
+            workflow.index("scripts/build_manifest.py"),
+            workflow.index("installer\\ca-unpacker.iss"),
+            "CI must write the manifest before Inno Setup packages it",
+        )
+
     def test_manifest_script_refuses_unsigned_once_a_key_is_pinned(self) -> None:
         script = _read("scripts/build_manifest.py")
         self.assertIn("if not key_hex and integrity.TRUSTED_MANIFEST_KEYS:", script)
