@@ -153,3 +153,43 @@ test("a timed-out session lookup never sends a late download request", async () 
   assert.equal((await fetchCustomerRelease(controller.signal)).version, "1.3.0");
   assert.equal(requests, 1);
 });
+
+test("a stalled admin release adoption check times out and can be retried", async () => {
+  const deadlinePath = "apps/web/src/lib/customerReleaseDeadline.ts";
+  const deadline = load(deadlinePath).withReleaseCheckDeadline;
+  const session = { data: { session: { access_token: "synthetic-test-token" } } };
+  let resumeSession;
+  let stallSession = true;
+  let requests = 0;
+  const stats = { recent_devices: 2, published_devices: 1 };
+  const { fetchReleaseHealth } = load("apps/web/src/lib/admin.ts", (dep) => {
+    if (dep === "./customerReleaseDeadline") {
+      return { withReleaseCheckDeadline: (signal, check) => deadline(signal, check, 20) };
+    }
+    if (dep === "./supabase") return { supabase: { auth: { getSession() {
+      return stallSession ? new Promise((resolve) => { resumeSession = resolve; }) : Promise.resolve(session);
+    } } } };
+    throw new Error(dep);
+  }, {
+    __testEnv: { VITE_SUPABASE_URL: "https://example.invalid" },
+    fetch: async (url, options) => {
+      requests++;
+      assert.equal(url, "https://example.invalid/functions/v1/admin-release-health");
+      assert.equal(options.cache, "no-store");
+      assert.equal(options.signal.aborted, false);
+      return Response.json(stats);
+    },
+  });
+  const initial = fetchReleaseHealth(new AbortController().signal);
+  const outcome = await Promise.race([
+    initial.then(() => "loaded", (error) => error.message),
+    new Promise((resolve) => setTimeout(() => resolve("still waiting"), 350)),
+  ]);
+  assert.match(outcome, /timed out/i);
+  resumeSession(session);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(requests, 0);
+  stallSession = false;
+  assert.deepEqual(await fetchReleaseHealth(new AbortController().signal), stats);
+  assert.equal(requests, 1);
+});
