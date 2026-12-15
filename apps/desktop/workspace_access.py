@@ -32,6 +32,7 @@ _SAFE = frozenset({
     "request_password_reset", "logout", "handle_auth_callback",
     "check_pending_auth_callback", "drain_ui_events", "open_account",
     "get_update_state", "download_update", "cancel_update_download", "install_update",
+    "get_export_notice", "acknowledge_export_notice",
 })
 _EMPTY_FILES = frozenset({
     "settings.json", "native-crash.log", "app-diagnostics.log", "app-diagnostics.log.1",

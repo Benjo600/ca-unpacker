@@ -2316,6 +2316,7 @@ async function openPeriod(periodId, { onlyIfViewing = false } = {}) {
     periodId: currentPeriod.id,
   });
   syncGuide();
+  checkExportNotice();
 }
 
 function textCell(value, className) {
@@ -2862,6 +2863,7 @@ async function exportReconFile(kind) {
     return;
   }
   setReconNote(reconExportNoteEl, "Saved and opened: " + (result.path || ""));
+  checkExportNotice();
 }
 
 /* ------------------------------------------------------------------ */
@@ -5835,6 +5837,7 @@ async function boot(prefetched) {
   }
   if (state.firm && state.output_path) {
     showDesk(state);
+    checkExportNotice();
     // Put the user back where they were before the app closed (update, crash
     // or a plain restart) instead of dropping them on the client list.
     const last = state.ui_last_nav;
@@ -5931,6 +5934,13 @@ window.CADefaultProfession.bindDefaultProfession(document, desktopApi, async () 
 });
 
 window.CARecovery.bindRecovery(document, desktopApi);
+const exportNotice = window.CAExportNotice
+  ? window.CAExportNotice.bindExportNotice(document, desktopApi)
+  : null;
+
+function checkExportNotice() {
+  if (exportNotice) exportNotice.check().catch(() => {});
+}
 
 document.getElementById("pick-output").addEventListener("click", chooseOutputFolder);
 document.getElementById("change-output").addEventListener("click", async () => {

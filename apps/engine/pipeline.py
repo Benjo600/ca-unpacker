@@ -1243,6 +1243,14 @@ def _parse_period_locked(period_id: int, job_id: int | None = None) -> dict | No
             committing = True
             session.commit()
             safety.recover_interrupted_publish(live_dir, generation)
+            # Exports are plaintext by design; remember the first one written
+            # outside the library so the window can show the one-time notice.
+            try:
+                from apps.engine import export_notice
+
+                export_notice.note_export_written(live_dir)
+            except Exception:  # notice bookkeeping must never fail a pack
+                pass
             session.refresh(pack)
             return _attach_preflight(
                 pack_dict(pack, live_dir / "pack_summary.json", summary), summary, report

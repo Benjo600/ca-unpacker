@@ -1703,6 +1703,29 @@ class DesktopApi:
         except Exception:
             return {"ok": False, "error": "Could not load generated packs."}
 
+    # -- export notice -----------------------------------------------------
+    #
+    # Packs and reports are plaintext files. The first one written outside the
+    # library sets a pending flag; the window shows the notice until the user
+    # acknowledges it once on this profile. No file names or client data are
+    # returned or stored by these methods.
+
+    def get_export_notice(self) -> dict:
+        try:
+            from apps.engine import export_notice
+
+            return {"ok": True, **export_notice.status()}
+        except Exception:
+            return {"ok": False, "error": "Could not check the export notice."}
+
+    def acknowledge_export_notice(self) -> dict:
+        try:
+            from apps.engine import export_notice
+
+            return {"ok": True, **export_notice.acknowledge()}
+        except Exception:
+            return {"ok": False, "error": "Could not save that acknowledgement."}
+
     def approve_bank_row(self, row_id: int, decision: str = "approved", note: str = "") -> dict:
         """Approve or reject one inferred bank row.
 
@@ -2467,6 +2490,12 @@ class DesktopApi:
                 )
         except OSError as exc:
             return {"ok": False, "error": f"Could not write the file: {exc}"}
+        try:
+            from apps.engine import export_notice
+
+            export_notice.note_export_written(dest.parent)
+        except Exception:
+            pass
         try:
             _open_path(str(dest))
         except OSError:

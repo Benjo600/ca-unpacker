@@ -1032,6 +1032,17 @@
     </div>
   </dialog>
 
+  <dialog id="export-notice-dialog" class="modal-card settings-dialog export-notice-dialog" aria-labelledby="export-notice-title" aria-describedby="export-notice-summary">
+    <p class="eyebrow">Before you share</p>
+    <h1 id="export-notice-title">Exports are plain files</h1>
+    <p class="lede" id="export-notice-summary">Excel packs and PDF reports are saved as ordinary files, not encrypted. They include the client name, GSTIN and period.</p>
+    <ul id="export-notice-points" class="export-notice-points"></ul>
+    <p id="export-notice-error" class="error" role="alert" hidden></p>
+    <div class="drop-actions settings-actions">
+      <button type="button" id="export-notice-ack" class="ui-btn ui-btn-primary">I understand</button>
+    </div>
+  </dialog>
+
   <div id="license-modal" class="modal hidden">
     <div class="modal-card">
       <p class="eyebrow">Licence</p>
@@ -1320,6 +1331,7 @@
   <script src="default-profession.js" defer></script>
   <script src="workspace-settings.js" defer></script>
   <script src="recovery.js" defer></script>
+  <script src="export-notice.js" defer></script>
   <script src="app.js" defer></script>
   <script src="keyboard-shortcuts.js" defer></script>
 </body>
