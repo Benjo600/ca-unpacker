@@ -95,17 +95,35 @@
     {
       "id": "packaged-e2e",
       "task": "Packaged installer and parser-worker end-to-end verification",
-      "status": "pending"
+      "status": "done",
+      "commit": "a58390d",
+      "pushed": true,
+      "finished_at": "2026-12-15T17:14:17Z",
+      "verified": {
+        "ci_run": 49596970800,
+        "job": "build-installer / build",
+        "evidence": "Clean GitHub Windows runner: silent install of unsigned candidate, CAUnpacker.exe + updater + integrity manifest present, integrity manifest version matched, packaged parser worker ran successfully, silent uninstall removed/emptied install folder."
+      },
+      "remaining": "Signed release candidate/UI click-through and hosted staging sign-in remain separate release gates."
     },
     {
       "id": "export-warnings",
       "task": "Export warnings and protection",
-      "status": "pending"
+      "status": "done",
+      "commit": "24166c5",
+      "pushed": true,
+      "finished_at": "2026-12-15T17:42:00Z",
+      "verified": {
+        "tests": "7 new Python (engine + desktop bridge) + 1 Node UI script passed; combined targeted run 36 passed; desktop suite 222 passed + 5 subtests.",
+        "behavior": "First pack write outside library pauses before writing and shows one-time warning with sharing guidance; accept persists per profile and replays action; cancel/Escape writes nothing; in-library/snapshots/cache do not prompt; workbook contents and formats unchanged."
+      },
+      "remaining": "Optional password-protected export is still a separate product decision."
     },
     {
       "id": "catalogue-readiness",
       "task": "Live catalogue/library encryption readiness",
-      "status": "pending"
+      "status": "pending",
+      "progress": "2026-12-15: test_encrypted_end_to_end.py proves encrypted import, classify/parse, pack, reconciliation with source refs and source crop, and no plaintext leftover; fixed encrypted files being classified/image-reviewed as ciphertext and reconciliation crops opening ciphertext directly. Packaged encrypted workflow remains pending."
     },
     {
       "id": "phase6",
