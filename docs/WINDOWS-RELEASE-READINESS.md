@@ -61,3 +61,23 @@ its run number, so a local build with a different version is not a byte-for-byte
 reproduction test. The receipt covers selected inputs, not the full Windows
 image or installed compiler files. It is neither a signature nor proof of a
 reproducible build; keep signing and clean-machine verification separate.
+
+## Windows reproducibility verified locally (2026-12-15)
+
+On Microsoft Windows 11 Home Single Language build 26300 (AMD64) with Python
+3.13.17, PyInstaller 6.22.3 and Inno Setup 6.7.4, two clean runs of
+`build_installer.bat` from the same commit and application version 0.11.0
+produced **byte-identical** `dist/CAUnpacker-Setup.exe`:
+
+- Size: `192,670,660` bytes
+- SHA-256: `3eb8b6455d861ee6ed63d302345a48b2df58f3f8a2969e98b1b5c6228d4b5d64`
+
+The build script and Windows CI now pin `PYTHONHASHSEED=0` and derive
+`SOURCE_DATE_EPOCH` from the source commit time; the Inno Setup script sets
+`TimeStampsInUTC=yes` and uses the `notimestamp` flag on bundled files; the
+integrity manifest's `generated_at` uses `SOURCE_DATE_EPOCH` when supplied; and
+the build receipt fingerprints `build_installer.bat` and the workflow in
+addition to the previous recipe files. This is an **unsigned local candidate**
+verification only: publishing still requires the trusted signing key,
+Authenticode publisher signature, clean-machine launch/upgrade evidence and
+hosted staging checks listed above. Do not distribute this local candidate.

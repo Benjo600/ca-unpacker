@@ -19,6 +19,7 @@ OutputBaseFilename=CAUnpacker-Setup
 ; Engine + UI + bundled Tesseract live in dist\CAUnpacker (PyInstaller). No Python on PATH.
 Compression=lzma
 SolidCompression=yes
+TimeStampsInUTC=yes
 WizardStyle=modern
 InfoAfterFile=FIRST-RUN.txt
 PrivilegesRequired=lowest
@@ -36,11 +37,11 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 Name: "desktopicon"; Description: "Create a desktop shortcut"; GroupDescription: "Shortcuts:"
 
 [Files]
-Source: "..\dist\CAUnpacker\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "..\dist\CAUnpacker\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs notimestamp
 ; The signed integrity manifest is copied last so an interrupted upgrade leaves a
 ; tree that fails its check with a clear reinstall message instead of a mixed,
 ; silently trusted one. See docs/INTEGRITY-PROTECTION-DESIGN.md.
-Source: "..\dist\CAUnpacker\integrity\*"; DestDir: "{app}\integrity"; Flags: ignoreversion
+Source: "..\dist\CAUnpacker\integrity\*"; DestDir: "{app}\integrity"; Flags: ignoreversion notimestamp
 
 [Icons]
 Name: "{autoprograms}\{#AppName}"; Filename: "{app}\{#AppExeName}"

@@ -14,9 +14,11 @@ ROOT = Path(__file__).resolve().parents[1]
 RECIPE_FILES = (
     "requirements.txt",
     "requirements-build.txt",
+    "build_installer.bat",
     "CAUnpacker.spec",
     "CAUnpackerUpdater.spec",
     "installer/ca-unpacker.iss",
+    ".github/workflows/build-installer.yml",
 )
 
 

@@ -57,3 +57,23 @@ def test_both_windows_entry_points_use_shared_receipt():
     assert batch.index('installer\\build_receipt.py') > batch.index('"%ISCC%" /DAppVersion')
     assert 'steps.inno.outputs.compiler' in workflow
     assert 'python installer/build_receipt.py --version "$env:CI_VERSION"' in workflow
+
+
+def test_windows_build_entry_points_pin_deterministic_inputs():
+    batch = (ROOT / "build_installer.bat").read_text(encoding="utf-8")
+    workflow = (ROOT / ".github/workflows/build-installer.yml").read_text(encoding="utf-8")
+    iss = (ROOT / "installer" / "ca-unpacker.iss").read_text(encoding="utf-8")
+    assert 'set "PYTHONHASHSEED=0"' in batch
+    assert 'SOURCE_DATE_EPOCH' in batch
+    assert 'git -C "%~dp0." log -1 --format^=%%ct' in batch
+    assert batch.index("PYTHONHASHSEED=0") < batch.index("PyInstaller --noconfirm")
+    assert "PYTHONHASHSEED=0" in workflow
+    assert "SOURCE_DATE_EPOCH=$epoch" in workflow
+    assert "git show -s --format=%ct" in workflow
+    assert workflow.index("Pin deterministic build inputs") < workflow.index("Build CAUnpacker.exe")
+    assert "TimeStampsInUTC=yes" in iss
+    assert iss.count("notimestamp") == 2
+    assert all(
+        name in (ROOT / "installer" / "build_receipt.py").read_text(encoding="utf-8")
+        for name in ("build_installer.bat", ".github/workflows/build-installer.yml")
+    )
