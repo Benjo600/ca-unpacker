@@ -1,0 +1,117 @@
+{
+  "corpus": "ca-unpacker-independent-validation",
+  "fictional": true,
+  "file_count": 2,
+  "files": [
+    {
+      "balance_status": "match",
+      "facts": [
+        [
+          "03/08/2026",
+          "NEFT INWARD Deposit",
+          "",
+          "15000.00",
+          "135000.00"
+        ],
+        [
+          "05/08/2026",
+          "UPI merchant Withdrawal",
+          "2250.50",
+          "",
+          "132749.50"
+        ],
+        [
+          "08/08/2026",
+          "Cheque 445566 Withdrawal",
+          "6000.00",
+          "",
+          "126749.50"
+        ],
+        [
+          "12/08/2026",
+          "Interest Credit Deposit",
+          "",
+          "125.75",
+          "126875.25"
+        ]
+      ],
+      "facts_mode": "full",
+      "family": "bank_pdf",
+      "flags": [],
+      "kind": "bank",
+      "line_items": null,
+      "notes": "Independently authored fictional/anonymised noisy validation document.",
+      "outcome": "processed",
+      "path": "mixed_pages_hdfc_aug2026.pdf",
+      "requires": [
+        "ocr"
+      ],
+      "rows": 4,
+      "sha256": "91c75094967d5d454e95d768485bfd57444895891d7a053f724dc096748bec02",
+      "size": 37317,
+      "totals": {
+        "credit": 15125.75,
+        "debit": 8250.5
+      },
+      "truth_origin": "independent_anonymized"
+    },
+    {
+      "balance_status": "match",
+      "facts": [
+        [
+          "03/08/2026",
+          "NEFT INWARD Deposit",
+          "",
+          "15000.00",
+          "135000.00"
+        ],
+        [
+          "05/08/2026",
+          "UPI merchant Withdrawal",
+          "2250.50",
+          "",
+          "132749.50"
+        ],
+        [
+          "08/08/2026",
+          "Cheque 445566 Withdrawal",
+          "6000.00",
+          "",
+          "126749.50"
+        ],
+        [
+          "12/08/2026",
+          "Interest Credit Deposit",
+          "",
+          "125.75",
+          "126875.25"
+        ]
+      ],
+      "facts_mode": "amounts",
+      "family": "bank_scan",
+      "flags": [],
+      "kind": "bank",
+      "line_items": null,
+      "notes": "Independently authored fictional/anonymised noisy validation document.",
+      "outcome": "processed",
+      "path": "noisy_scan_hdfc_aug2026.png",
+      "requires": [
+        "ocr"
+      ],
+      "rows": 4,
+      "sha256": "aad5e7f45e4d9357833af128c1e1b3a4cae18c04a0f2822787b2f7d2eb0b4b12",
+      "size": 100433,
+      "totals": {
+        "credit": 15125.75,
+        "debit": 8250.5
+      },
+      "truth_origin": "independent_anonymized"
+    }
+  ],
+  "generated_by": "tools/independent_validation.py",
+  "profile": "independent-validation",
+  "provenance": "Independently authored fictional/anonymised statements with invented parties, accounts and amounts. No real client document was used.",
+  "seed": 20261215,
+  "total_bytes": 137750,
+  "truth_origin": "independent_anonymized"
+}

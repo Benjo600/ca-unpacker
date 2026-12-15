@@ -192,6 +192,45 @@ def reconcile_interrupted_work(grace_minutes: int = 0) -> int:
     return run(grace_minutes)
 
 
+_resume_thread_lock = threading.Lock()
+_resume_thread_running = False
+
+
+def resume_interrupted_imports() -> list[int]:
+    from apps.engine.dump import resume_interrupted_imports as run
+
+    return run()
+
+
+def _resume_interrupted_in_background() -> None:
+    """Finish interrupted imports after startup without holding up the window."""
+    global _resume_thread_running
+    try:
+        from apps.engine.dump import pending_resume_job_ids
+
+        if not pending_resume_job_ids():
+            return
+    except Exception as exc:
+        _log.warning("Could not inspect interrupted imports: %s", exc)
+        return
+    with _resume_thread_lock:
+        if _resume_thread_running:
+            return
+        _resume_thread_running = True
+
+    def work() -> None:
+        global _resume_thread_running
+        try:
+            resume_interrupted_imports()
+        except Exception as exc:  # noqa: BLE001 - startup recovery must not crash the app
+            _log.warning("Could not resume interrupted imports: %s", exc)
+        finally:
+            with _resume_thread_lock:
+                _resume_thread_running = False
+
+    threading.Thread(target=work, daemon=True).start()
+
+
 def reparse_period(period_id: int, job_id: int | None = None) -> dict:
     from apps.engine.dump import reparse_period as run
 
@@ -1404,6 +1443,7 @@ class DesktopApi:
         if _require_cloud_auth() and not self._workspace_prepared:
             get_engine()
             reconcile_interrupted_work()
+            _resume_interrupted_in_background()
             self._workspace_prepared = True
         output = get_output_root()
         library = get_library_path()
@@ -3504,9 +3544,11 @@ def main() -> None:
                 _discard_stale_pending_deep_link()
             except Exception as exc:
                 _log.warning("Could not clear a stale sign-in handoff: %s", exc)
-            # Free any period left mid-parse by the last crash or restart.
+            # Free any period left mid-parse by the last crash or restart,
+            # then finish what can safely continue automatically.
             try:
                 reconcile_interrupted_work()
+                _resume_interrupted_in_background()
             except Exception as exc:
                 # Otherwise the period keeps saying it is already being processed.
                 _log.warning("Could not reconcile interrupted work at startup: %s", exc)

@@ -179,6 +179,13 @@ class StoredFile(Base):
     # A verified copy in flight. Not a managed source until storage_key commits.
     pending_copy_key: Mapped[str | None] = mapped_column(String(500), nullable=True)
     pending_copy_sha256: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    # Local-only resume plan: where the original came from and the bytes we
+    # admitted, so an interrupted import can finish without re-charging.
+    source_path: Mapped[str | None] = mapped_column(String(1000), nullable=True)
+    planned_sha256: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    usage_recorded_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 

@@ -283,6 +283,6 @@ def summarize_fields(measurements):
             "Single-invoice PDFs: one summary row per annotated file, with multiple summaries left unaligned."
         ),
         "denominator": "All annotated expected values for measured documents, including missing or ambiguously aligned rows.",
-        "caveat": "Synthetic fixture scores do not measure production or independently anonymized document accuracy.",
+        "caveat": "Fixture scores measure only the labelled fixture origin; they do not measure production document accuracy.",
         "families": [families[key] for key in sorted(families)],
     }
