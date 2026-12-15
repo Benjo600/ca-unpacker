@@ -90,7 +90,15 @@
     {
       "id": "fresh-profile",
       "task": "Fresh Windows profile recovery run",
-      "status": "pending"
+      "status": "done",
+      "commit": "175a694",
+      "finished_at": "2026-12-15T03:30:00Z",
+      "verified": {
+        "full_suite": "2057 passed, 0 failed, 10 skipped, 259 subtests",
+        "new_tests": 2,
+        "ui_node_files": 30,
+        "scope": "automated disposable fresh-profile copy; real second Windows account run remains outstanding"
+      }
     },
     {
       "id": "packaged-e2e",
