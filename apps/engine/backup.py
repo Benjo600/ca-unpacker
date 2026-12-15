@@ -202,19 +202,29 @@ def restore_backup(path: Path, target: Path | None = None, *, overwrite: bool = 
     try:
         with zipfile.ZipFile(io.BytesIO(data)) as archive:
             manifest = json.loads(archive.read(MANIFEST_NAME).decode("utf-8"))
+            validated: list[tuple[str, bytes]] = []
+            # Validate every path, size, hash and destination conflict before
+            # writing any file, so a corrupt/tampered later entry cannot leave
+            # a partially restored library behind.
             for entry in manifest.get("files", []):
                 relative = _safe_relative(entry.get("path"))
                 if relative is None:
                     raise BackupError("The backup contains an unsafe path.")
-                payload = archive.read(relative)
+                try:
+                    payload = archive.read(relative)
+                except KeyError:
+                    raise BackupError(f"The backup is missing {relative}.") from None
                 if len(payload) != entry.get("size"):
                     raise BackupError(f"The backup file {relative} is the wrong size.")
                 if hashlib.sha256(payload).hexdigest() != entry.get("sha256"):
                     raise BackupError(f"The backup file {relative} does not match its hash.")
                 out = destination / relative
-                out.parent.mkdir(parents=True, exist_ok=True)
                 if out.exists() and not overwrite:
                     raise BackupError(f"{relative} already exists.")
+                validated.append((relative, payload))
+            for relative, payload in validated:
+                out = destination / relative
+                out.parent.mkdir(parents=True, exist_ok=True)
                 out.write_bytes(payload)
     except (KeyError, zipfile.BadZipFile, ValueError) as exc:
         if isinstance(exc, BackupError):

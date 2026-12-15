@@ -12,7 +12,7 @@ from apps.engine.db import (
     get_session,
 )
 from apps.engine.dump import reparse_period
-from apps.engine.library import resolve_storage_key
+from apps.engine.library import resolve_storage_key, secure_unlink
 from apps.engine.legacy_preview_cache import purge_previews
 from apps.engine.periods import get_period
 from apps.engine.pipeline import get_period_pack
@@ -76,7 +76,7 @@ def _discard_backup(backup: Path | None) -> None:
     if backup is None:
         return
     try:
-        backup.unlink(missing_ok=True)
+        secure_unlink(backup)
     except OSError:
         pass
 
@@ -150,7 +150,7 @@ def _drop_pack_when_no_files_left(period_id: int) -> None:
     for item in folder.iterdir():
         if item.is_file():
             try:
-                item.unlink()
+                secure_unlink(item)
             except OSError:
                 pass
 
@@ -175,7 +175,7 @@ def _prune_stale_outputs(period_id: int, outputs: list[dict]) -> list[str]:
         if path.resolve() in keep:
             continue
         try:
-            path.unlink()
+            secure_unlink(path)
             removed.append(path.name)
         except OSError:
             pass
@@ -256,9 +256,9 @@ def remove_period_file(file_id: int) -> dict:
             # The file is back but the packs are stale; the user is told only
             # "nothing was changed", so keep the real cause in the log.
             _log.warning(
-                "Could not rebuild period %s after a failed removal: %s",
+                "Could not rebuild period %s after a failed removal (%s)",
                 period_id,
-                reparse_exc,
+                type(reparse_exc).__name__,
             )
         if isinstance(exc, FileRemovalError):
             raise

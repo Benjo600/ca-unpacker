@@ -164,6 +164,25 @@ class RecoveryKeyTests(unittest.TestCase):
         self.assertTrue(restored["replaced"])
         self.assertTrue(recovery_key.status()["keyring_ok"])
 
+    def test_missing_keyring_is_detected_from_an_encrypted_snapshot_only(
+        self,
+    ) -> None:
+        recovery = self._export()
+        root = get_library_path()
+        snapshot = root / "safety" / "snapshots" / "20260101T000000-aaaaaaaa"
+        snapshot.mkdir(parents=True, exist_ok=True)
+        (snapshot / "format.json").write_text(
+            '{"format": "vault-v1", "id": "20260101T000000-aaaaaaaa"}',
+            encoding="utf-8",
+        )
+        crypto._key_path().unlink(missing_ok=True)
+
+        status = recovery_key.status()
+        self.assertFalse(status["keyring_ok"])
+        self.assertIn("missing", status["error"].lower())
+        self.assertFalse(crypto._key_path().exists())
+        self.assertTrue(recovery_key.import_from(recovery, self.passphrase)["replaced"])
+
 
 if __name__ == "__main__":
     unittest.main()

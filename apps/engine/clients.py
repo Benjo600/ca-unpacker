@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import json
-import shutil
 
 from apps.engine.db import (
     Client,
@@ -17,7 +16,7 @@ from apps.engine.db import (
     next_workspace_id,
 )
 from apps.engine.firm import get_firm, save_firm
-from apps.engine.library import get_library_path
+from apps.engine.library import get_library_path, secure_delete_tree
 from apps.engine.profiles import EXTRA_FIELDS, normalize_profile, resolve_profile
 from apps.engine.settings import (
     forget_ui_location,
@@ -320,7 +319,7 @@ def delete_client(client_id: int) -> None:
 
     disk = get_library_path() / "files" / str(cid)
     if disk.exists():
-        shutil.rmtree(disk, ignore_errors=True)
+        secure_delete_tree(disk)
     for dest in folders:
         if dest.is_dir():
-            shutil.rmtree(dest, ignore_errors=True)
+            secure_delete_tree(dest)

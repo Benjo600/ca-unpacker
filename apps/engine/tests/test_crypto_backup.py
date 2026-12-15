@@ -139,6 +139,43 @@ class CryptoBackupTests(unittest.TestCase):
         self.assertIsNone(backup._safe_relative("/etc/passwd"))
         self.assertEqual(backup._safe_relative("library/a.pdf"), "library/a.pdf")
 
+    def test_a_later_bad_entry_leaves_the_restore_destination_untouched(self) -> None:
+        import hashlib
+        import io
+        import zipfile
+
+        from apps.engine import backup
+
+        good = b"first restore candidate"
+        manifest = {
+            "format": 1,
+            "files": [
+                {
+                    "path": "library/good.pdf",
+                    "size": len(good),
+                    "sha256": hashlib.sha256(good).hexdigest(),
+                },
+                {
+                    "path": "../escape.pdf",
+                    "size": 4,
+                    "sha256": hashlib.sha256(b"evil").hexdigest(),
+                },
+            ],
+        }
+        buffer = io.BytesIO()
+        with zipfile.ZipFile(buffer, "w") as archive:
+            archive.writestr(backup.MANIFEST_NAME, __import__("json").dumps(manifest))
+            archive.writestr("library/good.pdf", good)
+            archive.writestr("../escape.pdf", b"evil")
+        buffer.seek(0)
+        path = self.dest / "unsafe.caenc"
+        self.dest.mkdir(parents=True, exist_ok=True)
+        backup._encrypt_stream(buffer, path)
+        destination = Path(self._tmp.name) / "restored"
+        with self.assertRaises(backup.BackupError):
+            backup.restore_backup(path, destination)
+        self.assertFalse(destination.exists())
+
 
 if __name__ == "__main__":
     unittest.main()

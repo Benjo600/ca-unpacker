@@ -9,6 +9,7 @@ restore that refuses to replace a different library's keys without confirmation.
 
 from __future__ import annotations
 
+import json
 import os
 import secrets
 from datetime import datetime, timezone
@@ -103,6 +104,19 @@ def _library_has_encrypted_data() -> bool:
     try:
         for path in files_root.rglob("*"):
             if path.is_file() and vault.is_encrypted(path):
+                return True
+    except OSError:
+        pass
+    snapshots = root / "safety" / "snapshots"
+    try:
+        for folder in snapshots.iterdir():
+            try:
+                marker = json.loads(
+                    (folder / "format.json").read_text(encoding="utf-8")
+                )
+            except (OSError, ValueError):
+                continue
+            if isinstance(marker, dict) and marker.get("format") == "vault-v1":
                 return True
     except OSError:
         pass
