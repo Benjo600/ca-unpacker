@@ -33,7 +33,8 @@ function getHarness() {
     currentPeriod: { id: 33 }, viewingPeriod: () => true, periodBusy: () => false,
     pendingImports: new Set(), devMode: true, authState: {}, dumpErrorEl: {},
     setDumpStatus() {}, setDumpBusy() {}, pollJob() {}, showError(_, error) { notices.push(error); },
-    window: { pywebview: { api } },
+    guardExportWrite: call => call(),
+    window: { pywebview: { api }, CAStatusSummary: { summarizeFiles: () => "" } },
     document: { createElement: tag => tag === "dialog" ? dialog : mockElement(), body: mockElement() },
   };
   runInNewContext(block + "\nthis.start = startDump;", context);
