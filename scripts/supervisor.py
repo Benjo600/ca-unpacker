@@ -79,7 +79,10 @@ class Supervisor:
         self.repo = Path(args.repo).resolve()
         self.state_path = Path(args.state).resolve()
         self.log_path = self.queue_path.with_suffix(".log")
-        self.agent = shlex.split(args.agent_cmd)
+        self.agent = [
+            token[1:-1] if len(token) >= 2 and token[0] == token[-1] == '"' else token
+            for token in shlex.split(args.agent_cmd, posix=(sys.platform != "win32"))
+        ]
         self.timeout = args.task_timeout
         self.max_attempts = args.max_attempts
         self.idle_minutes = args.idle_minutes
@@ -222,15 +225,24 @@ class Supervisor:
 
     def loop(self) -> int:
         lock = self.state_path.with_suffix(".lock")
-        if lock.exists():
+        try:
+            fd = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+        except FileExistsError:
             try:
                 other = int(lock.read_text(encoding="utf-8").strip() or 0)
             except (OSError, ValueError):
                 other = 0
-            if other and _alive(other) and other != os.getpid():
+            if other and _alive(other):
                 print("another supervisor is running; nothing started")
                 return 2
-        lock.write_text(str(os.getpid()), encoding="utf-8")
+            try:
+                lock.unlink()
+                fd = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+            except OSError:
+                print("another supervisor started first; nothing started")
+                return 2
+        os.write(fd, str(os.getpid()).encode("ascii"))
+        os.close(fd)
         try:
             while True:
                 queue = self.queue()

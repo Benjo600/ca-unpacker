@@ -31,3 +31,20 @@ enabled** and the real queue has not been run unattended.
 - A hung Windows process outside the agent tree (e.g. a detached service) would
   not be killed.
 - The supervisor does not merge main; branch reconciliation stays a human task.
+
+## Activation attempt, 15 Dec 2026
+
+- Windows Task Scheduler registration failed with Access denied: creating a
+  scheduled task needs elevation this session does not have.
+- A user-level Startup entry was installed instead (docs/supervisor-startup.cmd).
+- A controlled real-agent run through the supervisor succeeded: the agent
+  created notes/hello.txt, committed 9c5dc07 and pushed to a disposable remote.
+- Enabling the real queue exposed a defect: the file lock was check-then-create,
+  so two wrappers could start two supervisors and two agents on the same task.
+  Both were stopped within seconds; no application code was changed and the
+  queue was restored to pending.
+- Fixed: the lock is now created atomically with O_EXCL, and agent command
+  quoting no longer breaks Windows paths. Seven supervisor tests pass.
+- Unattended execution is therefore NOT enabled. The next activation must be
+  watched, with exactly one startup wrapper, before the queue is left alone.
+
