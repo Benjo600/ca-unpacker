@@ -1113,8 +1113,11 @@ def _ingest_paths_claimed(job_id: int, paths: list[str], zip_selections: dict | 
                     session.commit()
                     continue
             try:
+                from apps.engine import vault_access
+
                 with parsing_budget(lambda: job_cancel_requested(job_id)):
-                    result = classify_path(dest)
+                    with vault_access.readable(dest) as readable_path:
+                        result = classify_path(readable_path)
             except ParseCancelled:
                 raise JobCancelled() from None
             except BudgetExceeded:

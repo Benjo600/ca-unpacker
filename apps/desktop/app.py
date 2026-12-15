@@ -93,10 +93,15 @@ from apps.engine.recon_workflows import (
 from apps.engine.reports import list_reports as report_packs
 from apps.engine import decisions
 from apps.engine.settings import (
+    EXPORT_SHARING_GUIDANCE,
+    acknowledge_export_warning as _acknowledge_export_warning,
     get_default_profession,
     get_last_import_folder,
     get_output_root,
+    is_export_warning_acknowledged,
     load_settings,
+    output_writes_outside_library,
+    pack_export_warning_required,
     save_settings,
     get_snapshot_retention_days,
     get_ui_location,
@@ -2013,6 +2018,19 @@ class DesktopApi:
             return None
         return {"ok": False, "error": message}
 
+    def _export_warning_refusal(self) -> dict | None:
+        """Stop the first external pack write until the sharing notice is accepted."""
+        if not pack_export_warning_required():
+            return None
+        return {
+            "ok": False,
+            "export_warning_required": True,
+            "error": (
+                "Client packs saved outside the app library are not encrypted. "
+                "Review the sharing notice before writing this pack."
+            ),
+        }
+
     def _refuse_unpicked(self, paths, noun: str) -> dict | None:
         if not isinstance(paths, (list, tuple)):
             return {"ok": False, "error": f"No {noun} were given."}
@@ -2080,6 +2098,25 @@ class DesktopApi:
             }
         except ValueError as exc:
             return {"ok": False, "error": str(exc)}
+
+    def get_export_warning_status(self) -> dict:
+        try:
+            return {
+                "ok": True,
+                "required": pack_export_warning_required(),
+                "acknowledged": is_export_warning_acknowledged(),
+                "outside_library": output_writes_outside_library(),
+                "guidance": list(EXPORT_SHARING_GUIDANCE),
+            }
+        except Exception:
+            return {"ok": False, "error": "Could not check the export notice."}
+
+    def acknowledge_export_warning(self) -> dict:
+        try:
+            _acknowledge_export_warning()
+            return {"ok": True, "required": pack_export_warning_required()}
+        except Exception:
+            return {"ok": False, "error": "Could not save the export notice acknowledgement."}
 
     def pick_folder(self) -> dict:
         if _WINDOW is None:
@@ -2256,6 +2293,9 @@ class DesktopApi:
             # The worker walks folders, expands archives, and charges quota
             # against the actual count. Never run those disk operations twice.
             assert_can_ingest(0)
+            refusal = self._export_warning_refusal()
+            if refusal:
+                return refusal
             def run(job_id):
                 if selections:
                     return ingest_paths(job_id, paths, zip_selections=selections)
@@ -2291,6 +2331,9 @@ class DesktopApi:
             return {"ok": False, "error": str(exc)}
 
     def remove_period_file(self, file_id: int) -> dict:
+        refusal = self._export_warning_refusal()
+        if refusal:
+            return refusal
         try:
             removed = remove_period_file(int(file_id))
         except ValueError as exc:
@@ -2309,6 +2352,9 @@ class DesktopApi:
         Everything after the earliest copy is removed and the pack is rebuilt
         once per removal, so the month stops counting each record twice.
         """
+        refusal = self._export_warning_refusal()
+        if refusal:
+            return refusal
         try:
             return remove_duplicate_files(int(period_id))
         except (TypeError, ValueError) as exc:
@@ -2326,6 +2372,9 @@ class DesktopApi:
             updates.assert_update_allows_ingest()
         except ValueError as exc:
             return {"ok": False, "error": str(exc)}
+        refusal = self._export_warning_refusal()
+        if refusal:
+            return refusal
         try:
             pid = int(period_id)
             job = _admit_job(pid, lambda job_id: reparse_period(pid, job_id))
@@ -2482,6 +2531,9 @@ class DesktopApi:
         blocked = self._integrity_refusal()
         if blocked:
             return blocked
+        refusal = self._export_warning_refusal()
+        if refusal:
+            return refusal
         try:
             result = restore_pack_version(int(period_id), str(snapshot_id))
         except (OSError, ValueError) as exc:

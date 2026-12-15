@@ -12,7 +12,7 @@ written on branch `darshan-branch`, HEAD `797ee30`; main was untouched.
 | Catalogue | `CAUnpacker\app.db` (SQLite, WAL) | Plaintext, including client name, GSTIN, `files.original_name`, `extracted_rows.payload_json` (all financial fields) |
 | Previews and crops | `CAUnpacker\cache\previews`, `cache\crops` | Plaintext PNG/JPG of client pages |
 | Pack snapshots | `CAUnpacker\packs\...` (safety snapshots) | Plaintext copies of exports |
-| Exports | User-chosen folder | Plaintext by design |
+| Exports | User-chosen folder | Plaintext by design; first external pack write shows a one-time warning |
 | Backups | Chosen folder | **Already encrypted** (Phase 5) |
 | Keys | `CAUnpacker\keys\library.key` | AES keyring, DPAPI-wrapped, rotation + passphrase recovery |
 
@@ -75,8 +75,9 @@ code and more behaviour change; it is the fallback, not the plan.
   database encryption; no algorithm change.
 - Backups already encrypt the library; after migration they must record that the
   source was encrypted and restore must produce a working encrypted library.
-- Exports remain plaintext (separate decision E-07) and keep the warning work
-  outstanding.
+- Exports remain plaintext (separate decision E-07). The one-time warning for
+  the first pack written outside the library was added 15 December 2026;
+  optional encrypted export remains open.
 
 ## 7. Migration sequence (resumable, reversible)
 
@@ -165,7 +166,9 @@ trip measured 0.22 s earlier.
 2. Fresh Windows profile recovery run.
 3. Packaged Windows end-to-end verification (installer, worker, previews,
    snapshots, recovery).
-4. Export warnings/protection (E-07).
+4. ~~Export warnings (E-07 minimum).~~ **Done 15 December 2026** — one-time
+   unencrypted-export notice with sharing guidance before the first pack write
+   outside the library. Optional encrypted export is still open.
 5. Live catalogue/library migration readiness (import, parse, preview and
    snapshots are covered; reconciliation and the packaged workflow are not yet
    proven with encryption enabled end to end).

@@ -190,6 +190,65 @@ class PreflightRuleTests(unittest.TestCase):
         self.assertEqual(issue.samples[0].row, 2)
         self.assertIn("appears 2 times", issue.samples[0].detail)
 
+    def test_row_finding_samples_keep_exact_catalog_ids_digests_and_ordinals(self) -> None:
+        from apps.engine.pack.gstr_export_evidence import source_reference
+
+        refs = [
+            source_reference(41, "a" * 64, 7),
+            source_reference(41, "a" * 64, 9),
+        ]
+        report = run_preflight(
+            dest_dir=self.dest,
+            purchase_rows=[
+                _row(invoice_number="PUR-1"),
+                _row(invoice_number="PUR-1", hsn=None),
+            ],
+            row_source_refs={"purchase register": refs},
+        )
+
+        duplicate = _codes(report)["duplicate_invoice"]
+        self.assertEqual(duplicate.samples[0].row, 2)
+        self.assertEqual(duplicate.samples[0].source(), refs[1])
+        self.assertEqual(duplicate.samples[0].to_dict().get("extracted_row_ordinal"), 9)
+        missing_hsn = _codes(report)["hsn_missing"]
+        self.assertEqual(missing_hsn.samples[0].source(), refs[1])
+
+        restored = PreflightReport.from_dict(report.to_dict())
+        assert restored is not None
+        self.assertEqual(_codes(restored)["duplicate_invoice"].samples[0].source(), refs[1])
+
+    def test_bank_warning_maps_visible_row_to_exact_parser_ordinal(self) -> None:
+        report = run_preflight(
+            dest_dir=self.dest,
+            bank_files=[
+                {
+                    "rows": [{"debit": 1.0}, {"debit": 2.0}],
+                    "source_catalog": {
+                        "workspace_file_id": 12,
+                        "source_content_sha256": "b" * 64,
+                    },
+                    "source_row_ordinals": [1, 3],
+                    "check": {
+                        "status": "mismatch",
+                        "row_count": 2,
+                        "broken_at_row": 2,
+                        "flags": ["balance_mismatch"],
+                    },
+                    "meta": {"filename": "HDFC_Jul2026.pdf"},
+                }
+            ],
+        )
+
+        sample = _codes(report)["bank_unreconciled"].samples[0]
+        self.assertEqual(
+            sample.source(),
+            {
+                "workspace_file_id": 12,
+                "source_content_sha256": "b" * 64,
+                "extracted_row_ordinal": 3,
+            },
+        )
+
     def test_unparsed_files_are_reported_but_clean_files_are_not(self) -> None:
         report = run_preflight(
             dest_dir=self.dest,
@@ -394,6 +453,44 @@ class PreflightWorkbookTests(unittest.TestCase):
             self.assertEqual((source[2].value, source[3].value), (42, None))
             book.close()
 
+    def test_row_finding_samples_link_to_catalog_evidence_rows(self) -> None:
+        from openpyxl import load_workbook
+
+        from apps.engine.pack.gstr_export_evidence import source_reference
+        from apps.engine.pack.preflight_xlsx import write_preflight_report
+
+        report = run_preflight(
+            dest_dir=Path(self._tmp.name) / "pack",
+            purchase_rows=[
+                _row(invoice_number="PUR-1"),
+                _row(invoice_number="PUR-1", hsn=None),
+            ],
+            row_source_refs={
+                "purchase register": [
+                    source_reference(41, "a" * 64, 7),
+                    source_reference(41, "a" * 64, 9),
+                ]
+            },
+        )
+        write_preflight_report(self.path, report)
+        with self.path.open("rb") as stream:
+            book = load_workbook(stream)
+            try:
+                findings, evidence = book["Preflight"], book["Evidence Sources"]
+                finding = next(row for row in findings.iter_rows() if row[1].value == "hsn_missing")
+                self.assertIsNone(finding[4].hyperlink.target)
+                self.assertEqual(finding[4].hyperlink.location, "'Evidence Sources'!A2")
+                source_row = evidence["A2"]
+                self.assertIsNone(source_row.hyperlink.target)
+                self.assertEqual(source_row.hyperlink.location, f"'Preflight'!A{finding[0].row}")
+                self.assertEqual(
+                    (evidence["C2"].value, evidence["D2"].value, evidence["E2"].value),
+                    (41, "a" * 64, 9),
+                )
+                self.assertEqual(evidence.max_row, 3)
+            finally:
+                book.close()
+
     def test_empty_report_writes_a_single_note_row(self) -> None:
         from openpyxl import load_workbook
 
@@ -559,13 +656,69 @@ class PipelinePreflightTests(unittest.TestCase):
             findings, evidence = book["Preflight"], book["Evidence Sources"]
             finding = next(row for row in findings.iter_rows() if row[1].value == "file_unparsed")
             self.assertIsNone(finding[4].hyperlink.target)
-            self.assertEqual(finding[4].hyperlink.location, "'Evidence Sources'!A2")
-            self.assertEqual(evidence.max_row, 3)
-            self.assertEqual({(row[2].value, row[3].value) for row in evidence[2:3]}, recorded)
-            for row in evidence[2:3]:
+            self.assertRegex(
+                finding[4].hyperlink.location, r"^'Evidence Sources'!A\d+$"
+            )
+            samples = [
+                row for row in evidence.iter_rows(min_row=2)
+                if row[0].hyperlink.location == f"'Preflight'!A{finding[0].row}"
+            ]
+            self.assertEqual(finding[4].hyperlink.location, f"'Evidence Sources'!A{samples[0][0].row}")
+            self.assertEqual({(row[2].value, row[3].value) for row in samples}, recorded)
+            for row in samples:
                 self.assertEqual(row[0].hyperlink.location, f"'Preflight'!A{finding[0].row}")
                 self.assertIsNone(row[0].hyperlink.target)
             book.close()
+
+    def test_row_level_preflight_findings_link_to_exact_retained_source(self) -> None:
+        import hashlib
+
+        from openpyxl import load_workbook
+        from sqlalchemy import select
+
+        from apps.engine.db import StoredFile, get_session
+        from apps.engine.pipeline import get_period_pack
+
+        tally = self._write_tally()
+        job = self._ingest(tally)
+        self.assertNotEqual(job.get("status"), "failed", job)
+        pack = get_period_pack(self.period["id"])
+        assert pack is not None
+        digest = hashlib.sha256(tally.read_bytes()).hexdigest()
+        with get_session() as session:
+            stored = session.scalars(
+                select(StoredFile).where(StoredFile.period_id == self.period["id"])
+            ).one()
+        warnings = {issue["code"]: issue for issue in pack["preflight"]["warnings"]}
+        self.assertTrue(warnings)
+        for issue in warnings.values():
+            for sample in issue["samples"]:
+                self.assertEqual(sample.get("workspace_file_id"), stored.id)
+                self.assertEqual(sample.get("source_content_sha256"), digest)
+                self.assertIsInstance(sample.get("extracted_row_ordinal"), int)
+
+        with (Path(pack["path"]) / "Preflight_Report.xlsx").open("rb") as stream:
+            book = load_workbook(stream)
+            try:
+                findings, evidence = book["Preflight"], book["Evidence Sources"]
+                linked_findings = set()
+                for row in evidence.iter_rows(min_row=2):
+                    self.assertIsNone(row[0].hyperlink.target)
+                    self.assertEqual(row[2].value, stored.id)
+                    self.assertEqual(row[3].value, digest)
+                    self.assertIsInstance(row[4].value, int)
+                    location = row[0].hyperlink.location
+                    self.assertRegex(location, r"^'Preflight'!A\d+$")
+                    linked_findings.add(int(location.rsplit("A", 1)[1]))
+                for finding in findings.iter_rows(min_row=2):
+                    if finding[1].value in warnings:
+                        self.assertIn(finding[0].row, linked_findings)
+                        self.assertIsNone(finding[4].hyperlink.target)
+                        self.assertRegex(
+                            finding[4].hyperlink.location, r"^'Evidence Sources'!A\d+$"
+                        )
+            finally:
+                book.close()
 
     def test_blocking_run_writes_nothing_and_keeps_the_existing_pack(self) -> None:
         from apps.engine.db import DataPack, get_session

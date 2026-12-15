@@ -498,9 +498,14 @@ def _parse_period_locked(period_id: int, job_id: int | None = None) -> dict | No
 
                 # Assess before dispatch, even if OCR could identify the kind.
                 # No suspect values may reach row storage, reports or exports.
+                from apps.engine import vault_access
+
                 try:
                     with parsing_budget(cancelled):
-                        image_issue = image_review_outcome(extract_image(path).image_review_code)
+                        with vault_access.readable(path) as readable_path:
+                            image_issue = image_review_outcome(
+                                extract_image(readable_path).image_review_code
+                            )
                 except ParseCancelled:
                     raise JobCancelled() from None
                 except BudgetExceeded:
@@ -813,6 +818,17 @@ def _parse_period_locked(period_id: int, job_id: int | None = None) -> dict | No
             dest_dir=dest_dir,
             destination_error=destination_error,
             client_gstin=client_gstin,
+            row_source_refs={
+                "purchase register": purchase_source_refs,
+                "sales register": sales_source_refs,
+                "GSTR-1": gstr_1_source_refs,
+                "GSTR-2A": gstr_2a_source_refs,
+                "GSTR-2B": gstr_2b_source_refs,
+                "GSTR-3B": gstr_3b_source_refs,
+                "books": books_source_refs,
+                "line items": line_item_source_refs,
+                "SAP reports": sap_source_refs,
+            },
         )
         save_report(period_id, report)
         if report.blocking:
@@ -1633,8 +1649,11 @@ def _recover_password_unknowns(session, files: list[StoredFile], cancelled=None)
         if not path.exists():
             continue
         try:
+            from apps.engine import vault_access
+
             with using_password(get_file_password(stored.id)), parsing_budget(cancelled):
-                result = classify_path(path)
+                with vault_access.readable(path) as readable_path:
+                    result = classify_path(readable_path)
         except ParseCancelled:
             from apps.engine.dump import JobCancelled
             raise JobCancelled() from None
@@ -1676,11 +1695,16 @@ def get_source_crop(file_id: int, page: int, bbox: str | None) -> dict:
 
     region = bbox.strip() if isinstance(bbox, str) else ""
     try:
-        if is_raster_path(path):
-            raw = pdf_render.crop_image_png_bytes(path, region)
-        else:
-            password = get_file_password(int(file_id))
-            raw = pdf_render.crop_png_bytes(path, int(page), region, password=password)
+        from apps.engine import vault_access
+
+        with vault_access.readable(path) as readable_path:
+            if is_raster_path(readable_path):
+                raw = pdf_render.crop_image_png_bytes(readable_path, region)
+            else:
+                password = get_file_password(int(file_id))
+                raw = pdf_render.crop_png_bytes(
+                    readable_path, int(page), region, password=password
+                )
     except Exception as exc:
         message = _redact_secret(str(exc).strip(), int(file_id))
         return {"ok": False, "error": message[:300] or "Could not crop this page."}

@@ -79,13 +79,16 @@ def write_preflight_report(path: Path, report, identity: dict | None = None) -> 
         )
         if issue.level == "blocking":
             blocking_rows.append(row)
-        if issue.code == "file_unparsed":
-            for ordinal, sample in enumerate(issue.samples, start=1):
-                if (source := sample.source()) is not None:
-                    evidence_starts.setdefault(row, len(evidence_entries) + 2)
-                    evidence_entries.append((
-                        DATA_SHEET, row, f"Unreadable file sample {ordinal}", source,
-                    ))
+        for ordinal, sample in enumerate(issue.samples, start=1):
+            if (source := sample.source()) is not None:
+                evidence_starts.setdefault(row, len(evidence_entries) + 2)
+                if issue.code == "file_unparsed":
+                    label = f"Unreadable file sample {ordinal}"
+                else:
+                    label = f"Finding sample {ordinal}" + (
+                        f" — {issue.code}" if issue.code else ""
+                    )
+                evidence_entries.append((DATA_SHEET, row, label, source))
 
     if not report.issues:
         append_row(sheet, ["", "", "Pre-flight found nothing to report.", 0, ""])
@@ -151,7 +154,7 @@ def _write_cover(sheet, report, identity: dict, stamp: str,
     ]
     entries = [(DATA_SHEET, "Everything the gate found before the pack was written.", len(issues))]
     if evidence_title:
-        entries.append((evidence_title, "Catalog IDs and recorded digests for unreadable samples.", evidence_count))
+        entries.append((evidence_title, "Catalog IDs and recorded digests for finding samples.", evidence_count))
     cover_sheet(
         sheet,
         firm=identity.get("firm") or "",

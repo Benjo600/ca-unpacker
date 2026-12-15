@@ -53,7 +53,8 @@ report invents a count.
   plaintext-password test are included and passed.
 
 **Outstanding, not complete:** live document and catalogue encryption (E-01),
-and export warnings/protection (E-07).
+and optional encrypted export protection (E-07). The minimum one-time warning
+for pack writes outside the library was added 15 December 2026.
 
 ### Phase 5 integration checkpoint
 
@@ -98,3 +99,33 @@ and export warnings/protection (E-07).
 - The screen was previewed in Edge at desktop size in dark and light themes.
   Ben still needs to click through it on a Windows PC; a real second Windows
   profile recovery run is also outstanding.
+
+## 15 December 2026 — release and encryption sprint
+
+- CI `build-installer` run `49596970800` on `a58390d`: full Python and UI
+  suites passed, the unsigned installer built, and the clean Windows runner
+  smoke passed silent install, integrity manifest check, packaged parser
+  worker execution and silent uninstall.
+- E-07 minimum export notice: the first pack write outside the library now
+  stops before writing, explains that Excel packs are unencrypted and carry
+  client identity, and asks once per profile with sharing guidance. Covered by
+  `test_export_warning.py`, `test_export_warning_api.py` and
+  `export-warning.test.js`; the desktop suite passed 222 tests and 5 subtests.
+  Existing workbook contents and formats are unchanged.
+- Encrypted library end to end: `test_encrypted_end_to_end.py` imports a
+  synthetic invoice and matching GSTR-2B with encryption on, builds the pack,
+  runs reconciliation to the expected matched result with source references
+  and a real image crop, and confirms stored ciphertext is unchanged with no
+  temporary plaintext left. The proof exposed and fixed encrypted files being
+  classified and image-reviewed as ciphertext, plus reconciliation source
+  crops opening ciphertext directly. Targeted encryption/preview/snapshot/pack
+  checks (25) and vault migration/reconciliation decision checks (12) passed.
+- Pre-flight evidence links: every linked finding sample, including row-level
+  warnings and bank findings, now carries the catalog file ID, recorded intake
+  digest and exact parser row, with two-way links to the workbook's Evidence
+  Sources tab. `test_preflight.py` passed 28 tests; related register, Needs
+  Review, pack ID and GST evidence suites passed 16 tests.
+- Document review prototype: independent review recorded at
+  `docs/prototypes/document-review-studio/REVIEW.md` recommends holding for
+  Ben's visual check before expanding; the production workflow and backend
+  were not changed.

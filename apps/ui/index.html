@@ -932,6 +932,23 @@
     </div>
   </dialog>
 
+  <dialog id="export-warning-dialog" class="modal-card settings-dialog recovery-dialog export-warning-dialog" aria-labelledby="export-warning-title" aria-describedby="export-warning-lede">
+    <p class="eyebrow">Saving outside the library</p>
+    <h1 id="export-warning-title">Client packs are not encrypted</h1>
+    <p class="lede recovery-lede" id="export-warning-lede">This folder is outside the app’s library. The Excel pack written here is plain, unencrypted text that anyone with the file can read. Its cover sheets include the client’s name, GSTIN and period.</p>
+    <ul class="recovery-warnings export-warning-guidance">
+      <li>Share a pack only with the client or people who need it, using a secure method agreed with them.</li>
+      <li>Avoid shared drives, public links and consumer AI tools unless you are sure who can open the copy.</li>
+      <li>Delete copies from synced or shared folders when they are no longer needed.</li>
+    </ul>
+    <p class="mute-note">This notice is shown once on this PC profile. After you accept it, packs can be saved to this folder without asking again.</p>
+    <p id="export-warning-error" class="error" role="alert" hidden></p>
+    <div class="drop-actions">
+      <button type="button" class="ui-btn ui-btn-primary" id="export-warning-ack">I understand — save the pack</button>
+      <button type="button" class="ghost" id="export-warning-cancel">Cancel</button>
+    </div>
+  </dialog>
+
   <dialog id="settings-dialog" class="modal-card settings-dialog" aria-labelledby="settings-title">
     <p class="eyebrow">This PC</p>
     <h1 id="settings-title">Settings</h1>
@@ -1320,6 +1337,7 @@
   <script src="default-profession.js" defer></script>
   <script src="workspace-settings.js" defer></script>
   <script src="recovery.js" defer></script>
+  <script src="export-warning.js" defer></script>
   <script src="app.js" defer></script>
   <script src="keyboard-shortcuts.js" defer></script>
 </body>

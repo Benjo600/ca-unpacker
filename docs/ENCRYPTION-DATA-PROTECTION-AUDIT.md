@@ -146,6 +146,13 @@ must not be promised before it is proven.
 **Tests.** Warning shown once per profile and not again until acknowledged;
 existing export contents unchanged; no silent format change.
 
+**Implementation record (15 December 2026).** The minimum warning is in place
+for pack writes to a user-chosen folder outside the library: imports, rebuilds,
+file removal, duplicate cleanup and pack restore. The notice is per library
+profile, cancelling does not acknowledge it, and internal snapshots/cache are
+not gated. Pack contents are untouched. Optional encrypted export is still a
+separate product decision.
+
 **External.** Encryption library/product decision for optional protected
 exports.
 
@@ -213,7 +220,7 @@ are verified.
 | E-08 | Fixed | Logout clears all held document passwords. |
 | E-09 | Fixed | Previews and crops older than the snapshot-retention window are pruned at startup. |
 | E-01 | **Partially addressed — live documents and catalogue are still not encrypted** | Encrypted backups and key management are in place, but imported documents and the SQLite catalogue remain plaintext at rest. Encrypting them needs a migration across storage, parse, preview and reconciliation paths; doing that without a verified migration risks the data the instruction says must not be lost. Explicitly **not** claimed as done. |
-| E-07 | **Not implemented** | Export warning/protection is a product decision and was not changed in this pass. |
+| E-07 | Fixed (minimum warning; optional encrypted export open) | The first pack write to a chosen folder outside the app library now stops before writing and returns `export_warning_required`. The desktop shows a one-time notice that the pack is unencrypted and carries client name, GSTIN and period, with sharing guidance. Accepting stores `export_warning_acknowledged` in that library profile and replays the action; cancelling writes nothing and asks again until accepted. Default in-library packs, internal safety snapshots and cache files never prompt. Workbook bytes and formats are unchanged. Covered by `test_export_warning.py`, `test_export_warning_api.py` and `export-warning.test.js`. Optional password-protected export remains a separate decision. |
 | E-04, E-05, E-10 | Documented | Non-Windows fallback, secure-erase limits, and salt rotation are recorded; no code change. |
 
 Key management delivered with E-06: AES-256 keys in a DPAPI-wrapped keyring,

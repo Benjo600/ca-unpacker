@@ -276,6 +276,14 @@ function desktopApi() {
   return (window.pywebview && window.pywebview.api) || null;
 }
 
+const exportWarning = window.CAExportWarning
+  ? window.CAExportWarning.bindExportWarning(document, desktopApi)
+  : null;
+
+function guardExportWrite(call) {
+  return exportWarning ? exportWarning.guard(call) : call();
+}
+
 // Dev mode runs without the packaged bridge. Keep the update calls answered so
 // the Profile panel never hangs on a missing method.
 function installDevUpdateMocks() {
@@ -1298,7 +1306,8 @@ function kindSelect(file, compact) {
     }
     if (!viewingPeriod(periodId)) return;
     if (api.reparse_period) {
-      const r = await api.reparse_period(periodId);
+      const r = await guardExportWrite(() => api.reparse_period(periodId));
+      if (r && r.cancelled) return;
       if (r.ok && r.job_id) {
         pollJob(r.job_id, periodId);
       } else if (viewingPeriod(periodId)) {
@@ -1357,7 +1366,8 @@ function currencySelect(file) {
     }
     if (!viewingPeriod(periodId)) return;
     if (api.reparse_period) {
-      const r = await api.reparse_period(periodId);
+      const r = await guardExportWrite(() => api.reparse_period(periodId));
+      if (r && r.cancelled) return;
       if (r.ok && r.job_id) {
         pollJob(r.job_id, periodId);
       } else if (viewingPeriod(periodId)) {
@@ -2612,10 +2622,15 @@ function renderPackHistory() {
       if (disarmTimer) clearTimeout(disarmTimer);
       btn.disabled = true;
       btn.textContent = "Putting the earlier pack back.";
-      const result = await window.pywebview.api.restore_pack_version(
+      const result = await guardExportWrite(() => window.pywebview.api.restore_pack_version(
         currentPeriod.id,
         version.id
-      );
+      ));
+      if (result && result.cancelled) {
+        btn.disabled = false;
+        btn.textContent = packVersionLabel(version);
+        return;
+      }
       if (!result.ok) {
         btn.disabled = false;
         btn.textContent = packVersionLabel(version);
@@ -4191,7 +4206,8 @@ async function rebuildCurrentPack(button) {
   button.disabled = true;
   showError(dumpErrorEl, "");
   try {
-    const job = await api.reparse_period(periodId);
+    const job = await guardExportWrite(() => api.reparse_period(periodId));
+    if (job && job.cancelled) return;
     if (!job || !job.ok || !job.job_id) {
       showError(dumpErrorEl, (job && job.error) || "Could not rebuild this pack.");
       return;
@@ -5009,11 +5025,12 @@ async function submitUnlock(event) {
   if (api.reparse_period) {
     let job;
     try {
-      job = await api.reparse_period(periodId);
+      job = await guardExportWrite(() => api.reparse_period(periodId));
     } catch {
       showError(dumpErrorEl, "Could not re-read the period.");
       return;
     }
+    if (job && job.cancelled) return;
     if (job && job.ok && job.job_id) {
       pollJob(job.job_id, periodId);
     } else if (job && !job.ok) {
@@ -5196,14 +5213,18 @@ async function startDump(paths, periodId = currentPeriod?.id) {
   setDumpBusy();
   let result;
   try {
-    result = choices.length
-      ? await window.pywebview.api.start_dump(periodId, paths, choices)
-      : await window.pywebview.api.start_dump(periodId, paths);
+    result = await guardExportWrite(() => choices.length
+      ? window.pywebview.api.start_dump(periodId, paths, choices)
+      : window.pywebview.api.start_dump(periodId, paths));
   } catch {
     result = { ok: false, error: "Could not start this import. Try again with a smaller selection." };
   } finally {
     pendingImports.delete(periodId);
     setDumpBusy();
+  }
+  if (result && result.cancelled) {
+    if (viewingPeriod(periodId)) setDumpStatus(window.CAStatusSummary.summarizeFiles(lastFiles));
+    return;
   }
   if (!result || !result.ok) {
     if (viewingPeriod(periodId)) {
@@ -5573,12 +5594,13 @@ async function confirmRemoveFile() {
   removeFileConfirmBtn.textContent = "Removing…";
   let result;
   try {
-    result = await window.pywebview.api.remove_period_file(file.id);
+    result = await guardExportWrite(() => window.pywebview.api.remove_period_file(file.id));
   } catch (error) {
     result = { ok: false, error: "Could not remove this file." };
   }
   removeFileConfirmBtn.disabled = false;
   removeFileConfirmBtn.textContent = "Remove file";
+  if (result && result.cancelled) return;
   if (!result || !result.ok) {
     // Stay open and report the failure; never claim a removal that did not happen.
     showError(
@@ -5650,12 +5672,13 @@ async function confirmRemoveDuplicates() {
   confirmBtn.textContent = "Removing…";
   let result;
   try {
-    result = await api.remove_duplicate_files(periodId);
+    result = await guardExportWrite(() => api.remove_duplicate_files(periodId));
   } catch {
     result = { ok: false, error: "Could not remove the duplicate files. Nothing was changed." };
   }
   confirmBtn.disabled = false;
   confirmBtn.textContent = "Remove extra copies";
+  if (result && result.cancelled) return;
   if (!result || !result.ok) {
     // Stay open and report the failure; never claim a removal that did not happen.
     showError(

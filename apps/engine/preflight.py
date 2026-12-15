@@ -137,6 +137,21 @@ def _row_file(row: Mapping) -> str:
     return ""
 
 
+def _row_sample(row: Mapping, index: int, detail: str, row_refs: Mapping[int, Mapping]) -> PreflightSample:
+    """Attach the exact catalog record and parser ordinal for this register row."""
+    ref = row_refs.get(id(row)) or {}
+    return PreflightSample(
+        file=_row_file(row),
+        row=index,
+        detail=detail,
+        **_sample_source(
+            ref.get("workspace_file_id"),
+            ref.get("source_content_sha256"),
+            ref.get("extracted_row_ordinal"),
+        ),
+    )
+
+
 def _is_summary_row(row: Mapping) -> bool:
     """GSTR-1 HSN summaries and 3B sections are totals, not invoices."""
     if _text(row.get("section")):
@@ -157,18 +172,26 @@ class PreflightSample:
     detail: str = ""
     workspace_file_id: int | None = None
     source_content_sha256: str | None = None
+    extracted_row_ordinal: int | None = None
 
     def source(self) -> dict | None:
         file_id = self.workspace_file_id
         if type(file_id) is not int or file_id <= 0:
             return None
-        return source_reference(file_id, self.source_content_sha256, None)
+        ordinal = self.extracted_row_ordinal
+        return source_reference(
+            file_id,
+            self.source_content_sha256,
+            ordinal if type(ordinal) is int and ordinal > 0 else None,
+        )
 
     def to_dict(self) -> dict:
         data = {"file": self.file, "row": self.row, "detail": self.detail}
         if (source := self.source()) is not None:
             data["workspace_file_id"] = source["workspace_file_id"]
             data["source_content_sha256"] = source["source_content_sha256"]
+            if source["extracted_row_ordinal"] is not None:
+                data["extracted_row_ordinal"] = source["extracted_row_ordinal"]
         return data
 
     def text(self) -> str:
@@ -260,7 +283,11 @@ class PreflightReport:
                     file=_text(sample.get("file"), 160),
                     row=_optional_int(sample.get("row")),
                     detail=_text(sample.get("detail")),
-                    **_sample_source(sample.get("workspace_file_id"), sample.get("source_content_sha256")),
+                    **_sample_source(
+                        sample.get("workspace_file_id"),
+                        sample.get("source_content_sha256"),
+                        sample.get("extracted_row_ordinal"),
+                    ),
                 )
                 for sample in (item.get("samples") or [])
                 if isinstance(sample, Mapping)
@@ -277,15 +304,19 @@ class PreflightReport:
         return cls(issues=tuple(issues), generated_at=_text(data.get("generated_at"), 40))
 
 
-def _sample_source(file_id: Any, digest: Any) -> dict:
+def _sample_source(file_id: Any, digest: Any, ordinal: Any = None) -> dict:
     """Keep only an exact catalog ID and its recorded digest, never a name match."""
     if type(file_id) is not int or file_id <= 0:
         return {}
-    ref = source_reference(file_id, digest, None)
-    return {
+    parsed_row = ordinal if type(ordinal) is int and ordinal > 0 else None
+    ref = source_reference(file_id, digest, parsed_row)
+    data = {
         "workspace_file_id": file_id,
         "source_content_sha256": ref["source_content_sha256"],
     }
+    if ref["extracted_row_ordinal"] is not None:
+        data["extracted_row_ordinal"] = ref["extracted_row_ordinal"]
+    return data
 
 
 def _optional_int(value: Any) -> int | None:
@@ -312,6 +343,7 @@ def run_preflight(
     dest_dir: str | Path | None = None,
     destination_error: str | None = None,
     client_gstin: str | None = None,
+    row_source_refs: Mapping[str, Sequence[Mapping | None]] | None = None,
 ) -> PreflightReport:
     """Inspect the material the pipeline already parsed and report on it.
 
@@ -358,13 +390,23 @@ def run_preflight(
             )
         )
 
-    issues.extend(_gstin_issues(registers))
-    issues.extend(_hsn_issues(registers))
-    issues.extend(_date_issues(registers))
-    issues.extend(_invoice_math_issues(registers))
-    issues.extend(_duplicate_invoice_issues(registers))
-    issues.extend(_interstate_issues(registers, client_gstin))
-    issues.extend(_supplier_issues(registers))
+    row_refs: dict[int, Mapping] = {}
+    for label, rows in registers:
+        refs = (row_source_refs or {}).get(label) or ()
+        for index, row in enumerate(rows):
+            if not isinstance(row, Mapping) or index >= len(refs):
+                continue
+            ref = refs[index]
+            if isinstance(ref, Mapping):
+                row_refs[id(row)] = ref
+
+    issues.extend(_gstin_issues(registers, row_refs))
+    issues.extend(_hsn_issues(registers, row_refs))
+    issues.extend(_date_issues(registers, row_refs))
+    issues.extend(_invoice_math_issues(registers, row_refs))
+    issues.extend(_duplicate_invoice_issues(registers, row_refs))
+    issues.extend(_interstate_issues(registers, client_gstin, row_refs))
+    issues.extend(_supplier_issues(registers, row_refs))
     issues.extend(_unparsed_file_issues(files))
     issues.extend(_bank_issues(bank_files))
 
@@ -476,7 +518,7 @@ def flag_register_rows(
     return flagged
 
 
-def _interstate_issues(registers, client_gstin: str | None) -> list[PreflightIssue]:
+def _interstate_issues(registers, client_gstin: str | None, row_refs) -> list[PreflightIssue]:
     count = 0
     samples: list[PreflightSample] = []
     for label, rows in registers:
@@ -489,15 +531,16 @@ def _interstate_issues(registers, client_gstin: str | None) -> list[PreflightIss
             count += 1
             if len(samples) < SAMPLE_LIMIT:
                 samples.append(
-                    PreflightSample(
-                        file=_row_file(row),
-                        row=index,
-                        detail=(
+                    _row_sample(
+                        row,
+                        index,
+                        (
                             f"invoice {_text(row.get('invoice_number'), 40)} in {label}: "
                             f"supplier state {_seller_state(row, direction, client_gstin)}, "
                             f"buyer state {_buyer_state(row, direction, client_gstin)}, "
                             "but the bill charges CGST and SGST"
                         ),
+                        row_refs,
                     )
                 )
     if not count:
@@ -516,7 +559,7 @@ def _interstate_issues(registers, client_gstin: str | None) -> list[PreflightIss
     ]
 
 
-def _supplier_issues(registers) -> list[PreflightIssue]:
+def _supplier_issues(registers, row_refs) -> list[PreflightIssue]:
     """A purchase row with no supplier name is a hole a CA has to fill by hand."""
     count = 0
     samples: list[PreflightSample] = []
@@ -532,14 +575,15 @@ def _supplier_issues(registers) -> list[PreflightIssue]:
             count += 1
             if len(samples) < SAMPLE_LIMIT:
                 samples.append(
-                    PreflightSample(
-                        file=_row_file(row),
-                        row=index,
-                        detail=(
+                    _row_sample(
+                        row,
+                        index,
+                        (
                             f"invoice {_text(row.get('invoice_number'), 40)} in {label}"
                             if _text(row.get("invoice_number"))
                             else label
                         ),
+                        row_refs,
                     )
                 )
     if not count:
@@ -591,6 +635,10 @@ def _file_samples(files: Sequence[Any]) -> tuple[PreflightSample, ...]:
                 detail=_text(
                     _fact(item, "parse_reason_message") or _fact(item, "classify_reason"), 120
                 ),
+                **_sample_source(
+                    _fact(item, "id"),
+                    _fact(item, "content_sha256"),
+                ) if _fact(item, "storage_key") else {},
             )
         )
         if len(samples) >= SAMPLE_LIMIT:
@@ -598,7 +646,7 @@ def _file_samples(files: Sequence[Any]) -> tuple[PreflightSample, ...]:
     return tuple(samples)
 
 
-def _gstin_issues(registers) -> list[PreflightIssue]:
+def _gstin_issues(registers, row_refs) -> list[PreflightIssue]:
     found: dict[str, int] = {"gstin_format": 0, "gstin_checksum": 0}
     samples: dict[str, list[PreflightSample]] = {"gstin_format": [], "gstin_checksum": []}
     for label, rows in registers:
@@ -614,11 +662,7 @@ def _gstin_issues(registers) -> list[PreflightIssue]:
                 found[flag] += 1
                 if len(samples[flag]) < SAMPLE_LIMIT:
                     samples[flag].append(
-                        PreflightSample(
-                            file=_row_file(row),
-                            row=index,
-                            detail=f"{value} in {label}",
-                        )
+                        _row_sample(row, index, f"{value} in {label}", row_refs)
                     )
     issues: list[PreflightIssue] = []
     if found["gstin_format"]:
@@ -650,7 +694,7 @@ def _gstin_issues(registers) -> list[PreflightIssue]:
     return issues
 
 
-def _hsn_issues(registers) -> list[PreflightIssue]:
+def _hsn_issues(registers, row_refs) -> list[PreflightIssue]:
     checked = HSN_REGISTERS
     count = 0
     samples: list[PreflightSample] = []
@@ -663,14 +707,15 @@ def _hsn_issues(registers) -> list[PreflightIssue]:
             count += 1
             if len(samples) < SAMPLE_LIMIT:
                 samples.append(
-                    PreflightSample(
-                        file=_row_file(row),
-                        row=index,
-                        detail=(
+                    _row_sample(
+                        row,
+                        index,
+                        (
                             f"invoice {_text(row.get('invoice_number'), 40)} in {label}"
                             if _text(row.get("invoice_number"))
                             else label
                         ),
+                        row_refs,
                     )
                 )
     if not count:
@@ -686,7 +731,7 @@ def _hsn_issues(registers) -> list[PreflightIssue]:
     ]
 
 
-def _date_issues(registers) -> list[PreflightIssue]:
+def _date_issues(registers, row_refs) -> list[PreflightIssue]:
     count = 0
     samples: list[PreflightSample] = []
     for label, rows in registers:
@@ -700,14 +745,15 @@ def _date_issues(registers) -> list[PreflightIssue]:
             count += 1
             if len(samples) < SAMPLE_LIMIT:
                 samples.append(
-                    PreflightSample(
-                        file=_row_file(row),
-                        row=index,
-                        detail=(
+                    _row_sample(
+                        row,
+                        index,
+                        (
                             f"invoice {_text(row.get('invoice_number'), 40)} in {label}"
                             if _text(row.get("invoice_number"))
                             else label
                         ),
+                        row_refs,
                     )
                 )
     if not count:
@@ -723,7 +769,7 @@ def _date_issues(registers) -> list[PreflightIssue]:
     ]
 
 
-def _invoice_math_issues(registers) -> list[PreflightIssue]:
+def _invoice_math_issues(registers, row_refs) -> list[PreflightIssue]:
     checked = INVOICE_REGISTERS
     count = 0
     samples: list[PreflightSample] = []
@@ -745,13 +791,14 @@ def _invoice_math_issues(registers) -> list[PreflightIssue]:
             count += 1
             if len(samples) < SAMPLE_LIMIT:
                 samples.append(
-                    PreflightSample(
-                        file=_row_file(row),
-                        row=index,
-                        detail=(
+                    _row_sample(
+                        row,
+                        index,
+                        (
                             f"invoice value {total} vs taxable + tax {taxable + tax}"
                             f" in {label}"
                         ),
+                        row_refs,
                     )
                 )
     if not count:
@@ -781,7 +828,7 @@ def _row_tax(row: Mapping) -> Decimal | None:
     return sum((part for part in parts if part is not None), Decimal("0"))
 
 
-def _duplicate_invoice_issues(registers) -> list[PreflightIssue]:
+def _duplicate_invoice_issues(registers, row_refs) -> list[PreflightIssue]:
     checked = DUPLICATE_REGISTERS
     count = 0
     samples: list[PreflightSample] = []
@@ -801,10 +848,11 @@ def _duplicate_invoice_issues(registers) -> list[PreflightIssue]:
             if len(samples) < SAMPLE_LIMIT:
                 second_row, row = group[1]
                 samples.append(
-                    PreflightSample(
-                        file=_row_file(row),
-                        row=second_row,
-                        detail=f"{number} appears {len(group)} times in the {label}",
+                    _row_sample(
+                        row,
+                        second_row,
+                        f"{number} appears {len(group)} times in the {label}",
+                        row_refs,
                     )
                 )
     if not count:
@@ -896,11 +944,25 @@ def _bank_issues(bank_files: Sequence[Mapping]) -> list[PreflightIssue]:
             detail = f"{detail} ({', '.join(flags)})"
         count += 1
         if len(samples) < SAMPLE_LIMIT:
+            row_number = _optional_int(check.get("broken_at_row"))
+            catalog = item.get("source_catalog")
+            catalog = catalog if isinstance(catalog, Mapping) else {}
+            ordinals = item.get("source_row_ordinals") or ()
+            ordinal = None
+            if row_number is not None and 1 <= row_number <= len(ordinals):
+                candidate = ordinals[row_number - 1]
+                if type(candidate) is int and candidate > 0:
+                    ordinal = candidate
             samples.append(
                 PreflightSample(
                     file=name,
-                    row=_optional_int(check.get("broken_at_row")),
+                    row=row_number,
                     detail=detail,
+                    **_sample_source(
+                        catalog.get("workspace_file_id"),
+                        catalog.get("source_content_sha256"),
+                        ordinal,
+                    ),
                 )
             )
     if not count:

@@ -101,8 +101,48 @@ def get_output_root() -> Path | None:
         return None
 
 
+EXPORT_WARNING_SETTING = "export_warning_acknowledged"
+EXPORT_SHARING_GUIDANCE = (
+    "Excel packs are not encrypted. Cover sheets carry the client's name, GSTIN and period.",
+    "Share a pack only with the client or people who need it, using a secure method agreed with them.",
+    "Avoid shared drives, public links and consumer AI tools unless you are sure who can open the copy.",
+    "Delete copies from synced or shared folders when they are no longer needed.",
+)
+
+
 def is_guide_dismissed() -> bool:
     return bool(load_settings().get("guide_dismissed"))
+
+
+def output_writes_outside_library() -> bool:
+    """True when a chosen output folder sends packs outside the app library."""
+    root = get_output_root()
+    if root is None:
+        return False
+    try:
+        library = get_library_path().resolve()
+        target = root.resolve()
+    except OSError:
+        # Cannot prove the folder is inside the library, so warn rather than risk silence.
+        return True
+    return target != library and library not in target.parents
+
+
+def is_export_warning_acknowledged() -> bool:
+    return load_settings().get(EXPORT_WARNING_SETTING) is True
+
+
+def acknowledge_export_warning() -> None:
+    save_settings({EXPORT_WARNING_SETTING: True})
+
+
+def reset_export_warning_acknowledgement() -> None:
+    save_settings({EXPORT_WARNING_SETTING: False})
+
+
+def pack_export_warning_required() -> bool:
+    """The first external pack write shows the notice until it is acknowledged."""
+    return output_writes_outside_library() and not is_export_warning_acknowledged()
 
 
 def get_ui_location() -> dict | None:

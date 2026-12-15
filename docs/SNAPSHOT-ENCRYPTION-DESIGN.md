@@ -11,6 +11,8 @@ Design prepared while the preview regression runs. No code changed yet.
   snapshot content into place, and rolls back if the swap fails.
 - Retention (`DEFAULT_RETENTION_DAYS = 30`) prunes old snapshots.
 - Export folders themselves stay plaintext (approved temporary position, E-07).
+  Pack writes outside the library show a one-time warning with sharing guidance
+  (added 15 December 2026); internal safety snapshots never prompt.
 
 ## 2. Chosen approach
 
@@ -62,8 +64,9 @@ Design prepared while the preview regression runs. No code changed yet.
 
 1. **Legacy snapshots** stay plaintext until retention removes them (proposed),
    rather than being rewritten in place.
-2. Snapshot encryption is defence in depth while **exports remain plaintext**;
-   encrypting exports remains the separate E-07 decision.
+2. Snapshot encryption is defence in depth while **exports remain plaintext**
+   (a one-time warning now covers the first external pack write); encrypting
+   exports remains the separate E-07 decision.
 3. If a snapshot cannot be decrypted (lost key), the app must refuse restore and
    must not delete the snapshot automatically.
 
