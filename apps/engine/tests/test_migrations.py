@@ -202,6 +202,7 @@ class MigrationTests(unittest.TestCase):
 
     def test_v11_jobs_keep_the_sample_and_an_unknown_duplicate_total(self) -> None:
         from apps.engine.db import get_engine, reset_engine
+        from apps.engine.migrations import LATEST_SCHEMA_VERSION
 
         get_engine()
         reset_engine()
@@ -221,8 +222,13 @@ class MigrationTests(unittest.TestCase):
             self.assertEqual(connection.execute(
                 "SELECT intake_duplicate_names_json, intake_duplicate_count FROM jobs WHERE id = 42"
             ).fetchone(), (sample, None))
-            self.assertEqual(connection.execute("SELECT version FROM schema_version").fetchone(), (12,))
-        self.assertTrue(self.db_path.with_name("app.db.v11-to-v12.backup").is_file())
+            self.assertEqual(
+                connection.execute("SELECT version FROM schema_version").fetchone(),
+                (LATEST_SCHEMA_VERSION,),
+            )
+        self.assertTrue(
+            self.db_path.with_name(f"app.db.v11-to-v{LATEST_SCHEMA_VERSION}.backup").is_file()
+        )
 
     def test_current_unversioned_schema_is_upgraded_without_losing_data(self) -> None:
         from apps.engine.db import get_engine
