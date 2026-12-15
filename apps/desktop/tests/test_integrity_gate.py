@@ -132,5 +132,44 @@ class BackgroundGateTests(GateTree):
         self.assertEqual(integrity_gate.verification_refusal(1), "")
 
 
+class RuntimeRecheckTests(GateTree):
+    def setUp(self) -> None:
+        super().setUp()
+        integrity_gate.reset_for_tests()
+
+    def tearDown(self) -> None:
+        integrity_gate.reset_for_tests()
+        super().tearDown()
+
+    def _recheck(self, *, force: bool = False) -> str:
+        return integrity_gate.recheck_runtime(
+            force=force,
+            frozen=True,
+            root=self.root,
+            app_version="0.11.0",
+            trusted_keys=self.keys,
+            min_mandatory=1,
+        )
+
+    def test_recheck_detects_a_file_changed_after_a_clean_startup(self) -> None:
+        self.assertTrue(self.check().ok)
+        (self.root / "_internal" / "module.pyc").write_bytes(b"changed later")
+        self.assertIn("could not verify", self._recheck().lower())
+
+    def test_forced_recheck_catches_tampering_after_the_first_session_check(self) -> None:
+        self.assertTrue(self.check().ok)
+        self.assertEqual(self._recheck(), "")
+        (self.root / "_internal" / "module.pyc").write_bytes(b"tampered before update")
+        self.assertIn("could not verify", self._recheck(force=True).lower())
+
+    def test_development_recheck_does_not_block(self) -> None:
+        self.assertEqual(
+            integrity_gate.recheck_runtime(
+                frozen=False, force=True, root=self.root, app_version="0.11.0"
+            ),
+            "",
+        )
+
+
 if __name__ == "__main__":
     unittest.main()

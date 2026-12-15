@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import os
 import subprocess
 import sys
@@ -159,6 +160,22 @@ def test_resume_reuses_existing_period_copy_without_duplicate_or_charge(workspac
     period_dir = Path(files_root()) / str(files[0]["storage_key"]).rsplit("/", 1)[0]
     managed = [p for p in period_dir.iterdir() if p.is_file()]
     assert len(managed) == 1
+
+
+def test_resume_failure_log_omits_exception_text_and_customer_paths(
+    workspace, monkeypatch, caplog
+):
+    monkeypatch.setattr(dump, "pending_resume_job_ids", lambda: [7])
+
+    def fail(job_id):
+        raise OSError(r"C:\Clients\Acme Private\statement-2026.pdf")
+
+    monkeypatch.setattr(dump, "resume_interrupted_job", fail)
+    with caplog.at_level(logging.WARNING):
+        assert dump.resume_interrupted_imports() == []
+    assert "OSError" in caplog.text
+    assert "Acme Private" not in caplog.text
+    assert "statement-2026" not in caplog.text
 
 
 def test_crash_after_resume_usage_does_not_charge_twice(workspace):

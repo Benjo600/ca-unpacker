@@ -22,7 +22,11 @@ import webview
 from sqlalchemy import func
 
 from apps.desktop import updater
-from apps.desktop.integrity_gate import start_background_check, verification_refusal
+from apps.desktop.integrity_gate import (
+    recheck_runtime,
+    start_background_check,
+    verification_refusal,
+)
 from apps.desktop.protocol import ensure_registered
 from apps.engine import updates
 from apps.engine.clients import (
@@ -211,7 +215,7 @@ def _resume_interrupted_in_background() -> None:
         if not pending_resume_job_ids():
             return
     except Exception as exc:
-        _log.warning("Could not inspect interrupted imports: %s", exc)
+        _log.warning("Could not inspect interrupted imports (%s)", type(exc).__name__)
         return
     with _resume_thread_lock:
         if _resume_thread_running:
@@ -223,7 +227,7 @@ def _resume_interrupted_in_background() -> None:
         try:
             resume_interrupted_imports()
         except Exception as exc:  # noqa: BLE001 - startup recovery must not crash the app
-            _log.warning("Could not resume interrupted imports: %s", exc)
+            _log.warning("Could not resume interrupted imports (%s)", type(exc).__name__)
         finally:
             with _resume_thread_lock:
                 _resume_thread_running = False
@@ -653,6 +657,14 @@ class UpdateController:
     ) -> updates.UpdateState:
         if not getattr(sys, "frozen", False):
             raise UpdateRefused(_DEV_MODE_MESSAGE)
+
+        # Re-check the running install immediately before an update is handed
+        # to the helper, not only once at startup.
+        if recheck_runtime(force=True):
+            raise UpdateRefused(
+                "CA Unpacker could not verify its own program files, so the update "
+                "was not installed. Reinstall the approved installer."
+            )
 
         try:
             updater.verify_installer(
@@ -2070,8 +2082,11 @@ class DesktopApi:
         return refused
 
     def _integrity_refusal(self) -> dict | None:
-        """Refuse document work until the startup integrity check has passed."""
+        """Refuse document work unless startup and first-use verification pass."""
         message = verification_refusal()
+        if message:
+            return {"ok": False, "error": message}
+        message = recheck_runtime()
         if not message:
             return None
         return {"ok": False, "error": message}
@@ -3551,7 +3566,10 @@ def main() -> None:
                 _resume_interrupted_in_background()
             except Exception as exc:
                 # Otherwise the period keeps saying it is already being processed.
-                _log.warning("Could not reconcile interrupted work at startup: %s", exc)
+                _log.warning(
+                    "Could not reconcile interrupted work at startup (%s)",
+                    type(exc).__name__,
+                )
             # Claim caunpacker:// so browser sign-in can hand the session back.
             # Best effort: the in-app form still works if this fails.
             registered, err = ensure_registered()

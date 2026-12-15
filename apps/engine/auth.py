@@ -263,7 +263,10 @@ def _encrypt_refresh_token(token: str) -> str:
             return _WINDOWS_TOKEN_PREFIX + base64.b64encode(protect(token.encode("utf-8"))).decode("ascii")
         except OSError as exc:
             raise ValueError("Windows could not protect this sign-in session.") from exc
-    return _fernet().encrypt(token.encode("utf-8")).decode("ascii")
+    # The old fingerprint+salt fallback stored its key beside the ciphertext;
+    # it was obfuscation, not protection. Refuse new persistence off Windows
+    # while still allowing legacy ciphertext to be read.
+    raise ValueError("Protected local secret storage requires Windows DPAPI.")
 
 
 def _decrypt_refresh_token(token_enc: str) -> str | None:

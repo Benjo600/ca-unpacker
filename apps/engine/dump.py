@@ -495,7 +495,7 @@ def fail_job(job_id: int, message: str) -> None:
             pass
         # A job left in "parsing" blocks its period for good, so never lose
         # this one without a trace.
-        _log.warning("Could not mark job %s as failed: %s", job_id, exc)
+        _log.warning("Could not mark job %s as failed (%s)", job_id, type(exc).__name__)
     finally:
         session.close()
 
@@ -558,7 +558,7 @@ def finish_cancelled_job(job_id: int) -> None:
             session.rollback()
         except Exception:
             pass
-        _log.warning("Could not mark job %s as cancelled: %s", job_id, exc)
+        _log.warning("Could not mark job %s as cancelled (%s)", job_id, type(exc).__name__)
     finally:
         session.close()
 
@@ -657,7 +657,7 @@ def _reconcile_interrupted_work_locked(grace_minutes: int) -> int:
             pass
         # Return 0 as before, but say why: a period can stay blocked by an
         # orphaned job and this is the only place that knows.
-        _log.warning("Could not reconcile interrupted work: %s", exc)
+        _log.warning("Could not reconcile interrupted work (%s)", type(exc).__name__)
         return 0
     finally:
         session.close()
@@ -832,7 +832,7 @@ def _clear_resume_plan_for_job(job_id: int) -> None:
             session.rollback()
         except Exception:
             pass
-        _log.warning("Could not clear the resume plan for job %s: %s", job_id, exc)
+        _log.warning("Could not clear the resume plan for job %s (%s)", job_id, type(exc).__name__)
     finally:
         session.close()
 
@@ -1341,7 +1341,7 @@ def resume_interrupted_imports() -> list[int]:
             if resume_interrupted_job(job_id):
                 resumed.append(job_id)
         except Exception as exc:
-            _log.warning("Could not resume interrupted import %s: %s", job_id, exc)
+            _log.warning("Could not resume interrupted import %s (%s)", job_id, type(exc).__name__)
     return resumed
 
 

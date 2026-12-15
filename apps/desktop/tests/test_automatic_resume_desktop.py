@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import hashlib
+import logging
 import subprocess
 import sys
 
@@ -47,3 +48,15 @@ def test_desktop_startup_recovery_resumes_interrupted_import_once(tmp_path, monk
         assert get_license_status()["files_used"] == 1
     finally:
         reset_engine()
+
+
+def test_startup_resume_warning_does_not_log_customer_paths(monkeypatch, caplog):
+    def fail():
+        raise OSError(r"C:\Clients\Acme Private\statement-2026.pdf")
+
+    monkeypatch.setattr(dump, "pending_resume_job_ids", fail)
+    with caplog.at_level(logging.WARNING):
+        desktop_app._resume_interrupted_in_background()
+    assert "OSError" in caplog.text
+    assert "Acme Private" not in caplog.text
+    assert "statement-2026" not in caplog.text
