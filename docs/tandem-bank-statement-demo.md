@@ -27,4 +27,4 @@ Download the [fictional SBI-style PDF](../apps/engine/tests/fixtures/01_SBI_styl
 
 The tester should be able to find both amounts in the source PDF, reproduce the debit and credit totals, and explain why **COULD NOT VERIFY** is expected. This exercise does not certify a statement, file anything, or replace accounting sign-off.
 
-**Verification scope:** The sample was parsed and the resulting workbook reopened locally. No customer session or packaged Windows run was performed.
+**Verification scope:** An [end-to-end regression](../apps/engine/tests/test_stage3_gate.py) imports this exact fictional PDF through normal intake, reopens the published workbook, and checks its totals, source-page markers and unverified closing balance. No customer session or packaged Windows run was performed.
