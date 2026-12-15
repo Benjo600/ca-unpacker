@@ -281,6 +281,7 @@
         <ol>
           <li>Double-click <strong>CAUnpacker-Setup.exe</strong>.</li>
           <li>Finish the wizard, then open <strong>CA Unpacker</strong>.</li>
+          <li>Sign up or log in with email and password inside the app.</li>
           <li>Type the firm name. Click <strong>Choose folder</strong>.</li>
           <li>Click <strong>Open the desk</strong>.</li>
           <li>Add a client, then a period (e.g. Aug 2026).</li>
@@ -312,8 +313,8 @@
         <p>Create a client, open a month, dump the mixed folder. The app copies files into a private library, labels them, and writes Excels to the folder you chose on first launch.</p>
       </div>
       <ol class="steps">
-        <li><strong>Install once.</strong> Double-click Setup. Start menu and optional desktop shortcut appear. No account.</li>
-        <li><strong>Name the firm and the Excel folder.</strong> Originals stay under <code>%LOCALAPPDATA%\CAUnpacker\</code>. Cleaned packs go where you point.</li>
+        <li><strong>Install once.</strong> Double-click Setup. Start menu and optional desktop shortcut appear.</li>
+        <li><strong>Sign in, then name the firm and the Excel folder.</strong> Originals stay under <code>%LOCALAPPDATA%\CAUnpacker\</code>. Cleaned packs go where you point.</li>
         <li><strong>Add client → add period.</strong> Dump belongs to a month, so twelve months can live side by side.</li>
         <li><strong>Drop the mess.</strong> PDFs, JSON, zip, CSV, JPG, PNG. Do not pre-label. Unknown files sit in Needs review; you can override the type and re-run.</li>
         <li><strong>Take the pack.</strong> Open in Excel, or click a debit/credit/GSTIN in the tray to see the crop from the original page.</li>
@@ -357,7 +358,7 @@
         <article class="card">
           <span class="num">06 OCR</span>
           <h3>Scans stay on the laptop</h3>
-          <p>Tesseract ships in the installer. Scanned statements and invoice photos never go to a cloud OCR vendor. Weak scans are flagged or left for review rather than invented.</p>
+          <p>OCR runs locally on the laptop. Scanned statements and invoice photos never go to a cloud OCR vendor. Weak scans are flagged or left for review rather than invented.</p>
         </article>
       </div>
     </div>
@@ -446,8 +447,8 @@
     <div class="wrap">
       <div class="sheet-head">
         <p class="eyebrow">Plans</p>
-        <h2>Intended pricing. This installer does not take a card.</h2>
-        <p>Starter and Pro file quotas can be gated with a licence key on this PC. Nothing in the dump is sent to activate. The rupee figures below are the product plan, not a checkout.</p>
+        <h2>Intended pricing. No card is taken here.</h2>
+        <p>Starter and Pro file quotas follow your account plan after in-app sign-in. Client documents are never sent; only sign-in, device details and usage counts sync. The rupee figures below are the product plan, not a checkout.</p>
       </div>
       <div class="tiers">
         <article class="tier">
@@ -478,14 +479,14 @@
           </ul>
         </article>
       </div>
-      <p class="note">This landing’s Download button gives you the current Setup.exe. It does not charge a card.</p>
+      <p class="note">The Windows installer download stays disabled until a reviewed, publisher-signed release is available. Nothing on this page charges a card.</p>
     </div>
   </section>
 
   <section class="closing" data-od-id="footer-cta">
     <div class="wrap">
       <h2>Install it on the firm laptop.</h2>
-      <p>One Setup file. Double-click. Sign in with email/password inside the app (new strict auth). Download the test zip if you want a sample month first.</p>
+      <p>The verified Windows installer is pending a reviewed, publisher-signed release. Sign up or log in with email and password inside the app. Download the test zip if you want a sample month first.</p>
       <div class="cta">
         <span class="btn btn-ghost" aria-disabled="true">Verified Windows download pending</span>
         <a class="btn btn-ghost" id="dl-samples-foot" href="/CAUnpacker-Test-Files.zip" download="CAUnpacker-Test-Files.zip">Download test files</a>
