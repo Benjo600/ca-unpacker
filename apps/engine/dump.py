@@ -1113,8 +1113,15 @@ def _ingest_paths_claimed(job_id: int, paths: list[str], zip_selections: dict | 
                     session.commit()
                     continue
             try:
-                with parsing_budget(lambda: job_cancel_requested(job_id)):
-                    result = classify_path(dest)
+                # Classification must read the original document bytes. When
+                # import encryption is enabled the library copy is ciphertext
+                # by this point, so classify a short-lived decrypted copy in
+                # app-private staging (a plaintext copy is passed through).
+                from apps.engine import vault_access
+
+                with vault_access.readable(dest) as classify_path_source:
+                    with parsing_budget(lambda: job_cancel_requested(job_id)):
+                        result = classify_path(classify_path_source)
             except ParseCancelled:
                 raise JobCancelled() from None
             except BudgetExceeded:

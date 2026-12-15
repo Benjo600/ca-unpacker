@@ -45,6 +45,16 @@ class StartupGateContractTests(unittest.TestCase):
         self.assertIn("if not frozen:", source)
         self.assertNotIn("os.environ", source, "no environment bypass for the gate")
 
+    def test_frozen_entry_routes_packaged_modes_before_importing_the_window(self) -> None:
+        source = _read("apps/desktop/frozen_entry.py")
+        worker = source.index('"--parse-worker"')
+        smoke = source.index('"--packaged-smoke-test"')
+        window_import = source.index("from apps.desktop.app import main")
+        self.assertLess(worker, window_import)
+        self.assertLess(smoke, window_import)
+        self.assertIn("from apps.engine.parse_worker import main as worker_main", source)
+        self.assertIn("from apps.engine.packaged_smoke import main as smoke_main", source)
+
 
 class BuildContractTests(unittest.TestCase):
     def test_build_always_writes_an_integrity_manifest(self) -> None:
