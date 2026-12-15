@@ -162,7 +162,7 @@ trip measured 0.22 s earlier.
 
 1. ~~Recovery-key screen inside the application.~~ **Done 14 December 2026** —
    Settings › Recovery key saves and restores a passphrase-wrapped key file.
-2. Fresh Windows profile recovery run.
+2. ~~Fresh Windows profile recovery run (automated, disposable profile copy).~~ **Done 15 December 2026** — a copied library whose DPAPI-sealed key file cannot be opened on the new profile is unlocked by the recovery file; encrypted document, snapshot and backup restore, and a wrong passphrase changes nothing. A real second Windows account and Ben's visual check are still outstanding; see §14.
 3. Packaged Windows end-to-end verification (installer, worker, previews,
    snapshots, recovery).
 4. Export warnings/protection (E-07).
@@ -198,8 +198,9 @@ file and changed nothing; a wrong passphrase stopped before any change.
 
 ### What is deliberately not done yet
 
-1. **Fresh-Windows-profile recovery** has not been run on a real second Windows
-   profile. The synthetic unreadable-keyring case passes (see below).
+1. **A real second Windows account recovery run** has still not been performed.
+   The automated fresh-profile run on a disposable copied library passes (see
+   below); it simulates the reset profile with an unreadable copied key file.
 2. **Packaged application workflow** has not been demonstrated end to end.
 
 ### Recovery-key screen (implemented, tests passing)
@@ -226,6 +227,23 @@ Evidence: 10 engine tests (`test_recovery_key.py`), 9 bridge tests
 (`test_recovery_api.py`) and the UI script test (`recovery.test.js`). No
 customer library was used; all libraries were disposable. The window itself is
 awaiting Ben's visual confirmation on a Windows PC.
+
+### Fresh-profile recovery run (automated, 15 December 2026)
+
+`apps/engine/tests/test_fresh_profile_recovery.py` adds 2 tests on disposable
+data only (temporary profile folders, synthetic invoice, no real profile or
+customer library):
+
+| Step | Result |
+|---|---|
+| Source profile | encrypted import parsed; rotated k1 → k2; encrypted snapshot and backup created; recovery file saved outside the library |
+| Copied library on a fresh profile | whole library folder copied; copied DPAPI-sealed key file replaced with an unreadable blob so the new profile must recover |
+| Before recovery | status reports the keyring unreadable; encrypted document and snapshot cannot be opened; a wrong passphrase is refused and neither the key file nor the library is changed; no staging folder is left behind |
+| Correct recovery file | check writes nothing; restore replaces the unreadable keyring with k1 and k2; status reports the restore and source file |
+| After recovery | encrypted document decrypts and parses through the normal pipeline; encrypted snapshot restores byte-identical; encrypted backup verifies and restores; a second launch reloads the sealed keyring |
+
+Still open: a real second Windows account recovery run and Ben's visual
+confirmation of the Recovery key screen.
 
 ### Integration progress (same day, after the proof)
 

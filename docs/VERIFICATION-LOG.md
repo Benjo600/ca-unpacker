@@ -98,3 +98,22 @@ and export warnings/protection (E-07).
 - The screen was previewed in Edge at desktop size in dark and light themes.
   Ben still needs to click through it on a Windows PC; a real second Windows
   profile recovery run is also outstanding.
+
+### Fresh-profile recovery run checkpoint (automated, disposable copy)
+
+- 2 new engine tests (`apps/engine/tests/test_fresh_profile_recovery.py`): a
+  disposable encrypted library is copied into a fresh profile folder with an
+  unreadable copied DPAPI key file (simulating the old Windows profile). A
+  wrong passphrase is refused and changes neither the key file nor the
+  library, and no staging folder is left behind. The correct recovery file
+  restores both rotated keys (k1 and k2); the encrypted document decrypts and
+  parses through the normal pipeline, the encrypted snapshot restores
+  byte-identical, the encrypted backup verifies and restores, and a second
+  launch reloads the sealed keyring. No real profile or customer library was
+  used.
+- Targeted recovery suites: **40 passed** (fresh-profile, recovery key, crypto
+  backup, vault integration, snapshot encryption, bridge recovery API).
+- Full suite on the final tree: **2057 passed, 0 failed, 10 skipped, 259
+  subtests passed** (10m11s). All 30 UI node test files pass.
+- Still outstanding: a real second Windows account recovery run and Ben's
+  visual confirmation of the Recovery key screen.
