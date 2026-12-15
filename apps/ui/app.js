@@ -229,6 +229,8 @@ let lastPeriodCount = 0;
 let authState = null;
 let devMode = false;
 let lastAppState = null;
+// The updater card can describe a different, not-yet-installed build.
+window.CAWorkspaceSettings?.bindWorkspaceSettings(document, () => lastAppState?.app_version);
 let previewFile = null;
 let previewPage = 1;
 let previewPassword = "";
