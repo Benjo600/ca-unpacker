@@ -1,6 +1,7 @@
 import { FormEvent, useEffect, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { ArrowLeft } from "lucide-react";
+import AdminSessionIps from "../../components/AdminSessionIps";
 import PlanBadge from "../../components/PlanBadge";
 import { Alert, FieldLabel, PrimaryButton, SelectInput, TextInput } from "../../components/ui";
 import {
@@ -177,6 +178,8 @@ function FirmDetail({ id }: { id: string }) {
           <Alert variant="success">{message}</Alert>
         </div>
       ) : null}
+
+      <AdminSessionIps orgId={org.id} />
 
       <div className="grid gap-5 lg:grid-cols-3">
         <section className="rounded-xl border border-rule/80 bg-white p-6 shadow-card lg:col-span-2">
