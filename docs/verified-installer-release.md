@@ -16,11 +16,16 @@ Before restoring downloads or publishing an update:
    automated candidate does not bundle Tesseract; validate OCR separately
    before distributing a build.
 2. Use the approved publisher signing service to sign the installer and
-   shipped executables. Verify a valid Authenticode chain and the configured
-   publisher certificate fingerprint on a clean Windows machine. No signing
-   credentials or trusted certificate fingerprints are provisioned by this
-   change. Verify install, uninstall and update, including rejection of an
-   unsigned or wrong-publisher file.
+   shipped executables. `scripts/sign_windows_artifacts.ps1` is the reviewed
+   helper for a certificate installed in the signing account: it verifies the
+   certificate SHA-256 fingerprint, timestamps, requires a `Valid` signature and
+   emits the post-signing receipt. Sign the installed program files before
+   writing the integrity manifest, then sign the packaged installer after the
+   build (see `docs/SIGNING-KEY-REQUIREMENTS.md`). Verify a valid Authenticode
+   chain and the configured publisher certificate fingerprint on a clean Windows
+   machine. No signing credentials or trusted certificate fingerprints are
+   provisioned by this change. Verify install, uninstall and update, including
+   rejection of an unsigned or wrong-publisher file.
 3. Calculate SHA-256 and size **after signing**. Record the exact commit,
    version, digest, and signed artifact in the approval record. Publish a
    new immutable version through the approved publisher, never delete or

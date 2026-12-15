@@ -131,3 +131,10 @@ jobs:
         env:
           CI_VERSION: ${{ steps.version.outputs.version }}
           INNO_COMPILER: ${{ steps.inno.outputs.compiler }}
+
+      - name: Smoke test unsigned installer (silent install, worker, uninstall)
+        shell: pwsh
+        run: |
+          ./scripts/windows_installer_smoke.ps1 -InstallerPath dist\CAUnpacker-Setup.exe -ExpectedVersion "$env:CI_VERSION"
+        env:
+          CI_VERSION: ${{ steps.version.outputs.version }}

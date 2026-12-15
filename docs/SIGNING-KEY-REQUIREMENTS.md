@@ -59,6 +59,32 @@ helper can refuse an installer from anyone else.
 not the release metadata (version numbers, mandatory flag). Metadata signing is
 a separate follow-up (see `docs/WINDOWS-SECURITY-HARDENING.md` item 2).
 
+### Signing helper (ready for the provisioned certificate)
+
+`scripts/sign_windows_artifacts.ps1` signs unsigned release files with a code-signing
+certificate installed in the signing account or on a hardware token. It takes the
+certificate's **SHA-256 fingerprint over DER bytes**, signs with SHA-256 and an RFC
+3161 timestamp, refuses to overwrite an existing signature, requires Windows to
+report `Valid` from that exact certificate, and emits a JSON receipt with the
+post-signing byte count and SHA-256 of every file. It never reads or exports the
+private key.
+
+Order matters because the integrity manifest hashes installed files:
+
+1. Build the unsigned bundle and updater.
+2. Sign `dist\CAUnpacker\CAUnpacker.exe`, `dist\CAUnpacker\CAUnpackerUpdater.exe`
+   and `dist\CAUnpackerUpdater.exe` with
+   `powershell -File scripts\sign_windows_artifacts.ps1 -CertificateSha256 <64-hex> -Paths <files...>`.
+3. Run `scripts\build_manifest.py` over `dist\CAUnpacker` (or sign the manifest with
+   the provisioned Ed25519 key once that trust anchor is pinned).
+4. Build the installer.
+5. Sign `dist\CAUnpacker-Setup.exe` with the same helper and `-OutputReceipt`.
+6. Use the receipt's post-signing SHA-256 and byte count in the acceptance record
+   and release dashboard — never an unsigned candidate checksum.
+
+A throwaway self-signed test certificate is refused unless Windows trusts its chain,
+so the helper cannot quietly accept an unapproved publisher on a real machine.
+
 ## 3. What is deliberately not required
 
 - No certificate for the desktop app's own code page or the support assistant.
