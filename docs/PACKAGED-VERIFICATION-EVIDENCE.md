@@ -1,11 +1,11 @@
 # Packaged Windows end-to-end verification — 15 December 2026
 
 Scope: **unsigned candidate** built on this Windows machine from the security
-changes on `darshan-branch` (commits `30322db`, `8d7bf74`, `7bb235e`, on base
-`a3fd2d4`). This is candidate verification, not a signed-release or production
-approval. Authenticode signing, trusted publisher pinning, a clean-VM
-upgrade/rollback and a fresh build from the final merged commit remain
-outstanding.
+changes on `darshan-branch` (initial run: commits `30322db`, `8d7bf74`,
+`7bb235e`, on base `a3fd2d4`; the current final-HEAD re-verification at
+`4eb982c` is recorded below). This is candidate verification, not a
+signed-release or production approval. Authenticode signing, trusted publisher
+pinning and a clean-VM upgrade/rollback remain outstanding.
 
 ## Artifact
 
@@ -46,12 +46,40 @@ mode against synthetic documents in a disposable library, then uninstalled:
 | Uninstall | exit `0`; installed test copy removed |
 | Smoke run duration | 30.77 s; total verification 322.94 s; exit `0` |
 
+## Final-HEAD candidate re-verification — 15 December 2026
+
+A second unsigned candidate was built from the current public branch HEAD
+`4eb982cef6d4a67e31e35fafea130f4d5c403f2d` (which includes the security
+commits, the merged roadmap commits and the reproducible-build inputs). Build
+environment: Python 3.13.17, PyInstaller 6.22.3, Inno Setup 6.7.4,
+`PYTHONHASHSEED=0`, and `SOURCE_DATE_EPOCH` taken from the commit time. Every
+recipe hash in `dist/CAUnpacker-Build-Receipt.json` matched the repository.
+
+| Measure | Value |
+|---|---|
+| Installer | `dist/CAUnpacker-Setup.exe` |
+| Installer bytes | `192,681,834` |
+| Installer SHA-256 | `00e3f3f29b3d6a98af44c6e0939326af08acd21b1af215f693d1efc2fb9f2154` |
+| Bundle `CAUnpacker.exe` bytes / SHA-256 | `20,069,060` / `50851877e30bfe160430f54c8d56b262c9b05304132dcfacdfc097b95788e704` |
+| Integrity manifest | 2,830 mandatory files, unsigned/unprovisioned (`manifest_ok_unsigned`), `key_id=unprovisioned` |
+| Authenticode | `NotSigned` for installer, desktop exe and updater helper; trust lists empty |
+| Disposable install | exit `0` (54.73 s) |
+| Packaged smoke | frozen build, 13 rows through packaged `--parse-worker`, encrypted import/catalogue, pack, reconciliation, preview, encrypted snapshot, 37-file backup/restore, rotated-key recovery, uninstall exit `0`; smoke 31.83 s; total verification 145.5 s |
+
+Reproducibility note: the earlier reproducible-build note in
+`docs/WINDOWS-RELEASE-READINESS.md` recorded a byte-identical installer from a
+different checkout path (`3eb8…`); the candidate here is from this checkout and
+was verified by the security harness. This closes the earlier "candidate
+predates the merge" gap for the current HEAD, but it is still **unsigned** and
+must not be distributed. A signed candidate must be rebuilt/signed from the
+final reviewed commit using Ben's identities.
+
 ## Limits and follow-up
 
-1. The candidate was built before merging concurrent roadmap commits `b41a6c1`
-   into `b761c01`. The merge preserved both workstreams and the merged tree is
-   covered by the final test suite, but a **new candidate must be built from the
-   final reviewed commit** before release.
+1. The verified candidate now matches current HEAD `4eb982c`, including the
+   merged roadmap commits and reproducibility inputs. Any further commit
+   invalidates the artifact bytes and requires a fresh candidate; signing and
+   clean-VM acceptance remain outstanding.
 2. No release signing key or Authenticode certificate was provisioned; the
    installer is unsigned and the manifest is unprovisioned. Signed install,
    wrong-publisher refusal, clean Windows VM and upgrade/rollback checks remain

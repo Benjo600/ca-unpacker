@@ -2,6 +2,8 @@
 
 Status: **requirements only.** No certificate or key was created, downloaded or
 purchased by this session. Nothing in this document authorises a purchase.
+See also the complete release-gate checklist in
+`docs/BEN-RELEASE-GATES-ACTION-LIST.md`.
 
 ANTARDOC needs two separate signing identities. They protect different things
 and must not be confused.

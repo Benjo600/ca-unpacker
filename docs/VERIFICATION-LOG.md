@@ -177,3 +177,34 @@ and export warnings/protection (E-07).
 - Reporting mechanism verified live: the 10:45 IST scheduled report generated
   and delivered with a SHA-256 record in `DELIVERY-LOG.jsonl`; remaining slots
   are active with verified next-run times.
+
+## Resumed session — final public-HEAD verification (15 December 2026)
+
+- Inspected the repository/tracker: local `darshan-branch` was fast-forwarded
+  from `abaecb2` to `4eb982c` (remote reproducibility commit), preserving all
+  unrelated/colleague files; no work was overwritten and `main` was untouched.
+- Targeted security/packaging/integrity tests on `4eb982c`: **145 passed**;
+  updater/release-readiness tests: **37 passed, 1 skipped**; all 31 desktop UI
+  Node test files passed; `pip-audit -r requirements.txt --strict`: **no known
+  vulnerabilities found**; secret-shape scan matched none and the shipped JWT
+  claim is `anon`.
+- Fresh unsigned candidate rebuilt from `4eb982c` with Python 3.13.17,
+  PyInstaller 6.22.3, Inno Setup 6.7.4 and deterministic build inputs:
+  installer `192,681,834` bytes, SHA-256
+  `00e3f3f29b3d6a98af44c6e0939326af08acd21b1af215f693d1efc2fb9f2154`;
+  build-receipt recipe hashes match the repository. Disposable install exit 0;
+  2,830 manifest files checked as `manifest_ok_unsigned`; packaged
+  parser-worker parsed 13 rows; encrypted import/catalogue, pack,
+  reconciliation, preview, encrypted snapshot, 37-file backup/restore,
+  rotated-key recovery and uninstall all passed (total 145.5 s).
+- Release-gate state verified directly: `Get-AuthenticodeSignature` reports
+  `NotSigned` for installer, desktop executable and updater helper;
+  `TRUSTED_PUBLISHER_CERTIFICATES` and `TRUSTED_MANIFEST_KEYS` are empty;
+  manifest `key_id=unprovisioned`. Exact Ben dependency list is in
+  `docs/BEN-RELEASE-GATES-ACTION-LIST.md`.
+- Full Python suite on final public HEAD `4eb982c`: **2091 passed, 0 failed,
+  10 skipped, 259 subtests passed** (13m56s).
+- Side-by-side disposition of all S-01..S-09 and E-01..E-10 findings is in
+  `docs/SECURITY-PROGRAMME-COMPLETION-2026-12-15.md`; remaining gates are
+  external (Ben identities/visual/second-account/clean-VM/staging), not missing
+  automated code.
