@@ -48,3 +48,24 @@ enabled** and the real queue has not been run unattended.
 - Unattended execution is therefore NOT enabled. The next activation must be
   watched, with exactly one startup wrapper, before the queue is left alone.
 
+
+## Watched activation test, 15 Dec 2026 - FAILED, fixed, not retried
+
+Two disposable runs were attempted. Both started two supervisors and two stub
+agents on one task. The second run completed the task once (commit b0140dd on a
+disposable remote) but duplicated agents, so it is a failure by the one-task
+rule. All processes were stopped: wrapper 2492, supervisors 2044 and 1808.
+Evidence kept outside the repository under the temporary folder
+dup-evidence-20261215-083021.
+
+Root cause: after an exclusive create, the winner writes its PID a moment
+later; a loser reading the empty file treated it as dead, unlinked the winner's
+lock and created its own. Two wrappers (one left from the earlier failed test)
+widened that window.
+
+Fix: a fresh empty lock is now treated as held and never stolen, with a two
+second read retry and a 60-second staleness rule. A regression test covers the
+fresh-empty-lock case; eight supervisor tests pass.
+
+The Startup entry was removed until a watched attempt is approved.
+

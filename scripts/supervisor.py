@@ -223,26 +223,55 @@ class Supervisor:
         self.save_state(state)
         return ok
 
+    def _lock_content(self, lock: Path) -> int:
+        for _ in range(20):
+            try:
+                text = lock.read_text(encoding="utf-8").strip()
+            except OSError:
+                return 0
+            if text:
+                try:
+                    return int(text)
+                except ValueError:
+                    return 0
+            time.sleep(0.1)
+        return 0
+
     def loop(self) -> int:
         lock = self.state_path.with_suffix(".lock")
-        try:
-            fd = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
-        except FileExistsError:
+        acquired = False
+        for _ in range(2):
             try:
-                other = int(lock.read_text(encoding="utf-8").strip() or 0)
-            except (OSError, ValueError):
-                other = 0
-            if other and _alive(other):
-                print("another supervisor is running; nothing started")
-                return 2
-            try:
-                lock.unlink()
                 fd = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+                os.write(fd, str(os.getpid()).encode("ascii"))
+                os.close(fd)
+                acquired = True
+                break
+            except FileExistsError:
+                other = self._lock_content(lock)
+                if other and _alive(other):
+                    print("another supervisor is running; nothing started")
+                    return 2
+                try:
+                    age = time.time() - lock.stat().st_mtime
+                except OSError:
+                    age = 0
+                if not other and age < 60:
+                    # A lock that is still being written must never be stolen:
+                    # that race is what allowed two supervisors and two agents.
+                    print("a supervisor lock is being created; nothing started")
+                    return 2
+                try:
+                    lock.unlink()
+                except OSError:
+                    print("another supervisor started first; nothing started")
+                    return 2
             except OSError:
-                print("another supervisor started first; nothing started")
+                print("could not create the supervisor lock")
                 return 2
-        os.write(fd, str(os.getpid()).encode("ascii"))
-        os.close(fd)
+        if not acquired:
+            print("another supervisor started first; nothing started")
+            return 2
         try:
             while True:
                 queue = self.queue()

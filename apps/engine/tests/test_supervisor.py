@@ -136,6 +136,13 @@ class SupervisorTests(unittest.TestCase):
         log = (self.repo / "queue.log").read_text(encoding="utf-8")
         self.assertIn("branch_refused", log)
 
+    def test_a_fresh_empty_lock_is_treated_as_held(self) -> None:
+        lock = self.state.with_suffix(".lock")
+        lock.write_text("", encoding="utf-8")
+        result = self._run(self._commit_stub())
+        self.assertEqual(result.returncode, 2)
+        self.assertNotEqual(self._queue_data()["pending"][0]["status"], "done")
+
     def test_a_corrupt_queue_is_set_aside_not_crashed(self) -> None:
         self.queue.write_text("{not json", encoding="utf-8")
         result = self._run(self._commit_stub())
