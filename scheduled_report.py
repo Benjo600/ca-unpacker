@@ -79,11 +79,16 @@ def completed_tasks() -> str:
         if isinstance(item, dict) and item.get("status") == "done"
     ]
     rows = []
+    seen = set()
     for item in [*completed, *pending]:
         if not isinstance(item, dict):
             continue
         label = item.get("task") or item.get("summary") or item.get("id") or "task"
         commit = str(item.get("commit") or "").strip()
+        key = (commit, label)
+        if key in seen:
+            continue
+        seen.add(key)
         rows.append(f"- `{commit}` {label}" if commit else f"- {label}")
     if not rows:
         return "No cybersecurity task record is available in docs/TASK-QUEUE.json."

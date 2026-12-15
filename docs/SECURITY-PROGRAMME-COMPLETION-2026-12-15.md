@@ -26,9 +26,10 @@ separately and are not marked complete.
 
 ## 2. Verification performed
 
-- Full Python suite on the merged security tree: recorded in
-  `docs/VERIFICATION-LOG.md`; previous security-tree run **2077 passed, 0
-  failed, 10 skipped, 259 subtests**.
+- Full Python suite on the merged security tree (`b761c01`): **2088 passed, 0
+  failed, 10 skipped, 259 subtests passed** (15m22s); previous security-tree
+  run before the concurrent roadmap merge was **2077 passed, 0 failed, 10
+  skipped, 259 subtests**.
 - All 31 desktop UI Node test files passed, including the new export-notice
   test.
 - `pip-audit -r requirements.txt --strict`: no known vulnerabilities found.

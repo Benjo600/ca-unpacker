@@ -160,6 +160,20 @@ and export warnings/protection (E-07).
 
 ## Phase 6 final security verification checkpoint
 
-- Pending final merged-tree full suite completion; all automated security areas
-  above are covered by targeted tests and the packaged smoke. Human/hosted/signing
-  gates remain as listed in `docs/TASK-QUEUE.json`.
+- Final full Python suite on the merged security tree (`b761c01`): **2088
+  passed, 0 failed, 10 skipped, 259 subtests passed** (15m22s). The earlier
+  security-tree run before merging concurrent roadmap commits `b41a6c1` was
+  **2077 passed, 0 failed, 10 skipped, 259 subtests**.
+- All 31 desktop UI Node test files passed, including the new export-notice
+  test; packaged installer candidate verification passed (install, manifest,
+  8,943 files, packaged parser worker, encrypted import+catalogue, pack,
+  reconciliation, preview, encrypted snapshot, backup, recovery-key restore,
+  backup restore, uninstall). Targeted merged-tree tests: **52 passed**; final
+  scheduled-report test rerun after a duplicate-label display fix: **11 passed**.
+- `pip-audit -r requirements.txt --strict`: no known vulnerabilities found.
+- Human, signing, clean-VM and hosted-staging gates remain outstanding exactly
+  as listed in `docs/TASK-QUEUE.json` and
+  `docs/SECURITY-PROGRAMME-COMPLETION-2026-12-15.md`.
+- Reporting mechanism verified live: the 10:45 IST scheduled report generated
+  and delivered with a SHA-256 record in `DELIVERY-LOG.jsonl`; remaining slots
+  are active with verified next-run times.

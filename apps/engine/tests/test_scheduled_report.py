@@ -116,6 +116,24 @@ class ScheduledReportTests(unittest.TestCase):
         self.assertEqual(scheduled_report.SLOTS["late"], (15, 45))
         self.assertEqual(scheduled_report.SLOTS["final"], (1, 0))
 
+    def test_completed_task_list_does_not_repeat_the_same_commit_and_label(self) -> None:
+        original = scheduled_report.REPO
+        try:
+            scheduled_report.REPO = self.dir
+            docs = self.dir / "docs"
+            docs.mkdir()
+            (docs / "TASK-QUEUE.json").write_text(
+                json.dumps({
+                    "completed": [{"commit": "abc123", "summary": "one task"}],
+                    "pending": [{"status": "done", "commit": "abc123", "task": "one task"}],
+                }),
+                encoding="utf-8",
+            )
+            text = scheduled_report.completed_tasks()
+        finally:
+            scheduled_report.REPO = original
+        self.assertEqual(text.count("one task"), 1)
+
     def test_report_contains_required_security_sections(self) -> None:
         original = scheduled_report.REPO
         try:
