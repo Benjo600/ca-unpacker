@@ -331,9 +331,22 @@ def create_backup(db_path: Path, from_version: int, to_version: int) -> Path:
 
     source_uri = db_path.resolve().as_uri() + "?mode=ro"
     try:
-        with closing(sqlite3.connect(source_uri, uri=True)) as source:
-            with closing(sqlite3.connect(candidate)) as destination:
-                source.backup(destination)
+        from apps.engine import catalogue
+
+        if catalogue.is_encrypted_database(db_path):
+            import sqlcipher3  # type: ignore
+
+            _key_id, key_hex = catalogue.resolve_key_for_database(db_path)
+            quoted = catalogue.quote_key(key_hex)
+            with closing(sqlcipher3.connect(source_uri, uri=True)) as source:
+                source.execute(f'PRAGMA key = "{quoted}"')
+                with closing(sqlcipher3.connect(str(candidate))) as destination:
+                    destination.execute(f'PRAGMA key = "{quoted}"')
+                    source.backup(destination)
+        else:
+            with closing(sqlite3.connect(source_uri, uri=True)) as source:
+                with closing(sqlite3.connect(candidate)) as destination:
+                    source.backup(destination)
     except BaseException:
         candidate.unlink(missing_ok=True)
         raise

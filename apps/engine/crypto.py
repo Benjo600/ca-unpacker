@@ -75,10 +75,20 @@ def _save_raw(data: dict) -> None:
     os.replace(temp, path)
 
 
-def keyring() -> dict:
-    """Load the keyring, creating a first key on a fresh library."""
+def keyring(*, create: bool = True) -> dict:
+    """Load the keyring, creating a first key on a fresh library.
+
+    ``create=False`` is for opening an already-encrypted library: a missing
+    keyring must refuse instead of creating an unrelated key that cannot open
+    the existing ciphertext.
+    """
     data = _load_raw()
     if data is None:
+        if not create:
+            raise CryptoError(
+                "The local keyring is missing on this PC. "
+                "Restore the matching recovery key to open the encrypted library."
+            )
         key_id = "k1"
         data = {
             "version": 1,
