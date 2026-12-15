@@ -117,3 +117,49 @@ and export warnings/protection (E-07).
   subtests passed** (10m11s). All 30 UI node test files pass.
 - Still outstanding: a real second Windows account recovery run and Ben's
   visual confirmation of the Recovery key screen.
+
+## Phase 5 completion — catalogue encryption and export notice
+
+- Commit `30322db` (catalogue) and `8d7bf74` (export notice), integrated with
+  concurrent roadmap commits in `b761c01`.
+- Targeted: **90 passed** across export notice, catalogue encryption, import
+  encryption, encrypted previews, fresh-profile recovery, recovery key/bridge,
+  packaged verification, release security contracts, recon export/workflows and
+  scheduled reporting. All 31 UI node test files passed.
+- Export notice tests: 6 engine (one through the real pack pipeline), 3 bridge,
+  1 UI script. Catalogue readiness tests: 4 engine (encrypted SQLCipher
+  create/read/reconcile/export, backup/restore + recovery key, unreadable-key
+  refusal, plaintext migration + rotation + encrypted schema backup + cleanup).
+- Packaging exposed and this work fixed an import-encryption defect:
+  classification had run on the already-encrypted library copy, so PDF/XML types
+  became unknown when encryption was enabled. `dump.py` now classifies a
+  short-lived decrypted copy in private staging; `test_import_encryption.py`
+  asserts the detected kind/outcome and purchase output.
+- Full suite on the security tree before the concurrent remote merge: **2077
+  passed, 0 failed, 10 skipped, 259 subtests** (12m49s).
+- `pip-audit -r requirements.txt --strict`: **no known vulnerabilities found**.
+- Dependency note: `pip check` reports pre-existing pillow `13.0.0` version
+  conflicts from docling packages in the dev environment; no security advisory
+  was reported by pip-audit.
+
+## Packaged Windows installer verification — 15 December 2026
+
+- Unsigned candidate `0.11.0`: installer `372,917,753` bytes, SHA-256
+  `d1bcf06d8daae3f3c324b5fc71d702be6f1c50d7e64d82f834f493b1c4d17bbd`;
+  `CAUnpacker.exe` SHA-256
+  `34558efaa6c908a6fdcca6ee045f8876888d2cbcc2759f698aa8351e1b02a291`.
+- `scripts/verify_packaged_app.py --installer ...`: install exit 0; 8,943
+  installed files checked as `manifest_ok_unsigned`; packaged `--parse-worker`
+  parsed encrypted documents; encrypted catalogue, pack, reconciliation,
+  preview, encrypted snapshot, backup/restore and recovery-key restore all
+  passed; uninstall exit 0 and test copy removed.
+- Not claimed: signed release approval, Authenticode/wrong-publisher checks,
+  clean-VM upgrade/rollback, Python 3.13 candidate, or final-commit package
+  (candidate predates merge `b761c01`). See
+  `docs/PACKAGED-VERIFICATION-EVIDENCE.md`.
+
+## Phase 6 final security verification checkpoint
+
+- Pending final merged-tree full suite completion; all automated security areas
+  above are covered by targeted tests and the packaged smoke. Human/hosted/signing
+  gates remain as listed in `docs/TASK-QUEUE.json`.

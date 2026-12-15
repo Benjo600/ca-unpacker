@@ -1,19 +1,20 @@
 {
   "programme": "ANTARDOC cybersecurity",
   "branch": "darshan-branch",
-  "last_verified_commit": "b185983",
-  "main_commit_at_checkpoint": "34aedc1",
+  "last_verified_commit": "b761c01",
+  "main_commit_at_checkpoint": "0f69103",
   "outstanding_risks": [
     "Release signing key (Ed25519 manifest key) and Authenticode publisher certificate are not provisioned; signed installer/release remains unverified (needs Ben).",
+    "The verified unsigned installer candidate was built from security commits 30322db, 8d7bf74 and 7bb235e before merging concurrent roadmap commits b41a6c1; a signed release candidate must be rebuilt and verified from the final reviewed commit.",
     "Hosted Supabase edge functions, RLS cross-tenant isolation, admin MFA and auth settings have not been verified against staging (needs Ben).",
     "Browser sign-in handoff still needs state-bound authorization-code + PKCE on the hosted auth page (needs Ben).",
     "Two Windows accounts sharing one Windows profile are not a filesystem tenant boundary; documented residual risk.",
-    "Packaged build and signed release checks remain outstanding until completed in this programme."
+    "Exports remain plaintext by design; the one-time notice warns the user but does not encrypt Excel/PDF deliverables."
   ],
   "human_validation_required": [
     "Real second Windows account recovery run using a copied library and recovery key file, separate from the automated disposable profile-copy test.",
-    "Ben's visual confirmation of the Recovery key screen in the Windows app.",
-    "Signed installer / clean Windows VM acceptance, update and rollback checks once signing identity is provisioned.",
+    "Ben's visual confirmation of the Recovery key screen and the new export notice in the Windows app.",
+    "Signed installer / clean Windows VM acceptance, update and rollback checks once signing identity is provisioned; rebuild from the final reviewed commit.",
     "Hosted staging checks for support tickets, tenant isolation and password-reset flow."
   ],
   "rules": [
@@ -78,6 +79,26 @@
       "phase": 5,
       "commit": "f73fa52",
       "summary": "400-document batch measurement"
+    },
+    {
+      "phase": 5,
+      "commit": "30322db",
+      "summary": "SQLCipher catalogue encryption, recovery and migration readiness"
+    },
+    {
+      "phase": 5,
+      "commit": "8d7bf74",
+      "summary": "one-time plaintext export notice"
+    },
+    {
+      "phase": 6,
+      "commit": "7bb235e",
+      "summary": "packaged installer and parser-worker end-to-end verification"
+    },
+    {
+      "phase": 6,
+      "commit": "b761c01",
+      "summary": "integrated concurrent roadmap commits without touching roadmap work"
     }
   ],
   "pending": [
@@ -116,22 +137,57 @@
     {
       "id": "packaged-e2e",
       "task": "Packaged installer and parser-worker end-to-end verification",
-      "status": "pending"
+      "status": "done",
+      "commit": "7bb235e",
+      "pushed": true,
+      "verified": {
+        "full_suite": "2077 passed, 0 failed, 10 skipped, 259 subtests on the security tree before the concurrent remote merge",
+        "candidate": "unsigned test candidate, app version 0.11.0, built locally with Python 3.11 and PyInstaller 6.22.3; Python 3.13 CI build not run",
+        "installer_sha256": "d1bcf06d8daae3f3c324b5fc71d702be6f1c50d7e64d82f834f493b1c4d17bbd",
+        "installer_bytes": 372917753,
+        "install_check": "silent install into a disposable temp folder succeeded; 8,943 manifest files checked as manifest_ok_unsigned; parser-worker, encrypted import, encrypted catalogue, preview, pack, reconciliation, encrypted snapshot, backup, recovery-key restore and backup restore all passed; uninstall exited 0 and removed the test copy",
+        "scope": "unsigned candidate on this Windows machine; Authenticode, clean VM upgrade/rollback and signed release acceptance remain outstanding; candidate predates concurrent roadmap merge b41a6c1"
+      },
+      "implementation_commits": [
+        "7bb235e"
+      ]
     },
     {
       "id": "export-warnings",
       "task": "Export warnings and protection",
-      "status": "pending"
+      "status": "done",
+      "commit": "8d7bf74",
+      "pushed": true,
+      "verified": {
+        "full_suite": "2077 passed, 0 failed, 10 skipped, 259 subtests on the security tree before the concurrent remote merge",
+        "new_tests": "6 engine, 3 bridge, 1 UI script",
+        "ui_node_files": 31,
+        "scope": "one-time explicit acknowledgement per profile when a pack/report is written outside the library; exports remain plaintext by design, no encrypted-export claim"
+      },
+      "implementation_commits": [
+        "8d7bf74"
+      ]
     },
     {
       "id": "catalogue-readiness",
       "task": "Live catalogue/library encryption readiness",
-      "status": "pending"
+      "status": "done",
+      "commit": "30322db",
+      "pushed": true,
+      "verified": {
+        "full_suite": "2077 passed, 0 failed, 10 skipped, 259 subtests on the security tree before the concurrent remote merge",
+        "new_tests": 4,
+        "scope": "SQLCipher runtime open/create/migrate/reconcile/export/backup/restore/recovery-key test coverage on disposable libraries; opt-in via CA_UNPACKER_ENCRYPT_CATALOGUE and migration command; no real customer library migrated"
+      },
+      "implementation_commits": [
+        "30322db"
+      ]
     },
     {
       "id": "phase6",
       "task": "Phase 6 final security verification",
-      "status": "pending"
+      "status": "in_progress",
+      "started_at": "2026-12-15T05:10:00Z"
     }
   ]
 }

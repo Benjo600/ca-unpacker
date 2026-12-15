@@ -212,8 +212,8 @@ are verified.
 | E-06 | Fixed (module) | `apps/engine/backup.py`: encrypted, segmented backup of the library with a SHA-256 manifest; `verify_backup` checks every hash; `restore_backup` refuses unsafe paths, wrong sizes, hash mismatches and a non-empty destination unless overwrite is explicit. No UI button yet. |
 | E-08 | Fixed | Logout clears all held document passwords. |
 | E-09 | Fixed | Previews and crops older than the snapshot-retention window are pruned at startup. |
-| E-01 | **Partially addressed — live documents and catalogue are still not encrypted** | Encrypted backups and key management are in place, but imported documents and the SQLite catalogue remain plaintext at rest. Encrypting them needs a migration across storage, parse, preview and reconciliation paths; doing that without a verified migration risks the data the instruction says must not be lost. Explicitly **not** claimed as done. |
-| E-07 | **Not implemented** | Export warning/protection is a product decision and was not changed in this pass. |
+| E-01 | **Implemented as opt-in readiness; real library not migrated** | Encrypted documents (`CA_UNPACKER_ENCRYPT_IMPORTS=1`) and the SQLCipher catalogue (`CA_UNPACKER_ENCRYPT_CATALOGUE=1`, or `scripts/migrate_library.py`) now have runtime support across import, parse, preview, snapshots, reconciliation, export, backup/restore and recovery-key restore. Tests use disposable libraries only. Existing plaintext libraries still open unchanged; no real customer library was migrated. |
+| E-07 | **Implemented as warning and guidance** | The first pack/report written outside the library sets a pending notice; Settings/profile acknowledgement is stored once and the window shows an explicit plaintext-export warning until acknowledged. Exports remain plaintext by design; no password-protected export is claimed. |
 | E-04, E-05, E-10 | Documented | Non-Windows fallback, secure-erase limits, and salt rotation are recorded; no code change. |
 
 Key management delivered with E-06: AES-256 keys in a DPAPI-wrapped keyring,
@@ -227,4 +227,29 @@ over an unreadable keyring. A same-library restore merges keys so rotation is no
 undone; a different library is refused until the user confirms the replacement.
 Covered by 10 engine, 9 bridge and 1 UI tests; a real second Windows profile run
 is still outstanding.
+
+## 5. Completion update — 15 December 2026
+
+- **E-07 export notice:** `apps/engine/export_notice.py`, bridge methods
+  `get_export_notice` / `acknowledge_export_notice`, the desktop dialog and
+  `apps/ui/export-notice.js`. The notice is recorded only for writes outside the
+  library, remains pending across restarts, and is stored without file names or
+  client data. Evidence: 6 engine tests (one through the real pack pipeline),
+  3 bridge tests and 1 UI script test; `2077 passed, 0 failed, 10 skipped, 259
+  subtests` on the security tree before the concurrent remote merge; all 31 UI
+  node files passed. Exports stay plaintext; the notice says so plainly.
+- **E-01 catalogue and document encryption readiness:** `apps/engine/catalogue.py`
+  opens SQLCipher databases with the existing DPAPI keyring, tries rotated keys
+  and records the catalogue key id; `db.py` detects plaintext versus encrypted
+  files; `migrations.py` creates encrypted schema backups; `vault_migrate.py`
+  migrates plaintext catalogues only after verifying row counts/digests, keeps
+  `.premaintenance`, moves plaintext WAL sidecars and records the key id; the
+  migration CLI holds the single-writer library lock. Evidence: 4 tests in
+  `test_catalogue_encryption.py` cover encrypted create/read/reconcile/export,
+  backup/restore and recovery-key restore, key refusal without replacement, and
+  plaintext migration plus rotation and cleanup. The packaged installer smoke
+  also proves encrypted import, encrypted catalogue, pack, reconciliation,
+  snapshot, backup and recovery in one run. Still not done: migrating the real
+  customer library (requires explicit approval) and enabling the opt-in flags
+  for production rollout.
 
