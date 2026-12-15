@@ -36,3 +36,29 @@ The virtual test does not prove that the app can process 500,000 documents or
 remain responsive while a native parser is stalled. A half-million-document
 library needs indexed and paginated views, durable resumable queueing, and
 isolated parser workers tested on the target Windows hardware.
+
+## Measured real Windows nested-folder run — 2026-12-15
+
+Executed on this Windows machine (Microsoft Windows 11 Home Single Language,
+build 26300, 64-bit; AMD Ryzen 5 5600H, 6 cores / 12 logical processors, 7.3 GB
+RAM) from the source checkout on commit `a3fd2d4`, with the real filesystem and
+the opt-in command:
+
+```powershell
+$env:CA_UNPACKER_RUN_BOUNDED_INTAKE = '1'
+python -m pytest -q -s apps/engine/tests/test_bulk_resilience.py
+```
+
+Result: **11 passed in 576.37 s**. The real nested-folder test created 400
+distinct tiny synthetic bank statements in four nested folders and ran normal
+intake, copy verification, parsing and pack generation: **268.65 s for 400
+files**, all 400 stored and processed with 400 local usage. Dropping the same
+folder again took **144.10 s** and reported 400 duplicates, kept their valid
+output pack and **0 additional usage**. Adding a physical 401st file made the
+whole selection fail before writes (the existing pack and its summary digest
+were unchanged and usage stayed at 400); importing that file separately then
+added exactly one record and one usage unit (401 total). This is a synthetic
+document benchmark on one Windows workstation, not packaged-installer timing,
+throughput for large real PDFs, hosted billing or a 500,000-document import.
+The separate virtual half-million-entry rejection check passed in the same
+run.
