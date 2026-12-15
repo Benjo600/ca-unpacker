@@ -32,7 +32,7 @@ from typing import Any, Iterable, Mapping, Sequence
 
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.styles.cell_style import StyleArray
-from openpyxl.utils import get_column_letter
+from openpyxl.utils import get_column_letter, quote_sheetname
 from openpyxl.worksheet.hyperlink import Hyperlink
 from openpyxl.worksheet.properties import PageSetupProperties
 
@@ -656,7 +656,7 @@ def cover_index(
     row = cover_heading(sheet, row, heading)
     for name, description, count in entries:
         cell = put(sheet, row, 1, name, LINK_FONT)
-        cell.hyperlink = Hyperlink(ref=cell.coordinate, location=f"'{name}'!A1")
+        cell.hyperlink = Hyperlink(ref=cell.coordinate, location=f"{quote_sheetname(name)}!A1")
         detail = (
             f"{plural(count, 'row')} · {description}" if count is not None else description
         )

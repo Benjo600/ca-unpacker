@@ -7,6 +7,7 @@ from pathlib import Path
 
 import pytest
 from openpyxl import load_workbook
+from openpyxl.utils import quote_sheetname
 
 from apps.engine.clients import create_client
 from apps.engine.db import reset_engine
@@ -108,6 +109,74 @@ def test_real_bank_workbook_records_source_digest_and_compact_parser_range(works
         "'Transactions'!A2", None, "Bank parser row",
         file_id, hashlib.sha256(source.read_bytes()).hexdigest(), f"1–{row_count}",
     )
+
+
+def test_same_name_statements_trace_to_distinct_transactions_after_rebuild(workspace):
+    from apps.engine.db import StoredFile, get_session
+
+    _export, original = workspace
+    source = original.with_name("HDFC_Firm's_Statement_Jul2026.pdf")
+    source.write_bytes(original.read_bytes())
+    another_folder = source.parent / "second-client-account"
+    another_folder.mkdir()
+    other = another_folder / source.name
+    # Keep the synthetic PDF stream length and cross-reference offsets intact.
+    other.write_bytes(source.read_bytes().replace(b"merchant", b"supplier")
+                      .replace(b"50100123456789", b"50100123456790"))
+    third_folder = source.parent / "third-client-account"
+    third_folder.mkdir()
+    case_variant = third_folder / source.name.lower()
+    case_variant.write_bytes(source.read_bytes().replace(b"merchant", b"contract")
+                             .replace(b"50100123456789", b"50100123456791"))
+    labels_by_digest = {
+        hashlib.sha256(source.read_bytes()).hexdigest(): "UPI merchant",
+        hashlib.sha256(other.read_bytes()).hexdigest(): "UPI supplier",
+        hashlib.sha256(case_variant.read_bytes()).hexdigest(): "UPI contract",
+    }
+    assert len(labels_by_digest) == 3
+
+    pid = create_period(create_client("Synthetic bank accounts")["id"], "Jul 2026")["id"]
+    sources = (source, other, case_variant)
+    ingest_paths(start_job(pid)["id"], [str(path) for path in sources])
+    with get_session() as session:
+        files = session.query(StoredFile).filter_by(period_id=pid).all()
+        assert len(files) == 3
+        assert sorted(item.original_name for item in files) == sorted(path.name for path in sources)
+        catalog = {item.content_sha256: item.id for item in files}
+    assert set(catalog) == set(labels_by_digest)
+    assert len(set(catalog.values())) == 3
+
+    def published_evidence():
+        book = load_workbook(open_pack_path(pid, "bank"))
+        try:
+            seen = {}
+            for row in book["Evidence Sources"].iter_rows(min_row=2):
+                link = row[0].hyperlink
+                assert link is not None and link.target is None
+                title, cell = link.location.rsplit("!", 1)
+                title = title[1:-1].replace("''", "'")
+                assert title not in seen
+                assert cell == "A2"
+                sheet = book[title]
+                assert labels_by_digest[row[3].value] in sheet["B2"].value
+                assert row[1].value == "Bank parser row"
+                assert row[2].value == catalog[row[3].value]
+                assert row[4].value == f"1–{sheet.max_row - 1}"
+                seen[title] = (row[2].value, row[3].value)
+            assert set(seen.values()) == {(file_id, digest) for digest, file_id in catalog.items()}
+            cover = book["Balance Check"]
+            assert {cover.cell(number, 3).value for number in range(5, 8)} == set(seen)
+            assert {cell.hyperlink.location for cell in cover["A"] if cell.hyperlink} >= {
+                f"{quote_sheetname(name)}!A1" for name in seen
+            }
+            assert all(str(path) not in str(list(book["Evidence Sources"].values)) for path in sources)
+            return seen
+        finally:
+            book.close()
+
+    before = published_evidence()
+    parse_period(pid)
+    assert published_evidence() == before
 
 
 def test_evidence_continues_on_a_new_sheet_without_renaming_an_existing_sheet(monkeypatch):
