@@ -209,13 +209,13 @@ are verified.
 |---|---|---|
 | E-02 | Fixed | Sandbox work folder moved into app-private staging (`parse` purpose); the password is sealed with Windows DPAPI before it is written and opened only inside the worker. A crash leaves no readable password. |
 | E-03 | Fixed | OCR row re-read uses private staging instead of the system temp folder. |
-| E-06 | Fixed (module) | `apps/engine/backup.py`: encrypted, segmented backup of the library with a SHA-256 manifest; `verify_backup` checks every hash; `restore_backup` refuses unsafe paths, wrong sizes, hash mismatches and a non-empty destination unless overwrite is explicit. No UI button yet. |
+| E-06 | Fixed (module) | `apps/engine/backup.py`: encrypted, segmented backup of the library with a SHA-256 manifest; `verify_backup` checks every hash; `restore_backup` validates every path, size, hash and destination conflict before writing any file and refuses unsafe paths, wrong sizes, hash mismatches and a non-empty destination unless overwrite is explicit. No UI button yet. |
 | E-08 | Fixed | Logout clears all held document passwords. |
 | E-09 | Fixed | Previews and crops older than the snapshot-retention window are pruned at startup. |
 | E-01 | **Implemented as opt-in readiness; real library not migrated** | Encrypted documents (`CA_UNPACKER_ENCRYPT_IMPORTS=1`) and the SQLCipher catalogue (`CA_UNPACKER_ENCRYPT_CATALOGUE=1`, or `scripts/migrate_library.py`) now have runtime support across import, parse, preview, snapshots, reconciliation, export, backup/restore and recovery-key restore. Tests use disposable libraries only. Existing plaintext libraries still open unchanged; no real customer library was migrated. |
 | E-07 | **Implemented as warning and guidance** | The first pack/report written outside the library sets a pending notice; Settings/profile acknowledgement is stored once and the window shows an explicit plaintext-export warning until acknowledged. Exports remain plaintext by design; no password-protected export is claimed. |
 | E-04 | **Fixed** | Persisting secrets/tokens without Windows DPAPI now refuses with a clear error; old ciphertext can still be read for compatibility. Tested by `test_non_windows_refuses_to_persist_secrets`. |
-| E-05 | **Fixed (best effort)** | Library wipe overwrites ordinary regular files with zeroes and fsync before deletion, skipping linked/unreadable paths; SSD/COW limits remain documented. Tested by `test_wipe_overwrites_regular_files_before_deleting_the_folder`. |
+| E-05 | **Fixed (best effort)** | Library wipe and client/period/file/output deletions overwrite ordinary regular files with zeroes and fsync before deletion, skipping linked/unreadable paths; SSD/COW limits remain documented. Tested by `test_wipe_overwrites_regular_files_before_deleting_the_folder` and `test_secure_delete_tree_overwrites_regular_files_before_deleting`. |
 | E-10 | Documented | On Windows DPAPI is the token key; legacy `auth_salt` rotation signs users out and remains a documented process control. |
 
 Key management delivered with E-06: AES-256 keys in a DPAPI-wrapped keyring,
@@ -257,11 +257,21 @@ is still outstanding.
 - **Recovery edge hardening (15 December 2026):** opening the Recovery key
   status on a copied encrypted library with a *missing* keyring no longer
   creates a fresh unrelated keyring; it reports the keyring missing so the user
-  is routed to restore the matching recovery file. Tested in
+  is routed to restore the matching recovery file. Detection now also covers a
+  library whose only encrypted data is an encrypted snapshot. Tested in
   `test_recovery_key.py`.
 - **E-04/E-05 hardening (15 December 2026):** non-Windows secret persistence now
   refuses instead of using the salt-beside-ciphertext fallback; library wipe
   overwrites regular files before deletion with documented SSD/COW limits.
   Resume/startup warning logs now record only the exception type, not messages
   or customer paths.
+- **Final independent audit hardening (15 December 2026, `fc92a9b`):** stale
+  private-staging cleanup now includes abandoned `parse` folders; encrypted
+  backup restore validates every entry before writing anything; encrypted
+  snapshot-only libraries with a missing keyring are detected instead of
+  creating an unrelated keyring; client/period/file/output deletions use
+  best-effort zero-overwrite helpers; failed-removal logging records only the
+  exception type. Full suite on `fc92a9b`: **2103 passed, 0 failed, 10 skipped,
+  259 subtests**; targeted changed-area: **92 passed, 1 skipped**; new unsigned
+  candidate SHA-256 `81e45dd9…` installed, verified and uninstalled.
 

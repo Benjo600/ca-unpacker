@@ -101,12 +101,37 @@ there is no previous signed release or trusted publisher certificate. The
 reinstall-over-existing check above verifies the installer replacement path,
 not a signed-version upgrade or publisher withdrawal test.
 
+## Final independent audit candidate — commit `fc92a9b` (15 December 2026)
+
+The final independent audit fixes (`fc92a9b`: parse staging stale cleanup,
+validate-first backup restore, snapshot-only recovery detection, secure
+unlink/tree helpers for deletions and removal log privacy) were built and
+verified end to end. This supersedes the `6fdf42a` candidate above.
+
+| Measure | Value |
+|---|---|
+| Source commit | `fc92a9be972bf773fcaa96dd8389b8fe9ad078fc` |
+| Build environment | Python 3.13.17, PyInstaller 6.22.3, Inno Setup 6.7.4, `PYTHONHASHSEED=0`, commit `SOURCE_DATE_EPOCH=1797321105` |
+| Installer bytes | `192,722,772` |
+| Installer SHA-256 | `81e45dd9f458048839765f31fbf18f59f686b2cf5486471d0fa20d8742123a1c` |
+| Bundle `CAUnpacker.exe` bytes / SHA-256 | `20,073,111` / `bab188f5bb15ae17234b165f8be0e48cdc715b5309e199e4fa356fde504044c6` |
+| Integrity manifest | 2,830 mandatory files, unsigned/unprovisioned (`manifest_ok_unsigned`, key id `unprovisioned`) |
+| Build receipt | every recipe hash matched the repository; Python 3.13.17; Inno compiler fingerprint `f02fa0e5…` matched |
+| Authenticode | `NotSigned` for installer, desktop exe and updater helper; both trust maps empty |
+| Disposable install | exit `0` (46.06 s) |
+| Packaged smoke | exit `0`; 13 rows via packaged parser worker; encrypted import + SQLCipher catalogue; pack/reconciliation/preview; encrypted snapshot; 37-file backup/restore; rotated-key recovery and re-parse; no staging leftovers (28.72 s harness verification; total 124.7 s) |
+| Normal launch | installed executable launched with a disposable profile; process stayed alive with a visible window titled `CA Unpacker`; no diagnostics or native-crash log written |
+| Uninstall | exit `0`; installed test copy removed |
+
+Signed **version upgrade** and **rollback** remain untestable without a
+previous signed release and trusted publisher certificate, exactly as above.
+
 ## Limits and follow-up
 
-1. The verified candidate now matches final hardening code commit `6fdf42a`
-   (the earlier `4eb982c` candidate is superseded). Any further code commit
-   invalidates the artifact bytes and requires a fresh candidate; signing and
-   clean-VM acceptance remain outstanding.
+1. The verified candidate now matches final audited code commit `fc92a9b`
+   (the `6fdf42a` and `4eb982c` candidates are superseded). Any further code
+   commit invalidates the artifact bytes and requires a fresh candidate;
+   signing and clean-VM acceptance remain outstanding.
 2. No release signing key or Authenticode certificate was provisioned; the
    installer is unsigned and the manifest is unprovisioned. Signed install,
    wrong-publisher refusal, clean Windows VM and upgrade/rollback checks remain

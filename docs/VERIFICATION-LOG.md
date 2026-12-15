@@ -244,3 +244,59 @@ and export warnings/protection (E-07).
   externally validated (no signed clean-VM/second-account/staging run) and
   **not approved for release** (Hold). Exact Ben dependencies remain in
   `docs/BEN-RELEASE-GATES-ACTION-LIST.md`.
+
+## Final independent security audit — commit `fc92a9b` (15 December 2026)
+
+- Fetched remote `darshan-branch` and started from verified checkpoint `151140b`
+  with colleague/untracked files preserved; `main` untouched.
+- Reviewed all recorded S-01..S-09 and E-01..E-10 findings and rechecked
+  encryption, SQLCipher migration, recovery-key restore, key rotation,
+  encrypted backup/restore, integrity verification, parser isolation, DPAPI
+  login-secret storage, export notices and temporary-file handling.
+- New internally actionable findings fixed in `fc92a9b`:
+  - **A-01:** stale private-staging cleanup pattern omitted `parse` folders;
+    expired dead-PID `parse` folders are now removed while active/foreign
+    folders stay and links are not followed (`test_privacy_staging.py`).
+  - **A-02:** backup restore now validates every path, size, hash and
+    destination conflict before writing any file; a bad later entry leaves the
+    destination untouched (`test_crypto_backup.py`).
+  - **A-03:** recovery missing-keyring detection now also recognises encrypted
+    snapshot-only libraries from `format.json` markers (`test_recovery_key.py`).
+  - **A-04:** client/period deletion, individual file removal, stale output
+    pruning and empty-pack cleanup now use best-effort zero-overwrite
+    `secure_unlink`/`secure_delete_tree` helpers with symlink/reparse skipping
+    (`test_wipe.py` and existing removal/client/period tests).
+  - **A-05:** failed period-rebuild warning logs only the exception type, not
+    exception text or customer paths.
+- Full Python suite on `fc92a9b`: **2103 passed, 0 failed, 10 skipped, 259
+  subtests passed** (11m44s).
+- Targeted changed-area tests on `fc92a9b`: **92 passed, 1 skipped** (79.28s)
+  across privacy staging, crypto backup, recovery key, wipe, file removal,
+  stage 9/10 gate, pack integrity, parse sandbox, vault migration, catalogue
+  encryption and fresh-profile recovery. All 31 UI Node test files passed.
+- `pip-audit -r requirements.txt --strict` and
+  `pip-audit -r requirements-build.txt --strict`: **no known vulnerabilities
+  found**. Secret-shape scan matched none; committed tree has no service-role
+  or private-key shape; shipped JWT role is `anon`.
+- Unsigned candidate rebuilt from `fc92a9b` with Python 3.13.17, PyInstaller
+  6.22.3, Inno Setup 6.7.4, `PYTHONHASHSEED=0`, `SOURCE_DATE_EPOCH=1797321105`:
+  installer `192,722,772` bytes, SHA-256
+  `81e45dd9f458048839765f31fbf18f59f686b2cf5486471d0fa20d8742123a1c`;
+  `CAUnpacker.exe` `20,073,111` bytes, SHA-256
+  `bab188f5bb15ae17234b165f8be0e48cdc715b5309e199e4fa356fde504044c6`.
+  Build receipt recipe hashes all matched; manifest 2,830 files, key id
+  `unprovisioned`; Authenticode `NotSigned` for installer, desktop exe and
+  updater; both trust maps empty.
+- Disposable install/verify/uninstall: harness exit `0` in 124.7s; install exit
+  `0` (46.06s); packaged smoke exit `0` (28.72s) with 13 rows through packaged
+  parser worker, encrypted import + SQLCipher catalogue, pack, reconciliation,
+  preview, encrypted snapshot, 37-file backup/restore, rotated-key recovery,
+  no staging leftovers; uninstall exit `0` and test copy removed. Separate
+  normal-launch check: process stayed alive with visible window `CA Unpacker`,
+  no diagnostics or native-crash log written, uninstall exit `0`.
+- Final audit report: `docs/FINAL-SECURITY-AUDIT-2026-12-15.md`. Per-candidate
+  release acceptance checklist: `docs/RELEASE-ACCEPTANCE-CHECKLIST.md`.
+  Release classification unchanged: **code complete and internally verified;
+  not externally validated; not approved for release (Hold)**. External gates
+  remain signing identities, signed clean-VM upgrade/rollback, Ben visual
+  review, real second Windows account recovery and hosted staging/PKCE.

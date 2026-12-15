@@ -15,7 +15,7 @@ separately and are not marked complete.
 | Dimension | Status |
 |---|---|
 | Code complete for cybersecurity scope | **Yes** — all internally actionable findings are implemented with tests |
-| Internally verified | **Yes** — full suite 2100 passed, 0 failed, 10 skipped, 259 subtests; 31 UI test files; targeted security tests; pip-audit clean; package install/reinstall/launch/encrypted workflow/uninstall verified on this Windows machine |
+| Internally verified | **Yes** — final independent audit pass on `fc92a9b`: full suite 2103 passed, 0 failed, 10 skipped, 259 subtests; targeted changed-area 92 passed, 1 skipped; 31 UI test files; pip-audit clean; unsigned package install/reinstall/launch/encrypted workflow/uninstall verified on this Windows machine |
 | Externally validated | **No** — no signed installer run on a clean VM, no genuine second Windows account run, no hosted staging verification |
 | Approved for release | **No (Hold)** — signing identities and Ben's required approvals/gates remain outstanding; current artifact is unsigned and unprovisioned |
 
@@ -28,10 +28,10 @@ separately and are not marked complete.
 | 3 | Parser process isolation | Implemented for resilience, not a tenant boundary | `parse_worker.py`, `parse_sandbox.py`, `frozen_entry.py`; per-document child, time/memory/result caps, private staging, whitelisted environment, packaged re-exec `--parse-worker`. Verified inside the installed candidate; `docs/PARSER-ISOLATION-REVIEW.md`. Child still runs as the same Windows user. |
 | 4 | API and database security | Implemented in source; hosted execution unverified | Capped 64 KB request bodies, fixed admin error text, local identifier validation, RLS/authz contracts; `docs/API-DATA-SECURITY.md`; 7 local adversarial + 15 contract/authorization tests. Hosted Supabase staging with two disposable accounts is still required. |
 | 5 | Encryption and data protection | Implemented as opt-in readiness; real library not migrated | Encrypted documents, previews, snapshots, backups, key rotation and recovery-key flow; E-02/E-03/E-06/E-08/E-09 fixed; `docs/ENCRYPTION-DATA-PROTECTION-AUDIT.md`. New: SQLCipher catalogue runtime/migration (`catalogue.py`, `db.py`, `migrations.py`, `vault_migrate.py`) and import-classification fix; `test_catalogue_encryption.py` (4), `test_vault_migration.py` (10), `test_fresh_profile_recovery.py` (2). No real customer library migrated. |
-| 6 | Recovery-key and fresh Windows profile recovery | Implemented; automated disposable copy passes; real second account/visual check outstanding | `recovery_key.py`, Settings screen (`recovery.js`), 10 engine + 9 bridge + 1 UI tests; automated fresh-profile copy proves unreadable DPAPI key refused/replaced by recovery file, rotated keys restored, document/snapshot/backup opened. Ben's visual review and a real second Windows account remain human gates. |
-| 7 | Packaged Windows installer and parser-worker verification | Unsigned candidate from final hardening commit verified end to end; signed release gates open | `scripts/verify_packaged_app.py`, `packaged_smoke.py`, `docs/PACKAGED-VERIFICATION-EVIDENCE.md`. Current unsigned 0.11.0 candidate built from `6fdf42a` with Python 3.13.17/PyInstaller 6.22.3/Inno 6.7.4: 2,830 manifest files, install/reinstall, packaged worker parse, encrypted import+catalogue, pack, reconciliation, preview, encrypted snapshot, backup/restore, recovery, normal launch and uninstall passed. Authenticode/signing, wrong-publisher refusal, signed upgrade/rollback and clean-VM acceptance remain outstanding. |
+| 6 | Recovery-key and fresh Windows profile recovery | Implemented; automated disposable copy passes; real second account/visual check outstanding | `recovery_key.py`, Settings screen (`recovery.js`), 10 engine + 9 bridge + 1 UI tests; automated fresh-profile copy proves unreadable DPAPI key refused/replaced by recovery file, rotated keys restored, document/snapshot/backup opened. Missing-keyring detection also covers encrypted-snapshot-only libraries. Ben's visual review and a real second Windows account remain human gates. |
+| 7 | Packaged Windows installer and parser-worker verification | Unsigned candidate from final audited commit verified end to end; signed release gates open | `scripts/verify_packaged_app.py`, `packaged_smoke.py`, `docs/PACKAGED-VERIFICATION-EVIDENCE.md`. Current unsigned 0.11.0 candidate built from `fc92a9b` with Python 3.13.17/PyInstaller 6.22.3/Inno 6.7.4: 2,830 manifest files, install/reinstall, packaged worker parse, encrypted import+catalogue, pack, reconciliation, preview, encrypted snapshot, backup/restore, recovery, normal launch and uninstall passed. Authenticode/signing, wrong-publisher refusal, signed upgrade/rollback and clean-VM acceptance remain outstanding. |
 | 8 | Export warnings and catalogue encryption readiness | Implemented; exports stay plaintext; visual notice check outstanding | `export_notice.py`, bridge methods, `apps/ui/export-notice.js`; one-time pending acknowledgement per profile on first external pack/report, no client data stored; 6 engine + 3 bridge + 1 UI script tests. Catalogue readiness above. Export password protection is not promised. |
-| 9 | Final security verification | Automated verification recorded; human gates explicit | This file, `docs/VERIFICATION-LOG.md`, `docs/TASK-QUEUE.json`; full suite and packaged candidate results recorded there. Outstanding gates are deliberately not marked done. |
+| 9 | Final security verification | Automated verification recorded; human gates explicit | This file, `docs/FINAL-SECURITY-AUDIT-2026-12-15.md`, `docs/RELEASE-ACCEPTANCE-CHECKLIST.md`, `docs/VERIFICATION-LOG.md`, `docs/TASK-QUEUE.json`; full suite and packaged candidate results recorded there. Outstanding gates are deliberately not marked done. |
 
 ## 2. Verification performed
 
@@ -67,6 +67,22 @@ separately and are not marked complete.
   wipe attempts zero-overwrite of regular files before removal; no new
   network/exfiltration path was added and all packaged test profiles were
   disposable.
+- **Final independent audit pass on code commit `fc92a9b` (15 December 2026):**
+  full Python suite **2103 passed, 0 failed, 10 skipped, 259 subtests passed**
+  (11m44s); targeted changed-area tests **92 passed, 1 skipped** (79.28s); all
+  31 desktop UI Node test files passed; `pip-audit -r requirements.txt
+  --strict` and `pip-audit -r requirements-build.txt --strict` both found no
+  known vulnerabilities; secret-shape scan matched none (JWT role `anon`).
+  New audit fixes: stale cleanup now covers abandoned `parse` staging folders;
+  encrypted backup restore validates every entry before writing anything;
+  recovery status detects missing keyring from encrypted-snapshot-only
+  libraries; client/period/file/output deletions use best-effort zero-overwrite
+  helpers; failed-removal logging records only exception type. Regression tests
+  added/updated for these behaviours. Unsigned candidate rebuilt from `fc92a9b`:
+  installer `192,722,772` bytes, SHA-256
+  `81e45dd9f458048839765f31fbf18f59f686b2cf5486471d0fa20d8742123a1c`;
+  build-receipt recipe hashes match; install, packaged smoke, normal launched
+  window (visible `CA Unpacker`, no diagnostics log) and uninstall all passed.
 - No real customer library, profile or production service was touched.
 
 ## 3. Outstanding genuine gates (not hidden)
@@ -110,13 +126,18 @@ Exact inputs and actions Ben must supply for every gate are listed in
 | E-02 parser password in temp | Fixed | Private staging + DPAPI-sealed request; tests prove no plaintext password/crash leftovers. |
 | E-03 OCR temp | Fixed | Private staging cleanup and tests. |
 | E-04 non-Windows token fallback | Fixed | Persisting secrets now requires Windows DPAPI and refuses elsewhere; legacy ciphertext remains readable. |
-| E-05 secure erase | Fixed (best effort) | Library wipe overwrites regular files with zeroes + fsync before deletion; SSD/COW/snapshot limits documented, rely on BitLocker/device disposal. |
-| E-06 backup/restore | Fixed (module) | Encrypted verified backup/restore tests; no UI button; fresh-profile restoration proven. |
+| E-05 secure erase | Fixed (best effort) | Library wipe plus client/period/file/output deletions overwrite regular files with zeroes + fsync before deletion and skip links; SSD/COW/snapshot limits documented, rely on BitLocker/device disposal. |
+| E-06 backup/restore | Fixed (module) | Encrypted verified backup/restore tests; restore validates every path/size/hash/conflict before writing any file; no UI button; fresh-profile restoration proven. |
 | E-07 export protection | Warning implemented; exports remain plaintext | One-time acknowledgement per profile; password-protected exports not promised (product decision). |
 | E-08 in-memory passwords | Fixed | Logout clears held passwords; redaction tests. |
 | E-09 preview cache age | Fixed | Old previews/crops pruned at startup using retention setting. |
 | E-10 auth salt rotation | Documented residual | On Windows DPAPI is the token key; salt rotation signs users out and remains a documented process control. |
-| Recovery missing-keyring edge | Fixed | Opening Recovery status on an encrypted library with no key file refuses instead of creating an unrelated keyring; recovery file restore replaces it. |
+| Recovery missing-keyring edge | Fixed | Opening Recovery status on an encrypted library with no key file refuses instead of creating an unrelated keyring; detection covers encrypted catalogue, documents and snapshot-only libraries; recovery file restore replaces it. |
+| A-01 parse staging stale cleanup | Fixed | `parse` purpose added to managed stale-directory pattern; expired dead-PID parse folders removed, active/foreign folders kept, links not followed; `test_privacy_staging.py`. |
+| A-02 restore partial-write | Fixed | Backup restore validates all entries before writing; a bad later entry leaves destination untouched; `test_crypto_backup.py`. |
+| A-03 snapshot-only recovery detection | Fixed | Encrypted snapshot marker now treated as encrypted library data when keyring is missing; `test_recovery_key.py`. |
+| A-04 deletion overwrite coverage | Fixed (best effort) | `secure_unlink`/`secure_delete_tree` used for client/period/file/output deletion; regular files zero-overwritten before removal; `test_wipe.py`. |
+| A-05 removal failure log privacy | Fixed | Failed period rebuild warning logs only exception type, not exception text/paths. |
 
 ## 5. Rollback notes
 

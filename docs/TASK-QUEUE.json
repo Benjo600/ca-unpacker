@@ -1,11 +1,11 @@
 {
   "programme": "ANTARDOC cybersecurity",
   "branch": "darshan-branch",
-  "last_verified_commit": "6fdf42a",
+  "last_verified_commit": "fc92a9b",
   "main_commit_at_checkpoint": "0f69103",
   "outstanding_risks": [
     "Release signing key (Ed25519 manifest key) and Authenticode publisher certificate are not provisioned; signed installer/release remains unverified (needs Ben).",
-    "The current unsigned candidate from final hardening code commit 6fdf42a was verified only on this Windows machine; Authenticode signing, wrong-publisher refusal, signed-version upgrade/rollback, clean-VM acceptance, release metadata signing and independent signing-chain validation remain outstanding.",
+    "The current unsigned candidate from final audited code commit fc92a9b was verified only on this Windows machine; Authenticode signing, wrong-publisher refusal, signed-version upgrade/rollback, clean-VM acceptance, release metadata signing and independent signing-chain validation remain outstanding.",
     "Hosted Supabase edge functions, RLS cross-tenant isolation, admin MFA and auth settings have not been verified against staging (needs Ben).",
     "Browser sign-in handoff still needs state-bound authorization-code + PKCE on the hosted auth page (needs Ben).",
     "Two Windows accounts sharing one Windows profile are not a filesystem tenant boundary; documented residual risk.",
@@ -110,6 +110,11 @@
       "phase": 6,
       "commit": "6fdf42a",
       "summary": "runtime integrity rechecks, secure wipe, DPAPI-only secret persistence, missing-keyring recovery guard and log privacy hardening"
+    },
+    {
+      "phase": 6,
+      "commit": "fc92a9b",
+      "summary": "final independent audit fixes: parse staging cleanup, validate-first backup restore, snapshot-only recovery detection, secure deletion coverage and removal log privacy"
     }
   ],
   "pending": [
@@ -213,7 +218,30 @@
         "resumed_final_head": "HEAD 4eb982c fast-forwarded preserving colleague work; 145 targeted security tests + 37 updater/release tests (1 skipped) + all 31 UI files passed; pip-audit clean; final-HEAD unsigned candidate 00e3f3f2… rebuilt with Python 3.13.17/PyInstaller 6.22.3/Inno 6.7.4 and installed/verified/uninstalled; Authenticode NotSigned and trust lists empty",
         "final_hardening_pass": "commit 6fdf42a: full suite 2100 passed, 0 failed, 10 skipped, 259 subtests (13m52s); targeted changed-area 158 passed; UI 31 files; pip-audit clean; unsigned candidate SHA-256 9b78e214… installed/reinstalled/launched/verified/uninstalled; runtime integrity rechecks and E-04/E-05/recovery/logging fixes tested",
         "release_classification": "code complete and internally verified; not externally validated; not approved for release (Hold)",
-        "outstanding": "signing identities, clean Windows VM signed acceptance, Ben visual checks, real second Windows account recovery and hosted staging remain human/hosted gates; exact checklist in docs/BEN-RELEASE-GATES-ACTION-LIST.md"
+        "outstanding": "signing identities, clean Windows VM signed acceptance, Ben visual checks, real second Windows account recovery and hosted staging remain human/hosted gates; exact checklist in docs/BEN-RELEASE-GATES-ACTION-LIST.md",
+        "final_independent_audit": "commit fc92a9b: full suite 2103 passed, 0 failed, 10 skipped, 259 subtests (11m44s); targeted changed-area 92 passed, 1 skipped; UI 31 files passed; pip-audit runtime+build clean; secret scan none (JWT anon); unsigned candidate 192,722,772 bytes SHA-256 81e45dd9... built with Python 3.13.17/PyInstaller 6.22.3/Inno 6.7.4, receipt recipe hashes match, manifest 2830 files unprovisioned, install/smoke/normal-launch/uninstall passed, Authenticode NotSigned and trust maps empty; report docs/FINAL-SECURITY-AUDIT-2026-12-15.md, checklist docs/RELEASE-ACCEPTANCE-CHECKLIST.md"
+      }
+    },
+    {
+      "id": "final-security-audit",
+      "task": "Final independent security audit and release acceptance checklist",
+      "status": "done",
+      "commit": "fc92a9b",
+      "pushed": true,
+      "verified": {
+        "full_suite": "2103 passed, 0 failed, 10 skipped, 259 subtests on fc92a9b (11m44s)",
+        "targeted": "92 passed, 1 skipped",
+        "ui_node_files": 31,
+        "dependency_audit": "pip-audit runtime and build requirements: no known vulnerabilities; secret-shape scan none; JWT role anon",
+        "installer_bytes": 192722772,
+        "installer_sha256": "81e45dd9f458048839765f31fbf18f59f686b2cf5486471d0fa20d8742123a1c",
+        "packaged": "install exit 0; packaged smoke exit 0; 13 rows packaged worker; encrypted import/catalogue/pack/reconciliation/preview/snapshot/backup/recovery; 2830 manifest files; normal launch visible CA Unpacker window with no diagnostics log; uninstall exit 0",
+        "authenticode": "NotSigned for installer, desktop exe and updater; trust maps empty; manifest key id unprovisioned",
+        "release_classification": "code complete and internally verified; not externally validated; not approved for release (Hold)",
+        "reports": [
+          "docs/FINAL-SECURITY-AUDIT-2026-12-15.md",
+          "docs/RELEASE-ACCEPTANCE-CHECKLIST.md"
+        ]
       }
     }
   ]

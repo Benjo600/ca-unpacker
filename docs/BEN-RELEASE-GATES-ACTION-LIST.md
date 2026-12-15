@@ -1,21 +1,23 @@
 # Ben release-gates action list — cybersecurity completion
 
 Checked on 15 December 2026 against `darshan-branch` code commit
-`6fdf42adbbbaccef6eadd90d722aced76cb1a775` (latest hardening pass). This lists every external gate
+`fc92a9be972bf773fcaa96dd8389b8fe9ad078fc` (final independent audit pass). This lists every external gate
 still blocking a signed release. None of these blocks are caused by missing
 application code; they need Ben's identity, machine, account or hosted access.
+The audit report is `docs/FINAL-SECURITY-AUDIT-2026-12-15.md`; the per-candidate
+acceptance record is `docs/RELEASE-ACCEPTANCE-CHECKLIST.md`.
 Do not send private keys, certificates, passwords or service-role keys in chat
 or commit them to the repository.
 
 ## Current local checkpoint (for reference)
 
-- Unsigned candidate `0.11.0`: `dist\CAUnpacker-Setup.exe`, `192,688,812`
+- Unsigned candidate `0.11.0`: `dist\CAUnpacker-Setup.exe`, `192,722,772`
   bytes, SHA-256
-  `9b78e2140ebaeb8bb9fb556640445457a809674c8e3542ed537e21639adca19d`.
-- Built locally from final hardening code commit `6fdf42a` with Python 3.13.17,
+  `81e45dd9f458048839765f31fbf18f59f686b2cf5486471d0fa20d8742123a1c`.
+- Built locally from final audited code commit `fc92a9b` with Python 3.13.17,
   PyInstaller 6.22.3, Inno Setup 6.7.4; build receipt recipe hashes match the
   repository; deterministic build inputs (`PYTHONHASHSEED=0`,
-  `SOURCE_DATE_EPOCH` from the commit) were set.
+  `SOURCE_DATE_EPOCH=1797321105`) were set.
 - Installed into a disposable folder and verified: **2,830** manifest files
   checked, install and reinstall/repair, normal launched window, packaged parser
   worker, encrypted import and SQLite catalogue, preview, pack, reconciliation,
