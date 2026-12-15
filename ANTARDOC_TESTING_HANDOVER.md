@@ -19,18 +19,18 @@ push → verify remote SHA → next cycle. The dataset test fails the suite if a
 question regresses or a citation names a missing file.
 
 <!-- LIVE-STATE:BEGIN -->
-**Live state — published 2026-12-15 17:12 IST**
+**Live state — published 2026-12-15 17:33 IST**
 
 | Measure | Value |
 |---|---:|
-| Documents graded through the app | **189,027** |
-| Passed | 188,683 |
-| Failed | **344** |
-| Shards graded | 1,869 |
-| Last completed shard | `shard-001868` |
-| Next shard | `shard-001869` |
-| Pending | 10,265 shards / 1,026,500 documents |
-| Coverage | 15.40% of shards |
+| Documents graded through the app | **190,227** |
+| Passed | 189,835 |
+| Failed | **392** |
+| Shards graded | 1,881 |
+| Last completed shard | `shard-001880` |
+| Next shard | `shard-001881` |
+| Pending | 10,253 shards / 1,025,300 documents |
+| Coverage | 15.50% of shards |
 | Unfolded result files | 0 |
 <!-- LIVE-STATE:END -->
 
