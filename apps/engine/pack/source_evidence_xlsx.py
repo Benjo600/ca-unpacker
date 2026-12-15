@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 
 from openpyxl.worksheet.hyperlink import Hyperlink
 
@@ -20,6 +20,8 @@ MAX_EVIDENCE_DATA_ROWS = 1_048_575
 def write_evidence_sheet(
     workbook,
     entries: Iterable[tuple[str, int, str, Mapping | None]],
+    *,
+    on_row_written: Callable[[int, str, int], None] | None = None,
 ) -> str:
     def new_sheet(page: int):
         title = EVIDENCE_SHEET if page == 1 else f"{EVIDENCE_SHEET} {page}"
@@ -85,6 +87,8 @@ def write_evidence_sheet(
         safe_name = sheet_name.replace("'", "''")
         link.hyperlink = Hyperlink(ref=link.coordinate, location=f"'{safe_name}'!A{workbook_row}")
         link.font = LINK_FONT
+        if on_row_written is not None:
+            on_row_written(workbook_row, sheet.title, row)
     sheet.auto_filter.ref = f"A1:E{sheet.max_row}"
     return first_title
 
