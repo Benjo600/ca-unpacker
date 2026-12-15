@@ -4,6 +4,7 @@ import PlanBadge from "../components/PlanBadge";
 import WindowsRelease from "../components/WindowsRelease";
 import { Alert } from "../components/ui";
 import { fetchAccountSnapshot, type AccountSnapshot } from "../lib/account";
+import { withAccountDeadline } from "../lib/accountDeadline";
 import { formatDate, formatFileLimit } from "../lib/admin";
 
 export function planExpiryNotice(paidThrough: string | null, now = new Date()): string | null {
@@ -30,19 +31,19 @@ export default function Dashboard() {
   const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
-    let disposed = false;
+    const lifetime = new AbortController();
     let pending = false;
     const refresh = async () => {
       if (pending || document.visibilityState === "hidden") return;
       pending = true;
       try {
-        const snapshot = await fetchAccountSnapshot();
-        if (!disposed) { setAccount(snapshot); setError(null); }
+        const snapshot = await withAccountDeadline(lifetime.signal, fetchAccountSnapshot);
+        if (!lifetime.signal.aborted) { setAccount(snapshot); setError(null); }
       } catch (err) {
-        if (!disposed) setError(err instanceof Error ? err.message : "Failed to load");
+        if (!lifetime.signal.aborted) setError(err instanceof Error ? err.message : "Failed to load");
       } finally {
         pending = false;
-        if (!disposed) setLoading(false);
+        if (!lifetime.signal.aborted) setLoading(false);
       }
     };
     void refresh();
@@ -50,7 +51,7 @@ export default function Dashboard() {
     document.addEventListener("visibilitychange", refresh);
     const timer = window.setInterval(refresh, 30_000);
     return () => {
-      disposed = true;
+      lifetime.abort();
       window.removeEventListener("focus", refresh);
       document.removeEventListener("visibilitychange", refresh);
       window.clearInterval(timer);

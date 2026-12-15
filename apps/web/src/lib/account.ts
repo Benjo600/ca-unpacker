@@ -37,12 +37,14 @@ function currentMonth(): string {
   return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}`;
 }
 
-export async function fetchAccountSnapshot(): Promise<AccountSnapshot> {
+export async function fetchAccountSnapshot(signal = new AbortController().signal): Promise<AccountSnapshot> {
+  signal.throwIfAborted();
   const {
     data: { user },
     error: userError,
   } = await supabase.auth.getUser();
 
+  signal.throwIfAborted();
   if (userError || !user) {
     throw new Error("Not signed in");
   }
@@ -51,8 +53,10 @@ export async function fetchAccountSnapshot(): Promise<AccountSnapshot> {
     .from("profiles")
     .select("id, org_id, email, role, last_active_at, created_at")
     .eq("id", user.id)
+    .abortSignal(signal)
     .maybeSingle();
 
+  signal.throwIfAborted();
   if (profileError) {
     throw new Error(profileError.message);
   }
@@ -64,8 +68,10 @@ export async function fetchAccountSnapshot(): Promise<AccountSnapshot> {
     .from("organizations")
     .select("id, name, plan, created_at, plan_paid_through")
     .eq("id", profile.org_id)
+    .abortSignal(signal)
     .maybeSingle();
 
+  signal.throwIfAborted();
   if (orgError) {
     throw new Error(orgError.message);
   }
@@ -77,8 +83,10 @@ export async function fetchAccountSnapshot(): Promise<AccountSnapshot> {
     .from("usage_monthly")
     .select("month, files_processed, clients_created, updated_at")
     .eq("org_id", profile.org_id)
-    .order("month", { ascending: false });
+    .order("month", { ascending: false })
+    .abortSignal(signal);
 
+  signal.throwIfAborted();
   if (usageError) {
     throw new Error(usageError.message);
   }
@@ -87,8 +95,10 @@ export async function fetchAccountSnapshot(): Promise<AccountSnapshot> {
     .from("devices")
     .select("id, label, app_version, last_seen_at, active")
     .eq("user_id", user.id)
-    .order("last_seen_at", { ascending: false });
+    .order("last_seen_at", { ascending: false })
+    .abortSignal(signal);
 
+  signal.throwIfAborted();
   if (deviceError) {
     throw new Error(deviceError.message);
   }
