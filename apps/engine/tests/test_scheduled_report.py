@@ -116,6 +116,26 @@ class ScheduledReportTests(unittest.TestCase):
         self.assertEqual(scheduled_report.SLOTS["late"], (15, 45))
         self.assertEqual(scheduled_report.SLOTS["final"], (1, 0))
 
+    def test_report_contains_required_security_sections(self) -> None:
+        original = scheduled_report.REPO
+        try:
+            scheduled_report.REPO = self.dir
+            written = scheduled_report.run("morning", self._at(10, 45), catch_up=False)
+        finally:
+            scheduled_report.REPO = original
+        text = written[0].read_text(encoding="utf-8")
+        for heading in (
+            "Completed security tasks",
+            "Current active task",
+            "Tests passed and failed",
+            "Commit and push verification",
+            "Outstanding security risks",
+            "Human or Windows validation still required",
+            "Next task and expected action",
+        ):
+            self.assertIn(f"## {heading}", text)
+        self.assertIn("No cybersecurity task record is available", text)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -1,8 +1,21 @@
 {
   "programme": "ANTARDOC cybersecurity",
   "branch": "darshan-branch",
-  "last_verified_commit": "f73fa52",
+  "last_verified_commit": "b185983",
   "main_commit_at_checkpoint": "34aedc1",
+  "outstanding_risks": [
+    "Release signing key (Ed25519 manifest key) and Authenticode publisher certificate are not provisioned; signed installer/release remains unverified (needs Ben).",
+    "Hosted Supabase edge functions, RLS cross-tenant isolation, admin MFA and auth settings have not been verified against staging (needs Ben).",
+    "Browser sign-in handoff still needs state-bound authorization-code + PKCE on the hosted auth page (needs Ben).",
+    "Two Windows accounts sharing one Windows profile are not a filesystem tenant boundary; documented residual risk.",
+    "Packaged build and signed release checks remain outstanding until completed in this programme."
+  ],
+  "human_validation_required": [
+    "Real second Windows account recovery run using a copied library and recovery key file, separate from the automated disposable profile-copy test.",
+    "Ben's visual confirmation of the Recovery key screen in the Windows app.",
+    "Signed installer / clean Windows VM acceptance, update and rollback checks once signing identity is provisioned.",
+    "Hosted staging checks for support tickets, tenant isolation and password-reset flow."
+  ],
   "rules": [
     "work only on darshan-branch",
     "never push to main",
