@@ -65,6 +65,7 @@ async function run() {
 
   const dom = { getElementById: (id) => elements[id], createElement: element };
   const calls = [];
+  let rejectStatus = false;
   let status = {
     ok: true,
     keyring_ok: true,
@@ -98,7 +99,7 @@ async function run() {
     path: "D:\\Backups\\CA Unpacker recovery key.carecovery",
   };
   const api = {
-    async get_recovery_status() { calls.push("status"); return status; },
+    async get_recovery_status() { calls.push("status"); if (rejectStatus) throw new Error("Bridge disconnected"); return status; },
     async export_recovery_key(passphrase) {
       calls.push(["export", passphrase]);
       return exportResult;
@@ -266,6 +267,21 @@ async function run() {
   await saveForm.fire("submit");
   assert.equal(saveStatus.textContent, "No file was saved.");
   assert.equal(saveError.hidden, true);
+
+  // A disconnected bridge must not leave a stale Save state available.
+  rejectStatus = true;
+  await bound.loadStatus();
+  assert.equal(elements["recovery-mode-save"].disabled, true);
+  assert.equal(restorePanel.hidden, false);
+  assert.equal(elements["recovery-save"].disabled, true);
+  const priorExports = calls.filter((call) => call[0] === "export").length;
+  passphrase.value = confirmPassphrase.value = "another passphrase";
+  await saveForm.fire("submit");
+  assert.equal(calls.filter((call) => call[0] === "export").length, priorExports);
+  rejectStatus = false;
+  await bound.loadStatus();
+  assert.equal(elements["recovery-mode-save"].disabled, false);
+  elements["recovery-mode-save"].fire("click");
 
   // A keyring that cannot be read here only offers the restore path.
   status = {

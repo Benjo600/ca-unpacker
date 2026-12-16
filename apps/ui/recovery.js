@@ -153,22 +153,27 @@
       settingsStatus.className = "mute-note recovery-status " + statusTone(status);
     }
 
+    function updateKeyringAvailability(usable) {
+      keyringUsable = usable;
+      const movedToRestore = !usable && mode === "save" && dialog.open;
+      if (movedToRestore) mode = "restore";
+      sync();
+      if (movedToRestore && !busy) fileInput.focus();
+    }
+
     async function loadStatus() {
       const version = ++statusVersion;
       try {
         const result = await getApi().get_recovery_status();
         if (version !== statusVersion) return null;
         renderStatus(result);
-        keyringUsable = Boolean(result && result.ok !== false && result.keyring_ok);
-        if (!keyringUsable && mode === "save" && dialog.open) {
-          mode = "restore";
-        }
-        sync();
+        updateKeyringAvailability(Boolean(result && result.ok !== false && result.keyring_ok));
         return result;
       } catch {
         if (version === statusVersion) {
           settingsStatus.textContent = "Recovery key status is unavailable.";
-          settingsStatus.className = "mute-note recovery-status";
+          settingsStatus.className = "mute-note recovery-status is-missing";
+          updateKeyringAvailability(false);
         }
         return null;
       }
@@ -188,7 +193,7 @@
       modeRestore.tabIndex = saving ? -1 : 0;
       passphrase.disabled = busy;
       confirmPassphrase.disabled = busy;
-      saveButton.disabled = busy;
+      saveButton.disabled = busy || !keyringUsable;
       fileInput.disabled = busy;
       browseButton.disabled = busy;
       restorePassphrase.disabled = busy;
@@ -290,7 +295,7 @@
 
     saveForm.addEventListener("submit", async (event) => {
       event.preventDefault();
-      if (busy) return;
+      if (busy || !keyringUsable || mode !== "save") return;
       showError(saveError);
       saveStatus.textContent = "";
       const value = passphrase.value;
