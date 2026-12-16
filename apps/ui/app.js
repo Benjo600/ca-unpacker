@@ -5127,11 +5127,11 @@ async function chooseZipImport(paths, api, periodId) {
   const options = dialog.querySelector(".zip-import-options");
   const groups = [];
   let rowsRendered = 0;
-  let accepted = false, done = false, filesListed = false;
+  let accepted = false, filesListed = false;
   const confirmed = new Promise(resolve => dialog.addEventListener("close", () => {
-    done = true;
     resolve(accepted);
   }, { once: true }));
+  const closed = confirmed.then(() => null);
   const selected = group => group.boxes.filter(box => box.checked).map(box => box.memberIndex);
   const refresh = () => {
     const count = groups.reduce((n, group) => n + selected(group).length, 0);
@@ -5147,8 +5147,16 @@ async function chooseZipImport(paths, api, periodId) {
   dialog.showModal();
   try {
     for (const path of zips) {
-      const result = await api.list_zip_import_members(path);
-      if (done || !viewingPeriod(periodId)) return null;
+      // Cancel releases the chooser even if the native ZIP scan is still
+      // finishing. Race also consumes any later rejection from the bridge.
+      let result;
+      try {
+        result = await Promise.race([api.list_zip_import_members(path), closed]);
+      } catch (error) {
+        if (!dialog.open || !viewingPeriod(periodId)) return null;
+        throw error;
+      }
+      if (!dialog.open || !viewingPeriod(periodId)) return null;
       if (!result?.ok) throw new Error(result?.error || "Could not list ZIP files.");
       const field = document.createElement("fieldset");
       const legend = document.createElement("legend");

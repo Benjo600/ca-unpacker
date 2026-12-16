@@ -38,7 +38,7 @@ function getHarness() {
     document: { createElement: tag => tag === "dialog" ? dialog : mockElement(), body: mockElement() },
   };
   runInNewContext(block + "\nthis.start = startDump;", context);
-  return { calls, dialog, cancel, submit, options, notices, start: context.start };
+  return { api, calls, dialog, cancel, submit, options, notices, start: context.start };
 }
 
 test("explicit ZIP shows source entries and submits only checked members", async () => {
@@ -75,4 +75,32 @@ test("the native file picker and File Explorer drop both call the same intake", 
   const drop = source.slice(source.indexOf("async function handleDumpDrop"), source.indexOf("const wipeModal"));
   assert.match(picker, /pick_files\(\)[\s\S]*startDump\(picked.paths, periodId\)/);
   assert.match(drop, /pathsFromDropEvent\(event\)[\s\S]*startDump\(paths, periodId\)/);
+});
+
+test("cancelling a pending ZIP scan immediately releases import and ignores a late bridge error", { timeout: 1000 }, async () => {
+  const h = getHarness();
+  let rejectScan;
+  h.api.list_zip_import_members = () => new Promise((_, reject) => { rejectScan = reject; });
+  const pending = h.start(["large.zip", "leftover.csv"]);
+  assert.equal(h.dialog.open, true);
+  h.cancel.listeners.click();
+  await pending;
+  assert.equal(h.calls.length, 0);
+  await h.start(["different.csv"]);
+  rejectScan(new Error("Late archive inspection failure"));
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(h.calls, [[33, ["different.csv"]]]);
+  assert.deepEqual(h.notices, [""]);
+});
+
+test("a bridge error arriving between dialog dismissal and its close event stays silent", async () => {
+  const h = getHarness();
+  let rejectScan;
+  h.api.list_zip_import_members = () => new Promise((_, reject) => { rejectScan = reject; });
+  const pending = h.start(["large.zip"]);
+  h.dialog.open = false;
+  rejectScan(new Error("Inspection failed while close event was queued"));
+  await pending;
+  assert.deepEqual(h.notices, []);
+  assert.deepEqual(h.calls, []);
 });
