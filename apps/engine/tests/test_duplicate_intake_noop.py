@@ -103,4 +103,3 @@ def test_duplicate_does_not_skip_needed_work(published, monkeypatch, change):
     after = pipeline.get_period_pack(period_id)
     assert _bank_path(after).exists()
     assert after["pack_export_id"] != before["pack_export_id"]
-
