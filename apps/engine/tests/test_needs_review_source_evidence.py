@@ -86,3 +86,26 @@ def test_unavailable_original_and_missing_legacy_digest_are_not_invented(library
         assert "local ID only" in evidence["B3"].value
         assert display["A3"].hyperlink.location == "'Evidence Sources'!A3"
         book.close()
+
+
+def test_review_links_round_trip_across_evidence_pages(library, monkeypatch):
+    from apps.engine.pack import source_evidence_xlsx
+    from apps.engine.pack.gstr_export_evidence import source_reference
+    from apps.engine.pack.table_xlsx import write_table
+
+    monkeypatch.setattr(source_evidence_xlsx, "MAX_EVIDENCE_DATA_ROWS", 2)
+    output = library / "Paged_Review.xlsx"
+    refs = [source_reference(91, "a" * 64, None), None, source_reference(92, "b" * 64, None)]
+    write_table(output, "Needs review", [{"file": "Same.pdf"}] * 3,
+                [("File", "file")], file_source_refs=refs)
+    with output.open("rb") as stream:
+        book = load_workbook(stream)
+        review = book["Needs review"]
+        assert review["A2"].hyperlink.location == "'Evidence Sources'!A2"
+        assert review["A3"].hyperlink is None
+        assert review["A4"].hyperlink.location == "'Evidence Sources 2'!A2"
+        later = book["Evidence Sources 2"]
+        assert (later["C2"].value, later["D2"].value) == (92, "b" * 64)
+        assert later["A2"].hyperlink.location == "'Needs review'!A4"
+        assert later["A2"].hyperlink.target is None
+        book.close()

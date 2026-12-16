@@ -133,18 +133,20 @@ def write_table(
         evidence = write_evidence_sheet(book, register_evidence_entries(data_sheet.title, len(rows), source_refs))
         entries.append((evidence, EVIDENCE_DESCRIPTION, None))
     elif file_source_refs is not None:
+        def link_review_row(view_row: int, evidence_title: str, evidence_row: int) -> None:
+            source = file_source_refs[view_row - 2]
+            file_id = source.get("workspace_file_id") if source else None
+            if type(file_id) is not int or file_id <= 0:
+                return
+            cell = data_sheet.cell(view_row, 1)
+            cell.hyperlink = Hyperlink(ref=cell.coordinate, location=f"'{evidence_title}'!A{evidence_row}")
+            cell.font = LINK_FONT
+
         evidence = write_evidence_sheet(book, (
             (data_sheet.title, view_row,
              "Stored source file" if source else "Unresolved — original not retained", source)
             for view_row, source in enumerate(file_source_refs, start=2)
-        ))
-        for view_row, source in enumerate(file_source_refs, start=2):
-            file_id = source.get("workspace_file_id") if source else None
-            if type(file_id) is not int or file_id <= 0:
-                continue
-            cell = data_sheet.cell(view_row, 1)
-            cell.hyperlink = Hyperlink(ref=cell.coordinate, location=f"'{evidence}'!A{view_row}")
-            cell.font = LINK_FONT
+        ), on_row_written=link_review_row)
         entries.append((evidence, "Local catalog IDs and recorded digests for review files.", len(rows)))
     _cover(
         cover,
