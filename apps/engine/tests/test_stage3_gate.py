@@ -4,6 +4,8 @@ import os
 import sys
 import tempfile
 import unittest
+from datetime import date
+from decimal import Decimal
 from pathlib import Path
 
 from openpyxl import load_workbook
@@ -119,6 +121,56 @@ class Stage3PackGateTests(unittest.TestCase):
                         found_page_ref = True
         self.assertTrue(found_source, "data sheet missing Source header")
         self.assertTrue(found_page_ref, "data sheet missing #p source page marker")
+
+    def test_sbi_pilot_import_exports_exact_totals_without_inventing_closing(self) -> None:
+        """Verify the fictional demo via normal intake and the published bank pack."""
+        from apps.engine.dump import ingest_paths, start_job
+        from apps.engine.pipeline import get_period_pack
+
+        source = Path(__file__).parent / "fixtures" / "01_SBI_style_small_25_transactions.pdf"
+        job = start_job(self.period["id"])
+        ingest_paths(job["id"], [str(source)])
+        pack = get_period_pack(self.period["id"])
+        self.assertIsNotNone(pack)
+        self.assertEqual(pack["balance_status"], "unverified")
+        self.assertEqual(pack["row_count"], 25)
+
+        output = next(item for item in pack["outputs"] if item["key"] == "bank")
+        workbook = load_workbook(output["path"], data_only=True)
+        self.addCleanup(workbook.close)
+        transactions = workbook["Transactions"]
+        headers, *rows = transactions.values
+        columns = {name: position for position, name in enumerate(headers)}
+
+        def values(column: str) -> list:
+            return [row[columns[column]] for row in rows]
+
+        self.assertEqual(len(rows), 25)
+        self.assertEqual({item.date() for item in values("Date")}, {
+            date(2026, 7, day) for day in range(1, 6)
+        })
+        self.assertEqual(set(values("Currency")), {"INR"})
+        self.assertEqual(values("Debit")[0], 2292.08)
+        self.assertEqual(values("Credit")[1], 8850.37)
+        self.assertAlmostEqual(values("Balance")[-1], 338008.16, places=2)
+        for column, count, total in (
+            ("Debit", 15, Decimal("51770.04")),
+            ("Credit", 10, Decimal("264778.20")),
+        ):
+            amounts = [Decimal(str(amount)) for amount in values(column) if amount is not None]
+            self.assertEqual(len(amounts), count)
+            self.assertTrue(all(amount > 0 for amount in amounts))
+            self.assertEqual(sum(amounts), total)
+        self.assertTrue(all(str(item).startswith(f"{source.name}#p") for item in values("Source")))
+        self.assertTrue(all("inferred" not in str(item).lower() for item in values("Flags")))
+
+        cover = workbook["Balance Check"]
+        cover_headers = [cell.value for cell in cover[4]]
+        cover_row = dict(zip(cover_headers, (cell.value for cell in cover[5])))
+        self.assertEqual(cover_row["Opening (inferred)"], 125000.00)
+        self.assertIsNone(cover_row["Stated close"])
+        self.assertAlmostEqual(cover_row["Computed close"], 338008.16, places=2)
+        self.assertEqual(cover_row["Result"], "COULD NOT VERIFY")
 
     def test_period_preview_has_date_amount_and_page(self) -> None:
         from apps.engine.pipeline import get_period_preview
