@@ -1,4 +1,5 @@
 import { supabase } from "./supabase";
+import { withReleaseCheckDeadline } from "./customerReleaseDeadline";
 
 export type PlanType = "starter" | "pro" | "suspended";
 
@@ -405,11 +406,15 @@ export interface ReleaseHealthSummary {
   versions: Array<{ version: string; devices: number }>;
 }
 
-export async function fetchReleaseHealth(signal?: AbortSignal): Promise<ReleaseHealthSummary> {
-  const res = await fetch(`${functionsBaseUrl()}/admin-release-health`, {
-    headers: await authHeaders(), signal, cache: "no-store",
+export async function fetchReleaseHealth(signal: AbortSignal): Promise<ReleaseHealthSummary> {
+  return withReleaseCheckDeadline(signal, async (requestSignal) => {
+    const headers = await authHeaders();
+    requestSignal.throwIfAborted();
+    const res = await fetch(`${functionsBaseUrl()}/admin-release-health`, {
+      headers, signal: requestSignal, cache: "no-store",
+    });
+    if (res.status === 403) throw new AdminForbiddenError();
+    if (!res.ok) throw new Error(await readErrorMessage(res) || "Could not load release adoption");
+    return (await res.json()) as ReleaseHealthSummary;
   });
-  if (res.status === 403) throw new AdminForbiddenError();
-  if (!res.ok) throw new Error(await readErrorMessage(res) || "Could not load release adoption");
-  return (await res.json()) as ReleaseHealthSummary;
 }

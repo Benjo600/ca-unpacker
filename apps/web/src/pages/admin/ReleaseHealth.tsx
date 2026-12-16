@@ -28,7 +28,7 @@ export default function ReleaseHealth() {
         <button type="button" className="btn" disabled={loading} onClick={() => setRefresh((n) => n + 1)}>Refresh adoption</button>
       </div>
       {loading && <p role="status" className="muted">Loading device check-ins…</p>}
-      {error && <p role="alert" className="error">Release adoption is unavailable. Release controls still work.</p>}
+      {error && <p role="alert" className="error">Release adoption is unavailable. Select Refresh adoption to try again. Release controls still work.</p>}
       {!loading && summary && (
         <>
           <p>Devices seen in the last {summary.window_days} days: <strong>{summary.recent_devices}</strong></p>
