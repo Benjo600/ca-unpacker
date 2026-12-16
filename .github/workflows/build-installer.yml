@@ -95,8 +95,12 @@ jobs:
           python -m PyInstaller --noconfirm --clean CAUnpackerUpdater.spec
           Copy-Item dist\CAUnpackerUpdater.exe dist\CAUnpacker\CAUnpackerUpdater.exe
 
-      - name: Write application integrity manifest
-        run: python scripts/build_manifest.py --root dist\CAUnpacker --version "$env:CI_VERSION"
+      - name: Write bundle integrity manifest for unsigned CI candidate
+        shell: pwsh
+        run: |
+          python scripts/build_manifest.py --root dist/CAUnpacker --version "$env:CI_VERSION"
+          if ($LASTEXITCODE -ne 0) { throw "Could not generate the bundle integrity manifest" }
+          if (-not (Test-Path dist/CAUnpacker/integrity/manifest.json -PathType Leaf)) { throw "Bundle integrity manifest missing" }
         env:
           CI_VERSION: ${{ steps.version.outputs.version }}
 
