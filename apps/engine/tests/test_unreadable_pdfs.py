@@ -83,4 +83,3 @@ def test_scan_with_readable_ocr_text_can_still_be_classified(tmp_path, monkeypat
     result = classify_path(source)
     assert result.kind == "bank"
     assert result.review_code is None
-
