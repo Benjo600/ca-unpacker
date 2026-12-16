@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import base64
+import hashlib
 import json
 import stat
 from contextlib import ExitStack
@@ -29,6 +30,7 @@ from apps.engine.outcomes import (
     has_incomplete_page_coverage,
     failed_file_outcome,
     image_review_outcome,
+    pdf_review_outcome,
     persist_file_outcome,
 )
 from apps.engine.parse_budget import BudgetExceeded, ParseCancelled, parsing_budget
@@ -518,8 +520,11 @@ def _parse_period_locked(period_id: int, job_id: int | None = None) -> dict | No
                     session.commit()
                     continue
             if kind == "unknown":
-                if stored.parse_reason_code in {"classification_failed", "parser_budget"}:
-                    continue  # Keep the file and the actionable diagnosis until its type is set.
+                if (
+                    stored.parse_reason_code in {"classification_failed", "parser_budget"}
+                    or pdf_review_outcome(stored.parse_reason_code) is not None
+                ):
+                    continue  # Preserve the actionable diagnosis until its type is set.
                 persist_file_outcome(
                     stored,
                     evaluate_file_outcome(
@@ -1241,6 +1246,9 @@ def _parse_period_locked(period_id: int, job_id: int | None = None) -> dict | No
             )
             evidence_review["source_signature"] = source_signature(files)
             evidence_review["profile_signature"] = profile_signature(client, period, resolved=resolved)
+            evidence_review["_duplicate_reuse_signature"] = _duplicate_reuse_signature(
+                session, period, client, files, recon_result is not None, cover=pack_identity
+            )
             checklist = (file_review or {}).get("checklist") or []
             evidence_review["expected_missing"] = [
                 str(item.get("label") or "")[:120] for item in checklist
@@ -1877,6 +1885,81 @@ def _profile_review_is_stale(summary: dict | None, client) -> bool:
     if isinstance(file_review, dict) and isinstance(file_review.get("profile"), dict):
         return _profile_rule_context(file_review["profile"]) != current
     return bool(summary.get("treatment"))
+
+
+def _duplicate_reuse_signature(session, period, client, files, has_recon, *, cover=None):
+    """Fingerprint cheap local signals that a duplicate re-drop must not ignore."""
+    sources = []
+    for row in files:
+        # Incomplete intake and locked/budget-limited documents are legitimate
+        # retry work even if the user picked exactly the same input bytes.
+        if (
+            row.processed_at is None or row.pending_copy_key
+            or row.parse_reason_code in {"interrupted_intake", "parser_budget", "password_required"}
+            or "password" in (row.classify_reason or "").lower()
+        ):
+            return None
+        if row.storage_key:
+            try:
+                info = resolve_storage_key(row.storage_key).lstat()
+                if (
+                    not stat.S_ISREG(info.st_mode)
+                    or getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
+                ):
+                    return None
+            except (OSError, ValueError):
+                return None
+            sources.append([row.id, info.st_size, info.st_mtime_ns, info.st_ctime_ns])
+    cover = cover or pack_cover_identity(client, period)
+    inputs = {
+        "sources": sources,
+        "cover": {key: cover.get(key) for key in ("firm", "client", "period")},
+        "decisions": decisions.load(session, period.id) if has_recon else None,
+    }
+    return hashlib.sha256(json.dumps(inputs, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+
+
+def duplicate_intake_has_current_pack(period_id: int) -> bool:
+    """Skip rebuild only when the existing publication proves it is current."""
+    lock = _pack_lock(period_id)
+    if not lock.acquire(blocking=False):
+        return False
+    try:
+        with get_session() as session:
+            period = session.get(Period, period_id)
+            if period is None:
+                return False
+            target = isolated_period_output_dir(period)
+            pack = _recover_period_output(session, period_id, target)
+            if pack is None or target is None:
+                return False
+            summary = _owned_summary(period, target / "pack_summary.json")
+            if summary is None or not _same_generation(pack, summary):
+                return False
+            report = load_report(period_id)
+            if report is None or report.blocked:
+                return False
+            outputs = summary.get("outputs")
+            if not isinstance(outputs, list) or not outputs or len(_pack_outputs(summary, target)) != len(outputs):
+                return False
+            if summary.get("bank_approval_version") != approval_version(decisions_for(period_id)):
+                return False
+            client = session.get(Client, period.client_id)
+            rows = session.query(StoredFile).filter_by(period_id=period_id).order_by(StoredFile.id).all()
+            if (
+                client is None or _profile_review_is_stale(summary, client)
+                or read_review(pack.review_evidence_json, rows, client=client, period=period) is None
+            ):
+                return False
+            saved = json.loads(pack.review_evidence_json).get("_duplicate_reuse_signature")
+            return bool(saved and saved == _duplicate_reuse_signature(
+                session, period, client, rows, summary.get("recon") is not None
+            ))
+    except (OSError, TypeError, ValueError):
+        # A legacy, unreadable, or incomplete pack uses the normal build path.
+        return False
+    finally:
+        lock.release()
 
 
 def get_period_pack(period_id: int) -> dict | None:

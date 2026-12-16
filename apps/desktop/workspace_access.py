@@ -12,7 +12,7 @@ from uuid import UUID
 
 import httpx
 
-from apps.engine import auth
+from apps.engine import auth, security_log
 from apps.engine.auth_config import SUPABASE_ANON_KEY, SUPABASE_URL
 from apps.engine.library import get_library_path
 from apps.engine.license import _require_cloud_auth
@@ -37,6 +37,8 @@ _SAFE = frozenset({
 _EMPTY_FILES = frozenset({
     "settings.json", "native-crash.log", "app-diagnostics.log", "app-diagnostics.log.1",
     "app.log", "app.log.1", "library.lock",
+    # Successful authentication can write its audit log before first binding.
+    security_log.LOG_NAME, f"{security_log.LOG_NAME}.1",
 })
 _verify_retry_after: dict[str, float] = {}
 

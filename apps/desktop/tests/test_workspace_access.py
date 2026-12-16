@@ -71,3 +71,21 @@ def test_library_source_names_are_relative_regular_files(monkeypatch, tmp_path):
     for name in ("", "/work/invoice.pdf", "D:/invoice.pdf", "work/"):
         with pytest.raises(ValueError):
             library.resolve_storage_key(name)
+
+def test_first_signin_audit_log_does_not_make_new_workspace_legacy(monkeypatch, tmp_path):
+    from apps.engine import security_log
+
+    settings, _ = setup_fixture(monkeypatch, tmp_path)
+    monkeypatch.setattr(security_log, "get_library_path", lambda: tmp_path)
+    monkeypatch.setattr(security_log, "MAX_BYTES", 1)
+    security_log.record(security_log.LOGIN_FAILED, email="synthetic@example.test")
+    security_log.record(security_log.LOGIN_SUCCEEDED, email="synthetic@example.test")
+    assert (tmp_path / "security.log").is_file()
+    assert (tmp_path / "security.log.1").is_file()
+    monkeypatch.setattr(guard.httpx, "get", lambda *_a, **_kw: SimpleNamespace(
+        raise_for_status=lambda: None, json=lambda: {"id": A}
+    ))
+
+    assert guard.workspace_access() == "allowed"
+    assert settings[guard.OWNER_KEY] == A
+    assert (tmp_path / "security.log.1").is_file()

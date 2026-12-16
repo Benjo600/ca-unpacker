@@ -1551,7 +1551,7 @@ function appendFileRow(container, file, className) {
     }
   }
   const outcome = document.createElement("span");
-  const outcomeName = window.CAStatusSummary.outcomeLabel(file.parse_outcome);
+  const outcomeName = window.CAStatusSummary.outcomeLabel(file.parse_outcome, file.parse_reason_code);
   outcome.className = `pill outcome-${file.parse_outcome || "unclassified"}`;
   outcome.textContent = outcomeName;
   outcome.setAttribute("aria-label", `Outcome: ${outcomeName}`);

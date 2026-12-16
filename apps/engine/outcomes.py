@@ -78,6 +78,8 @@ def evaluate_file_outcome(
         )
 
     parser_id, parser_version = _PARSERS[kind]
+    if kind == "bank" and (metadata.get("meta") or {}).get("parse_strategy") == "statement_table":
+        parser_id = "bank_table"
     row_count = len(rows)
     warnings = _warnings(rows, metadata)
     if _password_required(classification_reason, metadata):
@@ -166,6 +168,24 @@ def image_review_outcome(code: str | None) -> FileOutcomeResult | None:
     if message is None:
         return None
     return FileOutcomeResult(FileOutcome.NEEDS_REVIEW, code, message)
+
+
+_PDF_REVIEW_MESSAGES = {
+    "pdf_unreadable": (
+        "This PDF could not be opened. Download or export a new PDF copy and re-add it. "
+        "No rows from this file were exported."
+    ),
+    "pdf_no_readable_text": (
+        "No readable text was found in this PDF. Add a clearer scan or a searchable PDF. "
+        "No rows from this file were exported."
+    ),
+}
+
+
+def pdf_review_outcome(code: str | None) -> FileOutcomeResult | None:
+    if code not in _PDF_REVIEW_MESSAGES:
+        return None
+    return FileOutcomeResult(FileOutcome.NEEDS_REVIEW, code, _PDF_REVIEW_MESSAGES[code])
 
 
 def failed_file_outcome(

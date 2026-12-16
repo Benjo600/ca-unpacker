@@ -4,7 +4,13 @@ const assert = require("node:assert/strict");
 const {
   summarizeJobStatus,
   isReviewOutcome,
+  outcomeLabel,
 } = require("../status-summary.js");
+
+assert.equal(outcomeLabel("needs_review", "pdf_unreadable"), "Unreadable PDF");
+assert.equal(outcomeLabel("needs_review", "pdf_no_readable_text"), "Unreadable PDF");
+assert.equal(outcomeLabel("needs_review", "password_required"), "Needs review");
+assert.equal(outcomeLabel("unclassified", "unknown_type"), "Unclassified");
 
 const warnings = summarizeJobStatus({
   status: "done_with_warnings",

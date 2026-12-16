@@ -141,7 +141,15 @@ def parse_bank_statement(
 ) -> dict:
     path = Path(path)
     name = filename or path.name
-    from apps.engine.classifier import is_raster_path
+    from apps.engine.classifier import is_raster_path, sniff_file_kind
+
+    if extracted is None and path.suffix.lower() in {".csv", ".xlsx"}:
+        if sniff_file_kind(path) in {"text", "unknown", "zip"}:
+            from apps.engine.parsers.bank.statement_table import parse_bank_table
+
+            parsed = parse_bank_table(path, name, MAX_BANK_TRANSACTIONS)
+            attach_currency(parsed["rows"], parsed["currency"])
+            return parsed
 
     is_image = is_raster_path(path)
 

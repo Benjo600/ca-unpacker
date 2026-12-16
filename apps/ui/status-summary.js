@@ -12,7 +12,11 @@
     return normalized;
   }
 
-  function outcomeLabel(outcome) {
+  function outcomeLabel(outcome, reasonCode) {
+    if (outcome === "needs_review" &&
+        (reasonCode === "pdf_unreadable" || reasonCode === "pdf_no_readable_text")) {
+      return "Unreadable PDF";
+    }
     return {
       processed: "Processed",
       needs_review: "Needs review",

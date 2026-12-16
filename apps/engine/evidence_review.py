@@ -336,6 +336,7 @@ def read_review(raw, files, *, client=None, period=None):
                 return None
         if not isinstance(result.get("findings"), list) or not isinstance(result.get("finding_counts"), dict):
             return None
-        return {key: value for key, value in result.items() if key not in {"source_signature", "profile_signature"}}
+        private = {"source_signature", "profile_signature", "_duplicate_reuse_signature"}
+        return {key: value for key, value in result.items() if key not in private}
     except (TypeError, ValueError):
         return None
