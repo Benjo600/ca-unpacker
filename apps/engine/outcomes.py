@@ -78,6 +78,8 @@ def evaluate_file_outcome(
         )
 
     parser_id, parser_version = _PARSERS[kind]
+    if kind == "bank" and (metadata.get("meta") or {}).get("parse_strategy") == "statement_table":
+        parser_id = "bank_table"
     row_count = len(rows)
     warnings = _warnings(rows, metadata)
     if _password_required(classification_reason, metadata):

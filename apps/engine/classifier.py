@@ -417,6 +417,10 @@ def _classify_spreadsheet(path: Path, name: str, mismatch: str = "") -> Classifi
     sap = _sap_spreadsheet_signature(samples, name)
     if sap is not None:
         return Classification("sap", sap.confidence, f"{sap.reason}{mismatch}")
+    from apps.engine.parsers.bank.statement_table import looks_like_bank_table
+
+    if looks_like_bank_table(samples, name):
+        return Classification("bank", 0.85, f"Bank transaction table with running balance{mismatch}")
     if suffix == ".csv":
         return Classification("unknown", 0.3, f"CSV headers did not match a supported export{mismatch}")
     return Classification("unknown", 0.35, f"spreadsheet is not a supported export{mismatch}")
