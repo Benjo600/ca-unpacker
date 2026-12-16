@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import test from "node:test";
 import vm from "node:vm";
-import ts from "typescript";
+import ts from "typescript-legacy";
 
 const root = new URL("../../../", import.meta.url);
 const actor = "aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaaa";
