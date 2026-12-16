@@ -10,6 +10,9 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from unittest.mock import patch
+
+from scripts.supervisor import _alive
 
 ROOT = Path(__file__).resolve().parents[3]
 SUPERVISOR = ROOT / "scripts" / "supervisor.py"
@@ -121,9 +124,7 @@ class SupervisorTests(unittest.TestCase):
         while time.time() - started < 15:
             if pid_file.is_file():
                 pid = int(pid_file.read_text(encoding="utf-8"))
-                try:
-                    os.kill(pid, 0)
-                except OSError:
+                if not _alive(pid):
                     return
             time.sleep(0.5)
         self.fail("the grandchild process survived the timeout")
@@ -163,3 +164,17 @@ class SupervisorTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ProcessLivenessTests(unittest.TestCase):
+    @unittest.skipUnless(sys.platform == "win32", "Windows process handles")
+    def test_windows_probe_never_sends_a_signal(self) -> None:
+        child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+        try:
+            with patch("scripts.supervisor.os.kill", side_effect=AssertionError("unsafe probe")):
+                self.assertTrue(_alive(child.pid))
+        finally:
+            child.terminate()
+            child.wait(timeout=10)
+        with patch("scripts.supervisor.os.kill", side_effect=AssertionError("unsafe probe")):
+            self.assertFalse(_alive(child.pid))
