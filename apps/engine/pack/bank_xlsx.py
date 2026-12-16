@@ -113,15 +113,16 @@ def write_bank_workbook(
         raise ValueError("Workbook has no active sheet")
     cover.title = "Balance Check"
 
-    used: set[str] = {"Balance Check"}
+    # Excel treats case variants as the same sheet name.
+    used: set[str] = {"balance check"}
     names: list[str] = []
     if len(files) == 1:
         names.append("Transactions")
-        used.add("Transactions")
+        used.add("transactions")
     else:
         for item in files:
             title = _sheet_name(item["meta"].get("filename") or "Transactions", used)
-            used.add(title)
+            used.add(title.casefold())
             names.append(title)
 
     identity = _identity(files, path, identity)
@@ -290,7 +291,7 @@ def _sheet_name(filename: str, used: set[str]) -> str:
     cleaned = re.sub(r"[\[\]\*\?:/\\]", " ", stem)[:28].strip() or "Transactions"
     name = cleaned
     n = 2
-    while name in used:
+    while name.casefold() in used:
         name = f"{cleaned[:26]}_{n}"
         n += 1
     return name
