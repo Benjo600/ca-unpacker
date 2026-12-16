@@ -58,9 +58,7 @@ read or printed).
 
 ### Step 1 - Create the staging Supabase project (Ben's credentials)
 
-Hosted resource creation needs a Supabase login or personal access token that
-does not exist on this machine. Either Ben creates the project in the Supabase
-dashboard (recommended first time) or Ben provides a token for CLI use.
+Ben creates the staging project in the Supabase dashboard (recommended first time), or runs the CLI from a trusted operator session. Do not send passwords or tokens in chat.
 
 Dashboard path: **New project** -> name `ca-unpacker-staging`, choose the
 organisation and the **same region as production**, set/store a strong DB
@@ -81,11 +79,24 @@ key (server-side only), DB password. Confirm the ref differs from production.
 
 ### Step 2 - Link and apply migrations in order
 
+Use a fresh staging worktree from the reviewed commit, with the tracked
+`apps/config.json` unchanged: the offline preflight reads its known production
+URL to refuse that project. Take the approved staging reference and URL from the
+Supabase dashboard. This check does not validate credentials, permissions, or
+service state. Run from the repository root, stop on any error, and do not reuse
+a worktree linked to production.
+
 ```powershell
 $env:SUPABASE_DB_PASSWORD = "<STAGING_DB_PASSWORD>"
+python scripts/check_staging_target.py --staging-ref <STAGING_PROJECT_REF> --staging-url <STAGING_PROJECT_URL>
+if ($LASTEXITCODE -ne 0) { throw 'Staging target was not verified.' }
 supabase link --project-ref <STAGING_PROJECT_REF>
+if ($LASTEXITCODE -ne 0) { throw 'Could not link staging project.' }
+python scripts/check_staging_target.py --staging-ref <STAGING_PROJECT_REF> --staging-url <STAGING_PROJECT_URL> --require-linked
+if ($LASTEXITCODE -ne 0) { throw 'Local link did not match staging.' }
 supabase migration list
 supabase db push --dry-run
+# Only after checking this dry run and getting approval:
 supabase db push
 ```
 
