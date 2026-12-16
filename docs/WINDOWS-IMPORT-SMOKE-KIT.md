@@ -70,3 +70,46 @@ file picker or a browser-simulated drop for this check.
    WebView2 versions, and the separate results for cancellation and selected
    import. If a clean VM or native Explorer drag is unavailable, record
    **Not run**. Picker or source-tree results are not a substitute.
+
+## Test preservation across a Windows upgrade
+
+Use a disposable Windows VM and the approved prior and candidate installers.
+A signing or hosted staging limitation does not turn a rehearsal into signed
+acceptance; record those checks as **Not run**. Never point this at production
+or use a real client library. Verify artifact identity using the
+[Windows candidate acceptance record](WINDOWS-CANDIDATE-ACCEPTANCE.md) before running
+a signed acceptance test. If there is no trustworthy prior installer, record
+the upgrade as **Not run**; reinstalling the candidate is not an upgrade.
+
+1. **Prepare the baseline.** Install the prior version, record its installed
+   version and installer SHA-256, and use an isolated staging test account
+   where hosted sign-in is in scope. Create a synthetic client and import
+   only fixture **04**. Open its retained original from the app, export the
+   bank workbook, and verify all three rows and the closing balance above.
+   Record the displayed source name, page, and totals.
+2. **Isolate the retained copy.** Keep the input fixture out of the original
+   import location (for example, detach the fixture transfer drive after
+   baseline). Confirm the retained original still opens. Close the app
+   and snapshot the VM, including its test-user data and local output folder.
+3. **Upgrade in place.** Without uninstalling, deleting app data, manually
+   copying output back, or re-importing the input, install the reviewed candidate
+   over the baseline. Start the app and confirm the installed version changed.
+4. **Check preservation.** Reopen the same client and July 2026 period. Confirm
+   the same source and page still open without the input drive. Generate a new
+   export and verify the three dates, debit and credit amounts, row balances,
+   and closing total above. Compare the cells, not binary workbook hashes:
+   a fresh export may have a different ID and timestamp. In signed staging,
+   also confirm the existing session survives and the approved installed
+   version is no longer offered as an update.
+5. **Record and recover.** Record baseline/candidate versions and digests,
+   whether each item in step 4 passed, and links to synthetic evidence. If the
+   upgrade or preservation check fails, stop release approval, save the
+   evidence, and restore the pre-upgrade VM snapshot to repeat the rehearsal.
+   A VM snapshot restore does not verify the product's rollback workflow.
+
+| Upgrade evidence | Before | After |
+| --- | --- | --- |
+| Installed version and installer SHA-256 | | |
+| July 2026 rows / closing total (expected 3 / 164,500.00) | | |
+| Retained source name / page (input location disconnected) | | |
+| Existing session and offered version (signed staging only) | | |
