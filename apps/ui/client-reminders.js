@@ -10,13 +10,14 @@
     return el;
   }
 
-  function checks(parent, items, idPrefix) {
+  function checks(parent, items, idPrefix, preselected = []) {
     const inputs = [];
     for (const [index, item] of items.entries()) {
       const label = create("label", "", "practice-row");
       const input = create("input");
       input.type = "checkbox";
       input.id = `${idPrefix}-${index}`;
+      input.checked = preselected.includes(item);
       label.append(input, document.createTextNode(" " + item));
       parent.append(label);
       inputs.push({ input, item });
@@ -52,7 +53,7 @@
     }
   }
 
-  function draw(ctx, result) {
+  function draw(ctx, result, form = {}) {
     if (active !== ctx) return;
     const node = get("client-reminder-content");
     const section = get("client-reminder-block");
@@ -117,20 +118,24 @@
     recipient.type = "email";
     recipient.autocomplete = "off";
     recipient.maxLength = 254;
+    recipient.value = form.recipient || "";
     node.append(label, recipient, create("p", "Confirm only the items you still need from this client.", "mute-note"));
-    const selected = checks(node, ctx.items, "request-item");
-    node.append(control("Preview email", () => run(node,
-      () => bridge().client_reminder_preview(ctx.period, recipient.value, selected()), verify,
+    const selected = checks(node, ctx.items, "request-item", form.items);
+    node.append(control("Preview email", () => {
+      const entered = { recipient: recipient.value, items: selected() };
+      return run(node,
+      () => bridge().client_reminder_preview(ctx.period, entered.recipient, entered.items), verify,
       (draft) => {
         const preview = create("pre", `From: ${draft.from}\nTo: ${draft.to}\nSubject: ${draft.subject}\n\n${draft.text}`);
         preview.style.whiteSpace = "pre-wrap";
         node.replaceChildren(status, preview);
         node.append(create("p", "Send this checklist now and allow one automatic follow-up after 3 days if items are still missing. " + followUpAvailability, "mute-note"));
-        node.append(control("Back", () => draw(ctx, result)),
+        node.append(control("Back", () => draw(ctx, result, entered)),
           control("Approve and send", () => run(node,
             () => bridge().client_reminder_send(draft.token, true), verify,
             (data) => draw(ctx, data), "Sending to the mail relay. Acceptance is pending.")));
-      })));
+      });
+    }));
   }
 
   async function open(period, items) {
