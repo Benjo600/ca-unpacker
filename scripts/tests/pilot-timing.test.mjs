@@ -1,0 +1,12 @@
+import assert from 'node:assert/strict';
+import { measurePilotTiming } from '../pilot-timing.mjs';
+const completed = (preparerMinutes, reviewerMinutes) => ({ accepted: true, preparerMinutes, reviewerMinutes });
+assert.deepEqual(measurePilotTiming(completed(30,10),completed(14,6)),{manualMinutes:40,appMinutes:20,savedMinutes:20,percentSaved:50});
+assert.equal(measurePilotTiming(completed(14,6),completed(30,10)).percentSaved,-100);
+assert.equal(measurePilotTiming(completed(8,2),completed(2,8)).savedMinutes,0);
+assert.equal(measurePilotTiming(null,completed(2,8)),null);
+assert.equal(measurePilotTiming(completed(0,0),completed(2,8)),null);
+assert.equal(measurePilotTiming(completed(8,2),completed(-1,8)),null);
+assert.equal(measurePilotTiming(completed(8,2),completed('1',8)),null);
+assert.equal(measurePilotTiming(completed(8,2),completed(Infinity,8)),null);
+assert.equal(measurePilotTiming(completed(8,2),{...completed(2,8),accepted:false}),null);

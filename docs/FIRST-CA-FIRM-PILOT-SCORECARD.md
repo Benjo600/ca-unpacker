@@ -31,6 +31,14 @@ Use the same input packet, expected output and checks in both runs. Work separat
 - Record one-time install/sign-in minutes: ____. Failed install or sign-in? ____.
 - **Active minutes saved** = manual combined active minutes − app combined active minutes. **Percent saved** = active minutes saved ÷ manual combined active minutes × 100; if manual time is absent or zero, record **not measured**. Negative savings mean the app cost time. If a workbook was not accepted, record the attempt time and blocker, but leave the claimed savings unmeasured.
 
+### Optional offline arithmetic check
+
+From the repository root, this fictional example returns 20 active minutes saved (50%). The helper returns `null` (“not measured”) for incomplete timing or when either workbook was not accepted. It does not decide whether a pilot passed. Use count-only timing values; never add client information.
+
+```sh
+node --input-type=module -e "import {measurePilotTiming} from './scripts/pilot-timing.mjs'; console.log(measurePilotTiming({accepted:true,preparerMinutes:30,reviewerMinutes:10},{accepted:true,preparerMinutes:14,reviewerMinutes:6}));"
+```
+
 ## 3. Record count-only quality results
 
 The reviewer checks against originals on the firm's PC. “Not supplied” is not “passes”; a running balance alone does not prove an independently stated closing balance.
