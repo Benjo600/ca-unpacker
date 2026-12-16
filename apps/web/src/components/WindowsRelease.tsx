@@ -40,7 +40,6 @@ export default function WindowsRelease() {
     };
   }, [attempt]);
 
-  if (status === "ready" && !release) return null;
   return (
     <section aria-labelledby="windows-release" className="mb-5 rounded-xl border border-rule/80 bg-white p-6 shadow-card">
       <div className="flex flex-wrap items-start justify-between gap-4">
@@ -48,6 +47,7 @@ export default function WindowsRelease() {
           <h2 id="windows-release" className="font-bold text-ink">CA Unpacker for Windows</h2>
           {release && <p className="mt-1 text-sm text-mute">Version {release.version} · {release.title}</p>}
           {status === "loading" && <p className="mt-1 text-sm text-mute" role="status">Checking the published release…</p>}
+          {status === "ready" && !release && <p className="mt-1 text-sm text-mute" role="status">No Windows installer is available for download yet.</p>}
           {status === "error" && <p className="mt-1 text-sm text-mute" role="status">Windows downloads could not be checked.</p>}
         </div>
         {release && (
