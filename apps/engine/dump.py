@@ -274,7 +274,7 @@ def get_job(job_id: int) -> dict | None:
         run_outcomes = _outcome_counts(job_files)
         # A re-parse job imports nothing but still reports the period; leave the
         # run counts out so that summary keeps its period totals.
-        report_run_counts = bool(job_files) or job.status in {"failed", "cancelled"}
+        report_run_counts = bool(job_files) or bool(skipped_duplicates) or job.status in {"failed", "cancelled"}
         return {
             "api_version": 1,
             "summary_scope": "period",
@@ -1692,7 +1692,13 @@ def _ingest_paths_claimed(job_id: int, paths: list[str], zip_selections: dict | 
         session.commit()
         period_id = period.id
         try:
-            pack_result = parse_period_banks(period_id, job_id)
+            reuse = False
+            if already_present and not to_copy:
+                from apps.engine.pipeline import duplicate_intake_has_current_pack
+
+                reuse = duplicate_intake_has_current_pack(period_id)
+            check_cancel()
+            pack_result = None if reuse else parse_period_banks(period_id, job_id)
         except JobCancelled:
             finish_cancelled_job(job_id)
             raise
