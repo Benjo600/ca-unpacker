@@ -141,6 +141,7 @@ class Classification:
     kind: str
     confidence: float
     reason: str
+    review_code: str | None = None
 
 
 def classify_path(path: Path) -> Classification:
@@ -200,9 +201,10 @@ def classify_path(path: Path) -> Classification:
     if suffix in IMAGE_SUFFIXES:
         return _classify_image(path, name)
     if suffix == ".pdf":
-        # Text content carrying a .pdf name cannot be parsed as a PDF.
+        # Files with a .pdf suffix but no supported signature cannot be
+        # opened as PDFs. Recognised renamed images and archives route above.
         return Classification(
-            "unknown", 0.2, f"text content with a .pdf extension; not a PDF document"
+            "unknown", 0.2, "No readable PDF document was found in this file", "pdf_unreadable"
         )
     return Classification("unknown", 0.2, "no matching file type")
 
@@ -558,6 +560,10 @@ def _classify_pdf(path: Path, name: str, mismatch: str = "") -> Classification:
     extracted = extract_pdf(path)
     if extracted.pdf_type == "encrypted":
         return Classification("unknown", 0.5, f"password-protected PDF{mismatch}")
+    if extracted.page_count == 0:
+        return Classification(
+            "unknown", 0.2, f"No PDF pages could be opened{mismatch}", "pdf_unreadable"
+        )
     text = "\n".join(page.text or "" for page in extracted.pages[:4]).strip()
     if not text:
         text = "\n".join(line.text for line in extracted.lines[:30]).strip()
@@ -569,6 +575,11 @@ def _classify_pdf(path: Path, name: str, mismatch: str = "") -> Classification:
         return result
     # No digital or OCR text: the filename is the only remaining signal.
     result = classify_from_text(name, extracted.page_count, name)
+    if result.kind == "unknown":
+        return Classification(
+            "unknown", result.confidence, f"No readable PDF text was found{mismatch}",
+            "pdf_no_readable_text",
+        )
     if mismatch:
         return Classification(result.kind, result.confidence, f"{result.reason}{mismatch}")
     return result

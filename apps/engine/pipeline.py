@@ -29,6 +29,7 @@ from apps.engine.outcomes import (
     has_incomplete_page_coverage,
     failed_file_outcome,
     image_review_outcome,
+    pdf_review_outcome,
     persist_file_outcome,
 )
 from apps.engine.parse_budget import BudgetExceeded, ParseCancelled, parsing_budget
@@ -518,8 +519,11 @@ def _parse_period_locked(period_id: int, job_id: int | None = None) -> dict | No
                     session.commit()
                     continue
             if kind == "unknown":
-                if stored.parse_reason_code in {"classification_failed", "parser_budget"}:
-                    continue  # Keep the file and the actionable diagnosis until its type is set.
+                if (
+                    stored.parse_reason_code in {"classification_failed", "parser_budget"}
+                    or pdf_review_outcome(stored.parse_reason_code) is not None
+                ):
+                    continue  # Preserve the actionable diagnosis until its type is set.
                 persist_file_outcome(
                     stored,
                     evaluate_file_outcome(

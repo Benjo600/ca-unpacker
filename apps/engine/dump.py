@@ -23,7 +23,12 @@ from apps.engine.db import Job, Period, StoredFile, get_session, utcnow
 from apps.engine.license import assert_can_ingest, record_ingested
 from apps.engine.kinds import KIND_LABELS, KINDS
 from apps.engine.library import files_root, resolve_storage_key
-from apps.engine.outcomes import derive_job_status, failed_file_outcome, persist_file_outcome
+from apps.engine.outcomes import (
+    derive_job_status,
+    failed_file_outcome,
+    pdf_review_outcome,
+    persist_file_outcome,
+)
 from apps.engine.parse_budget import BudgetExceeded, ParseCancelled, parsing_budget
 from apps.engine.pdf_passwords import redact_known_passwords
 from apps.engine.periods import get_period
@@ -1083,10 +1088,17 @@ def _classify_resumed_row(session, row: StoredFile, job_id: int, path: Path) -> 
         )
         session.commit()
         return
+    _store_classification(row, result)
+    session.commit()
+
+
+def _store_classification(row: StoredFile, result: Classification) -> None:
     row.detected_kind = result.kind
     row.confidence = result.confidence
     row.classify_reason = result.reason
-    session.commit()
+    review = pdf_review_outcome(getattr(result, "review_code", None))
+    if review is not None:
+        persist_file_outcome(row, review)
 
 
 def _resume_job_claimed(job_id: int) -> dict:
@@ -1669,9 +1681,7 @@ def _ingest_paths_claimed(job_id: int, paths: list[str], zip_selections: dict | 
                 )
                 session.commit()
                 continue
-            row.detected_kind = result.kind
-            row.confidence = result.confidence
-            row.classify_reason = result.reason
+            _store_classification(row, result)
             session.commit()
 
         session.expire(job)
