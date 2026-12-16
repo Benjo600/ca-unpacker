@@ -48,3 +48,25 @@ open until the candidate actually passes on Windows.
 Source-tree regression check:
 `python -m pytest -q apps/engine/tests/test_windows_import_smoke_kit.py`.
 The scan/photo cases require a working local OCR engine. A skip is not a pass.
+
+## Verify ZIP selection via native File Explorer
+
+Use the same VM and a new dummy client for July 2026. In File Explorer, copy
+fixture **01** and fixture **05** into a new folder, select both files (not
+the enclosing folder), and compress them into one ZIP. Confirm in Explorer
+that the archive contains exactly those two entries. Do not use the app's
+file picker or a browser-simulated drop for this check.
+
+1. Drag the ZIP from File Explorer onto the installed app's import area.
+   The chooser lists exactly two entries, both initially unchecked, and its
+   import action is disabled. Press **Esc**. Verify the chooser closes, no
+   documents or transactions appear, and no files were charged to the plan
+   if isolated staging usage is available.
+2. Drag the same ZIP again. Select only **01**, then import. Verify exactly
+   one source document appears, that **05** is not listed or flagged, and
+   that the original opens from a reviewed row. Export the workbook and
+   confirm the three transactions and balances above.
+3. Record the candidate version, commit, installer SHA-256, Windows and
+   WebView2 versions, and the separate results for cancellation and selected
+   import. If a clean VM or native Explorer drag is unavailable, record
+   **Not run**. Picker or source-tree results are not a substitute.
