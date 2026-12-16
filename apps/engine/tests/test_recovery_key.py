@@ -78,7 +78,9 @@ class RecoveryKeyTests(unittest.TestCase):
 
     def test_tampered_and_oversized_files_are_refused(self) -> None:
         path = self.folder / "tampered.carecovery"
-        path.write_bytes(crypto.export_recovery(self.passphrase)[:-1] + b"x")
+        recovery = crypto.export_recovery(self.passphrase)
+        # The encrypted suffix is random; replacing it with a fixed byte can be a no-op.
+        path.write_bytes(recovery[:-1] + bytes([recovery[-1] ^ 1]))
         with self.assertRaises(crypto.CryptoError):
             recovery_key.verify_from(path, self.passphrase)
 
