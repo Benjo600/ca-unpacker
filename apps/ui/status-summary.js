@@ -74,7 +74,7 @@
       return {
         tone: "warning",
         label: "Cancelled",
-        text: `Import cancelled: ${countSummary}. Files already read were kept.`,
+        text: `Import cancelled: ${countSummary}. Files already added were kept, including any not yet read.`,
       };
     }
     return { tone: "progress", label: "Processing", text: "Processing files…" };

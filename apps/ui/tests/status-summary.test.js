@@ -67,3 +67,11 @@ assert.equal(isReviewOutcome("unclassified"), true);
 assert.equal(isReviewOutcome("processed"), false);
 
 console.log("status-summary behavior tests passed");
+
+const cancelledBeforeReading = summarizeJobStatus({
+  status: "cancelled",
+  outcome_counts: { processed: 18, unclassified: 1 },
+  run_outcome_counts: { unclassified: 1 },
+});
+assert.equal(cancelledBeforeReading.text,
+  "Import cancelled: 1 unclassified. Files already added were kept, including any not yet read.");
