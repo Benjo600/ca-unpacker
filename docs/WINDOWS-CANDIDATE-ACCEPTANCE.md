@@ -10,8 +10,8 @@ A change to the installer bytes invalidates this record.
 | App version and full Git commit | |
 | Windows build and test run URL for that commit | |
 | Signed installer file name, exact byte count and SHA-256 | |
-| Expected signer thumbprint (independent trusted release record) | |
-| Observed signer thumbprint and Authenticode status | |
+| Expected signer certificate SHA-256 (independent approved release record) | |
+| Observed signer certificate SHA-256, Authenticode status and timestamp presence | |
 | Clean Windows build, architecture, tester and time in UTC | |
 | Previous installed version and isolated staging project | |
 | Synthetic fixture set revision | |
@@ -25,13 +25,29 @@ $file = 'dist\CAUnpacker-Setup.exe'
 (Get-Item -LiteralPath $file).Length
 (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash
 $sig = Get-AuthenticodeSignature -LiteralPath $file
-$sig.Status
-$sig.SignerCertificate.Thumbprint
+if ($sig.Status -ne 'Valid' -or -not $sig.SignerCertificate) {
+    throw "Windows could not verify the installer signature: $($sig.Status)"
+}
+if (-not $sig.TimeStamperCertificate) {
+    throw 'The installer signature has no timestamp.'
+}
+$sha = [System.Security.Cryptography.SHA256]::Create()
+try {
+    $signerSha256 = [System.BitConverter]::ToString(
+        $sha.ComputeHash($sig.SignerCertificate.RawData)
+    ).Replace('-', '')
+    $signerSha256
+} finally {
+    $sha.Dispose()
+}
 ```
 
-Require status `Valid`, exact signer thumbprint match and exact artifact
-bytes/hash. Don't copy a CI checksum from the unsigned candidate into this
-record or into the release dashboard. Stop here if the checks don't match.
+Require a valid timestamped signature, an exact match to the independently
+approved 64-character signer certificate SHA-256 (ignoring case) and an exact
+match to the signed installer's byte count and SHA-256. The signer fingerprint
+and the installer checksum are two different values. Do not use the
+certificate's Windows `Thumbprint` property or a checksum from the unsigned CI
+build. Stop here if any check fails or the approved values aren't available.
 
 | Check | Expected evidence | Result / notes |
 | --- | --- | --- |
