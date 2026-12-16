@@ -418,3 +418,22 @@ export async function fetchReleaseHealth(signal: AbortSignal): Promise<ReleaseHe
     return (await res.json()) as ReleaseHealthSummary;
   });
 }
+
+export interface AdminSessionIp {
+  account_email: string | null;
+  session_started_at: string;
+  ip_address: string;
+}
+
+export async function fetchAdminSessionIps(orgId: string, signal: AbortSignal) {
+  const query = new URLSearchParams({ org_id: orgId });
+  const res = await fetch(`${functionsBaseUrl()}/admin-session-ips?${query}`, {
+    headers: await authHeaders(),
+    cache: "no-store",
+    signal,
+  });
+  if (!res.ok) throw new Error(res.status === 401 || res.status === 403
+    ? "An admin sign-in with two-factor authentication is required."
+    : "Could not load session IPs. Try again.");
+  return (await res.json()) as { enabled: boolean; sessions: AdminSessionIp[] };
+}
