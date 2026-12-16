@@ -12,7 +12,7 @@ function node(props = {}) {
     click() { this.calls++; this.events.click?.(); },
   }, props);
 }
-function make(missing) {
+function make(missing, getInstalledVersion) {
   const ids = [
     "settings-open", "settings-dialog", "settings-close", "settings-output-folder",
     "settings-app-version", "settings-import-limits", "settings-change-output",
@@ -21,7 +21,7 @@ function make(missing) {
   ];
   const nodes = Object.fromEntries(ids.filter(x=>x!==missing).map(id=>[id,node()]));
   Object.assign(nodes["settings-dialog"], { open: true, close(){this.open=false;} });
-  bindWorkspaceSettings({ getElementById:id=>nodes[id] });
+  bindWorkspaceSettings({ getElementById:id=>nodes[id] }, getInstalledVersion);
   return nodes;
 }
 test("desktop shell includes real actions next to the existing profession preference", () => {
@@ -29,18 +29,18 @@ test("desktop shell includes real actions next to the existing profession prefer
     'id="default-profession-form"', 'id="settings-open-support"', 'src="workspace-settings.js" defer']) assert.ok(html.includes(s),s);
 });
 test("shows the current folder and existing limits and refreshes on reopening", () => {
-  const n=make();
+  const n=make(undefined, () => "2.7.0");
   n["output-path"].value="C:\\Example\\Packs";
   n["import-file-limits"].textContent="Up to 400 files per import.";
-  n["update-version"].textContent="2.7.0";
+  n["update-version"].textContent="2.8.0";
   n["settings-open"].click();
   assert.equal(n["settings-output-folder"].textContent,"C:\\Example\\Packs");
   assert.equal(n["settings-import-limits"].textContent,"Up to 400 files per import.");
   assert.equal(n["settings-app-version"].textContent,"Installed version 2.7.0");
-  n["output-path"].value="";n["update-version"].textContent="";
+  n["output-path"].value="";
   n["settings-open"].click();
   assert.equal(n["settings-output-folder"].textContent,"No output folder selected");
-  assert.equal(n["settings-app-version"].hidden,true);
+  assert.equal(n["settings-app-version"].textContent,"Installed version 2.7.0");
 });
 test("hands off to the actual picker and support actions after closing Settings", () => {
   for (const [shortcut,source] of [["settings-change-output","change-output"],["settings-open-support","support-open"]]) {
@@ -58,4 +58,16 @@ test("leaves an in-progress preference save undisturbed", () => {
 });
 test("does not expose a pretend action if its original control is absent", () => {
   const n=make("support-open");assert.equal(n["settings-open-support"].disabled,true);
+});
+
+test("unavailable installed version is named explicitly and never guessed from the pending update", () => {
+  let version;
+  const n = make(undefined, () => version);
+  n["update-version"].textContent = "9.9.0";
+  n["settings-open"].click();
+  assert.equal(n["settings-app-version"].hidden, false);
+  assert.equal(n["settings-app-version"].textContent, "Installed version unavailable");
+  version = " 2.7.0 ";
+  n["settings-open"].click();
+  assert.equal(n["settings-app-version"].textContent, "Installed version 2.7.0");
 });
