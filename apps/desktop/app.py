@@ -22,7 +22,11 @@ import webview
 from sqlalchemy import func
 
 from apps.desktop import updater
-from apps.desktop.integrity_gate import start_background_check, verification_refusal
+from apps.desktop.integrity_gate import (
+    recheck_runtime,
+    start_background_check,
+    verification_refusal,
+)
 from apps.desktop.protocol import ensure_registered
 from apps.engine import updates
 from apps.engine.clients import (
@@ -195,6 +199,45 @@ def reconcile_interrupted_work(grace_minutes: int = 0) -> int:
     from apps.engine.dump import reconcile_interrupted_work as run
 
     return run(grace_minutes)
+
+
+_resume_thread_lock = threading.Lock()
+_resume_thread_running = False
+
+
+def resume_interrupted_imports() -> list[int]:
+    from apps.engine.dump import resume_interrupted_imports as run
+
+    return run()
+
+
+def _resume_interrupted_in_background() -> None:
+    """Finish interrupted imports after startup without holding up the window."""
+    global _resume_thread_running
+    try:
+        from apps.engine.dump import pending_resume_job_ids
+
+        if not pending_resume_job_ids():
+            return
+    except Exception as exc:
+        _log.warning("Could not inspect interrupted imports (%s)", type(exc).__name__)
+        return
+    with _resume_thread_lock:
+        if _resume_thread_running:
+            return
+        _resume_thread_running = True
+
+    def work() -> None:
+        global _resume_thread_running
+        try:
+            resume_interrupted_imports()
+        except Exception as exc:  # noqa: BLE001 - startup recovery must not crash the app
+            _log.warning("Could not resume interrupted imports (%s)", type(exc).__name__)
+        finally:
+            with _resume_thread_lock:
+                _resume_thread_running = False
+
+    threading.Thread(target=work, daemon=True).start()
 
 
 def reparse_period(period_id: int, job_id: int | None = None) -> dict:
@@ -619,6 +662,14 @@ class UpdateController:
     ) -> updates.UpdateState:
         if not getattr(sys, "frozen", False):
             raise UpdateRefused(_DEV_MODE_MESSAGE)
+
+        # Re-check the running install immediately before an update is handed
+        # to the helper, not only once at startup.
+        if recheck_runtime(force=True):
+            raise UpdateRefused(
+                "CA Unpacker could not verify its own program files, so the update "
+                "was not installed. Reinstall the approved installer."
+            )
 
         try:
             updater.verify_installer(
@@ -1409,6 +1460,7 @@ class DesktopApi:
         if _require_cloud_auth() and not self._workspace_prepared:
             get_engine()
             reconcile_interrupted_work()
+            _resume_interrupted_in_background()
             self._workspace_prepared = True
         output = get_output_root()
         library = get_library_path()
@@ -1707,6 +1759,29 @@ class DesktopApi:
             return {"ok": True, **report_packs()}
         except Exception:
             return {"ok": False, "error": "Could not load generated packs."}
+
+    # -- export notice -----------------------------------------------------
+    #
+    # Packs and reports are plaintext files. The first one written outside the
+    # library sets a pending flag; the window shows the notice until the user
+    # acknowledges it once on this profile. No file names or client data are
+    # returned or stored by these methods.
+
+    def get_export_notice(self) -> dict:
+        try:
+            from apps.engine import export_notice
+
+            return {"ok": True, **export_notice.status()}
+        except Exception:
+            return {"ok": False, "error": "Could not check the export notice."}
+
+    def acknowledge_export_notice(self) -> dict:
+        try:
+            from apps.engine import export_notice
+
+            return {"ok": True, **export_notice.acknowledge()}
+        except Exception:
+            return {"ok": False, "error": "Could not save that acknowledgement."}
 
     def approve_bank_row(self, row_id: int, decision: str = "approved", note: str = "") -> dict:
         """Approve or reject one inferred bank row.
@@ -2012,8 +2087,11 @@ class DesktopApi:
         return refused
 
     def _integrity_refusal(self) -> dict | None:
-        """Refuse document work until the startup integrity check has passed."""
+        """Refuse document work unless startup and first-use verification pass."""
         message = verification_refusal()
+        if message:
+            return {"ok": False, "error": message}
+        message = recheck_runtime()
         if not message:
             return None
         return {"ok": False, "error": message}
@@ -2516,6 +2594,12 @@ class DesktopApi:
                 )
         except OSError as exc:
             return {"ok": False, "error": f"Could not write the file: {exc}"}
+        try:
+            from apps.engine import export_notice
+
+            export_notice.note_export_written(dest.parent)
+        except Exception:
+            pass
         try:
             _open_path(str(dest))
         except OSError:
@@ -3527,12 +3611,17 @@ def main() -> None:
                 _discard_stale_pending_deep_link()
             except Exception as exc:
                 _log.warning("Could not clear a stale sign-in handoff: %s", exc)
-            # Free any period left mid-parse by the last crash or restart.
+            # Free any period left mid-parse by the last crash or restart,
+            # then finish what can safely continue automatically.
             try:
                 reconcile_interrupted_work()
+                _resume_interrupted_in_background()
             except Exception as exc:
                 # Otherwise the period keeps saying it is already being processed.
-                _log.warning("Could not reconcile interrupted work at startup: %s", exc)
+                _log.warning(
+                    "Could not reconcile interrupted work at startup (%s)",
+                    type(exc).__name__,
+                )
             # Claim caunpacker:// so browser sign-in can hand the session back.
             # Best effort: the in-app form still works if this fails.
             registered, err = ensure_registered()

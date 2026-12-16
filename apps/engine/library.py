@@ -560,10 +560,94 @@ def resolve_storage_key(storage_key: str) -> Path:
     return path
 
 
+def _overwrite_regular_file(path: Path, info: os.stat_result | None = None) -> None:
+    try:
+        info = info or path.lstat()
+    except OSError:
+        return
+    if getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT:
+        return
+    if stat.S_ISLNK(info.st_mode) or not stat.S_ISREG(info.st_mode) or info.st_size <= 0:
+        return
+    chunk = b"\x00" * (1024 * 1024)
+    try:
+        with open(path, "r+b") as handle:
+            remaining = info.st_size
+            while remaining > 0:
+                part = chunk[: min(len(chunk), remaining)]
+                handle.write(part)
+                remaining -= len(part)
+            handle.flush()
+            os.fsync(handle.fileno())
+    except OSError:
+        return
+
+
+def _overwrite_regular_files(root: Path) -> None:
+    """Best-effort overwrite of ordinary files before deleting the library.
+
+    This is not a guarantee on SSDs, copy-on-write filesystems or snapshots;
+    BitLocker and device disposal remain the real controls. Linked/reparse
+    paths and unreadable files are skipped so wiping cannot damage anything
+    outside the library.
+    """
+    stack = [root]
+    while stack:
+        folder = stack.pop()
+        try:
+            entries = list(folder.iterdir())
+        except OSError:
+            continue
+        for path in entries:
+            try:
+                info = path.lstat()
+            except OSError:
+                continue
+            if getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT:
+                continue
+            if stat.S_ISLNK(info.st_mode):
+                continue
+            if stat.S_ISDIR(info.st_mode):
+                stack.append(path)
+                continue
+            if stat.S_ISREG(info.st_mode):
+                _overwrite_regular_file(path, info)
+
+
+def secure_unlink(path: str | Path) -> None:
+    """Best-effort zero-overwrite then unlink for one regular file."""
+    target = Path(path)
+    try:
+        info = target.lstat()
+    except FileNotFoundError:
+        return
+    if not (
+        getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
+    ) and stat.S_ISREG(info.st_mode):
+        _overwrite_regular_file(target, info)
+    target.unlink(missing_ok=True)
+
+
+def secure_delete_tree(path: str | Path) -> None:
+    """Best-effort zero-overwrite and remove a directory tree."""
+    target = Path(path)
+    if not target.exists():
+        return
+    if target.is_dir():
+        _overwrite_regular_files(target)
+        shutil.rmtree(target, ignore_errors=True)
+    else:
+        try:
+            secure_unlink(target)
+        except OSError:
+            pass
+
+
 def delete_library_folder() -> None:
     root = get_library_path()
     if not root.exists():
         return
+    _overwrite_regular_files(root)
     last_error: OSError | None = None
     for _ in range(10):
         try:

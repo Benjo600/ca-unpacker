@@ -44,6 +44,7 @@ STILL_CHECKING = (
 _result: integrity.IntegrityResult | None = None
 _ready = threading.Event()
 _started = False
+_runtime_rechecked = False
 _lock = threading.Lock()
 
 
@@ -135,6 +136,40 @@ def verification_refusal(timeout_seconds: float = 120.0) -> str:
     return ""
 
 
+def recheck_runtime(*, force: bool = False, **kwargs) -> str:
+    """Re-hash the installed program before high-value actions.
+
+    Startup verification alone cannot catch a file replaced while the app is
+    open. This runs once per session before the first document action (which
+    includes the first pack export) and with ``force=True`` before every update
+    install. Development and unsigned/unprovisioned builds keep their existing
+    non-blocking behaviour.
+    """
+    global _runtime_rechecked, _result
+    frozen = kwargs.get("frozen")
+    if frozen is None:
+        frozen = integrity.running_in_frozen_build()
+    if not frozen:
+        return ""
+    with _lock:
+        if _runtime_rechecked and not force:
+            return ""
+    try:
+        outcome = check_startup_integrity(**kwargs)
+    except Exception as exc:  # fail closed, never trust a failed re-check
+        _log.exception("Runtime integrity re-check raised an unexpected error")
+        outcome = integrity.IntegrityResult(
+            ok=False, status="error", detail=f"integrity check error: {exc}"
+        )
+    with _lock:
+        _result = outcome
+        _runtime_rechecked = True
+        _ready.set()
+    if outcome.blocked:
+        return blocking_message(outcome)
+    return ""
+
+
 def blocking_message(result: integrity.IntegrityResult) -> str:
     """The dialog text for a failed check. Never includes absolute paths."""
     summary = integrity.describe_result(result, limit=3)
@@ -142,8 +177,9 @@ def blocking_message(result: integrity.IntegrityResult) -> str:
 
 
 def reset_for_tests() -> None:
-    global _result, _started
+    global _result, _started, _runtime_rechecked
     with _lock:
         _result = None
         _started = False
+        _runtime_rechecked = False
     _ready.clear()

@@ -56,3 +56,9 @@ tmp[0-9a-z]*/
 # Durable-runner lock files are per-machine and must never be committed.
 docs/TASK-QUEUE*.lock
 
+
+# Supervisor runtime state and logs are per-machine.
+docs/TASK-QUEUE.state.json
+docs/TASK-QUEUE.state.lock
+docs/TASK-QUEUE.log
+

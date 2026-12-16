@@ -179,6 +179,13 @@ class StoredFile(Base):
     # A verified copy in flight. Not a managed source until storage_key commits.
     pending_copy_key: Mapped[str | None] = mapped_column(String(500), nullable=True)
     pending_copy_sha256: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    # Local-only resume plan: where the original came from and the bytes we
+    # admitted, so an interrupted import can finish without re-charging.
+    source_path: Mapped[str | None] = mapped_column(String(1000), nullable=True)
+    planned_sha256: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    usage_recorded_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
@@ -528,23 +535,45 @@ def reset_engine() -> None:
     release_library_lock()
 
 
+def _create_database_engine(db_path):
+    """Open the catalogue as SQLCipher when encrypted, else ordinary SQLite."""
+    from apps.engine import catalogue
+
+    if not db_path.exists() and catalogue.encrypt_new_enabled():
+        key_id, key_hex = catalogue.current_key(create=True)
+        catalogue.remember_database_key(key_id)
+        encrypted = True
+    else:
+        encrypted = catalogue.is_encrypted_database(db_path)
+        if encrypted:
+            _key_id, key_hex = catalogue.resolve_key_for_database(db_path)
+    if encrypted:
+        return create_engine(
+            f"sqlite+pysqlite:///{db_path}",
+            creator=catalogue.sqlalchemy_creator(db_path, key_hex),
+            echo=False,
+        )
+    return create_engine(
+        f"sqlite:///{db_path}",
+        echo=False,
+        connect_args={"check_same_thread": False, "timeout": 30},
+    )
+
+
 def get_engine():
     global _engine, SessionLocal
     if _engine is None:
         init_library()
         acquire_library_lock()
-        _engine = create_engine(
-            f"sqlite:///{get_db_path()}",
-            echo=False,
-            connect_args={"check_same_thread": False, "timeout": 30},
-        )
-        event.listen(_engine, "connect", _apply_sqlite_pragmas)
-        from apps.engine.migrations import ensure_schema
-
         try:
+            _engine = _create_database_engine(get_db_path())
+            event.listen(_engine, "connect", _apply_sqlite_pragmas)
+            from apps.engine.migrations import ensure_schema
+
             ensure_schema(_engine, Base.metadata)
         except BaseException:
-            _engine.dispose()
+            if _engine is not None:
+                _engine.dispose()
             _engine = None
             release_library_lock()
             raise

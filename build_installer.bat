@@ -59,6 +59,12 @@ echo App version %APP_VERSION%
 "%PY%" -m pip install -q -r requirements-build.txt
 if errorlevel 1 goto fail
 
+rem Deterministic build inputs: fixed hash seed and the source commit time.
+set "PYTHONHASHSEED=0"
+set "SOURCE_DATE_EPOCH="
+for /f "delims=" %%e in ('git -C "%~dp0." log -1 --format^=%%ct 2^>nul') do set "SOURCE_DATE_EPOCH=%%e"
+if not defined SOURCE_DATE_EPOCH set "SOURCE_DATE_EPOCH=1767225600"
+
 echo Building CAUnpacker.exe ...
 "%PY%" -m PyInstaller --noconfirm --clean CAUnpacker.spec
 if errorlevel 1 goto fail

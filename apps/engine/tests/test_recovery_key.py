@@ -146,6 +146,43 @@ class RecoveryKeyTests(unittest.TestCase):
         with self.assertRaises(recovery_key.RecoveryError):
             recovery_key.verify_from(empty, self.passphrase)
 
+    def test_missing_keyring_on_encrypted_library_is_not_recreated_by_status(self) -> None:
+        from apps.engine import vault
+
+        recovery = self._export()
+        root = get_library_path()
+        (root / "files").mkdir(parents=True, exist_ok=True)
+        (root / "files" / "enc.pdf").write_bytes(vault.MAGIC + b"ciphertext")
+        crypto._key_path().unlink(missing_ok=True)
+
+        status = recovery_key.status()
+        self.assertFalse(status["keyring_ok"])
+        self.assertIn("missing", status["error"].lower())
+        self.assertFalse(crypto._key_path().exists(), "status created a fresh keyring")
+
+        restored = recovery_key.import_from(recovery, self.passphrase)
+        self.assertTrue(restored["replaced"])
+        self.assertTrue(recovery_key.status()["keyring_ok"])
+
+    def test_missing_keyring_is_detected_from_an_encrypted_snapshot_only(
+        self,
+    ) -> None:
+        recovery = self._export()
+        root = get_library_path()
+        snapshot = root / "safety" / "snapshots" / "20260101T000000-aaaaaaaa"
+        snapshot.mkdir(parents=True, exist_ok=True)
+        (snapshot / "format.json").write_text(
+            '{"format": "vault-v1", "id": "20260101T000000-aaaaaaaa"}',
+            encoding="utf-8",
+        )
+        crypto._key_path().unlink(missing_ok=True)
+
+        status = recovery_key.status()
+        self.assertFalse(status["keyring_ok"])
+        self.assertIn("missing", status["error"].lower())
+        self.assertFalse(crypto._key_path().exists())
+        self.assertTrue(recovery_key.import_from(recovery, self.passphrase)["replaced"])
+
 
 if __name__ == "__main__":
     unittest.main()

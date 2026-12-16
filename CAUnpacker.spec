@@ -37,6 +37,9 @@ hiddenimports = [
     "apps.engine.pipeline",
     "apps.engine.dump",
     "apps.engine.classifier",
+    "apps.engine.packaged_smoke",
+    "apps.engine.vault",
+    "sqlcipher3",
     "apps.engine.pack.bank_xlsx",
     "apps.engine.pack.gstr_xlsx",
     "apps.engine.pack.table_xlsx",
@@ -75,6 +78,7 @@ for package in (
     "PIL",
     "sqlalchemy",
     "babel",
+    "sqlcipher3",
     "rapidocr",
     "onnxruntime",
 ):
@@ -105,6 +109,7 @@ required_modules = (
     "apps.desktop.app",
     "apps.engine.pipeline",
     "apps.engine.dump",
+    "apps.engine.packaged_smoke",
 )
 missing = [name for name in required_modules if name not in collected_modules]
 if missing:

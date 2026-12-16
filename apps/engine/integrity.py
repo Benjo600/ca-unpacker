@@ -423,11 +423,16 @@ def build_manifest(
                 "category": category,
             }
         )
+    epoch = os.environ.get("SOURCE_DATE_EPOCH", "").strip()
+    try:
+        moment = int(epoch) if epoch else time.time()
+    except ValueError:
+        moment = time.time()
     return {
         "schema": MANIFEST_SCHEMA,
         "app_version": app_version,
         "key_id": key_id,
-        "generated_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+        "generated_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(moment)),
         "files": entries,
     }
 

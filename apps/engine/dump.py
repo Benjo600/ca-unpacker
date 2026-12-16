@@ -495,7 +495,7 @@ def fail_job(job_id: int, message: str) -> None:
             pass
         # A job left in "parsing" blocks its period for good, so never lose
         # this one without a trace.
-        _log.warning("Could not mark job %s as failed: %s", job_id, exc)
+        _log.warning("Could not mark job %s as failed (%s)", job_id, type(exc).__name__)
     finally:
         session.close()
 
@@ -548,13 +548,17 @@ def finish_cancelled_job(job_id: int) -> None:
         job.status = "cancelled"
         job.error_message = _CANCEL_MESSAGE
         job.finished_at = utcnow()
+        session.query(StoredFile).filter(StoredFile.job_id == job.id).update(
+            {StoredFile.source_path: None, StoredFile.planned_sha256: None},
+            synchronize_session=False,
+        )
         session.commit()
     except Exception as exc:
         try:
             session.rollback()
         except Exception:
             pass
-        _log.warning("Could not mark job %s as cancelled: %s", job_id, exc)
+        _log.warning("Could not mark job %s as cancelled (%s)", job_id, type(exc).__name__)
     finally:
         session.close()
 
@@ -653,7 +657,7 @@ def _reconcile_interrupted_work_locked(grace_minutes: int) -> int:
             pass
         # Return 0 as before, but say why: a period can stay blocked by an
         # orphaned job and this is the only place that knows.
-        _log.warning("Could not reconcile interrupted work: %s", exc)
+        _log.warning("Could not reconcile interrupted work (%s)", type(exc).__name__)
         return 0
     finally:
         session.close()
@@ -813,6 +817,532 @@ def verified_interrupted_copy_candidates(
             if len(present) == 1:
                 candidates.append(InterruptedCopyCandidate(row.id, present[0], digest))
         return candidates
+
+
+def _clear_resume_plan_for_job(job_id: int) -> None:
+    session = get_session()
+    try:
+        session.query(StoredFile).filter(StoredFile.job_id == job_id).update(
+            {StoredFile.source_path: None, StoredFile.planned_sha256: None},
+            synchronize_session=False,
+        )
+        session.commit()
+    except Exception as exc:
+        try:
+            session.rollback()
+        except Exception:
+            pass
+        _log.warning("Could not clear the resume plan for job %s (%s)", job_id, type(exc).__name__)
+    finally:
+        session.close()
+
+
+def _valid_resume_identity(period, key, digest, size) -> bool:
+    prefix = f"{period.client_id}/{period.id}/"
+    return bool(
+        key and key.startswith(prefix)
+        and re.fullmatch(r"[0-9a-f]{8}_[A-Za-z0-9_.-]{1,120}", key[len(prefix):])
+        and digest and re.fullmatch(r"[0-9a-f]{64}", digest)
+        and isinstance(size, int) and 0 <= size <= MAX_FILE_BYTES
+    )
+
+
+def _reset_row_for_resume(row: StoredFile) -> None:
+    row.detected_kind = "unknown"
+    row.override_kind = None
+    row.confidence = 0.0
+    row.classify_reason = ""
+    row.parse_outcome = "unclassified"
+    row.parse_reason_code = None
+    row.parse_reason_message = None
+    row.parse_row_count = 0
+    row.parse_warnings_json = "[]"
+    row.parser_id = None
+    row.parser_version = None
+    row.processed_at = None
+
+
+def _verified_period_duplicate(session, row: StoredFile, digest: str):
+    if not digest or not re.fullmatch(r"[0-9a-f]{64}", digest):
+        return None
+    others = (
+        session.query(StoredFile)
+        .filter(
+            StoredFile.period_id == row.period_id,
+            StoredFile.id != row.id,
+            StoredFile.storage_key != "",
+            StoredFile.content_sha256 == digest,
+        )
+        .order_by(StoredFile.id.asc())
+        .all()
+    )
+    for other in others:
+        try:
+            path = resolve_storage_key(other.storage_key)
+            if path.is_file() and path.stat().st_size == other.size and _sha256_of(path) == digest:
+                return other
+        except (OSError, ValueError):
+            continue
+    return None
+
+
+def _cleanup_resume_artifacts(period, row: StoredFile) -> None:
+    key = row.pending_copy_key
+    if not _valid_resume_identity(period, key, row.pending_copy_sha256, row.size):
+        return
+    for artifact_key in (key, key + ".incoming"):
+        try:
+            resolve_storage_key(artifact_key).unlink(missing_ok=True)
+        except (OSError, ValueError):
+            continue
+
+
+def _adopt_pending_artifact(period, row: StoredFile) -> Path | None:
+    key = row.pending_copy_key
+    digest = row.pending_copy_sha256
+    size = row.size
+    if not _valid_resume_identity(period, key, digest, size):
+        return None
+    try:
+        final = resolve_storage_key(key)
+        incoming = resolve_storage_key(key + ".incoming")
+    except ValueError:
+        return None
+    final_ok = False
+    try:
+        final_ok = final.is_file() and final.stat().st_size == size and _sha256_of(final) == digest
+    except OSError:
+        final_ok = False
+    incoming_ok = False
+    try:
+        incoming_ok = incoming.is_file() and incoming.stat().st_size == size and _sha256_of(incoming) == digest
+    except OSError:
+        incoming_ok = False
+    if final_ok:
+        if incoming.exists():
+            try:
+                incoming.unlink()
+            except OSError:
+                pass
+        row.storage_key = key
+        row.content_sha256 = digest
+        row.pending_copy_key = None
+        row.pending_copy_sha256 = None
+        return final
+    if incoming_ok and not final.exists():
+        try:
+            incoming.replace(final)
+        except OSError:
+            return None
+        row.storage_key = key
+        row.content_sha256 = digest
+        row.pending_copy_key = None
+        row.pending_copy_sha256 = None
+        return final
+    if incoming.exists():
+        try:
+            incoming.unlink()
+        except OSError:
+            pass
+    return None
+
+
+def _copy_resumed_source(
+    session, row: StoredFile, period, dest_root: Path, check_cancel
+) -> Path | None:
+    source_text, planned = row.source_path, row.planned_sha256
+    if not source_text or not planned or not re.fullmatch(r"[0-9a-f]{64}", planned):
+        return None
+    source = Path(source_text)
+    try:
+        info = source.stat()
+        if not stat.S_ISREG(info.st_mode) or info.st_size > MAX_FILE_BYTES:
+            raise OSError
+    except OSError:
+        row.classify_reason = "The source moved or is unavailable. Add it again."
+        persist_file_outcome(row, failed_file_outcome("source_missing", row.classify_reason))
+        return None
+    check_cancel()
+    try:
+        actual = _sha256_of(source)
+    except OSError:
+        actual = None
+    if actual != planned:
+        row.classify_reason = "The source changed after import started. Add it again."
+        persist_file_outcome(row, failed_file_outcome("source_changed", row.classify_reason))
+        return None
+    key_name = f"{uuid.uuid4().hex[:8]}_{_safe_name(source.name)}"
+    dest = dest_root / key_name
+    partial = dest.with_suffix(dest.suffix + ".incoming")
+    key = f"{period.client_id}/{period.id}/{key_name}"
+    row.size = info.st_size
+    row.pending_copy_key = key
+    row.pending_copy_sha256 = planned
+    session.commit()
+    sha256, copy_error = copy_verified(source, partial)
+    if copy_error or sha256 is None or sha256 != planned:
+        try:
+            partial.unlink(missing_ok=True)
+        except OSError:
+            pass
+        row.pending_copy_key = None
+        row.pending_copy_sha256 = None
+        row.classify_reason = (
+            copy_error or "The source changed after import started. Add it again."
+        )
+        persist_file_outcome(
+            row,
+            failed_file_outcome(
+                "copy_failed" if copy_error else "source_changed",
+                "The file could not be copied into the library.",
+            ),
+        )
+        return None
+    try:
+        copied_size = partial.stat().st_size
+    except OSError:
+        try:
+            partial.unlink(missing_ok=True)
+        except OSError:
+            pass
+        row.pending_copy_key = None
+        row.pending_copy_sha256 = None
+        row.classify_reason = "Could not access the verified library copy."
+        persist_file_outcome(
+            row, failed_file_outcome("copy_failed", row.classify_reason)
+        )
+        return None
+    row.size = copied_size
+    session.commit()
+    try:
+        partial.replace(dest)
+    except OSError:
+        try:
+            partial.unlink(missing_ok=True)
+        except OSError:
+            pass
+        row.pending_copy_key = None
+        row.pending_copy_sha256 = None
+        row.classify_reason = "Could not publish the verified library copy."
+        persist_file_outcome(
+            row, failed_file_outcome("copy_failed", row.classify_reason)
+        )
+        return None
+    try:
+        from apps.engine import vault_migrate
+
+        if os.environ.get("CA_UNPACKER_ENCRYPT_IMPORTS", "").strip().lower() in {
+            "1", "on", "true", "yes",
+        }:
+            vault_migrate.migrate_file(dest, files_root().parent)
+    except Exception:
+        try:
+            dest.unlink(missing_ok=True)
+        except OSError:
+            pass
+        row.pending_copy_key = None
+        row.pending_copy_sha256 = None
+        row.classify_reason = "The file could not be encrypted before it was stored."
+        persist_file_outcome(
+            row, failed_file_outcome("copy_failed", row.classify_reason)
+        )
+        return None
+    row.storage_key = key
+    row.content_sha256 = sha256
+    row.pending_copy_key = None
+    row.pending_copy_sha256 = None
+    return dest
+
+
+def _classify_resumed_row(session, row: StoredFile, job_id: int, path: Path) -> None:
+    if path.suffix.lower() == ".xls":
+        from apps.engine.parsers.office import anydoc_available
+
+        if not anydoc_available():
+            row.classify_reason = "Legacy .xls reader unavailable. Convert this file to .xlsx or .csv."
+            persist_file_outcome(
+                row, failed_file_outcome("classification_failed", row.classify_reason)
+            )
+            session.commit()
+            return
+    try:
+        with parsing_budget(lambda: job_cancel_requested(job_id)):
+            result = classify_path(path)
+    except ParseCancelled:
+        raise JobCancelled() from None
+    except BudgetExceeded:
+        row.classify_reason = "This document exceeded the parsing limit."
+        persist_file_outcome(row, failed_file_outcome("parser_budget", row.classify_reason))
+        session.commit()
+        return
+    except Exception as exc:
+        _log.warning("File classification failed (%s)", type(exc).__name__)
+        row.classify_reason = "Could not identify this document. Review the file type and retry."
+        persist_file_outcome(
+            row, failed_file_outcome("classification_failed", row.classify_reason)
+        )
+        session.commit()
+        return
+    row.detected_kind = result.kind
+    row.confidence = result.confidence
+    row.classify_reason = result.reason
+    session.commit()
+
+
+def _resume_job_claimed(job_id: int) -> dict:
+    from apps.engine import auth
+
+    session = get_session()
+    usage_session = auth.get_session()
+    try:
+        job = session.get(Job, job_id)
+        if job is None:
+            raise ValueError("Job was not found.")
+        period = session.get(Period, job.period_id)
+        if period is None or period.client_id != job.client_id:
+            raise ValueError("Period was not found.")
+
+        def check_cancel():
+            if job_cancel_requested(job_id):
+                raise JobCancelled()
+
+        dest_root = files_root() / str(period.client_id) / str(period.id)
+        dest_root.mkdir(parents=True, exist_ok=True)
+        rows = (
+            session.query(StoredFile)
+            .filter(StoredFile.job_id == job_id, StoredFile.period_id == period.id)
+            .order_by(StoredFile.id.asc())
+            .all()
+        )
+        for row in rows:
+            check_cancel()
+            if row.storage_key:
+                try:
+                    retained = resolve_storage_key(row.storage_key)
+                    valid = bool(
+                        row.content_sha256
+                        and re.fullmatch(r"[0-9a-f]{64}", row.content_sha256)
+                        and 0 <= row.size <= MAX_FILE_BYTES
+                        and retained.is_file()
+                        and retained.stat().st_size == row.size
+                        and _sha256_of(retained) == row.content_sha256
+                    )
+                except (OSError, ValueError):
+                    valid = False
+                if valid:
+                    if (
+                        row.processed_at is None
+                        and row.parse_outcome == "unclassified"
+                        and row.detected_kind == "unknown"
+                    ):
+                        _classify_resumed_row(session, row, job_id, retained)
+                    continue
+                _reset_row_for_resume(row)
+                row.classify_reason = "The retained library copy is missing or changed. Add the original again."
+                persist_file_outcome(
+                    row, failed_file_outcome("source_missing", row.classify_reason)
+                )
+                session.commit()
+                continue
+
+            candidate_digest = row.planned_sha256 or row.pending_copy_sha256
+            duplicate = _verified_period_duplicate(session, row, candidate_digest)
+            if duplicate is not None:
+                _cleanup_resume_artifacts(period, row)
+                prior_name = duplicate.original_name
+                try:
+                    names = json.loads(job.intake_duplicate_names_json or "[]")
+                except (TypeError, ValueError):
+                    names = []
+                if not isinstance(names, list):
+                    names = []
+                names.append({"name": row.original_name, "of": prior_name})
+                job.intake_duplicate_names_json = json.dumps(names[:50])
+                job.intake_duplicate_count = (job.intake_duplicate_count or 0) + 1
+                job.intake_accepted_count = max(0, (job.intake_accepted_count or 0) - 1)
+                session.delete(row)
+                session.commit()
+                continue
+
+            path = _adopt_pending_artifact(period, row)
+            if path is None:
+                path = _copy_resumed_source(session, row, period, dest_root, check_cancel)
+            if path is None:
+                if row.processed_at is None:
+                    _reset_row_for_resume(row)
+                    if not row.classify_reason:
+                        row.classify_reason = "The source moved or is unavailable. Add it again."
+                    if row.pending_copy_sha256:
+                        persist_file_outcome(
+                            row,
+                            failed_file_outcome("copy_failed", row.classify_reason),
+                        )
+                    else:
+                        persist_file_outcome(
+                            row,
+                            failed_file_outcome("source_missing", row.classify_reason),
+                        )
+                row.pending_copy_key = None
+                row.pending_copy_sha256 = None
+                session.commit()
+                continue
+            _reset_row_for_resume(row)
+            session.commit()
+            _classify_resumed_row(session, row, job_id, path)
+
+        stored_rows = (
+            session.query(StoredFile)
+            .filter(
+                StoredFile.job_id == job_id,
+                StoredFile.period_id == period.id,
+                StoredFile.storage_key != "",
+            )
+            .all()
+        )
+        uncharged = [row for row in stored_rows if row.usage_recorded_at is None]
+        if uncharged:
+            count = len(uncharged)
+            receipt_id = str(
+                uuid.uuid5(uuid.NAMESPACE_URL, f"ca-unpacker-resume-job:{job_id}")
+            )
+            try:
+                if usage_session is None:
+                    try:
+                        record_ingested(count, receipt_id=receipt_id)
+                    except TypeError:
+                        record_ingested(count)
+                else:
+                    try:
+                        auth.record_usage(
+                            count, import_session=usage_session, receipt_id=receipt_id
+                        )
+                    except TypeError:
+                        auth.record_usage(count, import_session=usage_session)
+            except Exception:  # noqa: BLE001 - same contract as the normal import
+                _log.warning("Usage for this resumed import could not be recorded yet.")
+            else:
+                now = utcnow()
+                for row in uncharged:
+                    row.usage_recorded_at = now
+                session.commit()
+
+        session.expire_all()
+        job = session.get(Job, job_id)
+        if job is not None:
+            job.status = "parsing"
+            session.commit()
+        period_id = period.id
+        try:
+            pack_result = parse_period_banks(period_id, job_id)
+        except JobCancelled:
+            finish_cancelled_job(job_id)
+            raise
+        job = session.get(Job, job_id)
+        if job is not None:
+            job.status = _period_job_status(session, period_id)
+            job.error_message = _job_error_message(pack_result, job.status)
+            job.finished_at = utcnow()
+            session.query(StoredFile).filter(StoredFile.job_id == job_id).update(
+                {StoredFile.source_path: None, StoredFile.planned_sha256: None},
+                synchronize_session=False,
+            )
+            session.commit()
+        return get_job(job_id) or {"id": job_id, "status": "done", "files": []}
+    except JobCancelled:
+        try:
+            session.rollback()
+        except Exception:
+            pass
+        finish_cancelled_job(job_id)
+        raise
+    except Exception as exc:
+        try:
+            session.rollback()
+        except Exception:
+            pass
+        _mark_unfinished_files_failed(session, job_id)
+        fail_job(job_id, _user_job_error(exc))
+        _clear_resume_plan_for_job(job_id)
+        raise
+    finally:
+        session.close()
+
+
+def resume_interrupted_job(job_id: int) -> bool:
+    """Finish one interrupted import automatically if a durable plan exists."""
+    with _JOB_ADMISSION:
+        session = get_session()
+        try:
+            job = session.get(Job, int(job_id))
+            if (
+                job is None
+                or job.status != "failed"
+                or job.error_message != INTERRUPTED_MESSAGE
+            ):
+                return False
+            resumable = (
+                session.query(StoredFile.id)
+                .filter(
+                    StoredFile.job_id == job.id,
+                    (
+                        (StoredFile.storage_key != "")
+                        | StoredFile.pending_copy_key.is_not(None)
+                        | StoredFile.source_path.is_not(None)
+                    ),
+                )
+                .first()
+            )
+            if resumable is None:
+                return False
+            job.status = "routing"
+            job.error_message = None
+            job.finished_at = None
+            session.commit()
+        finally:
+            session.close()
+        with _claim_job(int(job_id)):
+            _resume_job_claimed(int(job_id))
+        return True
+
+
+def pending_resume_job_ids() -> list[int]:
+    """Interrupted jobs that have a durable copy or source plan to continue."""
+    session = get_session()
+    try:
+        return [
+            row[0]
+            for row in session.query(Job.id)
+            .filter(
+                Job.status == "failed",
+                Job.error_message == INTERRUPTED_MESSAGE,
+                session.query(StoredFile.id)
+                .filter(
+                    StoredFile.job_id == Job.id,
+                    (
+                        (StoredFile.storage_key != "")
+                        | StoredFile.pending_copy_key.is_not(None)
+                        | StoredFile.source_path.is_not(None)
+                    ),
+                )
+                .exists(),
+            )
+            .order_by(Job.id.asc())
+            .all()
+        ]
+    finally:
+        session.close()
+
+
+def resume_interrupted_imports() -> list[int]:
+    """Resume every interrupted import that still has enough local state."""
+    resumed: list[int] = []
+    for job_id in pending_resume_job_ids():
+        try:
+            if resume_interrupted_job(job_id):
+                resumed.append(job_id)
+        except Exception as exc:
+            _log.warning("Could not resume interrupted import %s (%s)", job_id, type(exc).__name__)
+    return resumed
 
 
 def _split_already_present(session, period_id: int, sources, check_cancel):
@@ -985,6 +1515,8 @@ def _ingest_paths_claimed(job_id: int, paths: list[str], zip_selections: dict | 
                 detected_kind="unknown",
                 confidence=0.0,
                 classify_reason="",
+                source_path=os.path.abspath(str(source)),
+                planned_sha256=digest,
             )
             session.add(row)
             manifest.append((source, digest, row))
@@ -1113,11 +1645,15 @@ def _ingest_paths_claimed(job_id: int, paths: list[str], zip_selections: dict | 
                     session.commit()
                     continue
             try:
+                # Classification must read the original document bytes. When
+                # import encryption is enabled the library copy is ciphertext
+                # by this point, so classify a short-lived decrypted copy in
+                # app-private staging (a plaintext copy is passed through).
                 from apps.engine import vault_access
 
-                with parsing_budget(lambda: job_cancel_requested(job_id)):
-                    with vault_access.readable(dest) as readable_path:
-                        result = classify_path(readable_path)
+                with vault_access.readable(dest) as classify_path_source:
+                    with parsing_budget(lambda: job_cancel_requested(job_id)):
+                        result = classify_path(classify_path_source)
             except ParseCancelled:
                 raise JobCancelled() from None
             except BudgetExceeded:
@@ -1163,6 +1699,10 @@ def _ingest_paths_claimed(job_id: int, paths: list[str], zip_selections: dict | 
                 if job.status == "done":
                     job.status = "done_with_warnings"
             job.finished_at = utcnow()
+            session.query(StoredFile).filter(StoredFile.job_id == job_id).update(
+                {StoredFile.source_path: None, StoredFile.planned_sha256: None},
+                synchronize_session=False,
+            )
             session.commit()
         return get_job(job_id) or {"id": job_id, "status": "done", "files": []}
     except JobCancelled:
@@ -1179,6 +1719,7 @@ def _ingest_paths_claimed(job_id: int, paths: list[str], zip_selections: dict | 
             pass
         _mark_unfinished_files_failed(session, job_id)
         fail_job(job_id, _user_job_error(exc))
+        _clear_resume_plan_for_job(job_id)
         raise
     finally:
         session.close()

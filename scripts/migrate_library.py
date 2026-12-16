@@ -56,30 +56,38 @@ def main(argv: list[str] | None = None) -> int:
     print(f"Recovery key verified. Backup verified: {len(manifest['files'])} files.")
 
     root = library.get_library_path()
-    journal = vault_migrate.load_journal(root)
-    paths = sorted((root / "files").rglob("*"))
-    for path in paths:
-        if path.is_file() and not path.name.endswith((".enc-tmp", ".verify")):
-            entry = vault_migrate.migrate_file(path, root, apply=args.apply)
-            if not args.apply:
-                print(f"would encrypt {path.relative_to(root)} ({entry['size']} bytes)")
-    if not args.apply:
-        print("Dry run only. Nothing was changed.")
+    try:
+        library.acquire_library_lock()
+    except ValueError as exc:
+        print(f"Migration stopped before any change: {exc}", file=sys.stderr)
+        return 5
+    try:
+        journal = vault_migrate.load_journal(root)
+        paths = sorted((root / "files").rglob("*"))
+        for path in paths:
+            if path.is_file() and not path.name.endswith((".enc-tmp", ".verify")):
+                entry = vault_migrate.migrate_file(path, root, apply=args.apply)
+                if not args.apply:
+                    print(f"would encrypt {path.relative_to(root)} ({entry['size']} bytes)")
+        if not args.apply:
+            print("Dry run only. Nothing was changed.")
+            return 0
+
+        db = library.get_db_path()
+        report = vault_migrate.migrate_database(db, apply=True)
+        print(f"Database migrated: {report['rows']} rows across {report['tables']} tables.")
+        print(f"Plaintext kept as {db.name}{vault_migrate.DB_BACKUP_SUFFIX}.")
+
+        if args.allow_plaintext_delete:
+            # All approved checks are the caller's: backup verified above, row
+            # parity verified inside migrate_database, recovery verified above.
+            removed = vault_migrate.cleanup_plaintext(db)
+            print(f"Plaintext database removed: {removed}.")
+        journal = vault_migrate.load_journal(root)
+        print(f"Journal records {len(journal['files'])} files.")
         return 0
-
-    db = library.get_db_path()
-    report = vault_migrate.migrate_database(db, apply=True)
-    print(f"Database migrated: {report['rows']} rows across {report['tables']} tables.")
-    print(f"Plaintext kept as {db.name}{vault_migrate.DB_BACKUP_SUFFIX}.")
-
-    if args.allow_plaintext_delete:
-        # All approved checks are the caller's: backup verified above, row parity
-        # verified inside migrate_database, recovery verified above.
-        removed = vault_migrate.cleanup_plaintext(db)
-        print(f"Plaintext database removed: {removed}.")
-    journal = vault_migrate.load_journal(root)
-    print(f"Journal records {len(journal['files'])} files.")
-    return 0
+    finally:
+        library.release_library_lock()
 
 
 if __name__ == "__main__":

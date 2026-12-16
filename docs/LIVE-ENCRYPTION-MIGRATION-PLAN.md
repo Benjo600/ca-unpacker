@@ -163,16 +163,26 @@ trip measured 0.22 s earlier.
 
 1. ~~Recovery-key screen inside the application.~~ **Done 14 December 2026** —
    Settings › Recovery key saves and restores a passphrase-wrapped key file.
-2. Fresh Windows profile recovery run.
-3. Packaged Windows end-to-end verification (installer, worker, previews,
-   snapshots, recovery).
-4. ~~Export warnings (E-07 minimum).~~ **Done 15 December 2026** — one-time
-   unencrypted-export notice with sharing guidance before the first pack write
-   outside the library. Optional encrypted export is still open.
-5. Live catalogue/library migration readiness (import, parse, preview and
-   snapshots are covered; reconciliation and the packaged workflow are not yet
-   proven with encryption enabled end to end).
-6. Phase 6 final security verification.
+2. ~~Fresh Windows profile recovery run (automated, disposable profile copy).~~ **Done 15 December 2026** — a copied library whose DPAPI-sealed key file cannot be opened on the new profile is unlocked by the recovery file; encrypted document, snapshot and backup restore, and a wrong passphrase changes nothing. A real second Windows account and Ben's visual check are still outstanding; see §14.
+3. ~~Packaged Windows end-to-end verification (installer, worker, previews,
+   snapshots, recovery).~~ **Done 15 December 2026** — unsigned candidate
+   installer 0.11.0 installed into a disposable folder; 8,943 manifest files
+   checked; packaged `--parse-worker` parsed encrypted documents; encrypted
+   catalogue, pack, reconciliation, preview, encrypted snapshot, backup,
+   recovery-key restore and backup restore passed; uninstall exited 0. See
+   `docs/PACKAGED-VERIFICATION-EVIDENCE.md`. Signed release, Authenticode and
+   clean-VM upgrade/rollback remain outstanding.
+4. ~~Export warnings/protection (E-07).~~ **Done 15 December 2026** — one-time
+   plaintext-export notice and acknowledgement; exports remain plaintext by
+   design. Optional password-protected export remains a separate product
+   decision.
+5. ~~Live catalogue/library migration readiness.~~ **Done 15 December 2026**
+   as opt-in readiness — SQLCipher runtime, recovery/rotation lookup, migration
+   with plaintext WAL handling, encrypted schema backups and reconciliation/
+   export proof are covered on disposable libraries. No real customer library
+   was migrated.
+6. Phase 6 final security verification — automated verification complete;
+   human/staging/signing gates remain listed in `docs/TASK-QUEUE.json`.
 
 ## 14. Proof results — disposable dataset, 14 December 2026
 
@@ -201,8 +211,9 @@ file and changed nothing; a wrong passphrase stopped before any change.
 
 ### What is deliberately not done yet
 
-1. **Fresh-Windows-profile recovery** has not been run on a real second Windows
-   profile. The synthetic unreadable-keyring case passes (see below).
+1. **A real second Windows account recovery run** has still not been performed.
+   The automated fresh-profile run on a disposable copied library passes (see
+   below); it simulates the reset profile with an unreadable copied key file.
 2. **Packaged application workflow** has not been demonstrated end to end.
 
 ### Recovery-key screen (implemented, tests passing)
@@ -229,6 +240,23 @@ Evidence: 10 engine tests (`test_recovery_key.py`), 9 bridge tests
 (`test_recovery_api.py`) and the UI script test (`recovery.test.js`). No
 customer library was used; all libraries were disposable. The window itself is
 awaiting Ben's visual confirmation on a Windows PC.
+
+### Fresh-profile recovery run (automated, 15 December 2026)
+
+`apps/engine/tests/test_fresh_profile_recovery.py` adds 2 tests on disposable
+data only (temporary profile folders, synthetic invoice, no real profile or
+customer library):
+
+| Step | Result |
+|---|---|
+| Source profile | encrypted import parsed; rotated k1 → k2; encrypted snapshot and backup created; recovery file saved outside the library |
+| Copied library on a fresh profile | whole library folder copied; copied DPAPI-sealed key file replaced with an unreadable blob so the new profile must recover |
+| Before recovery | status reports the keyring unreadable; encrypted document and snapshot cannot be opened; a wrong passphrase is refused and neither the key file nor the library is changed; no staging folder is left behind |
+| Correct recovery file | check writes nothing; restore replaces the unreadable keyring with k1 and k2; status reports the restore and source file |
+| After recovery | encrypted document decrypts and parses through the normal pipeline; encrypted snapshot restores byte-identical; encrypted backup verifies and restores; a second launch reloads the sealed keyring |
+
+Still open: a real second Windows account recovery run and Ben's visual
+confirmation of the Recovery key screen.
 
 ### Integration progress (same day, after the proof)
 
@@ -258,5 +286,34 @@ source file the customer chose is unchanged; a simulated encryption failure
 leaves nothing in the library and does not damage the source; a second failure
 check confirms no plaintext bytes are left behind. The import path now removes
 its plaintext copy when encryption fails.
+
+A packaging check exposed a real bug in this path: classification ran after the
+library copy was encrypted, so PDF/XML types could fall to "unknown" when import
+encryption was on. `dump.py` now classifies a short-lived decrypted copy in
+app-private staging; `test_import_encryption.py` asserts the detected kind,
+parsed row count and purchase output rather than only counting Needs_Review
+rows.
+
+### Catalogue encryption readiness (15 December 2026)
+
+- `CA_UNPACKER_ENCRYPT_CATALOGUE=1` creates a new SQLCipher catalogue through
+  the existing DPAPI keyring; existing encrypted catalogues open automatically
+  even without the flag, and plaintext libraries keep opening unchanged.
+- Key rotation remains readable because the catalogue key id is recorded in
+  settings and opening tries the keyring keys in order. A missing or unreadable
+  keyring refuses instead of creating a new key over encrypted data.
+- `scripts/migrate_library.py` verifies the encrypted backup and recovery key,
+  holds the single-writer library lock, encrypts files, encrypts the catalogue
+  with row-count and row-digest parity, moves plaintext WAL sidecars with the
+  `.premaintenance` copy and can remove the plaintext copy only with the
+  explicit flag. No real customer library was migrated.
+- `test_catalogue_encryption.py` (4 tests) proves encrypted create/read,
+  reconciliation and PDF/Excel export, encrypted backup/restore with recovery
+  key on a copied profile, refusal without replacement when the keyring is
+  unreadable, and plaintext migration plus rotation, encrypted schema backup and
+  cleanup.
+- `docs/PACKAGED-VERIFICATION-EVIDENCE.md` records the unsigned packaged
+  installer run covering encrypted import and catalogue through recovery and
+  uninstall.
 
 

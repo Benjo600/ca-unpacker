@@ -297,6 +297,21 @@ class BuildToolingTests(unittest.TestCase):
             paths = [entry["path"] for entry in manifest["files"]]
             self.assertEqual(paths, ["CAUnpacker.exe"])
 
+    def test_build_manifest_uses_source_date_epoch_when_set(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "CAUnpacker.exe").write_bytes(b"MZ")
+            original = os.environ.get("SOURCE_DATE_EPOCH")
+            try:
+                os.environ["SOURCE_DATE_EPOCH"] = "1797307522"
+                manifest = integrity.build_manifest(root, app_version="1.0.0", key_id="k")
+                self.assertEqual(manifest["generated_at"], "2026-12-15T04:05:22Z")
+            finally:
+                if original is None:
+                    os.environ.pop("SOURCE_DATE_EPOCH", None)
+                else:
+                    os.environ["SOURCE_DATE_EPOCH"] = original
+
     def test_a_signed_manifest_round_trips_through_disk(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

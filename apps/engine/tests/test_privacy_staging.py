@@ -44,18 +44,22 @@ def test_startup_sweeps_only_owned_stale_directories(tmp_path, monkeypatch):
     expired = root / "archive-1234-aaaaaaaa"
     active = root / "archive-9876-bbbbbbbb"
     fresh = root / "raster-1234-cccccccc"
+    expired_parse = root / "parse-1234-eeeeeeee"
+    active_parse = root / "parse-9876-ffffffff"
     unknown = root / "not-managed"
-    for path in (expired, active, fresh, unknown):
+    for path in (expired, active, fresh, expired_parse, active_parse, unknown):
         path.mkdir()
         (path / "recovery").write_text("synthetic")
     old = time.time() - private_staging._STALE_SECONDS - 10
-    for path in (expired, active, unknown):
+    for path in (expired, active, expired_parse, active_parse, unknown):
         os.utime(path, (old, old))
 
     private_staging.cleanup_stale()
     assert not expired.exists()
     assert active.is_dir()
     assert fresh.is_dir()
+    assert not expired_parse.exists()
+    assert active_parse.is_dir()
     assert unknown.is_dir()
 
 

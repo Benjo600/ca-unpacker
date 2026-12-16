@@ -22,7 +22,7 @@ import sqlite3
 import time
 from pathlib import Path
 
-from apps.engine import crypto, vault
+from apps.engine import catalogue, crypto, vault
 
 JOURNAL_NAME = ".vault-journal.json"
 DB_BACKUP_SUFFIX = ".premaintenance"
@@ -137,25 +137,37 @@ def _row_digest(conn, table: str) -> str:
     return digest.hexdigest()
 
 
-def _key_literal() -> str:
-    rings = crypto.keyring()
-    return crypto._key_bytes(rings, rings["current"]).hex()
-
-
 def migrate_database(path: Path, *, apply: bool = True) -> dict:
     """Export the plaintext SQLite database into an encrypted copy and verify it."""
     path = Path(path)
     if not path.is_file():
         raise MigrationError("The database is missing.")
+    if catalogue.is_encrypted_database(path):
+        raise MigrationError("The database is already encrypted.")
+    if not catalogue.is_plaintext_sqlite(path):
+        raise MigrationError("The database is not a plaintext SQLite file.")
+    # Flush any WAL frames into the main file and remove plaintext sidecars
+    # before the encrypted copy replaces it.
+    plain_conn = sqlite3.connect(str(path))
+    try:
+        try:
+            plain_conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+            plain_conn.commit()
+        except sqlite3.DatabaseError:
+            pass
+    finally:
+        plain_conn.close()
     target = path.with_name(path.name + ".encdb")
-    target.unlink(missing_ok=True)
-    key = _key_literal()
+    for stale in (target, *[target.with_name(target.name + suffix) for suffix in ("-wal", "-shm")]):
+        stale.unlink(missing_ok=True)
+    key_id, key = catalogue.current_key(create=True)
+    quoted = catalogue.quote_key(key)
 
     import sqlcipher3
 
     enc = sqlcipher3.connect(str(target))
     try:
-        enc.execute(f"PRAGMA key = \"x'{key}'\"")
+        enc.execute(f'PRAGMA key = "{quoted}"')
         enc.execute("ATTACH DATABASE ? AS plain KEY ''", (str(path),))
         try:
             enc.execute("SELECT sqlcipher_export('main', 'plain')")
@@ -169,7 +181,7 @@ def migrate_database(path: Path, *, apply: bool = True) -> dict:
     plain = sqlite3.connect(str(path))
     encrypted = sqlcipher3.connect(str(target))
     try:
-        encrypted.execute(f"PRAGMA key = \"x'{key}'\"")
+        encrypted.execute(f'PRAGMA key = "{quoted}"')
         before = _table_counts(plain)
         after = _table_counts(encrypted)
         if before != after:
@@ -183,15 +195,35 @@ def migrate_database(path: Path, *, apply: bool = True) -> dict:
         plain.close()
         encrypted.close()
 
-    report = {"tables": len(before), "rows": sum(before.values()), "target": str(target)}
+    report = {
+        "tables": len(before),
+        "rows": sum(before.values()),
+        "target": str(target),
+        "key_id": key_id,
+    }
     if not apply:
-        target.unlink(missing_ok=True)
+        for stale in (target, *[target.with_name(target.name + suffix) for suffix in ("-wal", "-shm")]):
+            stale.unlink(missing_ok=True)
         return report
 
     backup = path.with_name(path.name + DB_BACKUP_SUFFIX)
+    moved_original = False
     if not backup.exists():
         os.replace(path, backup)
+        moved_original = True
     os.replace(target, path)
+    if moved_original:
+        for suffix in ("-wal", "-shm"):
+            sidecar = path.with_name(path.name + suffix)
+            kept = backup.with_name(backup.name + suffix)
+            if sidecar.exists():
+                if kept.exists():
+                    sidecar.unlink(missing_ok=True)
+                else:
+                    os.replace(sidecar, kept)
+    for suffix in ("-wal", "-shm"):
+        path.with_name(path.name + suffix).unlink(missing_ok=True)
+    catalogue.remember_database_key(key_id)
     journal = load_journal(path.parent)
     journal["database"] = {
         "state": "encrypted",
@@ -199,6 +231,7 @@ def migrate_database(path: Path, *, apply: bool = True) -> dict:
         "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
         "tables": report["tables"],
         "rows": report["rows"],
+        "key_id": key_id,
     }
     save_journal(path.parent, journal)
     return report
@@ -215,6 +248,8 @@ def cleanup_plaintext(path: Path) -> bool:
     if not backup.exists():
         return False
     backup.unlink()
+    for suffix in ("-wal", "-shm"):
+        backup.with_name(backup.name + suffix).unlink(missing_ok=True)
     journal["database"]["plaintext_removed"] = True
     save_journal(path.parent, journal)
     return True

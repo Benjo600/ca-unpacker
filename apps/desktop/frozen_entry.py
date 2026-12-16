@@ -16,6 +16,11 @@ if __name__ == "__main__":
         from apps.engine.parse_worker import main as worker_main
 
         raise SystemExit(worker_main(sys.argv[2:]))
+    if "--packaged-smoke-test" in sys.argv[1:]:
+        from apps.engine.packaged_smoke import main as smoke_main
+
+        index = sys.argv.index("--packaged-smoke-test")
+        raise SystemExit(smoke_main(sys.argv[index + 1:]))
     from apps.desktop.app import main
 
     main()

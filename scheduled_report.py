@@ -54,7 +54,123 @@ PHASES = (
     ("Phase 5", "encryption and data protection", [
         "docs/ENCRYPTION-DATA-PROTECTION-AUDIT.md",
     ]),
+    ("Phase 6", "final verification and evidence", [
+        "docs/VERIFICATION-LOG.md",
+        "docs/LIVE-ENCRYPTION-MIGRATION-PLAN.md",
+    ]),
 )
+
+
+def tracker() -> dict:
+    """Read the committed cybersecurity queue without inventing state."""
+    path = REPO / "docs" / "TASK-QUEUE.json"
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def completed_tasks() -> str:
+    data = tracker()
+    completed = data.get("completed") or []
+    pending = [
+        item for item in (data.get("pending") or [])
+        if isinstance(item, dict) and item.get("status") == "done"
+    ]
+    rows = []
+    seen = set()
+    for item in [*completed, *pending]:
+        if not isinstance(item, dict):
+            continue
+        label = item.get("task") or item.get("summary") or item.get("id") or "task"
+        commit = str(item.get("commit") or "").strip()
+        key = (commit, label)
+        if key in seen:
+            continue
+        seen.add(key)
+        rows.append(f"- `{commit}` {label}" if commit else f"- {label}")
+    if not rows:
+        return "No cybersecurity task record is available in docs/TASK-QUEUE.json."
+    return "\n".join(rows)
+
+
+def active_task() -> str:
+    data = tracker()
+    pending = [
+        item for item in (data.get("pending") or [])
+        if isinstance(item, dict) and item.get("status") in {"in_progress", "pending"}
+    ]
+    if not pending:
+        return "No pending cybersecurity task is recorded."
+    current = next((item for item in pending if item.get("status") == "in_progress"), pending[0])
+    status = current.get("status") or "pending"
+    return f"**{current.get('task') or current.get('id') or 'task'}** (`{status}`)"
+
+
+def next_task() -> str:
+    data = tracker()
+    pending = [
+        item for item in (data.get("pending") or [])
+        if isinstance(item, dict) and item.get("status") in {"in_progress", "pending"}
+    ]
+    if not pending:
+        return "No pending cybersecurity task is recorded."
+    current = next((item for item in pending if item.get("status") == "in_progress"), pending[0])
+    following = next(
+        (
+            item for item in pending
+            if item is not current
+        ),
+        None,
+    )
+    if following is None:
+        return f"Finish the current task: {current.get('task') or current.get('id')}."
+    return (
+        f"Continue **{current.get('task') or current.get('id')}**, then "
+        f"**{following.get('task') or following.get('id')}**."
+    )
+
+
+def commit_push_verification() -> str:
+    branch = git("rev-parse", "--abbrev-ref", "HEAD") or "unknown"
+    head = git("rev-parse", "HEAD")
+    remote = git("rev-parse", f"origin/{branch}")
+    status = git("status", "--short")
+    changed = len([line for line in status.splitlines() if line.strip()])
+    if not head or not remote:
+        verdict = "**Not verified** (local or remote commit could not be read)"
+    elif head == remote:
+        verdict = f"**Verified equal** (`{head[:7]}` on local and origin/{branch})"
+    else:
+        verdict = f"**Mismatch** (local `{head[:7]}`, origin/{branch} `{remote[:7]}`)"
+    return "\n".join([
+        f"- Branch: `{branch}`",
+        f"- Local HEAD: `{head[:7] if head else 'unknown'}`",
+        f"- origin/{branch}: `{remote[:7] if remote else 'not fetched'}`",
+        f"- Verification: {verdict}",
+        f"- Uncommitted/changed entries: {changed}",
+    ])
+
+
+def risk_items() -> str:
+    data = tracker()
+    items = data.get("outstanding_risks") or []
+    if not isinstance(items, list) or not items:
+        items = [
+            "Release signing key and Authenticode certificate are not provisioned (needs Ben).",
+            "Hosted edge functions and cross-tenant isolation have not been run against staging (needs Ben).",
+            "Check the committed tracker for current open security items.",
+        ]
+    return "\n".join(f"- {item}" for item in items if str(item).strip())
+
+
+def human_validation_items() -> str:
+    data = tracker()
+    items = data.get("human_validation_required") or []
+    if not isinstance(items, list) or not items:
+        return "- None recorded in docs/TASK-QUEUE.json; verify before claiming completion."
+    return "\n".join(f"- {item}" for item in items if str(item).strip())
 
 
 def report_dir() -> Path:
@@ -147,15 +263,7 @@ def verification_evidence() -> str:
 
 
 def open_items() -> str:
-    items = [
-        "Release signing key and Authenticode certificate are not provisioned "
-        "(needs Ben).",
-        "Hosted edge functions and cross-tenant isolation have not been run "
-        "against staging (needs Ben).",
-        "Document encryption at rest and export protection are product "
-        "decisions, not yet implemented (see Phase 5 audit).",
-    ]
-    return "\n".join(f"- {item}" for item in items)
+    return risk_items()
 
 
 def build_report(slot: str, now: datetime, backfilled: bool) -> str:
@@ -174,16 +282,26 @@ def build_report(slot: str, now: datetime, backfilled: bool) -> str:
         f"- Generated: {now:%Y-%m-%dT%H:%M:%S%z}",
         f"- Scheduled for: {scheduled:%Y-%m-%dT%H:%M:%S%z}",
         "",
+        section("Completed security tasks"),
+        completed_tasks(),
+        section("Current active task"),
+        active_task(),
+        section("Tests passed and failed"),
+        verification_evidence(),
+        section("Commit and push verification"),
+        commit_push_verification(),
         section("Repository state"),
         git_state(),
         section("Latest commits"),
         recent_commits(),
         section("Programme status"),
         phase_state(),
-        section("Tests"),
-        verification_evidence(),
-        section("Open items and blockers"),
-        open_items(),
+        section("Outstanding security risks"),
+        risk_items(),
+        section("Human or Windows validation still required"),
+        human_validation_items(),
+        section("Next task and expected action"),
+        next_task(),
         "",
     ]
     return "\n".join(parts)

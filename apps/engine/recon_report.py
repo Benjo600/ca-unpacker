@@ -340,6 +340,12 @@ def export_reconciliation(run_id: int) -> dict:
             pdf_path, run, counts, totals, checks, exceptions, generated,
             export_id=pdf_export_id, bundle_id=bundle_id, matches=matches,
         )
+        try:
+            from apps.engine import export_notice
+
+            export_notice.note_export_written(folder)
+        except Exception:  # notice bookkeeping must never fail an export
+            pass
         return {
             "run_id": run.id,
             "run_uuid": run.run_uuid,

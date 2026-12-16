@@ -55,6 +55,19 @@ def test_offline_grace_blocks_after_seven_days(tmp_path, monkeypatch):
         auth.check_can_ingest_offline(1, today=date(2026, 9, 3))
 
 
+def test_non_windows_refuses_to_persist_secrets(tmp_path, monkeypatch):
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
+    from apps.engine import auth
+    from apps.engine.settings import load_settings
+
+    monkeypatch.setattr(sys, "platform", "linux")
+    with pytest.raises(ValueError, match="requires Windows"):
+        auth.login_via_tokens("header.payload.sig", "refresh-token")
+    with pytest.raises(ValueError, match="requires Windows"):
+        auth.encrypt_for_storage("secret")
+    assert "auth_refresh_token_enc" not in load_settings()
+
+
 def test_fingerprint_is_stable(tmp_path, monkeypatch):
     monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
     from apps.engine.auth import device_fingerprint

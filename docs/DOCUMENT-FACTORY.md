@@ -148,6 +148,17 @@ field scores are separate. These are synthetic regression scores for annotated
 bank/vendor statements and invoice headers, not production accuracy or
 independent anonymized validation.
 
+A separate two-document validation set lives in
+`apps/engine/tests/fixtures/independent_validation/` and is built by
+`tools/independent_validation.py`, not by the factory. It contains one noisy,
+slightly rotated scan and one mixed text-page/scanned-page PDF, with fictional
+names, account numbers and amounts. Its manifest labels both documents
+`truth_origin: independent_anonymized`; `test_independent_validation_set.py`
+grades the scan on date and movement (amounts-only, as OCR narrations are not
+fully trustworthy) and the mixed-page PDF on date, narration and movement.
+They are reported as a separate family/origin row, never folded into the
+synthetic factory score. No real client document was used.
+
 ## Defects found by the first batch1. **Vendor statements were reported as "unclassified".** `outcomes._PARSERS`
    had no `vendor_statement` entry, so a successfully parsed statement carried
    the unclassified outcome. Fixed; regression test in `test_outcomes.py`.

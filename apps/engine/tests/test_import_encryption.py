@@ -62,6 +62,7 @@ class ImportEncryptionTests(unittest.TestCase):
 
     def test_an_imported_document_is_encrypted_and_parses(self) -> None:
         from apps.engine import vault
+        from apps.engine.db import StoredFile, get_session
         from apps.engine.pipeline import parse_period
 
         self._ingest()
@@ -71,9 +72,18 @@ class ImportEncryptionTests(unittest.TestCase):
         self.assertNotIn(b"%PDF", stored.read_bytes()[:8])
         # The source the customer chose is never modified.
         self.assertEqual(self.source.read_bytes()[:4], b"%PDF")
+        session = get_session()
+        try:
+            row = session.query(StoredFile).filter_by(period_id=self.period["id"]).one()
+            self.assertEqual(row.detected_kind, "invoice")
+            self.assertEqual(row.parse_outcome, "processed")
+            self.assertGreaterEqual(int(row.parse_row_count or 0), 1)
+        finally:
+            session.close()
         result = parse_period(self.period["id"])
         self.assertIsNotNone(result)
-        self.assertGreaterEqual(int(result.get("row_count") or 0), 1)
+        keys = {item["key"] for item in (result.get("outputs") or [])}
+        self.assertIn("purchase", keys)
 
     def test_a_failed_encryption_stores_nothing_and_keeps_the_source(self) -> None:
         from apps.engine import vault_migrate

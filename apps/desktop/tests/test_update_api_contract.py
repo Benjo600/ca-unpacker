@@ -466,6 +466,23 @@ class UpdateApiContractTests(unittest.TestCase):
         popen.assert_not_called()
         self.assertEqual(self.api.get_update_state()["update"]["status"], "available")
 
+    def test_install_refuses_when_runtime_integrity_recheck_fails(self) -> None:
+        app_dir = Path(self._tmp.name) / "installed"
+        app_dir.mkdir()
+        app_exe = app_dir / "CAUnpacker.exe"
+        app_exe.write_bytes(b"app")
+        (app_dir / "CAUnpackerUpdater.exe").write_bytes(b"helper")
+        self._become_ready()
+        with patch.object(sys, "frozen", True, create=True), patch.object(
+            sys, "executable", str(app_exe)
+        ), patch.object(
+            self.app, "recheck_runtime", return_value="CA Unpacker could not verify its own program files."
+        ), patch("apps.desktop.app.subprocess.Popen") as popen:
+            result = self.api.install_update()
+        self.assertFalse(result["ok"])
+        self.assertIn("could not verify its own program files", result["error"])
+        popen.assert_not_called()
+
     # -- mandatory gate --------------------------------------------------
 
     def test_mandatory_update_blocks_start_dump_and_reparse(self) -> None:

@@ -12,7 +12,7 @@ from sqlalchemy.engine import Connection, Engine
 from sqlalchemy.sql.schema import MetaData
 
 BASELINE_SCHEMA_VERSION = 1
-LATEST_SCHEMA_VERSION = 12
+LATEST_SCHEMA_VERSION = 13
 
 _log = logging.getLogger(__name__)
 
@@ -277,6 +277,21 @@ def _migrate_v11_to_v12(connection: Connection) -> None:
         connection.exec_driver_sql("ALTER TABLE jobs ADD COLUMN intake_duplicate_count INTEGER")
 
 
+def _migrate_v12_to_v13(connection: Connection) -> None:
+    """Remember enough local state to finish an interrupted import."""
+    present = {
+        row[1] for row in connection.exec_driver_sql("PRAGMA table_info(files)")
+    }
+    if not present:
+        return
+    if "source_path" not in present:
+        connection.exec_driver_sql("ALTER TABLE files ADD COLUMN source_path VARCHAR(1000)")
+    if "planned_sha256" not in present:
+        connection.exec_driver_sql("ALTER TABLE files ADD COLUMN planned_sha256 VARCHAR(64)")
+    if "usage_recorded_at" not in present:
+        connection.exec_driver_sql("ALTER TABLE files ADD COLUMN usage_recorded_at DATETIME")
+
+
 MIGRATION_STEPS: Mapping[int, Migration] = {
     2: _migrate_v1_to_v2,
     3: _migrate_v2_to_v3,
@@ -289,6 +304,7 @@ MIGRATION_STEPS: Mapping[int, Migration] = {
     10: _migrate_v9_to_v10,
     11: _migrate_v10_to_v11,
     12: _migrate_v11_to_v12,
+    13: _migrate_v12_to_v13,
 }
 
 
@@ -331,9 +347,22 @@ def create_backup(db_path: Path, from_version: int, to_version: int) -> Path:
 
     source_uri = db_path.resolve().as_uri() + "?mode=ro"
     try:
-        with closing(sqlite3.connect(source_uri, uri=True)) as source:
-            with closing(sqlite3.connect(candidate)) as destination:
-                source.backup(destination)
+        from apps.engine import catalogue
+
+        if catalogue.is_encrypted_database(db_path):
+            import sqlcipher3  # type: ignore
+
+            _key_id, key_hex = catalogue.resolve_key_for_database(db_path)
+            quoted = catalogue.quote_key(key_hex)
+            with closing(sqlcipher3.connect(source_uri, uri=True)) as source:
+                source.execute(f'PRAGMA key = "{quoted}"')
+                with closing(sqlcipher3.connect(str(candidate))) as destination:
+                    destination.execute(f'PRAGMA key = "{quoted}"')
+                    source.backup(destination)
+        else:
+            with closing(sqlite3.connect(source_uri, uri=True)) as source:
+                with closing(sqlite3.connect(candidate)) as destination:
+                    source.backup(destination)
     except BaseException:
         candidate.unlink(missing_ok=True)
         raise

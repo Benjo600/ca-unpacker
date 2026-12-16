@@ -190,22 +190,35 @@ def assert_can_ingest(file_count: int, today: date | None = None) -> None:
         raise ValueError(_QUOTA_MESSAGE)
 
 
-def record_ingested(file_count: int, today: date | None = None) -> dict:
+def record_ingested(
+    file_count: int, today: date | None = None, *, receipt_id: str | None = None
+) -> dict:
     if _use_supabase():
         from apps.engine.auth import record_usage
 
-        record_usage(file_count)
+        if receipt_id:
+            record_usage(file_count, receipt_id=receipt_id)
+        else:
+            record_usage(file_count)
         return get_license_status(today)
     count = int(file_count or 0)
     if count <= 0:
         return get_license_status(today)
+    applied: list[str] = []
+    if receipt_id:
+        existing = load_settings().get("license_applied_receipts")
+        if isinstance(existing, list):
+            applied = [str(value) for value in existing if isinstance(value, str)]
+        if receipt_id in applied:
+            return get_license_status(today)
     status = get_license_status(today)
     used = status["files_used"] + count
-    save_settings(
-        {
-            "license_plan": status["plan"],
-            "license_month": status["month"],
-            "license_files_used": used,
-        }
-    )
+    patch = {
+        "license_plan": status["plan"],
+        "license_month": status["month"],
+        "license_files_used": used,
+    }
+    if receipt_id:
+        patch["license_applied_receipts"] = (applied + [receipt_id])[-2000:]
+    save_settings(patch)
     return get_license_status(today)

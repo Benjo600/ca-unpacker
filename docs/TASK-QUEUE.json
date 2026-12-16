@@ -1,8 +1,23 @@
 {
   "programme": "ANTARDOC cybersecurity",
   "branch": "darshan-branch",
-  "last_verified_commit": "f73fa52",
-  "main_commit_at_checkpoint": "34aedc1",
+  "last_verified_commit": "fc92a9b",
+  "main_commit_at_checkpoint": "0f69103",
+  "outstanding_risks": [
+    "Release signing key (Ed25519 manifest key) and Authenticode publisher certificate are not provisioned; signed installer/release remains unverified (needs Ben).",
+    "The current unsigned candidate from final audited code commit fc92a9b was verified only on this Windows machine; Authenticode signing, wrong-publisher refusal, signed-version upgrade/rollback, clean-VM acceptance, release metadata signing and independent signing-chain validation remain outstanding.",
+    "Hosted Supabase edge functions, RLS cross-tenant isolation, admin MFA and auth settings have not been verified against staging (needs Ben).",
+    "Browser sign-in handoff still needs state-bound authorization-code + PKCE on the hosted auth page (needs Ben).",
+    "Two Windows accounts sharing one Windows profile are not a filesystem tenant boundary; documented residual risk.",
+    "Exports remain plaintext by design; the one-time notice warns the user but does not encrypt Excel/PDF deliverables."
+  ],
+  "human_validation_required": [
+    "Real second Windows account recovery run using a copied library and recovery key file, separate from the automated disposable profile-copy test.",
+    "Ben's visual confirmation of the Recovery key screen and the new export notice in the Windows app.",
+    "Signed installer / clean Windows VM acceptance, update and rollback checks once signing identity is provisioned; rebuild from the final reviewed commit.",
+    "Hosted staging checks for support tickets, tenant isolation and password-reset flow.",
+    "Exact Ben inputs and actions are listed in docs/BEN-RELEASE-GATES-ACTION-LIST.md."
+  ],
   "rules": [
     "work only on darshan-branch",
     "never push to main",
@@ -65,6 +80,41 @@
       "phase": 5,
       "commit": "f73fa52",
       "summary": "400-document batch measurement"
+    },
+    {
+      "phase": 5,
+      "commit": "30322db",
+      "summary": "SQLCipher catalogue encryption, recovery and migration readiness"
+    },
+    {
+      "phase": 5,
+      "commit": "8d7bf74",
+      "summary": "one-time plaintext export notice"
+    },
+    {
+      "phase": 6,
+      "commit": "7bb235e",
+      "summary": "packaged installer and parser-worker end-to-end verification"
+    },
+    {
+      "phase": 6,
+      "commit": "b761c01",
+      "summary": "integrated concurrent roadmap commits without touching roadmap work"
+    },
+    {
+      "phase": 6,
+      "commit": "4eb982c",
+      "summary": "reproducible build inputs integrated; final-HEAD unsigned candidate re-verified"
+    },
+    {
+      "phase": 6,
+      "commit": "6fdf42a",
+      "summary": "runtime integrity rechecks, secure wipe, DPAPI-only secret persistence, missing-keyring recovery guard and log privacy hardening"
+    },
+    {
+      "phase": 6,
+      "commit": "fc92a9b",
+      "summary": "final independent audit fixes: parse staging cleanup, validate-first backup restore, snapshot-only recovery detection, secure deletion coverage and removal log privacy"
     }
   ],
   "pending": [
@@ -90,45 +140,121 @@
     {
       "id": "fresh-profile",
       "task": "Fresh Windows profile recovery run",
-      "status": "pending"
+      "status": "done",
+      "commit": "175a694",
+      "finished_at": "2026-12-15T03:30:00Z",
+      "verified": {
+        "full_suite": "2057 passed, 0 failed, 10 skipped, 259 subtests",
+        "new_tests": 2,
+        "ui_node_files": 30,
+        "scope": "automated disposable fresh-profile copy; real second Windows account run remains outstanding"
+      }
     },
     {
       "id": "packaged-e2e",
       "task": "Packaged installer and parser-worker end-to-end verification",
       "status": "done",
-      "commit": "a58390d",
+      "commit": "7bb235e",
       "pushed": true,
       "finished_at": "2026-12-15T17:14:17Z",
       "verified": {
+        "full_suite": "2077 passed, 0 failed, 10 skipped, 259 subtests on the security tree before the concurrent remote merge",
+        "candidate": "unsigned test candidate, app version 0.11.0, built locally with Python 3.11 and PyInstaller 6.22.3; Python 3.13 CI build not run",
+        "installer_sha256": "d1bcf06d8daae3f3c324b5fc71d702be6f1c50d7e64d82f834f493b1c4d17bbd",
+        "installer_bytes": 372917753,
+        "install_check": "silent install into a disposable temp folder succeeded; 8,943 manifest files checked as manifest_ok_unsigned; parser-worker, encrypted import, encrypted catalogue, preview, pack, reconciliation, encrypted snapshot, backup, recovery-key restore and backup restore all passed; uninstall exited 0 and removed the test copy",
+        "scope": "unsigned candidate on this Windows machine; Authenticode, clean VM upgrade/rollback and signed release acceptance remain outstanding; candidate predates concurrent roadmap merge b41a6c1",
         "ci_run": 49596970800,
         "job": "build-installer / build",
         "evidence": "Clean GitHub Windows runner: silent install of unsigned candidate, CAUnpacker.exe + updater + integrity manifest present, integrity manifest version matched, packaged parser worker ran successfully, silent uninstall removed/emptied install folder."
       },
-      "remaining": "Signed release candidate/UI click-through and hosted staging sign-in remain separate release gates."
+      "remaining": "Signed release candidate/UI click-through and hosted staging sign-in remain separate release gates.",
+      "implementation_commits": [
+        "7bb235e",
+        "a58390d"
+      ]
     },
     {
       "id": "export-warnings",
       "task": "Export warnings and protection",
       "status": "done",
-      "commit": "24166c5",
+      "commit": "8d7bf74",
       "pushed": true,
       "finished_at": "2026-12-15T17:42:00Z",
       "verified": {
+        "full_suite": "2077 passed, 0 failed, 10 skipped, 259 subtests on the security tree before the concurrent remote merge",
+        "new_tests": "6 engine, 3 bridge, 1 UI script",
+        "ui_node_files": 31,
+        "scope": "one-time explicit acknowledgement per profile when a pack/report is written outside the library; exports remain plaintext by design, no encrypted-export claim",
         "tests": "7 new Python (engine + desktop bridge) + 1 Node UI script passed; combined targeted run 36 passed; desktop suite 222 passed + 5 subtests.",
         "behavior": "First pack write outside library pauses before writing and shows one-time warning with sharing guidance; accept persists per profile and replays action; cancel/Escape writes nothing; in-library/snapshots/cache do not prompt; workbook contents and formats unchanged."
       },
-      "remaining": "Optional password-protected export is still a separate product decision."
+      "remaining": "Optional password-protected export is still a separate product decision.",
+      "implementation_commits": [
+        "8d7bf74",
+        "24166c5"
+      ]
     },
     {
       "id": "catalogue-readiness",
       "task": "Live catalogue/library encryption readiness",
-      "status": "pending",
-      "progress": "2026-12-15: test_encrypted_end_to_end.py proves encrypted import, classify/parse, pack, reconciliation with source refs and source crop, and no plaintext leftover; fixed encrypted files being classified/image-reviewed as ciphertext and reconciliation crops opening ciphertext directly. Packaged encrypted workflow remains pending."
+      "status": "done",
+      "commit": "30322db",
+      "pushed": true,
+      "verified": {
+        "full_suite": "2077 passed, 0 failed, 10 skipped, 259 subtests on the security tree before the concurrent remote merge",
+        "new_tests": 4,
+        "scope": "SQLCipher runtime open/create/migrate/reconcile/export/backup/restore/recovery-key test coverage on disposable libraries; opt-in via CA_UNPACKER_ENCRYPT_CATALOGUE and migration command; no real customer library migrated",
+        "encrypted_end_to_end": "test_encrypted_end_to_end.py proves encrypted import, classify/parse, pack, reconciliation with source refs and source crop, and no plaintext leftover; fixed encrypted files being classified/image-reviewed as ciphertext and reconciliation crops opening ciphertext directly. Packaged encrypted workflow verified in the unsigned candidate."
+      },
+      "implementation_commits": [
+        "30322db"
+      ]
     },
     {
       "id": "phase6",
       "task": "Phase 6 final security verification",
-      "status": "pending"
+      "status": "done",
+      "started_at": "2026-12-15T05:10:00Z",
+      "finished_at": "2026-12-15T05:24:00Z",
+      "commit": "14eff2c",
+      "pushed": true,
+      "verified": {
+        "full_suite": "2088 passed, 0 failed, 10 skipped, 259 subtests on merged tree b761c01 (15m22s); security-tree pre-merge run 2077 passed, 0 failed, 10 skipped, 259 subtests",
+        "final_head_full_suite": "2091 passed, 0 failed, 10 skipped, 259 subtests on 4eb982c (13m56s)",
+        "targeted_merged_tree": "52 passed; scheduled-report fix rerun 11 passed",
+        "ui_node_files": 31,
+        "dependency_audit": "pip-audit -r requirements.txt --strict: no known vulnerabilities found; secret-shape check matched none; anon JWT role confirmed anon",
+        "packaged": "unsigned 0.11.0 candidate install/manifest/worker/encryption/pack/reconciliation/preview/snapshot/backup/recovery/uninstall passed; hashes in docs/PACKAGED-VERIFICATION-EVIDENCE.md",
+        "reporting": "10:45 IST report generated and delivered with SHA-256 log entry; other required slots active with verified nextDueAt",
+        "resumed_final_head": "HEAD 4eb982c fast-forwarded preserving colleague work; 145 targeted security tests + 37 updater/release tests (1 skipped) + all 31 UI files passed; pip-audit clean; final-HEAD unsigned candidate 00e3f3f2… rebuilt with Python 3.13.17/PyInstaller 6.22.3/Inno 6.7.4 and installed/verified/uninstalled; Authenticode NotSigned and trust lists empty",
+        "final_hardening_pass": "commit 6fdf42a: full suite 2100 passed, 0 failed, 10 skipped, 259 subtests (13m52s); targeted changed-area 158 passed; UI 31 files; pip-audit clean; unsigned candidate SHA-256 9b78e214… installed/reinstalled/launched/verified/uninstalled; runtime integrity rechecks and E-04/E-05/recovery/logging fixes tested",
+        "release_classification": "code complete and internally verified; not externally validated; not approved for release (Hold)",
+        "outstanding": "signing identities, clean Windows VM signed acceptance, Ben visual checks, real second Windows account recovery and hosted staging remain human/hosted gates; exact checklist in docs/BEN-RELEASE-GATES-ACTION-LIST.md",
+        "final_independent_audit": "commit fc92a9b: full suite 2103 passed, 0 failed, 10 skipped, 259 subtests (11m44s); targeted changed-area 92 passed, 1 skipped; UI 31 files passed; pip-audit runtime+build clean; secret scan none (JWT anon); unsigned candidate 192,722,772 bytes SHA-256 81e45dd9... built with Python 3.13.17/PyInstaller 6.22.3/Inno 6.7.4, receipt recipe hashes match, manifest 2830 files unprovisioned, install/smoke/normal-launch/uninstall passed, Authenticode NotSigned and trust maps empty; report docs/FINAL-SECURITY-AUDIT-2026-12-15.md, checklist docs/RELEASE-ACCEPTANCE-CHECKLIST.md"
+      }
+    },
+    {
+      "id": "final-security-audit",
+      "task": "Final independent security audit and release acceptance checklist",
+      "status": "done",
+      "commit": "fc92a9b",
+      "pushed": true,
+      "verified": {
+        "full_suite": "2103 passed, 0 failed, 10 skipped, 259 subtests on fc92a9b (11m44s)",
+        "targeted": "92 passed, 1 skipped",
+        "ui_node_files": 31,
+        "dependency_audit": "pip-audit runtime and build requirements: no known vulnerabilities; secret-shape scan none; JWT role anon",
+        "installer_bytes": 192722772,
+        "installer_sha256": "81e45dd9f458048839765f31fbf18f59f686b2cf5486471d0fa20d8742123a1c",
+        "packaged": "install exit 0; packaged smoke exit 0; 13 rows packaged worker; encrypted import/catalogue/pack/reconciliation/preview/snapshot/backup/recovery; 2830 manifest files; normal launch visible CA Unpacker window with no diagnostics log; uninstall exit 0",
+        "authenticode": "NotSigned for installer, desktop exe and updater; trust maps empty; manifest key id unprovisioned",
+        "release_classification": "code complete and internally verified; not externally validated; not approved for release (Hold)",
+        "reports": [
+          "docs/FINAL-SECURITY-AUDIT-2026-12-15.md",
+          "docs/RELEASE-ACCEPTANCE-CHECKLIST.md"
+        ]
+      }
     }
   ]
 }

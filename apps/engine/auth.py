@@ -263,7 +263,10 @@ def _encrypt_refresh_token(token: str) -> str:
             return _WINDOWS_TOKEN_PREFIX + base64.b64encode(protect(token.encode("utf-8"))).decode("ascii")
         except OSError as exc:
             raise ValueError("Windows could not protect this sign-in session.") from exc
-    return _fernet().encrypt(token.encode("utf-8")).decode("ascii")
+    # The old fingerprint+salt fallback stored its key beside the ciphertext;
+    # it was obfuscation, not protection. Refuse new persistence off Windows
+    # while still allowing legacy ciphertext to be read.
+    raise ValueError("Protected local secret storage requires Windows DPAPI.")
 
 
 def _decrypt_refresh_token(token_enc: str) -> str | None:
@@ -1296,16 +1299,26 @@ def saved_login_unreadable() -> bool:
     return _decrypt_token(refresh_enc) is None and _decrypt_token(access_enc) is None
 
 
-def _queue_usage(count: int, session: dict, *, allow_previous_session: bool = False) -> None:
+def _queue_usage(
+    count: int, session: dict, *, allow_previous_session: bool = False,
+    receipt_id: str | None = None,
+) -> None:
     with _AUTH_LOCK:
         if not allow_previous_session and not _session_is_current(session):
             raise _InvalidSession(_SIGN_IN_AGAIN)
         rows = _outbox()
-        for delta in range(0, count, 400):
-            rows.append({
-                "owner": _usage_owner(session), "month": _usage_month(),
-                "files": min(400, count - delta), "id": str(uuid.uuid4()),
-            })
+        if receipt_id:
+            if not any(row.get("id") == receipt_id for row in rows):
+                rows.append({
+                    "owner": _usage_owner(session), "month": _usage_month(),
+                    "files": count, "id": receipt_id,
+                })
+        else:
+            for delta in range(0, count, 400):
+                rows.append({
+                    "owner": _usage_owner(session), "month": _usage_month(),
+                    "files": min(400, count - delta), "id": str(uuid.uuid4()),
+                })
         save_settings({_USAGE_OUTBOX: rows})
 
 
@@ -1499,7 +1512,10 @@ def _check_current_offline(session: dict, count: int, today: date | None) -> Non
         check_can_ingest_offline(count, today=today)
 
 
-def record_usage(file_count: int, *, import_session: dict | None = None) -> dict:
+def record_usage(
+    file_count: int, *, import_session: dict | None = None,
+    receipt_id: str | None = None,
+) -> dict:
     count = int(file_count or 0)
     if count <= 0:
         return load_quota_cache()
@@ -1508,7 +1524,10 @@ def record_usage(file_count: int, *, import_session: dict | None = None) -> dict
         if session is None:
             raise _InvalidSession(_SIGN_IN_AGAIN)
         # Persist first: a timeout can mean the server already committed.
-        _queue_usage(count, session, allow_previous_session=import_session is not None)
+        _queue_usage(
+            count, session, allow_previous_session=import_session is not None,
+            receipt_id=receipt_id,
+        )
         if not _session_is_current(session):
             return {}
         flush_pending_usage(session)

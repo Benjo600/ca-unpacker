@@ -216,12 +216,14 @@ are verified.
 |---|---|---|
 | E-02 | Fixed | Sandbox work folder moved into app-private staging (`parse` purpose); the password is sealed with Windows DPAPI before it is written and opened only inside the worker. A crash leaves no readable password. |
 | E-03 | Fixed | OCR row re-read uses private staging instead of the system temp folder. |
-| E-06 | Fixed (module) | `apps/engine/backup.py`: encrypted, segmented backup of the library with a SHA-256 manifest; `verify_backup` checks every hash; `restore_backup` refuses unsafe paths, wrong sizes, hash mismatches and a non-empty destination unless overwrite is explicit. No UI button yet. |
+| E-06 | Fixed (module) | `apps/engine/backup.py`: encrypted, segmented backup of the library with a SHA-256 manifest; `verify_backup` checks every hash; `restore_backup` validates every path, size, hash and destination conflict before writing any file and refuses unsafe paths, wrong sizes, hash mismatches and a non-empty destination unless overwrite is explicit. No UI button yet. |
 | E-08 | Fixed | Logout clears all held document passwords. |
 | E-09 | Fixed | Previews and crops older than the snapshot-retention window are pruned at startup. |
-| E-01 | **Partially addressed — live documents and catalogue are still not encrypted** | Encrypted backups and key management are in place, but imported documents and the SQLite catalogue remain plaintext at rest. Encrypting them needs a migration across storage, parse, preview and reconciliation paths; doing that without a verified migration risks the data the instruction says must not be lost. Explicitly **not** claimed as done. |
-| E-07 | Fixed (minimum warning; optional encrypted export open) | The first pack write to a chosen folder outside the app library now stops before writing and returns `export_warning_required`. The desktop shows a one-time notice that the pack is unencrypted and carries client name, GSTIN and period, with sharing guidance. Accepting stores `export_warning_acknowledged` in that library profile and replays the action; cancelling writes nothing and asks again until accepted. Default in-library packs, internal safety snapshots and cache files never prompt. Workbook bytes and formats are unchanged. Covered by `test_export_warning.py`, `test_export_warning_api.py` and `export-warning.test.js`. Optional password-protected export remains a separate decision. |
-| E-04, E-05, E-10 | Documented | Non-Windows fallback, secure-erase limits, and salt rotation are recorded; no code change. |
+| E-01 | **Implemented as opt-in readiness; real library not migrated** | Encrypted documents (`CA_UNPACKER_ENCRYPT_IMPORTS=1`) and the SQLCipher catalogue (`CA_UNPACKER_ENCRYPT_CATALOGUE=1`, or `scripts/migrate_library.py`) now have runtime support across import, parse, preview, snapshots, reconciliation, export, backup/restore and recovery-key restore. Tests use disposable libraries only. Existing plaintext libraries still open unchanged; no real customer library was migrated. |
+| E-07 | **Fixed (minimum pre-write warning plus guidance; optional encrypted export open)** | The first pack write to a chosen folder outside the app library stops before writing and returns `export_warning_required`. The desktop shows a one-time notice that the pack is unencrypted and carries client name, GSTIN and period, with sharing guidance. Accepting stores `export_warning_acknowledged` in that library profile and replays the action; cancelling writes nothing and asks again until accepted. Default in-library packs, internal safety snapshots and cache files never prompt. Workbook bytes and formats are unchanged. A pending plaintext-export notice for writes outside the library is also recorded and acknowledged once per profile (`apps/engine/export_notice.py`, `apps/ui/export-notice.js`). Covered by `test_export_warning.py`, `test_export_warning_api.py`, `export-warning.test.js`, `test_export_notice.py`, `test_export_notice_api.py` and `export-notice.test.js`. Optional password-protected export remains a separate decision. |
+| E-04 | **Fixed** | Persisting secrets/tokens without Windows DPAPI now refuses with a clear error; old ciphertext can still be read for compatibility. Tested by `test_non_windows_refuses_to_persist_secrets`. |
+| E-05 | **Fixed (best effort)** | Library wipe and client/period/file/output deletions overwrite ordinary regular files with zeroes and fsync before deletion, skipping linked/unreadable paths; SSD/COW limits remain documented. Tested by `test_wipe_overwrites_regular_files_before_deleting_the_folder` and `test_secure_delete_tree_overwrites_regular_files_before_deleting`. |
+| E-10 | Documented | On Windows DPAPI is the token key; legacy `auth_salt` rotation signs users out and remains a documented process control. |
 
 Key management delivered with E-06: AES-256 keys in a DPAPI-wrapped keyring,
 rotation that keeps old archives readable, and a passphrase recovery export and
@@ -234,4 +236,49 @@ over an unreadable keyring. A same-library restore merges keys so rotation is no
 undone; a different library is refused until the user confirms the replacement.
 Covered by 10 engine, 9 bridge and 1 UI tests; a real second Windows profile run
 is still outstanding.
+
+## 5. Completion update — 15 December 2026
+
+- **E-07 export notice:** `apps/engine/export_notice.py`, bridge methods
+  `get_export_notice` / `acknowledge_export_notice`, the desktop dialog and
+  `apps/ui/export-notice.js`. The notice is recorded only for writes outside the
+  library, remains pending across restarts, and is stored without file names or
+  client data. Evidence: 6 engine tests (one through the real pack pipeline),
+  3 bridge tests and 1 UI script test; `2077 passed, 0 failed, 10 skipped, 259
+  subtests` on the security tree before the concurrent remote merge; all 31 UI
+  node files passed. Exports stay plaintext; the notice says so plainly.
+- **E-01 catalogue and document encryption readiness:** `apps/engine/catalogue.py`
+  opens SQLCipher databases with the existing DPAPI keyring, tries rotated keys
+  and records the catalogue key id; `db.py` detects plaintext versus encrypted
+  files; `migrations.py` creates encrypted schema backups; `vault_migrate.py`
+  migrates plaintext catalogues only after verifying row counts/digests, keeps
+  `.premaintenance`, moves plaintext WAL sidecars and records the key id; the
+  migration CLI holds the single-writer library lock. Evidence: 4 tests in
+  `test_catalogue_encryption.py` cover encrypted create/read/reconcile/export,
+  backup/restore and recovery-key restore, key refusal without replacement, and
+  plaintext migration plus rotation and cleanup. The packaged installer smoke
+  also proves encrypted import, encrypted catalogue, pack, reconciliation,
+  snapshot, backup and recovery in one run. Still not done: migrating the real
+  customer library (requires explicit approval) and enabling the opt-in flags
+  for production rollout.
+- **Recovery edge hardening (15 December 2026):** opening the Recovery key
+  status on a copied encrypted library with a *missing* keyring no longer
+  creates a fresh unrelated keyring; it reports the keyring missing so the user
+  is routed to restore the matching recovery file. Detection now also covers a
+  library whose only encrypted data is an encrypted snapshot. Tested in
+  `test_recovery_key.py`.
+- **E-04/E-05 hardening (15 December 2026):** non-Windows secret persistence now
+  refuses instead of using the salt-beside-ciphertext fallback; library wipe
+  overwrites regular files before deletion with documented SSD/COW limits.
+  Resume/startup warning logs now record only the exception type, not messages
+  or customer paths.
+- **Final independent audit hardening (15 December 2026, `fc92a9b`):** stale
+  private-staging cleanup now includes abandoned `parse` folders; encrypted
+  backup restore validates every entry before writing anything; encrypted
+  snapshot-only libraries with a missing keyring are detected instead of
+  creating an unrelated keyring; client/period/file/output deletions use
+  best-effort zero-overwrite helpers; failed-removal logging records only the
+  exception type. Full suite on `fc92a9b`: **2103 passed, 0 failed, 10 skipped,
+  259 subtests**; targeted changed-area: **92 passed, 1 skipped**; new unsigned
+  candidate SHA-256 `81e45dd9…` installed, verified and uninstalled.
 

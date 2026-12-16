@@ -11,7 +11,7 @@ import time
 from apps.engine.library import _pid_alive, get_library_path
 
 _PURPOSES = frozenset({"archive", "raster", "workbook", "parse"})
-_DIRECTORY = re.compile(r"(?:archive|raster|workbook)-([1-9][0-9]{0,9})-[a-z0-9_]{8}")
+_DIRECTORY = re.compile(r"(?:archive|raster|workbook|parse)-([1-9][0-9]{0,9})-[a-z0-9_]{8}")
 _STALE_SECONDS = 300
 
 
