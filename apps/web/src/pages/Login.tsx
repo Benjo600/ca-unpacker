@@ -24,7 +24,7 @@ export default function Login() {
     try {
       const { error: signInError } = await supabase.auth.signInWithPassword({ email, password });
       if (signInError) {
-        setError(signInError.message);
+        setError("Could not sign in. Check your email and password, or reset your password.");
         return;
       }
 

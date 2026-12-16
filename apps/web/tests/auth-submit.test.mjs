@@ -76,3 +76,24 @@ for (const [page, method, expected] of [
     assert.equal(view.destinations.length, 1);
   });
 }
+
+for (const [page, method, expected] of [
+  ["Login", "signInWithPassword", "Could not sign in. Check your email and password, or reset your password."],
+  ["Signup", "signUp", "Could not create the account. Check your details and try again. If you already have an account, log in instead."],
+]) {
+  test(`${page} gives safe next steps without displaying backend error details`, async () => {
+    let attempts = 0;
+    const view = formFor(page, { [method]: async () => {
+      if (++attempts === 1) return { error: { message: "Synthetic upstream error: internal diagnostic id 987" } };
+      return { data: { session: {} }, error: null };
+    } });
+    await view.submit();
+    assert.ok(view.changes.some(([, value]) => value === expected));
+    assert.ok(!view.changes.some(([, value]) => String(value).includes("internal diagnostic")));
+    assert.deepEqual(view.changes.at(-1), [view.loadingIndex, false]);
+    assert.equal(view.destinations.length, 0);
+    await view.submit();
+    assert.equal(attempts, 2);
+    assert.equal(view.destinations[0][0], "/app");
+  });
+}

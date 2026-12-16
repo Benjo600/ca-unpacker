@@ -31,7 +31,7 @@ export default function Signup() {
       });
 
       if (signUpError) {
-        setError(signUpError.message);
+        setError("Could not create the account. Check your details and try again. If you already have an account, log in instead.");
         return;
       }
       if (data.session) {
