@@ -83,7 +83,10 @@ modal = false;
 assert.equal(key("Enter", first), false, "Enter is handled by the native button");
 assert.deepEqual(focus.splice(0), []);
 
-harness.openFilePreview({ original_name: "Invoice.pdf" }, 1, first);
+const longSourceName = "Client_Statement_".repeat(20) + ".pdf";
+harness.openFilePreview({ original_name: longSourceName }, 1, first);
+assert.equal(harness.previewTitleEl.textContent, longSourceName);
+assert.equal(harness.previewTitleEl.title, longSourceName);
 assert.equal(previewVisible, true);
 assert.deepEqual(focus.splice(0), ["close"], "Focus moves into the opened preview");
 harness.closeFilePreview();
