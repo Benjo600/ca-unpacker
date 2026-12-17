@@ -1101,6 +1101,23 @@ def _store_classification(row: StoredFile, result: Classification) -> None:
         persist_file_outcome(row, review)
 
 
+def _counts_toward_allowance(row: StoredFile) -> bool:
+    """Do not debit files we can identify as unreadable or unsupported.
+
+    Recognized documents can still require manual review (for example a
+    bank balance discrepancy). Retained files awaiting classification keep
+    their existing cancellation/recovery semantics.
+    """
+    if row.parse_reason_code in {"pdf_unreadable", "pdf_no_readable_text"}:
+        return False
+    if row.parse_reason_code in {"classification_failed", "parser_budget"}:
+        return True  # These failures do not establish that the format is unsupported.
+    reason = (row.classify_reason or "").strip().lower()
+    if row.detected_kind == "unknown" and reason:
+        return row.parse_reason_code == "password_required" or reason.startswith("password-protected pdf")
+    return True
+
+
 def _resume_job_claimed(job_id: int) -> dict:
     from apps.engine import auth
 
@@ -1211,7 +1228,10 @@ def _resume_job_claimed(job_id: int) -> dict:
             )
             .all()
         )
-        uncharged = [row for row in stored_rows if row.usage_recorded_at is None]
+        uncharged = [
+            row for row in stored_rows
+            if row.usage_recorded_at is None and _counts_toward_allowance(row)
+        ]
         if uncharged:
             count = len(uncharged)
             receipt_id = str(
@@ -1683,6 +1703,8 @@ def _ingest_paths_claimed(job_id: int, paths: list[str], zip_selections: dict | 
                 continue
             _store_classification(row, result)
             session.commit()
+            if not _counts_toward_allowance(row):
+                copied_count -= 1
 
         session.expire(job)
         session.refresh(job)
@@ -1740,7 +1762,7 @@ def _ingest_paths_claimed(job_id: int, paths: list[str], zip_selections: dict | 
     finally:
         session.close()
         if copied_count:
-            # Retained unique files count even if parsing was cancelled or failed.
+            # Retained eligible files count even if later parsing is cancelled.
             try:
                 if usage_session is None:
                     record_ingested(copied_count)
