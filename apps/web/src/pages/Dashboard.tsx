@@ -18,10 +18,9 @@ export function planExpiryNotice(paidThrough: string | null, now = new Date()): 
   return `Your recorded plan term ends in ${days} ${days === 1 ? "day" : "days"} (${paidThrough}, UTC).`;
 }
 
-function usagePercent(used: number, limit: number | null): number {
-  if (limit === null) return 8;
-  if (limit <= 0) return 100;
-  return Math.min(100, Math.round((used / limit) * 100));
+function usagePercent(used: number, limit: number | null): number | null {
+  if (limit === null || limit <= 0) return null;
+  return Math.max(0, Math.min(100, Math.round((used / limit) * 100)));
 }
 
 export default function Dashboard() {
@@ -146,12 +145,21 @@ export default function Dashboard() {
               <FileStack className="h-5 w-5" strokeWidth={1.75} />
             </span>
           </div>
-          <div className="mt-6 h-2.5 overflow-hidden rounded-full bg-paper">
+          {barWidth !== null && (
             <div
-              className="h-full rounded-full bg-accent transition-[width]"
-              style={{ width: `${barWidth}%` }}
-            />
-          </div>
+              role="meter"
+              aria-label="Monthly file allowance used"
+              aria-valuemin={0}
+              aria-valuemax={100}
+              aria-valuenow={barWidth}
+              className="mt-6 h-2.5 overflow-hidden rounded-full bg-paper"
+            >
+              <div
+                className="h-full rounded-full bg-accent transition-[width]"
+                style={{ width: `${barWidth}%` }}
+              />
+            </div>
+          )}
           <p className="mt-4 text-sm leading-relaxed text-mute">
             Client PDFs, invoices, and extracted rows stay on your PC. The app
             syncs usage counts and device information such as the computer name,
