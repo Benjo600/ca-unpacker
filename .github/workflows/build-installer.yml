@@ -144,6 +144,7 @@ jobs:
           INNO_COMPILER: ${{ steps.inno.outputs.compiler }}
 
       - name: Smoke test unsigned installer (silent install, worker, uninstall)
+        timeout-minutes: 10
         shell: pwsh
         run: |
           ./scripts/windows_installer_smoke.ps1 -InstallerPath dist\CAUnpacker-Setup.exe -ExpectedVersion "$env:CI_VERSION"
