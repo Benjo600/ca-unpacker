@@ -407,6 +407,7 @@ def run_preflight(
     issues.extend(_duplicate_invoice_issues(registers, row_refs))
     issues.extend(_interstate_issues(registers, client_gstin, row_refs))
     issues.extend(_supplier_issues(registers, row_refs))
+    issues.extend(_repeat_bank_pdf_issues(files))
     issues.extend(_unparsed_file_issues(files))
     issues.extend(_bank_issues(bank_files))
 
@@ -871,12 +872,38 @@ def _duplicate_invoice_issues(registers, row_refs) -> list[PreflightIssue]:
     ]
 
 
+def _repeat_bank_pdf_issues(files: Sequence[Any]) -> list[PreflightIssue]:
+    duplicates = [
+        item for item in files if _fact(item, "parse_reason_code") == "repeat_bank_pdf"
+    ]
+    if not duplicates:
+        return []
+    return [
+        PreflightIssue(
+            level=WARNING,
+            code="repeat_bank_pdf",
+            message="Repeat bank PDFs were kept for review but excluded from transaction exports.",
+            count=len(duplicates),
+            samples=tuple(
+                PreflightSample(
+                    file=_text(_fact(item, "original_name"), 160),
+                    detail=_text(_fact(item, "parse_reason_message"), 160),
+                    **_sample_source(_fact(item, "id"), _fact(item, "content_sha256")),
+                )
+                for item in duplicates[:SAMPLE_LIMIT]
+            ),
+        )
+    ]
+
+
 def _unparsed_file_issues(files: Sequence[Any]) -> list[PreflightIssue]:
     count = 0
     samples: list[PreflightSample] = []
     for item in files:
         outcome = _text(_fact(item, "parse_outcome")).lower()
         reason_code = _text(_fact(item, "parse_reason_code")).lower()
+        if reason_code == "repeat_bank_pdf":
+            continue  # Dedicated finding: readable, but held as a repeat.
         kind = _text(
             _fact(item, "kind")
             or _fact(item, "override_kind")

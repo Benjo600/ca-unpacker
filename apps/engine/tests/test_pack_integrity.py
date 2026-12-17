@@ -304,3 +304,52 @@ def test_deleting_one_client_or_period_never_removes_legacy_or_neighbor(workspac
     assert not first_path.exists()
     assert second_path.is_file()
     assert legacy.read_bytes() == b"unknown legacy owner"
+
+
+def test_bank_metadata_only_pdf_repeats_are_held_and_not_counted(workspace):
+    import pymupdf
+    from apps.engine.db import ExtractedRow, StoredFile, get_session
+    from apps.engine.preflight import load_report
+
+    _, source = workspace
+    variants = [source.parent / f"copy-{i}.pdf" for i in range(3)]
+    with pymupdf.open(source) as pdf:
+        for i, variant in enumerate(variants):
+            pdf.set_metadata({"title": f"Different metadata {i}"})
+            variant.write_bytes(pdf.tobytes())
+    assert len({hashlib.sha256(p.read_bytes()).digest() for p in variants}) == 3
+    pid = create_period(create_client("Metadata repeat test")["id"], "Jul 2026")["id"]
+    ingest_paths(start_job(pid)["id"], [str(path) for path in variants])
+
+    with get_session() as session:
+        stored = session.query(StoredFile).filter_by(period_id=pid).order_by(StoredFile.id).all()
+        assert len(stored) == 3
+        assert [f.parse_reason_code for f in stored[1:]] == ["repeat_bank_pdf"] * 2
+        assert all(f.storage_key for f in stored)
+        assert session.query(ExtractedRow).filter_by(period_id=pid, kind="bank").count() == 3
+    workbook = load_workbook(open_pack_path(pid, "bank"), data_only=True)
+    try:
+        transactions = list(workbook["Transactions"].values)[1:]
+        assert len(transactions) == 3
+        assert sum(row[4] or 0 for row in transactions) == 18000
+    finally:
+        workbook.close()
+    finding = next(i for i in load_report(pid).issues if i.code == "repeat_bank_pdf")
+    assert finding.count == 2
+    assert {sample.file for sample in finding.samples} == {p.name for p in variants[1:]}
+
+
+def test_identical_bank_amounts_in_different_pdf_accounts_are_not_held(workspace):
+    from apps.engine.db import ExtractedRow, StoredFile, get_session
+
+    _, source = workspace
+    other = source.with_name("HDFC_same_rows_other_account.pdf")
+    other.write_bytes(source.read_bytes().replace(b"50100123456789", b"50100123456790"))
+    assert source.read_bytes() != other.read_bytes()
+    pid = create_period(create_client("Distinct accounts test")["id"], "Jul 2026")["id"]
+    ingest_paths(start_job(pid)["id"], [str(source), str(other)])
+    with get_session() as session:
+        stored = session.query(StoredFile).filter_by(period_id=pid).all()
+        assert len(stored) == 2
+        assert all(f.parse_reason_code != "repeat_bank_pdf" for f in stored)
+        assert session.query(ExtractedRow).filter_by(period_id=pid, kind="bank").count() == 6
