@@ -60,3 +60,51 @@ def test_startup_resume_warning_does_not_log_customer_paths(monkeypatch, caplog)
     assert "OSError" in caplog.text
     assert "Acme Private" not in caplog.text
     assert "statement-2026" not in caplog.text
+
+
+def test_recovery_start_failure_keeps_workspace_available_and_allows_retry(
+    tmp_path, monkeypatch, caplog
+):
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "library"))
+    monkeypatch.setenv("CA_UNPACKER_DEV", "1")
+    monkeypatch.setattr(desktop_app, "local_workspace_access", lambda: "allowed")
+    monkeypatch.setattr(desktop_app, "_require_cloud_auth", lambda: True)
+    monkeypatch.setattr(desktop_app, "reconcile_interrupted_work", lambda: 0)
+    monkeypatch.setattr(auth, "get_session", lambda: None)
+    attempts = []
+    resumed = []
+    monkeypatch.setattr(desktop_app, "_resume_thread_running", False)
+    monkeypatch.setattr(dump, "pending_resume_job_ids", lambda: [7])
+    monkeypatch.setattr(desktop_app, "resume_interrupted_imports", lambda: resumed.append(7))
+
+    class SimulatedThread:
+        def __init__(self, *, target, daemon):
+            assert daemon is True
+            self.target = target
+
+        def start(self):
+            attempts.append("start")
+            if len(attempts) == 1:
+                raise RuntimeError(r"Cannot start worker for C:\Clients\Acme Private")
+            self.target()
+
+    monkeypatch.setattr(desktop_app.threading, "Thread", SimulatedThread)
+
+    reset_engine()
+    try:
+        bridge = desktop_app.DesktopApi()
+        with caplog.at_level(logging.WARNING):
+            assert bridge.get_state()["app_version"]
+        assert desktop_app._resume_thread_running is False
+        assert not resumed
+        assert "RuntimeError" in caplog.text
+        assert "Acme Private" not in caplog.text
+        assert bridge.get_state()["app_version"]
+        assert resumed == [7]
+        assert desktop_app._resume_thread_running is False
+        # After a successful start, another workspace read must not start
+        # the same worker a third time.
+        assert bridge.get_state()["app_version"]
+        assert attempts == ["start", "start"]
+    finally:
+        reset_engine()
