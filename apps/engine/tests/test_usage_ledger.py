@@ -15,10 +15,22 @@ if str(ROOT) not in sys.path:
 
 
 @pytest.fixture(autouse=True)
-def _clean_network_cache(monkeypatch):
+def _isolated_usage_environment(monkeypatch):
     from apps.engine import auth
 
     monkeypatch.setattr(auth, "_network_cache", None)
+    if sys.platform != "win32":
+        # Usage behavior does not depend on OS credential storage. Keep fake
+        # tokens in memory and write only an opaque handle to test settings.
+        tokens = {}
+
+        def save_test_token(token):
+            handle = f"usage-fixture:{len(tokens)}"
+            tokens[handle] = token
+            return handle
+
+        monkeypatch.setattr(auth, "_encrypt_refresh_token", save_test_token)
+        monkeypatch.setattr(auth, "_decrypt_token", tokens.get)
 
 
 def _signed_in(tmp_path, monkeypatch, access_token='header.payload.sig'):
