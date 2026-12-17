@@ -68,3 +68,15 @@ def test_smoke_pins_setup_to_the_same_fresh_folder_it_checks():
     assert '"/CURRENTUSER"' in before_install
     assert '"/NOICONS"' in before_install
     assert "Remove-Item -LiteralPath $InstallDir" not in script
+
+
+def test_exact_installer_digest_is_checked_before_any_install():
+    script = _read("scripts/windows_installer_smoke.ps1")
+    installer_path = script.index("Resolve-Path -LiteralPath $InstallerPath")
+    digest = script.index("Get-FileHash -LiteralPath $installer -Algorithm SHA256")
+    mismatch = script.index("$installerSha256 -ne $ExpectedInstallerSha256")
+    refusal = script.index('throw "Installer SHA-256 does not match')
+    launch = script.index("Invoke-InstallerProcess -FilePath $installer")
+    assert installer_path < digest < mismatch < refusal < launch
+    assert r"[ValidatePattern('\A[0-9a-fA-F]{64}\z')]" in script
+    assert 'Write-Host "Installer SHA-256: $installerSha256"' in script

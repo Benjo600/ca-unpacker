@@ -3,6 +3,7 @@ param(
     [string]$InstallerPath = "dist\CAUnpacker-Setup.exe",
     [string]$InstallDir = (Join-Path $env:LOCALAPPDATA "Programs\CA Unpacker"),
     [string]$ExpectedVersion = "",
+    [ValidatePattern('\A[0-9a-fA-F]{64}\z')][string]$ExpectedInstallerSha256,
     [int]$UninstallTimeoutSeconds = 90
 )
 
@@ -33,6 +34,11 @@ if (-not (Test-Path -LiteralPath $InstallerPath -PathType Leaf)) {
     throw "Installer not found: $InstallerPath"
 }
 $installer = (Resolve-Path -LiteralPath $InstallerPath).Path
+$installerSha256 = (Get-FileHash -LiteralPath $installer -Algorithm SHA256).Hash
+if ($ExpectedInstallerSha256 -and $installerSha256 -ne $ExpectedInstallerSha256) {
+    throw "Installer SHA-256 does not match the expected candidate. No installer was started."
+}
+Write-Host "Installer SHA-256: $installerSha256"
 $InstallDir = [System.IO.Path]::GetFullPath($InstallDir)
 
 # Inno Setup identifies an installed copy by AppId, even if it lives in a
