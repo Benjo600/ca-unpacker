@@ -33,6 +33,26 @@ if (-not (Test-Path -LiteralPath $InstallerPath -PathType Leaf)) {
     throw "Installer not found: $InstallerPath"
 }
 $installer = (Resolve-Path -LiteralPath $InstallerPath).Path
+$InstallDir = [System.IO.Path]::GetFullPath($InstallDir)
+
+# Inno Setup identifies an installed copy by AppId, even if it lives in a
+# different folder. Never change its registration or uninstall it from a smoke run.
+$uninstallKey = 'SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\{8F3C2E11-9B4A-4D6E-A1C8-CA00UNPACK01}_is1'
+foreach ($hive in @([Microsoft.Win32.RegistryHive]::CurrentUser, [Microsoft.Win32.RegistryHive]::LocalMachine)) {
+    foreach ($view in @([Microsoft.Win32.RegistryView]::Registry32, [Microsoft.Win32.RegistryView]::Registry64)) {
+        $base = [Microsoft.Win32.RegistryKey]::OpenBaseKey($hive, $view)
+        try {
+            $registered = $base.OpenSubKey($uninstallKey)
+            if ($null -ne $registered) {
+                $registered.Dispose()
+                throw "Refusing to run on a Windows profile with an existing CA Unpacker registration ($hive, $view). Use an isolated Windows VM."
+            }
+        }
+        finally {
+            $base.Dispose()
+        }
+    }
+}
 
 if (Test-Path -LiteralPath $InstallDir) {
     throw "Refusing to test over an existing install folder: $InstallDir"
@@ -42,7 +62,10 @@ Write-Host "Installing unsigned candidate silently: $installer"
 Invoke-InstallerProcess -FilePath $installer -Arguments @(
     "/VERYSILENT",
     "/SUPPRESSMSGBOXES",
-    "/NORESTART"
+    "/NORESTART",
+    "/CURRENTUSER",
+    "/NOICONS",
+    ('/DIR="' + $InstallDir + '"')
 ) -What "Silent install"
 
 foreach ($relative in @("CAUnpacker.exe", "CAUnpackerUpdater.exe", "integrity\manifest.json")) {
@@ -143,7 +166,6 @@ if (Test-Path -LiteralPath $InstallDir) {
         $names = ($remaining | ForEach-Object { $_.FullName }) -join ", "
         throw "Install folder still contains files after uninstall: $names"
     }
-    Remove-Item -LiteralPath $InstallDir -Recurse -Force -ErrorAction SilentlyContinue
 }
 
 if (Test-Path -LiteralPath $InstallDir) {
