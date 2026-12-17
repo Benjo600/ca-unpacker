@@ -12,7 +12,13 @@
     return normalized;
   }
 
+  function isUnreadFile(file) {
+    return Boolean(file && file.processed_at === null && file.storage_key &&
+      file.parse_outcome === "unclassified" && !file.parse_reason_code);
+  }
+
   function outcomeLabel(outcome, reasonCode) {
+    if (outcome === "unread") return "Not yet read";
     if (outcome === "needs_review" &&
         (reasonCode === "pdf_unreadable" || reasonCode === "pdf_no_readable_text")) {
       return "Unreadable PDF";
@@ -90,6 +96,11 @@
       const outcome = OUTCOMES.includes(file.parse_outcome) ? file.parse_outcome : "unclassified";
       counts[outcome] += 1;
     }
+    const unread = (files || []).filter(isUnreadFile).length;
+    if (unread) return {
+      tone: "warning", label: "Reading incomplete",
+      text: `${unread} saved ${unread === 1 ? "file has" : "files have"} not been read. Resume reading to update Excel.`,
+    };
     if (!(files || []).length) return { tone: "neutral", label: "No files", text: "0 files" };
     const hasWarnings = counts.needs_review || counts.unclassified || counts.failed;
     const status = !hasWarnings
@@ -149,6 +160,6 @@
     box.classList.toggle("folder-processing-unmeasured", data.checked === null);
   }
 
-  return { isReviewOutcome, outcomeCounts, outcomeLabel, summarizeFiles, summarizeJobStatus,
+  return { isUnreadFile, isReviewOutcome, outcomeCounts, outcomeLabel, summarizeFiles, summarizeJobStatus,
     describeImportProgress, renderImportProgress };
 });

@@ -81,3 +81,17 @@ const cancelledBeforeReading = summarizeJobStatus({
 });
 assert.equal(cancelledBeforeReading.text,
   "Import cancelled: 1 unclassified. Files already added were kept, including any not yet read.");
+
+// Persisted pending outcomes must stay visibly distinct on reopen. Older
+// bridge payloads that omit processed_at remain compatible.
+const statusModule = require("../status-summary.js");
+const retainedUnread = { storage_key: "1/2/saved", processed_at: null,
+  parse_outcome: "unclassified", parse_reason_code: null };
+assert.equal(statusModule.isUnreadFile(retainedUnread), true);
+assert.equal(statusModule.isUnreadFile({ ...retainedUnread, storage_key: "" }), false);
+assert.equal(statusModule.isUnreadFile({ ...retainedUnread, processed_at: undefined }), false);
+assert.equal(statusModule.isUnreadFile({ ...retainedUnread, processed_at: "2026-12-18T00:00:00" }), false);
+assert.equal(statusModule.isUnreadFile({ ...retainedUnread, parse_reason_code: "unsupported_format" }), false);
+assert.equal(statusModule.outcomeLabel("unread"), "Not yet read");
+assert.match(statusModule.summarizeFiles([retainedUnread, retainedUnread]).text,
+  /2 saved files have not been read. Resume reading to update Excel/);
