@@ -71,3 +71,22 @@ test("unavailable installed version is named explicitly and never guessed from t
   n["settings-open"].click();
   assert.equal(n["settings-app-version"].textContent, "Installed version 2.7.0");
 });
+
+test("cleared bridge output clears setup and Settings instead of showing the previous folder", () => {
+  const { runInNewContext } = require("node:vm");
+  const app = fs.readFileSync(path.resolve(__dirname, "../app.js"), "utf8");
+  const render = app.slice(app.indexOf("function setOutputLabel("), app.indexOf("function setPathWarnings("));
+  const n = make();
+  n["output-label"] = node();
+  const applyOutput = runInNewContext(render + "\nsetOutputLabel", {
+    document: { getElementById: id => n[id] },
+  });
+  applyOutput("C:\\Example\\OldExports");
+  n["settings-open"].click();
+  assert.equal(n["settings-output-folder"].textContent, "C:\\Example\\OldExports");
+  applyOutput("");
+  n["settings-open"].click();
+  assert.equal(n["output-path"].value, "");
+  assert.equal(n["output-label"].textContent, "No output folder");
+  assert.equal(n["settings-output-folder"].textContent, "No output folder selected");
+});
