@@ -25,12 +25,13 @@ def list_reports() -> dict:
             seen_periods.add(period.id)
             view = get_period_pack(period.id) or {}
             outputs = view.get("outputs") or []
-            if not outputs:
+            if not outputs and not view.get("retained_unread"):
                 continue
             packs.append(
                 {
                     "pack_id": view.get("id") or pack.id,
                     "historical": bool(view.get("historical")),
+                    "retained_unread": bool(view.get("retained_unread")),
                     "period_id": period.id,
                     "period_label": period.label,
                     "client_name": client.name,

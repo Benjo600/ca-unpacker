@@ -2422,6 +2422,8 @@ function renderPack(pack) {
   }
   const openPackBtn = document.getElementById("open-pack");
   if (openPackBtn) openPackBtn.disabled = !packVisible;
+  const openFolderBtn = document.getElementById("open-folder");
+  if (openFolderBtn) openFolderBtn.disabled = unread;
   const bankOut = (pack.outputs || []).find((out) => out.key === "bank");
   const purchaseOut = (pack.outputs || []).find((out) => out.key === "purchase");
   packHasBank = Boolean(bankOut);
@@ -4077,6 +4079,19 @@ function renderReports(packs) {
       meta.className = "practice-note";
       const when = window.CAFormat.formatWhen(pack.created_at);
       meta.textContent = `${window.CAFormat.rowsLabel(pack.row_count)}${when ? ` · ${when}` : ""}`;
+      if (pack.retained_unread) {
+        meta.textContent = "Previous Excel is out of date. Open the period to resume reading saved files.";
+        titleWrap.append(title, meta);
+        const resume = document.createElement("button");
+        resume.type = "button";
+        resume.className = "ui-btn ui-btn-primary";
+        resume.textContent = "Open period";
+        resume.addEventListener("click", () => openPeriod(pack.period_id));
+        head.append(titleWrap, resume);
+        section.append(head);
+        groupSection.append(section);
+        continue;
+      }
       titleWrap.append(title, meta);
       const folder = document.createElement("button");
       folder.type = "button";

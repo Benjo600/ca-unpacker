@@ -115,6 +115,56 @@ class CancelFlowTests(unittest.TestCase):
         files = list_period_files(self.period["id"])
         self.assertEqual(len(files), 0)
 
+    def test_resume_from_retained_copy_rebuilds_and_blocks_old_reports(self) -> None:
+        from apps.engine.db import StoredFile, get_session
+        from apps.engine.dump import ingest_paths, list_period_files, reparse_period, start_job
+        from apps.engine.pipeline import get_period_pack, open_pack_folder, open_pack_path
+        from apps.engine.reports import list_reports
+
+        pid = self.period["id"]
+        inbox = Path(self._tmp.name)
+        first = inbox / "one.pdf"
+        second = inbox / "two.csv"
+        _bank_pdf(first)
+        second.write_text("Date,Description,Debit,Credit,Balance\n2026-07-10,Deposit,,500.00,1500.00\n", encoding="utf-8")
+        ingest_paths(start_job(pid)["id"], [str(first), str(second)])
+        self.assertTrue(get_period_pack(pid)["exists"])
+        second.unlink()  # Resume can only use the already retained copy.
+        session = get_session()
+        try:
+            pending = session.query(StoredFile).filter_by(period_id=pid, original_name="two.csv").one()
+            pending.detected_kind = "unknown"
+            pending.classify_reason = ""
+            pending.parse_outcome = "unclassified"
+            pending.parse_reason_code = None
+            pending.processed_at = None
+            session.commit()
+        finally:
+            session.close()
+
+        self.assertTrue(get_period_pack(pid)["retained_unread"])
+        self.assertFalse(list_reports()["packs"][0]["outputs"])
+        self.assertTrue(list_reports()["packs"][0]["retained_unread"])
+        for action in (open_pack_path, open_pack_folder):
+            with self.assertRaisesRegex(ValueError, "Rebuild"):
+                action(pid)
+
+        # The disposable fixture can use a local test wrapper on Linux.
+        # Windows continues to exercise its real DPAPI-backed keyring.
+        from contextlib import ExitStack
+        from apps.engine import crypto
+        with ExitStack() as stack:
+            if sys.platform != "win32":
+                stack.enter_context(patch.object(crypto, "_seal", side_effect=lambda value: value))
+                stack.enter_context(patch.object(crypto, "_open", side_effect=lambda value: value))
+            reparse_period(pid)
+        files = {row["original_name"]: row for row in list_period_files(pid)}
+        self.assertEqual(len(files), 2)
+        self.assertEqual(files["two.csv"]["parse_outcome"], "processed")
+        self.assertEqual(files["two.csv"]["parse_row_count"], 1)
+        self.assertTrue(get_period_pack(pid)["exists"])
+        self.assertFalse(list_reports()["packs"][0]["retained_unread"])
+
     def test_parse_period_honours_cancel_request(self) -> None:
         from apps.engine.dump import JobCancelled, start_job
         from apps.engine.pipeline import parse_period
