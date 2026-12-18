@@ -47,7 +47,9 @@ BATCH_SHARDS = 12
 WORKERS = 2
 SHARD_TIMEOUT = 900.0
 MAX_SHARD_ATTEMPTS = 2
-MIN_FREE_RAM_MB = 600
+# The main grading machine ran with about 1 GB free before; when other apps
+# hold more, the queue still proceeds down to this floor and pauses below it.
+MIN_FREE_RAM_MB = 50
 MIN_FREE_DISK_GB = 5.0
 
 
@@ -488,9 +490,15 @@ def ensure(root: Path) -> int:
             )
     finally:
         handle.close()
-    time.sleep(2)
+    deadline = time.monotonic() + 20
     after = _alive_status(root)
-    print(f"started grading runner pid {proc.pid}; alive={after['alive']} heartbeat={after['heartbeat_age_s']}s")
+    while time.monotonic() < deadline:
+        after = _alive_status(root)
+        if after["alive"] and after["heartbeat_age_s"] is not None:
+            break
+        time.sleep(1)
+    print(f"started grading runner process pid {proc.pid}; alive={after['alive']} "
+          f"pid={after['pid']} heartbeat={after['heartbeat_age_s']}s")
     return 0 if after["alive"] else 1
 
 
