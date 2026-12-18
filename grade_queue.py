@@ -254,12 +254,23 @@ class Runner:
         return names
 
     def pending(self) -> list[Path]:
+        # Read the completed shard folders directly instead of asking the
+        # 200,000-shard plan: on this disk planning cost minutes per batch.
         quarantine = set((self.state.get("quarantined") or {}).keys())
-        return [
-            directory
-            for directory in grade_parallel._pending(self.root, 20_000_000, 100, 2026, 0)
-            if directory.name not in quarantine
-        ]
+        generated = self.root / "02_GENERATED_DOCUMENTS"
+        graded = self._existing_shards()
+        chosen: list[Path] = []
+        if generated.exists():
+            for entry in sorted(generated.iterdir()):
+                if (
+                    entry.is_dir()
+                    and entry.name.startswith("shard-")
+                    and entry.name not in graded
+                    and entry.name not in quarantine
+                    and (entry / "_factory.json").is_file()
+                ):
+                    chosen.append(entry)
+        return chosen
 
     def _validate_csv(self, name: str) -> tuple[bool, int, int, int]:
         path = self.root / "07_RESULTS" / f"{name}.csv"
