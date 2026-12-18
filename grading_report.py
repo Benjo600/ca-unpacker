@@ -124,13 +124,8 @@ def recent_speed(root: Path, measurement: dict, state: dict) -> str:
             f"(batch {last_batch.get('batch')}, {last_batch.get('documents')} docs in "
             f"{last_batch.get('seconds')} s)"
         )
-    files = sorted(measurement["shard_files"].values(), key=lambda p: p.stat().st_mtime, reverse=True)[:12]
-    if len(files) >= 2:
-        newest = files[0].stat().st_mtime
-        oldest = files[-1].stat().st_mtime
-        hours = (newest - oldest) / 3600
-        if hours * 3600 >= 60:
-            return f"{len(files) * 100 / hours:,.0f} docs/hour (from the last {len(files)} result files)"
+    # Mtimes cannot be trusted for speed (re-graded old shards keep old
+    # mtimes); until a batch record exists, say so honestly.
     return "not yet measured (no completed batch recorded)"
 
 
@@ -238,7 +233,8 @@ def build_report(root: Path, slot: str, now: datetime) -> str:
         f"{checkpoint.get('grading', {}).get('passed', 'unknown')} passed, "
         f"{checkpoint.get('grading', {}).get('failed', 'unknown')} failed; "
         f"next shard `{checkpoint.get('queue', {}).get('next_shard', 'unknown')}`",
-        f"- Checkpoint pushed to GitHub: {checkpoint.get('pushed')} (verified at {checkpoint.get('push_verified_at') or 'not recorded'})",
+        f"- Checkpoint pushed to GitHub: {checkpoint.get('pushed')} (last verified push: "
+        f"{backup.get('last_successful_push') or 'not recorded'})",
         f"- Backup status: remote_verified={backup.get('remote_verified')}, local_sha=`{backup.get('local_sha')}`, "
         f"remote_sha=`{backup.get('remote_sha')}`, awaiting_backup={backup.get('batches_awaiting_backup')}",
         "",
