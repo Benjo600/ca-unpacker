@@ -43,6 +43,34 @@ recorded table below with it.
 **Factory root:** `%LOCALAPPDATA%\CAUnpackerTestFactory`
 (`12_CHECKPOINTS\RESUME-STATE.md` there is the running note).
 
+## Continuous grading runner and grading reports (18 December 2026)
+
+- Resumed the queue after the 15 Dec stop. Investigated the 12 unfolded
+  results (`shard-002073..002084`): six were normal (4 fails each); six
+  (`002079..002084`, 600 documents) reported "the engine stored no file with
+  this name" with zero stored files. `shard-002079` re-ran cleanly; all six
+  were re-graded through `grade_parallel.py` and produced 4 fails each, the
+  normal rate. Original CSVs are preserved unchanged under
+  `11_REPORTS\evidence-unfolded-batch-20261215`.
+- Folded and published: 210,627 graded, 209,419 pass, 1,208 fail (99.426%),
+  2,085 shards, next `shard-002085`, coverage 17.18% of shards. Commit
+  `f4991c2`, remote verified, 0 unfolded result files.
+- `grade_queue.py`: single-instance locked runner. Each round grades the
+  next ungraded shards in batches of 12 with two workers, validates every
+  result CSV (100 rows, result column), quarantines invalid files as
+  evidence, folds and verifies the published checkpoint after every batch,
+  writes a 15-second heartbeat to `12_CHECKPOINTS\GRADING-RUNNER.json`, and
+  appends one durable record per batch to `GRADING-BATCHES.jsonl`.
+  `grade_queue.py --ensure` restarts a dead runner; the OpenCode automation
+  "Grading queue runner (ensure alive)" runs it every 15 minutes and survives
+  session/application restarts via catch-up.
+- `grading_report.py` is called by `scheduled_report.py` for every slot, so
+  the five active report automations (10:45, 12:00, 14:15, 15:45, 01:00 IST)
+  each also deliver a grading progress report with all mandated measures.
+- Memory note: other desktop applications currently hold most physical RAM
+  (roughly 100-500 MB available). The runner's start floor is 50 MB free and
+  it pauses below it, recording memory and disk on every batch.
+
 ## Low-resolution amount defect (fixed 2026-12-08, `4d8d924`)
 
 * **Root cause:** the parser attached the *next* row's amount to a printed row, so
