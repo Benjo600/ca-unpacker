@@ -35,7 +35,7 @@ def _period():
     return create_period(client["id"], "Jul 2026")["id"]
 
 
-def test_external_pack_write_waits_for_acknowledgement_once(library):
+def _first_external_pack(library):
     api = app.DesktopApi()
     external = library / "exports"
     assert api.set_output_folder(str(external))["ok"]
@@ -71,8 +71,19 @@ def test_external_pack_write_waits_for_acknowledgement_once(library):
     assert Path(pack["path"]).is_relative_to(external)
     assert (Path(pack["path"]) / "pack_summary.json").is_file()
     assert api.get_export_warning_status()["required"] is False
+    notice = api.get_export_notice()
+    assert notice["acknowledged"] is True
+    assert notice["pending"] is False
 
-    # Later writes in the same profile do not ask again.
+    return api, period_id
+
+
+def test_external_pack_write_waits_for_acknowledgement_once(library):
+    _first_external_pack(library)
+
+
+def test_later_writes_do_not_ask_again(library):
+    api, period_id = _first_external_pack(library)
     rebuilt = api.reparse_period(period_id)
     assert rebuilt["ok"] is True, rebuilt
 
@@ -91,3 +102,10 @@ def test_pack_inside_the_library_needs_no_warning(library):
     assert pack and pack["exists"] is True
     assert Path(pack["path"]).is_relative_to(settings.get_library_path())
     assert api.get_export_warning_status()["required"] is False
+
+
+def test_post_write_notice_cannot_waive_pre_write_consent(library):
+    api = app.DesktopApi()
+    assert api.set_output_folder(str(library / "exports"))["ok"]
+    assert api.acknowledge_export_notice()["acknowledged"] is True
+    assert api.get_export_warning_status()["required"] is True
