@@ -415,6 +415,15 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     for path in written:
         print(f"wrote {path}")
+    try:
+        import grading_report
+
+        grading_path = grading_report.write_for_slot(args.slot, now, force=args.force)
+        if grading_path:
+            print(f"wrote {grading_path}")
+    except Exception as exc:  # noqa: BLE001 - the security report is still delivered
+        print(f"grading report failed: {type(exc).__name__}: {exc}", file=sys.stderr)
+        return 1
     return 0
 
 
