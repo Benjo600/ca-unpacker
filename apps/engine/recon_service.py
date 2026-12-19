@@ -2443,6 +2443,9 @@ def manual_match(payload: Mapping[str, Any], actor: str | None = None) -> dict:
             action="manual_match_superseded",
             status="resolved",
         )
+        reason_sentence = (
+            reason if reason.endswith((".", "!", "?")) else f"{reason}."
+        )
         match = ReconMatch(
             run_id=run.id,
             ordinal=0,
@@ -2453,7 +2456,7 @@ def manual_match(payload: Mapping[str, Any], actor: str | None = None) -> dict:
             requires_review=0,
             reason_code="manual_decision",
             explanation=(
-                f"Manually matched by {_actor(actor)}. Reason: {reason}. "
+                f"Manually matched by {_actor(actor)}. Reason: {reason_sentence} "
                 "Source values were not modified."
             ),
             matched_fields_json=_json_dump(comparison.get("matched_fields") or []),
