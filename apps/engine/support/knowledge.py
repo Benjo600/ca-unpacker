@@ -214,6 +214,16 @@ _INTENT_RULES: tuple[tuple[str, frozenset[str], frozenset[str], float], ...] = (
         frozenset({"desktop", "laptop", "computer", "pc", "device", "machine"}),
         8.0,
     ),
+    (
+        "cancel-refund-trial",
+        frozenset(
+            "cancel cancellation stop end ending ended terminate refund".split()
+        ),
+        frozenset(
+            "plan pro starter subscription renewal monthly yearly annual trial".split()
+        ),
+        10.0,
+    ),
 )
 
 # A score at or above HIGH is answered plainly. Between MEDIUM and HIGH the
@@ -415,6 +425,7 @@ def _score(entry: Entry, tokens: list[str], phrase_text: str, context_id: str | 
     score = 0.0
     strong = False
     strong_tokens: list[str] = []
+    intent_matched = False
     for token in tokens:
         action = token in _GENERIC_ACTIONS
         if token in entry.title_tokens:
@@ -450,6 +461,7 @@ def _score(entry: Entry, tokens: list[str], phrase_text: str, context_id: str | 
         ):
             score += boost
             strong = True
+            intent_matched = True
     if context_id and entry.id == context_id:
         score += _W_CONTEXT
         strong = True
@@ -459,7 +471,11 @@ def _score(entry: Entry, tokens: list[str], phrase_text: str, context_id: str | 
     # not know instead of stretching an entry to fit.
     if not strong:
         score *= 0.34
-    elif strong_tokens and all(token in _GENERIC_ACTIONS for token in strong_tokens):
+    elif (
+        not intent_matched
+        and strong_tokens
+        and all(token in _GENERIC_ACTIONS for token in strong_tokens)
+    ):
         # Only an action verb matched ("book a tennis court for a match"): the
         # subject of the question is not in the entry at all.
         score *= 0.5
