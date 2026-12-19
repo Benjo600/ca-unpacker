@@ -31,6 +31,37 @@ DOC_LABELS = {
 }
 CASH_WORDS = ("cash", "atm", "self", "wdl", "withdrawal by")
 
+#: The only answers the rule packs understand, and their allowed values.
+_ANSWER_CHOICES = {
+    "scheme": ("regular", "composition"),
+    "entity": ("proprietor", "company"),
+}
+_BOOL_ANSWERS = ("cash",)
+
+
+def sanitize_answers(answers: object) -> dict:
+    """Keep only known CA answers with valid values; drop the rest.
+
+    Answers can arrive from saved client profiles or directly over the bridge,
+    so they may carry unknown keys, non-finite numbers or wrong types.  The
+    rule packs only read these three answers; anything else is ignored so a
+    malformed saved answer can never change a pack or break JSON output.
+    """
+    if not isinstance(answers, dict):
+        return {}
+    clean: dict = {}
+    for key, allowed in _ANSWER_CHOICES.items():
+        value = answers.get(key)
+        if isinstance(value, str):
+            normalized = value.strip().lower()
+            if normalized in allowed:
+                clean[key] = normalized
+    for key in _BOOL_ANSWERS:
+        value = answers.get(key)
+        if isinstance(value, bool):
+            clean[key] = value
+    return clean
+
 
 @dataclass
 class Finding:
@@ -520,11 +551,17 @@ def _facts(plan: FolderPlan, invoices: list[dict], banks: list[dict], gstr_rows:
     }
 
 
-def analyse(paths: list[Path | str] | Path | str, answers: dict | None = None) -> dict:
+def analyse(
+    paths: list[Path | str] | Path | str,
+    answers: dict | None = None,
+    *,
+    max_files: int | None = None,
+) -> dict:
     """Inventory the folder, then explain how its documents fit together."""
     if isinstance(paths, (str, Path)):
         paths = [paths]
-    plan = plan_folder(list(paths))
+    clean_answers = sanitize_answers(answers)
+    plan = plan_folder(list(paths), max_files=max_files)
 
     banks: list[dict] = []
     invoices: list[dict] = []
@@ -548,8 +585,8 @@ def analyse(paths: list[Path | str] | Path | str, answers: dict | None = None) -
 
     facts = _facts(plan, invoices, banks, gstr_rows)
     traits = packs_module.infer_traits(facts)
-    open_questions = packs_module.questions(traits, answers)
-    pack = packs_module.resolve_pack(traits, answers)
+    open_questions = packs_module.questions(traits, clean_answers)
+    pack = packs_module.resolve_pack(traits, clean_answers)
 
     findings: list[Finding] = []
     links: list[dict] = []
@@ -566,13 +603,16 @@ def analyse(paths: list[Path | str] | Path | str, answers: dict | None = None) -
     coverage_findings, missing = _check_coverage(plan, pack, months)
     findings.extend(coverage_findings)
 
-    tax_profile = tax_rules.profile_for(pack, traits, answers)
+    tax_profile = tax_rules.profile_for(pack, traits, clean_answers)
     for finding in tax_rules.assess(tax_profile, facts):
         findings.append(Finding(**finding))
 
     conclusion = _conclusion(plan, traits, pack, findings, missing, months)
     return {
         "summary": plan.summary(),
+        "truncated": plan.truncated,
+        "warnings": plan.warnings(),
+        "linked": [dict(entry) for entry in plan.linked],
         "traits": traits.to_dict(),
         "pack": pack.to_dict(),
         "tax": tax_profile.to_dict(),
@@ -606,10 +646,17 @@ def _first_period(rows: list[dict]) -> str | None:
 def _conclusion(plan: FolderPlan, traits, pack, findings, missing, months) -> list[str]:
     lines: list[str] = []
     summary = plan.summary()
-    lines.append(
-        f"{summary['files']} files read: {summary['usable']} usable, "
-        f"{summary['duplicates']} duplicates collapsed, {summary['unreadable']} unreadable."
-    )
+    if summary.get("truncated") and summary.get("discovered", 0) > summary["files"]:
+        lines.append(
+            f"{summary['files']} of {summary['discovered']} files read (limit {summary['limit']}): "
+            f"{summary['usable']} usable, {summary['duplicates']} duplicates collapsed, "
+            f"{summary['unreadable']} unreadable."
+        )
+    else:
+        lines.append(
+            f"{summary['files']} files read: {summary['usable']} usable, "
+            f"{summary['duplicates']} duplicates collapsed, {summary['unreadable']} unreadable."
+        )
     lines.append(
         f"Judged as '{pack.label}': tolerance ₹{pack.amount_tolerance:,.0f}, "
         f"{pack.date_window_days}-day payment window."
@@ -626,6 +673,7 @@ def _conclusion(plan: FolderPlan, traits, pack, findings, missing, months) -> li
         lines.append("Missing before this folder is complete: " + "; ".join(m["document"] for m in missing) + ".")
     if not high and not medium and not missing:
         lines.append("Nothing disagrees and nothing expected is missing.")
+    lines.extend(plan.warnings())
     return lines
 
 
@@ -649,6 +697,14 @@ def format_report(result: dict) -> str:
     if unreadable:
         lines += ["", "## Could not be read"]
         lines += [f"- {item['path']}: {item['reason']}" for item in unreadable]
+    linked = result.get("linked") or []
+    if linked:
+        lines += ["", "## Linked items not opened"]
+        lines += [
+            f"- {entry.get('path')}: {entry.get('reason')}"
+            for entry in linked
+            if isinstance(entry, dict)
+        ]
     questions = result.get("questions") or []
     if questions:
         lines += ["", "## Questions for the CA"]
