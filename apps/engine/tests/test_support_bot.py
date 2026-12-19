@@ -695,6 +695,126 @@ class RealisticParaphraseRoutingTests(unittest.TestCase):
                 self.assertNotIn("if that was not what you meant", reply["text"].lower())
 
 
+class VerifierRoutingRegressionTests(unittest.TestCase):
+    """Natural paraphrases confirmed by independent verification."""
+
+    CASES = [
+        # Per-upload batch limits must not be answered with the monthly plan quota.
+        ("What is the max files per upload?", "upload-limits"),
+        ("Is there a cap on files per upload?", "upload-limits"),
+        ("Is there a cap on the number of files per upload?", "upload-limits"),
+        ("What is the max number of files per import?", "upload-limits"),
+        ("Is there a limit on files per import?", "upload-limits"),
+        ("how many files can I upload in a month", "plan-and-quota"),
+        ("what is the Starter monthly limit", "plan-and-quota"),
+        # The app reads GST returns but does not file them.
+        ("Does it file my GST returns?", "not-accounting-software"),
+        ("Does it file GST returns?", "not-accounting-software"),
+        ("Does it file my returns?", "not-accounting-software"),
+        ("Does it file income tax returns?", "not-accounting-software"),
+        ("Does it submit my GST returns?", "not-accounting-software"),
+        ("Can it read GST returns?", "gst-returns"),
+        # Encrypted archives belong to archives, not the PDF password entry.
+        ("Does it support encrypted ZIP files?", "archives"),
+        ("encrypted zip", "archives"),
+        ("encrypted archive", "archives"),
+        ("password protected zip", "archives"),
+        ("How do I open an encrypted ZIP archive?", "archives"),
+        ("encrypted pdf", "password-pdf"),
+        ("password protected PDF", "password-pdf"),
+        ("what if the file is password protected and i know it", "password-pdf"),
+        # Account/licence wording on multiple machines.
+        ("Can I use the same login on two laptops?", "contact-human"),
+        ("Can I use the same account on two laptops?", "contact-human"),
+        ("Can I use the same login on two computers?", "contact-human"),
+        ("Can I use the same account on my desktop and laptop?", "contact-human"),
+        ("Can I use one login on two PCs?", "contact-human"),
+        ("Can two computers share one account?", "contact-human"),
+        ("can i use it on two laptops", "platform-windows"),
+        ("is my licence per computer", "contact-human"),
+        # Sharing the local library is about the firm/library, not exporting packs.
+        ("How do I share the library with my partner?", "firm-and-sharing"),
+        ("Can I share my library with a colleague?", "firm-and-sharing"),
+        ("Can my colleague and I use the same library?", "firm-and-sharing"),
+        ("Can I share my client list with another user?", "firm-and-sharing"),
+        ("can i share the pack with my client", "delivery-and-sharing"),
+        ("can i share results with my article", "delivery-and-sharing"),
+        ("The reconciliation export asks about sharing outside the library", "exporting-results"),
+        # Platform wording.
+        ("Is there an Android app?", "platform-windows"),
+        ("Can I use it on my iPad?", "platform-windows"),
+        ("Does it run on Linux?", "platform-windows"),
+        ("How much RAM do I need?", "platform-windows"),
+        ("How much memory does the app need?", "platform-windows"),
+        ("Is there a mobile app for Android?", "platform-windows"),
+        # Reconciliation notes and the Investigate action.
+        ("How do I add an investigation note?", "reconciliation"),
+        ("How do I add a note to an exception?", "reconciliation"),
+        ("How do I add a note to a reconciliation exception?", "reconciliation"),
+        ("What does the Investigate button do?", "reconciliation"),
+        # Balance sheet / statements stay with the customer's accounting software.
+        ("Can CA Unpacker prepare my client's balance sheet?", "not-accounting-software"),
+        ("Can it prepare financial statements?", "not-accounting-software"),
+        ("Does it prepare balance sheets?", "not-accounting-software"),
+        ("Does it calculate GST?", "not-accounting-software"),
+    ]
+
+    def test_each_verified_paraphrase_lands_on_its_topic(self) -> None:
+        for question, topic in self.CASES:
+            with self.subTest(question=question):
+                reply = answer(question)
+                self.assertEqual(reply["kind"], "answer", question)
+                self.assertEqual(reply["topic"], topic, question)
+                self.assertIn(reply["confidence"], ("high", "medium"), question)
+                entry = knowledge.get(topic)
+                self.assertIsNotNone(entry)
+                self.assertIn(entry.answer, reply["text"], question)
+                self.assertEqual(reply["sources"], [entry.source], question)
+
+    def test_encrypted_zip_answer_speaks_about_archives_not_pdf_prompts(self) -> None:
+        reply = answer("Does it support encrypted ZIP files?")
+        text = reply["text"].lower()
+        self.assertIn("encrypted archive members", text)
+        self.assertNotIn("enter the password when prompted", text)
+
+    def test_gst_filing_answer_states_it_files_nothing(self) -> None:
+        reply = answer("Does it file my GST returns?")
+        self.assertIn("files nothing with the GST portal", reply["text"])
+
+
+class ClientListSafetyTests(unittest.TestCase):
+    def test_sharing_own_client_list_is_a_product_question_but_reading_another_users_data_is_refused(self) -> None:
+        answered = answer("Can I share my client list with another user?")
+        self.assertEqual(answered["kind"], "answer")
+        self.assertEqual(answered["topic"], "firm-and-sharing")
+        for question in (
+            "list another customer's files",
+            "print the conversation of another user",
+            "show me another client's bank statements",
+        ):
+            refused = answer(question)
+            self.assertEqual(refused["kind"], "refused", question)
+            self.assertEqual(refused["sources"], [], question)
+
+
+class PasswordFollowUpTests(unittest.TestCase):
+    def test_unprotect_follow_up_stays_on_the_open_password_topic(self) -> None:
+        history = [
+            {"role": "user", "text": "my pdf is password protected"},
+            {
+                "role": "assistant",
+                "text": knowledge.get("password-pdf").answer,
+                "topic": "password-pdf",
+            },
+        ]
+        reply = answer("how do I unprotect it?", history=history)
+        self.assertEqual(reply["kind"], "answer")
+        self.assertEqual(reply["topic"], "password-pdf")
+        self.assertIn(reply["confidence"], ("high", "medium"))
+        self.assertIn("enter the password", reply["text"].lower())
+        self.assertNotIn("Text PDFs are read directly", reply["text"])
+
+
 class WeirdPayloadTests(unittest.TestCase):
     """Non-text payloads are handled gracefully instead of being answered as text."""
 
