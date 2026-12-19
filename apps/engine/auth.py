@@ -1465,13 +1465,15 @@ def check_can_ingest(file_count: int, today: date | None = None) -> None:
         return _check_can_ingest_locked(file_count, today)
 
 
-def _check_can_ingest_locked(file_count: int, today: date | None = None) -> None:
+def _check_can_ingest_locked(
+    file_count: int, today: date | None = None, *, session: dict | None = None
+) -> None:
     import httpx
 
     count = int(file_count or 0)
     if count <= 0:
         return
-    session = get_session()
+    session = session or get_session()
     if session is None:
         raise _InvalidSession(_SIGN_IN_AGAIN)
     if _network_available() and flush_pending_usage(session):
@@ -1512,9 +1514,37 @@ def _check_current_offline(session: dict, count: int, today: date | None) -> Non
         check_can_ingest_offline(count, today=today)
 
 
+def _check_charge_quota(
+    session: dict, count: int, today: date | None = None
+) -> None:
+    """Enforce the allowance at charge time under the usage lock.
+
+    Two imports can both pass admission at 95/100 and only charge later. The
+    check and the queue write happen inside the same ``_USAGE_SYNC_LOCK``
+    critical section in ``record_usage``, so the second charge sees the first
+    one's pending outbox batch (offline) or the server's updated count (online)
+    and is refused instead of overflowing the plan.
+    """
+    if _session_is_current(session):
+        _check_can_ingest_locked(count, today, session=session)
+        return
+    # A charge for a session that ended mid-import still must not overrun the
+    # recorded allowance; count this owner's pending batches too.
+    cache = load_quota_cache()
+    if cache.get("plan") == "suspended":
+        raise ValueError(_SUSPENDED_MESSAGE)
+    month = _usage_month()
+    pending, _ = _usage_pending_counts(session, month)
+    used = _cached_files_used(cache, month) + pending
+    limit = cache.get("file_limit")
+    if limit is not None and used + count > int(limit):
+        raise ValueError(_QUOTA_MESSAGE)
+
+
 def record_usage(
     file_count: int, *, import_session: dict | None = None,
-    receipt_id: str | None = None,
+    receipt_id: str | None = None, enforce_quota: bool = False,
+    today: date | None = None,
 ) -> dict:
     count = int(file_count or 0)
     if count <= 0:
@@ -1523,6 +1553,17 @@ def record_usage(
         session = import_session or get_session()
         if session is None:
             raise _InvalidSession(_SIGN_IN_AGAIN)
+        if enforce_quota and count > 0:
+            already_queued = False
+            if receipt_id:
+                with _AUTH_LOCK:
+                    owner = _usage_owner(session)
+                    already_queued = any(
+                        row.get("id") == receipt_id and row.get("owner") == owner
+                        for row in _outbox()
+                    )
+            if not already_queued:
+                _check_charge_quota(session, count, today=today)
         # Persist first: a timeout can mean the server already committed.
         _queue_usage(
             count, session, allow_previous_session=import_session is not None,

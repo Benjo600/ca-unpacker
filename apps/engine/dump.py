@@ -623,6 +623,7 @@ def finish_cancelled_job(job_id: int, *, usage_session=None) -> None:
             synchronize_session=False,
         )
         session.commit()
+        _delete_rollback_journal(job.id)
     except Exception as exc:
         try:
             session.rollback()
@@ -692,6 +693,10 @@ def _claim_job(job_id: int):
 def reconcile_interrupted_work(grace_minutes: int = 0) -> int:
     with _JOB_ADMISSION:
         count = _reconcile_interrupted_work_locked(grace_minutes)
+        try:
+            _recover_rollback_journals()
+        except Exception as exc:  # noqa: BLE001 - recovery must not crash startup
+            _log.warning("Could not recover pack rollback journals (%s)", type(exc).__name__)
         try:
             reconcile_unrecorded_usage()
         except Exception as exc:  # noqa: BLE001 - recovery must not crash startup
@@ -1253,6 +1258,11 @@ def _record_job_usage_count(count: int, receipt_id: str, usage_session) -> None:
             record_ingested(count, receipt_id=receipt_id)
         else:
             record_ingested(count)
+    elif _accepts_keyword(auth.record_usage, "enforce_quota"):
+        kwargs = {"import_session": usage_session}
+        if _accepts_keyword(auth.record_usage, "receipt_id"):
+            kwargs["receipt_id"] = receipt_id
+        auth.record_usage(count, enforce_quota=True, **kwargs)
     elif _accepts_keyword(auth.record_usage, "receipt_id"):
         auth.record_usage(count, import_session=usage_session, receipt_id=receipt_id)
     else:
@@ -1622,6 +1632,7 @@ def _resume_job_claimed(job_id: int) -> dict:
                 synchronize_session=False,
             )
             session.commit()
+            _delete_rollback_journal(job_id)
         return get_job(job_id) or {"id": job_id, "status": "done", "files": []}
     except JobCancelled:
         try:
@@ -1643,12 +1654,33 @@ def _resume_job_claimed(job_id: int) -> dict:
                     _discard_job_intake(session, job_id)
                 else:
                     _log.warning("Usage for this resumed import could not be recorded yet.")
+        try:
+            _restore_pack_rollback(session, period.id, job_id)
+        except Exception:  # noqa: BLE001 - startup recovery can retry the journal
+            pass
         _mark_unfinished_files_failed(session, job_id)
         fail_job(job_id, _user_job_error(exc))
         _clear_resume_plan_for_job(job_id)
         raise
     finally:
         session.close()
+
+
+def _resume_export_consent_blocked() -> bool:
+    """True when resuming would write a pack outside the library without consent.
+
+    Startup auto-resume runs from a fresh process after a crash, where the
+    output folder may have been switched to an external location after the
+    import was admitted. It must obey the same pre-write export gate as a new
+    import; otherwise plaintext workbooks land outside the library without the
+    sharing notice ever being acknowledged.
+    """
+    try:
+        from apps.engine.settings import pack_export_warning_required
+
+        return bool(pack_export_warning_required())
+    except Exception:  # noqa: BLE001 - fail closed if settings cannot be read
+        return True
 
 
 def resume_interrupted_job(job_id: int) -> bool:
@@ -1679,6 +1711,11 @@ def resume_interrupted_job(job_id: int) -> bool:
                 .first()
             )
             if resumable is None:
+                return False
+            if _resume_export_consent_blocked():
+                # Leave the job exactly as interrupted/pending so it resumes
+                # after the CA acknowledges the external export warning (or
+                # switches back to an in-library folder).
                 return False
             job.status = "routing"
             job.error_message = None
@@ -1722,7 +1759,15 @@ def pending_resume_job_ids() -> list[int]:
 def resume_interrupted_imports() -> list[int]:
     """Resume every interrupted import that still has enough local state."""
     resumed: list[int] = []
+    if _resume_export_consent_blocked():
+        return resumed
+    try:
+        _recover_rollback_journals()
+    except Exception as exc:  # noqa: BLE001 - one bad journal must not stop resume
+        _log.warning("Could not recover pack rollback journals (%s)", type(exc).__name__)
     for job_id in pending_resume_job_ids():
+        if _resume_export_consent_blocked():
+            break
         try:
             if resume_interrupted_job(job_id):
                 resumed.append(job_id)
@@ -1832,9 +1877,37 @@ def ingest_paths(job_id: int, paths: list[str], *, zip_selections: dict | None =
         return _ingest_paths_claimed(key, paths, zip_selections)
 
 
-def _discard_job_intake(session, job_id: int) -> None:
-    """Remove rows and managed copies created by a refused import."""
+def _discard_job_intake(
+    session,
+    job_id: int,
+    *,
+    rollback_state: dict | None = None,
+    period_id: int | None = None,
+) -> None:
+    """Remove rows, copies and derivatives created by a refused import.
+
+    Extracted rows and preview cache files belong to the stored file rows, so
+    they are removed in the same step; otherwise a crash during refusal cleanup
+    leaves orphan extracted_rows that reference deleted files. If the refused
+    job had already parsed a pack, its durable rollback journal restores the
+    period's prior pack/preflight/DataPack record (or removes the new one when
+    no prior pack existed).
+    """
     rows = session.query(StoredFile).filter(StoredFile.job_id == job_id).all()
+    row_ids = [row.id for row in rows]
+    if row_ids:
+        try:
+            from apps.engine.legacy_preview_cache import purge_previews
+
+            purge_previews(row_ids)
+        except Exception:  # noqa: BLE001 - preview cache is optional cleanup
+            pass
+        try:
+            session.query(ExtractedRow).filter(
+                ExtractedRow.file_id.in_(row_ids)
+            ).delete(synchronize_session=False)
+        except Exception:  # noqa: BLE001 - cleanup still removes rows and copies
+            pass
     for row in rows:
         keys = [row.storage_key] if row.storage_key else []
         if row.pending_copy_key:
@@ -1846,11 +1919,27 @@ def _discard_job_intake(session, job_id: int) -> None:
                 continue
         session.delete(row)
     session.commit()
+    state = rollback_state
+    if state is None:
+        state = _load_rollback_journal(job_id)
+    if state is not None:
+        restore_period = int(period_id or state.get("period_id") or 0)
+        if restore_period:
+            _restore_pack_rollback(session, restore_period, job_id, state)
 
 
-def _discard_refused_job(session, job: Job, job_id: int) -> None:
+def _discard_refused_job(
+    session,
+    job: Job,
+    job_id: int,
+    *,
+    rollback_state: dict | None = None,
+    period_id: int | None = None,
+) -> None:
     """Remove a refused job's copies/rows and reset its intake counters."""
-    _discard_job_intake(session, job_id)
+    _discard_job_intake(
+        session, job_id, rollback_state=rollback_state, period_id=period_id
+    )
     try:
         session.expire(job)
         session.refresh(job)
@@ -1897,17 +1986,170 @@ def _clear_app_pack_files(folder: Path, extra_names: set[str]) -> None:
                 pass
 
 
-def _capture_pack_rollback(session, period: Period, staging: ExitStack) -> dict:
+_ROLLBACK_JOURNAL_ROOT = ".intake-rollback-v1"
+
+
+def _rollback_journal_root() -> Path:
+    return get_library_path() / _ROLLBACK_JOURNAL_ROOT
+
+
+def _rollback_journal_dir(job_id: int) -> Path:
+    return _rollback_journal_root() / f"job-{int(job_id)}"
+
+
+def _rollback_json_default(value):
+    if isinstance(value, datetime):
+        return {"__datetime__": value.isoformat()}
+    return str(value)
+
+
+def _rollback_json_object_hook(value):
+    if isinstance(value, dict) and set(value) == {"__datetime__"}:
+        try:
+            return datetime.fromisoformat(value["__datetime__"])
+        except (TypeError, ValueError):
+            return value["__datetime__"]
+    return value
+
+
+def _persist_rollback_journal(state: dict) -> str | None:
+    """Write the prior pack/preflight/DataPack backup durably before parsing.
+
+    A hard kill during post-parse refusal cleanup would otherwise lose the
+    in-memory backup held by the import process, leaving the refused job's
+    pack workbook, summary, preflight report and DataPack row on disk. The
+    journal is only trusted once ``journal.json`` exists next to the copied
+    files, and is deleted only after a restore or a normal terminal outcome.
+    """
+    try:
+        job_id = int(state["job_id"])
+        period_id = int(state["period_id"])
+    except (KeyError, TypeError, ValueError):
+        return None
+    folder = _rollback_journal_dir(job_id)
+    try:
+        if folder.exists():
+            shutil.rmtree(folder)
+        folder.mkdir(parents=True, exist_ok=True)
+        backup_rel = None
+        backup_dir = state.get("backup_dir")
+        if backup_dir is not None:
+            source = Path(backup_dir)
+            if source.is_dir():
+                destination = folder / "pack"
+                destination.mkdir(parents=True, exist_ok=True)
+                copied = False
+                for item in source.iterdir():
+                    if item.is_file():
+                        shutil.copy2(item, destination / item.name)
+                        copied = True
+                if copied:
+                    backup_rel = "pack"
+                    state["backup_dir"] = str(destination)
+        report_rel = None
+        report_bytes = state.get("report_bytes")
+        if report_bytes is not None:
+            (folder / "preflight.bin").write_bytes(report_bytes)
+            report_rel = "preflight.bin"
+        meta = {
+            "version": 1,
+            "job_id": job_id,
+            "period_id": period_id,
+            "output_dir": str(state["output_dir"]) if state.get("output_dir") is not None else None,
+            "backup_rel": backup_rel,
+            "prior_names": sorted(str(name) for name in (state.get("prior_names") or ())),
+            "report_path": str(state.get("report_path") or ""),
+            "report_rel": report_rel,
+            "datapacks": list(state.get("datapacks") or []),
+        }
+        temp = folder / "journal.json.tmp"
+        with temp.open("w", encoding="utf-8") as handle:
+            json.dump(meta, handle, default=_rollback_json_default)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(temp, folder / "journal.json")
+        state["journal_dir"] = str(folder)
+        return str(folder)
+    except (OSError, TypeError, ValueError) as exc:
+        _log.warning("Could not write the pack rollback journal (%s)", type(exc).__name__)
+        return None
+
+
+def _load_rollback_journal(job_id: int) -> dict | None:
+    key = _parse_id(job_id)
+    if key is None:
+        return None
+    folder = _rollback_journal_dir(key)
+    try:
+        meta = json.loads(
+            (folder / "journal.json").read_text(encoding="utf-8"),
+            object_hook=_rollback_json_object_hook,
+        )
+    except (OSError, ValueError, TypeError):
+        return None
+    if not isinstance(meta, dict) or meta.get("version") != 1:
+        return None
+    try:
+        if int(meta.get("job_id") or 0) != key:
+            return None
+        period_id = int(meta.get("period_id") or 0)
+    except (TypeError, ValueError):
+        return None
+    if period_id <= 0:
+        return None
+    report_bytes = None
+    report_rel = meta.get("report_rel")
+    if report_rel:
+        try:
+            report_bytes = (folder / str(report_rel)).read_bytes()
+        except OSError:
+            return None
+    backup_rel = meta.get("backup_rel")
+    backup_dir = str(folder / str(backup_rel)) if backup_rel else None
+    return {
+        "job_id": key,
+        "period_id": period_id,
+        "output_dir": meta.get("output_dir"),
+        "backup_dir": backup_dir,
+        "prior_names": {str(name) for name in (meta.get("prior_names") or [])},
+        "report_path": str(meta.get("report_path") or ""),
+        "report_bytes": report_bytes,
+        "datapacks": list(meta.get("datapacks") or []),
+        "journal_dir": str(folder),
+    }
+
+
+def _delete_rollback_journal(job_id: int) -> None:
+    key = _parse_id(job_id)
+    if key is None:
+        return
+    folder = _rollback_journal_dir(key)
+    try:
+        if folder.exists():
+            shutil.rmtree(folder)
+    except OSError:
+        return
+    try:
+        _rollback_journal_root().rmdir()
+    except OSError:
+        pass
+
+
+def _capture_pack_rollback(
+    session, period: Period, staging: ExitStack, job_id: int | None = None
+) -> dict:
     """Remember the period's prior pack so a post-parse refusal can restore it.
 
     Real parsing publishes a pack, summary, pre-flight report and DataPack row
     before the final quota check runs. If that check refuses the job, these
-    must not remain as stale derivatives of the discarded files.
+    must not remain as stale derivatives of the discarded files. The backup is
+    also journaled under the library so crash recovery can finish the restore.
     """
     from apps.engine import preflight
     from apps.engine.settings import isolated_period_output_dir
 
     state: dict = {
+        "job_id": int(job_id) if job_id is not None else None,
         "period_id": int(period.id),
         "output_dir": None,
         "backup_dir": None,
@@ -1915,6 +2157,7 @@ def _capture_pack_rollback(session, period: Period, staging: ExitStack) -> dict:
         "report_path": preflight.report_path(period.id),
         "report_bytes": None,
         "datapacks": [],
+        "journal_dir": None,
     }
     try:
         report_path = Path(state["report_path"])
@@ -1940,42 +2183,73 @@ def _capture_pack_rollback(session, period: Period, staging: ExitStack) -> dict:
     except (OSError, ValueError):
         folder = None
     state["output_dir"] = folder
-    if folder is None or not folder.is_dir():
-        return state
-    try:
-        names = sorted(entry.name for entry in folder.iterdir() if entry.is_file())
-    except OSError:
-        names = []
-    if not names:
-        return state
-    try:
-        from apps.engine import private_staging
-
-        temp = private_staging.TemporaryDirectory("parse")
-        staging.callback(temp.cleanup)
-        backup = Path(temp.name) / "pack"
-        backup.mkdir(parents=True, exist_ok=True)
-        copied: set[str] = set()
-        for name in names:
+    if folder is not None and folder.is_dir():
+        try:
+            names = sorted(entry.name for entry in folder.iterdir() if entry.is_file())
+        except OSError:
+            names = []
+        if names:
             try:
-                shutil.copy2(folder / name, backup / name)
-                copied.add(name)
+                from apps.engine import private_staging
+
+                temp = private_staging.TemporaryDirectory("parse")
+                staging.callback(temp.cleanup)
+                backup = Path(temp.name) / "pack"
+                backup.mkdir(parents=True, exist_ok=True)
+                copied: set[str] = set()
+                for name in names:
+                    try:
+                        shutil.copy2(folder / name, backup / name)
+                        copied.add(name)
+                    except OSError:
+                        continue
+                if copied:
+                    state["backup_dir"] = backup
+                    state["prior_names"] = copied
             except OSError:
-                continue
-        if copied:
-            state["backup_dir"] = backup
-            state["prior_names"] = copied
-    except OSError:
-        pass
+                pass
+    if job_id is not None:
+        _persist_rollback_journal(state)
     return state
 
 
-def _restore_pack_rollback(session, period_id: int, job_id: int, state: dict | None) -> None:
-    """Remove derivatives written by a refused parsed job or restore the prior pack."""
+def _rollback_write_consent_blocked(state: dict) -> bool:
+    """Never restore a pack into an external folder without export consent."""
+    folder = state.get("output_dir")
+    if folder is None:
+        return False
+    try:
+        from apps.engine.settings import (
+            _strip_windows_extended_prefix,
+            is_export_warning_acknowledged,
+        )
+
+        library = _strip_windows_extended_prefix(get_library_path()).resolve()
+        target = _strip_windows_extended_prefix(folder).resolve()
+        outside = target != library and library not in target.parents
+        return outside and not is_export_warning_acknowledged()
+    except Exception:  # noqa: BLE001 - fail closed rather than leak externally
+        return True
+
+
+def _restore_pack_rollback(
+    session, period_id: int, job_id: int, state: dict | None = None
+) -> bool:
+    """Remove derivatives written by a refused parsed job or restore the prior pack.
+
+    Reads the durable journal when no in-memory state is supplied, and keeps
+    the journal until every file and DataPack row has been restored so a kill
+    part-way through can be retried safely.
+    """
     from apps.engine import preflight
 
     if state is None:
-        return
+        state = _load_rollback_journal(job_id)
+    if state is None:
+        return False
+    if _rollback_write_consent_blocked(state):
+        return False
+    files_ok = True
     folder = state.get("output_dir")
     report_path = Path(state.get("report_path") or preflight.report_path(period_id))
     try:
@@ -1990,11 +2264,13 @@ def _restore_pack_rollback(session, period_id: int, job_id: int, state: dict | N
                 try:
                     folder.mkdir(parents=True, exist_ok=True)
                     backup = Path(backup)
+                    if not backup.is_dir():
+                        raise OSError("The rollback journal backup is missing.")
                     for item in backup.iterdir():
                         if item.is_file():
                             shutil.copy2(item, folder / item.name)
                 except OSError:
-                    pass
+                    files_ok = False
             else:
                 _clear_app_pack_files(folder, current_extra)
                 try:
@@ -2009,7 +2285,8 @@ def _restore_pack_rollback(session, period_id: int, job_id: int, state: dict | N
         else:
             report_path.unlink(missing_ok=True)
     except OSError:
-        pass
+        files_ok = False
+    db_ok = True
     try:
         session.query(DataPack).filter(DataPack.period_id == period_id).delete(
             synchronize_session=False
@@ -2021,11 +2298,15 @@ def _restore_pack_rollback(session, period_id: int, job_id: int, state: dict | N
             session.add(DataPack(**item))
         session.commit()
     except Exception:  # noqa: BLE001 - cleanup must not hide the quota refusal
+        db_ok = False
         try:
             session.rollback()
         except Exception:
             pass
-
+    if files_ok and db_ok:
+        _delete_rollback_journal(job_id)
+        return True
+    return False
 
 
 def _discard_refused_parsed_job(
@@ -2035,34 +2316,81 @@ def _discard_refused_parsed_job(
     period_id: int,
     rollback_state: dict | None,
 ) -> None:
-    """Undo a refused job's rows/copies and any pack outputs it just wrote."""
-    failed_ids = [
-        row_id
-        for (row_id,) in session.query(StoredFile.id)
-        .filter(StoredFile.job_id == job_id, StoredFile.period_id == period_id)
-        .all()
-    ]
-    if failed_ids:
-        try:
-            from apps.engine.legacy_preview_cache import purge_previews
+    """Undo a refused job's rows/copies/derivatives and its just-written pack."""
+    _discard_refused_job(
+        session,
+        job,
+        job_id,
+        rollback_state=rollback_state,
+        period_id=period_id,
+    )
 
-            purge_previews(failed_ids)
-        except Exception:  # noqa: BLE001 - preview cache is optional cleanup
-            pass
-    _discard_refused_job(session, job, job_id)
-    if failed_ids:
-        try:
-            session.query(ExtractedRow).filter(
-                ExtractedRow.period_id == period_id,
-                ExtractedRow.file_id.in_(failed_ids),
-            ).delete(synchronize_session=False)
-            session.commit()
-        except Exception:  # noqa: BLE001 - pack rollback still removes outputs
+
+def _rollback_job_resumable(session, job_id: int) -> bool:
+    return (
+        session.query(StoredFile.id)
+        .filter(
+            StoredFile.job_id == job_id,
+            (
+                (StoredFile.storage_key != "")
+                | StoredFile.pending_copy_key.is_not(None)
+                | StoredFile.source_path.is_not(None)
+            ),
+        )
+        .first()
+        is not None
+    )
+
+
+def _recover_rollback_journals() -> int:
+    """Finish or clean pack rollback journals left by a hard kill."""
+    root = _rollback_journal_root()
+    try:
+        entries = list(root.iterdir())
+    except OSError:
+        return 0
+    restored = 0
+    for entry in entries:
+        name = entry.name
+        if not name.startswith("job-") or not name[4:].isdigit():
+            continue
+        job_id = int(name[4:])
+        if job_id in _RUNNING_JOBS:
+            continue
+        state = _load_rollback_journal(job_id)
+        if state is None:
+            # A crash before journal.json was complete happened before parsing
+            # started, so there is nothing to restore; drop the partial folder.
             try:
-                session.rollback()
-            except Exception:
+                shutil.rmtree(entry)
+            except OSError:
                 pass
-    _restore_pack_rollback(session, period_id, job_id, rollback_state)
+            continue
+        session = get_session()
+        try:
+            job = session.get(Job, job_id)
+            if job is not None and job.status in _ACTIVE_JOB_STATUSES:
+                continue
+            if job is not None and job.status in {"done", "done_with_warnings", "cancelled"}:
+                _delete_rollback_journal(job_id)
+                continue
+            if (
+                job is not None
+                and job.status == "failed"
+                and job.error_message == INTERRUPTED_MESSAGE
+                and _rollback_job_resumable(session, job_id)
+            ):
+                # Interrupted mid-parse with resumable rows: keep the backup
+                # until auto-resume finishes or is refused.
+                continue
+            period_id = int(state.get("period_id") or (job.period_id if job else 0))
+            if period_id and _restore_pack_rollback(session, period_id, job_id, state):
+                restored += 1
+        except Exception as exc:  # noqa: BLE001 - one journal must not stop recovery
+            _log.warning("Could not recover rollback journal for job %s (%s)", job_id, type(exc).__name__)
+        finally:
+            session.close()
+    return restored
 
 
 def _archive_review_message(reports: list[dict]) -> str:
@@ -2387,7 +2715,7 @@ def _ingest_paths_claimed(job_id: int, paths: list[str], zip_selections: dict | 
             if reuse:
                 pack_result = None
             else:
-                pack_rollback = _capture_pack_rollback(session, period, staging)
+                pack_rollback = _capture_pack_rollback(session, period, staging, job_id)
                 pack_result = parse_period_banks(period_id, job_id)
         except JobCancelled:
             finish_cancelled_job(job_id, usage_session=usage_session)
@@ -2409,8 +2737,20 @@ def _ingest_paths_claimed(job_id: int, paths: list[str], zip_selections: dict | 
             job.status = _period_job_status(session, period_id)
             job.error_message = _job_error_message(pack_result, job.status)
             review_message = _archive_review_message(preflight.archives)
-            if review_message and not job.error_message:
-                job.error_message = review_message
+            if review_message:
+                # Keep the archive-specific reason even when pre-flight already
+                # supplied a generic blocking message (for example "no usable
+                # rows"): it is the only explanation of what happened to the
+                # archive or its oversized/linked members.
+                existing_message = (job.error_message or "").strip()
+                if existing_message and review_message not in existing_message:
+                    job.error_message = redact_known_passwords(
+                        f"{review_message} {existing_message}"
+                    )[:500]
+                elif not existing_message:
+                    job.error_message = review_message
+                else:
+                    job.error_message = existing_message
                 if job.status == "done":
                     job.status = "done_with_warnings"
             job.finished_at = utcnow()
@@ -2419,6 +2759,7 @@ def _ingest_paths_claimed(job_id: int, paths: list[str], zip_selections: dict | 
                 synchronize_session=False,
             )
             session.commit()
+            _delete_rollback_journal(job_id)
         return get_job(job_id) or {"id": job_id, "status": "done", "files": []}
     except JobCancelled:
         try:
@@ -2451,6 +2792,11 @@ def _ingest_paths_claimed(job_id: int, paths: list[str], zip_selections: dict | 
                     _discard_job_intake(session, job_id)
             else:
                 _log.warning("Usage for this import could not be recorded yet.")
+        if period_id is not None:
+            try:
+                _restore_pack_rollback(session, period_id, job_id)
+            except Exception:  # noqa: BLE001 - recovery can retry the journal
+                pass
         _mark_unfinished_files_failed(session, job_id)
         fail_job(job_id, _user_job_error(exc))
         _clear_resume_plan_for_job(job_id)

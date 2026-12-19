@@ -224,14 +224,29 @@ def is_guide_dismissed() -> bool:
     return bool(load_settings().get("guide_dismissed"))
 
 
+def _strip_windows_extended_prefix(path: Path | str) -> Path:
+    """Turn ``\\\\?\\C:\\...`` / ``\\\\?\\UNC\\...`` into a normal Windows path.
+
+    ``Path.resolve()`` keeps the extended-length prefix, so comparing it with
+    the normal library path textually would misclassify an in-library folder
+    as external when callers hand the engine a prefixed path directly.
+    """
+    text = str(path)
+    if text.startswith("\\\\?\\UNC\\"):
+        text = "\\\\" + text[len("\\\\?\\UNC\\") :]
+    elif text.startswith("\\\\?\\"):
+        text = text[4:]
+    return Path(text)
+
+
 def output_writes_outside_library() -> bool:
     """True when a chosen output folder sends packs outside the app library."""
     root = get_output_root()
     if root is None:
         return False
     try:
-        library = get_library_path().resolve()
-        target = root.resolve()
+        library = _strip_windows_extended_prefix(get_library_path()).resolve()
+        target = _strip_windows_extended_prefix(root).resolve()
     except OSError:
         # Cannot prove the folder is inside the library, so warn rather than risk silence.
         return True
@@ -635,6 +650,18 @@ def _period_client_name(period) -> str:
         return ""
 
 
+_FALLBACK_PACK_LIBRARY_IDS: dict[str, str] = {}
+
+
+def _fallback_library_id() -> str:
+    """Stable stand-in for pack_library_id when settings cannot be written."""
+    try:
+        seed = os.path.normcase(str(get_library_path().resolve()))
+    except OSError:
+        seed = os.path.normcase(str(get_library_path()))
+    return hashlib.sha256(seed.encode("utf-8", "surrogatepass")).hexdigest()[:32]
+
+
 def isolated_period_output_dir(period, *, create: bool = False) -> Path:
     """Address a pack by library, client and immutable period identity.
 
@@ -650,8 +677,23 @@ def isolated_period_output_dir(period, *, create: bool = False) -> Path:
     with _SAVE_LOCK:
         library_id = load_settings().get("pack_library_id")
         if not isinstance(library_id, str) or not re.fullmatch(r"[0-9a-f]{32}", library_id):
-            library_id = uuid.uuid4().hex
-            save_settings({"pack_library_id": library_id})
+            fallback_key = _settings_cache_key(settings_path())
+            cached_fallback = _FALLBACK_PACK_LIBRARY_IDS.get(fallback_key)
+            if cached_fallback:
+                # Avoid paying the settings lock timeout again on every pack
+                # path lookup during the same outage.
+                library_id = cached_fallback
+            else:
+                library_id = uuid.uuid4().hex
+                try:
+                    save_settings({"pack_library_id": library_id})
+                except OSError:
+                    # settings.json can be locked by another handle (backup tool,
+                    # scanner) or read-only. That is not a problem with the output
+                    # folder: derive a stable id from the library path so packing
+                    # can still proceed and never misreport the destination.
+                    library_id = _fallback_library_id()
+                    _FALLBACK_PACK_LIBRARY_IDS[fallback_key] = library_id
     root = (get_output_root() or (get_library_path() / "packs")).resolve()
     created = period.created_at.replace(tzinfo=None).isoformat(timespec="microseconds")
     identity = hashlib.sha256(created.encode("ascii")).hexdigest()[:16]
