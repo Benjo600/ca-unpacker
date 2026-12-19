@@ -1568,7 +1568,7 @@
     const search = node("input", {
       type: "search",
       class: "rc-input rc-search",
-      placeholder: "Search reference, party, GSTIN, source file or explanation",
+      placeholder: "Search reference, party or GSTIN",
       value: state.rowFilters.search,
       autocomplete: "off",
     });
@@ -2010,6 +2010,49 @@
     drawer.body.append(content);
   }
 
+  function hasFieldValue(value) {
+    return value !== null && value !== undefined && String(value).trim() !== "";
+  }
+
+  function fieldPhrase(field) {
+    const text = String(field || "field").trim() || "field";
+    return /^[A-Z][a-z]/.test(text)
+      ? text.charAt(0).toLowerCase() + text.slice(1)
+      : text;
+  }
+
+  function renderFieldResult(item) {
+    if (item.matched === true) {
+      return { result: pill("Agrees", "ok"), note: item.note || "" };
+    }
+    if (item.matched === false) {
+      return { result: pill("Differs", "bad"), note: item.note || "" };
+    }
+    const leftHas = hasFieldValue(item.left);
+    const rightHas = hasFieldValue(item.right);
+    if (leftHas !== rightHas) {
+      const missing = leftHas ? "Source B" : "Source A";
+      const label = fieldPhrase(item.field);
+      const subject = /value$/i.test(label) ? label : `${label} value`;
+      const explanation = `Only one side has a ${subject} — ${missing} is blank, so it was not compared.`;
+      return {
+        result: pill("Not compared", "muted"),
+        note: item.note ? `${explanation} ${item.note}` : explanation,
+      };
+    }
+    if (!leftHas && !rightHas) {
+      const explanation = "Both sides are blank, so there is nothing to compare.";
+      return {
+        result: pill("Not compared", "muted"),
+        note: item.note ? `${explanation} ${item.note}` : explanation,
+      };
+    }
+    return {
+      result: pill("Not comparable", "muted"),
+      note: item.note || "The stored evidence did not make this field comparable.",
+    };
+  }
+
   function renderFieldTable(match) {
     const fields = match.matched_fields || [];
     if (!fields.length) {
@@ -2023,15 +2066,15 @@
     );
     const body = node("tbody");
     for (const item of fields) {
-      const result = item.matched === true ? pill("Agrees", "ok") : item.matched === false ? pill("Differs", "bad") : pill("Not comparable", "muted");
+      const outcome = renderFieldResult(item);
       const isMoney = ["Amount", "Taxable value", "IGST", "CGST", "SGST", "CESS"].includes(item.field);
       body.append(
         node("tr", {},
           node("td", { text: item.field }),
           node("td", { class: isMoney ? "rc-num" : "rc-wrap", text: isMoney ? fmtMoney(item.left, match.currency) : displayValue(item.left) }),
           node("td", { class: isMoney ? "rc-num" : "rc-wrap", text: isMoney ? fmtMoney(item.right, match.currency) : displayValue(item.right) }),
-          node("td", { class: "rc-wrap rc-subtle", text: item.note || "" }),
-          node("td", {}, result)
+          node("td", { class: "rc-wrap rc-subtle", text: outcome.note }),
+          node("td", {}, outcome.result)
         )
       );
     }

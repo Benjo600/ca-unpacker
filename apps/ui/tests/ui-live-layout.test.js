@@ -11,6 +11,8 @@ const path = require("node:path");
 const UI_DIR = path.join(__dirname, "..");
 const css = fs.readFileSync(path.join(UI_DIR, "styles.css"), "utf8");
 const app = fs.readFileSync(path.join(UI_DIR, "app.js"), "utf8");
+const recon = fs.readFileSync(path.join(UI_DIR, "recon-centre.js"), "utf8");
+const reconCss = fs.readFileSync(path.join(UI_DIR, "recon-centre.css"), "utf8");
 
 function cssBlock(selector) {
   const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -63,4 +65,21 @@ assert.match(
 assert.match(app, /profile\.title = profile\.textContent/, "the full profile stays available as a hover tooltip");
 assert.match(app, /latest\.title = client\.latest_period/, "the latest month keeps its full tooltip");
 
-console.log("ui-live layout: sticky spot-check header and clients profile/latest-month layout passed");
+// ---- F3 minor: workbench search placeholder fits the default filter bar ---
+
+assert.ok(
+  recon.includes('placeholder: "Search reference, party or GSTIN"'),
+  "workbench search placeholder is short enough for the default 1680 filter bar"
+);
+assert.equal(
+  recon.includes("Search reference, party, GSTIN, source file or explanation"),
+  false,
+  "the long placeholder that clipped mid-word is gone"
+);
+const searchRule = reconCss.match(/\.rc-search\s*\{([^}]*)\}/);
+assert.ok(searchRule, "search input rule exists");
+assert.match(searchRule[1], /min-width:\s*220px/, "search keeps its minimum width");
+assert.match(searchRule[1], /text-overflow:\s*ellipsis/, "typed search text cannot clip mid-word");
+assert.match(reconCss, /\.rc-search::placeholder\s*\{[^}]*text-overflow:\s*ellipsis/, "placeholder ellipsizes cleanly on narrower bars");
+
+console.log("ui-live layout: sticky spot-check header, clients profile/latest-month layout and search placeholder passed");

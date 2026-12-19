@@ -599,6 +599,108 @@ async function main() {
       );
     }
   );
+
+  // Every send path clears the composer at once, a pending question cannot be
+  // sent twice by a second click, and New drops any draft without waiting.
+  const flush = async () => {
+    for (let i = 0; i < 6; i += 1) await new Promise((resolve) => setImmediate(resolve));
+  };
+  let askCalls = [];
+  let resolveAsk = null;
+  let resolveNew = null;
+  let newCalls = 0;
+  await withFakeChat(
+    {
+      support_bot_open: async () => ({
+        ok: true,
+        conversation_id: "draft-1",
+        messages: [],
+        welcome: { text: "Welcome", suggestions: ["First prompt?", "Second prompt?"] },
+      }),
+      support_bot_ask: (payload) => {
+        askCalls.push(payload.text);
+        return new Promise((resolve) => {
+          resolveAsk = () => resolve({ ok: true, reply: { text: "Answer to " + payload.text } });
+        });
+      },
+      support_bot_new_conversation: () => {
+        newCalls += 1;
+        return new Promise((resolve) => {
+          resolveNew = () =>
+            resolve({ conversation_id: "draft-2", welcome: { text: "Fresh welcome", suggestions: ["Next prompt?"] } });
+        });
+      },
+      support_bot_set_consent: () => {},
+    },
+    async ({ ids }) => {
+      const bot = init({ askTimeoutMs: 500 });
+      await bot.open();
+
+      // Send button: clears immediately, renders answer, second click is ignored.
+      ids["chat-input"].value = "  How much does the subscription cost?  ";
+      ids["chat-send"].dispatch("click");
+      assert.equal(ids["chat-input"].value, "", "Send button clears the composer immediately");
+      assert.deepEqual(askCalls, ["How much does the subscription cost?"], "Send trims and submits once");
+      assert.equal(ids["chat-send"].disabled, true, "composer is busy while the answer is pending");
+      ids["chat-send"].dispatch("click");
+      assert.equal(askCalls.length, 1, "a second Send click while pending does not duplicate the question");
+      resolveAsk();
+      await flush();
+      assert.equal(ids["chat-send"].disabled, false, "composer unlocks after the answer");
+      assert.equal(ids["chat-input"].value, "", "composer stays empty after the answer arrives");
+      const userBubbles = ids["chat-messages"].children.filter(
+        (node) => String(node.className || "").includes("user") && node.textContent.includes("subscription cost")
+      );
+      assert.equal(userBubbles.length, 1, "the question appears exactly once");
+      ids["chat-send"].dispatch("click");
+      assert.equal(askCalls.length, 1, "an empty composer does not send the last question again");
+
+      // Close/reopen does not bring the already-sent question back.
+      bot.close();
+      await bot.open();
+      assert.equal(ids["chat-input"].value, "", "reopening does not restore a sent draft");
+
+      // A suggestion chip goes through the same submit and clears any draft.
+      ids["chat-input"].value = "unsent draft";
+      const chip = ids["chat-suggestions"].children[0];
+      assert.ok(chip, "welcome suggestion chip exists");
+      chip.dispatch("click");
+      assert.equal(ids["chat-input"].value, "", "suggestion chip clears the composer draft");
+      assert.equal(askCalls.length, 2);
+      assert.equal(askCalls[1], "First prompt?", "suggestion chip submits its own question");
+      resolveAsk();
+      await flush();
+
+      // Enter submits once and clears; Shift+Enter leaves the draft intact.
+      ids["chat-input"].value = "Enter question";
+      ids["chat-input"].dispatch("keydown", { key: "Enter", shiftKey: false, preventDefault() {} });
+      assert.equal(ids["chat-input"].value, "", "Enter clears the composer immediately");
+      assert.equal(askCalls[2], "Enter question");
+      resolveAsk();
+      await flush();
+      ids["chat-input"].dispatch("keydown", { key: "Enter", shiftKey: false, preventDefault() {} });
+      assert.equal(askCalls.length, 3, "pressing Enter on an empty composer sends nothing");
+      ids["chat-input"].value = "line one";
+      ids["chat-input"].dispatch("keydown", { key: "Enter", shiftKey: true, preventDefault() {} });
+      assert.equal(ids["chat-input"].value, "line one", "Shift+Enter keeps the draft");
+      assert.equal(askCalls.length, 3, "Shift+Enter does not submit");
+
+      // New clears the draft and focuses the placeholder before the bridge replies.
+      ids["chat-input"].value = "leftover question";
+      const focusedBeforeNew = ids["chat-input"].focused || 0;
+      ids["chat-new"].dispatch("click");
+      assert.equal(ids["chat-input"].value, "", "New clears the composer draft immediately");
+      assert.equal(newCalls, 1, "New asks the bridge for a fresh conversation");
+      assert.ok(
+        (ids["chat-input"].focused || 0) > focusedBeforeNew,
+        "New focuses the empty composer"
+      );
+      resolveNew();
+      await flush();
+      assert.equal(ids["chat-input"].value, "", "draft stays cleared after New completes");
+      assert.equal(ids["chat-suggestions"].children[0].textContent, "Next prompt?");
+    }
+  );
 }
 
 main()
