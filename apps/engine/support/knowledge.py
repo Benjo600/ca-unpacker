@@ -99,6 +99,8 @@ SYNONYMS = {
     "cost": "billing",
     "charge": "billing",
     "charged": "billing",
+    "charges": "billing",
+    "charging": "billing",
     "payment": "billing",
     "pay": "billing",
     "human": "contact",
@@ -125,6 +127,13 @@ SYNONYMS = {
     "canceling": "cancel",
     "cancelled": "cancel",
     "canceled": "cancel",
+    "cancellation": "cancel",
+    "cancellations": "cancel",
+    "disable": "cancel",
+    "disabling": "cancel",
+    "disabled": "cancel",
+    "terminate": "cancel",
+    "terminating": "cancel",
     "filing": "file",
     "filed": "file",
     "submitting": "submit",
@@ -145,6 +154,8 @@ PHRASE_SYNONYMS = (
     (r"\bat once\b", "batch"),
     (r"\bat a time\b", "batch"),
     (r"\bback up\b", "backup"),
+    (r"\bturn\s+off\b", "cancel"),
+    (r"\bswitch\s+off\b", "cancel"),
     (r"\bhow\s+much\s+(?:does|do|is|are|for)\s+(?:a\s+|an\s+|the\s+|my\s+|one\s+)?(?:subscription|subscriptions|plan|plans)\b", "billing"),
     (r"\bper\s+(?:upload|import|batch)\b", "batch"),
     (r"\bbalance\s+sheet\b", "balancesheet"),
@@ -220,7 +231,16 @@ _INTENT_RULES: tuple[tuple[str, frozenset[str], frozenset[str], float], ...] = (
             "cancel cancellation stop end ending ended terminate refund".split()
         ),
         frozenset(
-            "plan pro starter subscription renewal monthly yearly annual trial".split()
+            "plan pro starter subscription renewal renew monthly yearly annual trial".split()
+        ),
+        10.0,
+    ),
+    (
+        "cancel-refund-trial",
+        frozenset({"cancel", "refund"}),
+        frozenset(
+            "plan pro starter subscription renewal renew monthly yearly annual trial "
+            "billing policy fee fees charge charges".split()
         ),
         10.0,
     ),

@@ -773,6 +773,16 @@ class VerifierRoutingRegressionTests(unittest.TestCase):
         ("unable to log in on my new PC", "account-signin"),
         ("sign in not working on my laptop", "account-signin"),
         ("login failed on my laptop", "account-signin"),
+        ("error logging in", "account-signin"),
+        ("I get an error when I log in", "account-signin"),
+        ("I get an error when logging in", "account-signin"),
+        ("I get an error when trying to log in", "account-signin"),
+        ("I keep getting an error when trying to log in", "account-signin"),
+        ("I am getting an error logging in", "account-signin"),
+        ("error signing in", "account-signin"),
+        ("failed to log in", "account-signin"),
+        ("I failed to log in", "account-signin"),
+        ("stuck on login screen", "account-signin"),
         ("I cannot log in", "account-signin"),
         ("I can't log into my account", "account-signin"),
         ("unable to log in to my account", "account-signin"),
@@ -848,6 +858,9 @@ class SubscriptionPricingTests(unittest.TestCase):
         "How much does the Pro plan cost?",
         "How much does the yearly plan cost?",
         "What are the fees for the Starter plan?",
+        "Subscription charges",
+        "What are the subscription charges?",
+        "subscription charge",
         "How much does the monthly plan cost?",
         "What subscription plans are available?",
     ]
@@ -880,6 +893,15 @@ class SubscriptionPricingTests(unittest.TestCase):
             "Cancel my plan",
             "How do I end my subscription?",
             "How do I cancel auto-renewal?",
+            "How do I turn off auto-renewal?",
+            "How do I disable auto-renewal?",
+            "turn off auto-renewal",
+            "disable auto-renewal",
+            "turn off auto renewal",
+            "Can I turn off auto-renew?",
+            "What is the cancellation policy?",
+            "What is the refund policy?",
+            "Does cancellation cost anything?",
             "How do I cancel my account?",
             "How do I stop the subscription?",
             "do you offer refunds",
@@ -889,6 +911,21 @@ class SubscriptionPricingTests(unittest.TestCase):
                 reply = answer(question)
                 self.assertEqual(reply["kind"], "answer", question)
                 self.assertEqual(reply["topic"], "cancel-refund-trial", question)
+                self.assertIn(reply["confidence"], ("high", "medium"), question)
+
+
+class LoginTroubleVsUploadErrorTests(unittest.TestCase):
+    def test_upload_failure_questions_keep_upload_help(self) -> None:
+        for question, allowed in [
+            ("upload failed", {"failed-upload"}),
+            ("my upload failed", {"failed-upload"}),
+            ("error when I upload files", {"failed-upload", "understanding-errors"}),
+            ("failed to upload bank statement", {"failed-upload"}),
+        ]:
+            with self.subTest(question=question):
+                reply = answer(question)
+                self.assertEqual(reply["kind"], "answer", question)
+                self.assertIn(reply["topic"], allowed, question)
                 self.assertIn(reply["confidence"], ("high", "medium"), question)
 
 
