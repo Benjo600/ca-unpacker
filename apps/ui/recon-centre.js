@@ -356,8 +356,27 @@
   // Modal / drawer
   // ---------------------------------------------------------------------
 
+  // Layers stack (a drawer, an ask-reason modal on top of it, a source-page
+  // modal on top of the drawer). Esc must close only the topmost layer and
+  // return focus to the control that opened it, leaving any parent drawer's
+  // state, scroll and body class intact.
+  const modalLayers = [];
+
+  function onModalEscape(event) {
+    if (event.key !== "Escape" || !modalLayers.length) return;
+    const top = modalLayers[modalLayers.length - 1];
+    event.preventDefault();
+    if (typeof event.stopImmediatePropagation === "function") event.stopImmediatePropagation();
+    else if (typeof event.stopPropagation === "function") event.stopPropagation();
+    top.close();
+  }
+  document.addEventListener("keydown", onModalEscape);
+
   function createModal(options) {
     const config = options || {};
+    const opener = document.activeElement && document.activeElement !== document.body
+      ? document.activeElement
+      : null;
     const overlay = node("div", {
       class: `rc-overlay ${config.drawer ? "rc-drawer-overlay" : "rc-modal-overlay"}`,
     });
@@ -384,26 +403,37 @@
     panel.append(head, body, footer);
     overlay.append(panel);
     document.body.append(overlay);
-    document.body.classList.add("rc-modal-open");
 
     let closed = false;
+    const layer = { close: () => close() };
+    modalLayers.push(layer);
+    document.body.classList.add("rc-modal-open");
+
     function close() {
       if (closed) return;
       closed = true;
-      document.removeEventListener("keydown", onKey);
+      const index = modalLayers.indexOf(layer);
+      if (index !== -1) modalLayers.splice(index, 1);
       overlay.remove();
       // A drawer can open a second modal on top; only drop the class once the
       // last overlay is gone.
-      document.body.classList.toggle("rc-modal-open", Boolean(document.querySelector(".rc-overlay")));
+      const hasOverlay = modalLayers.length > 0 || Boolean(document.querySelector(".rc-overlay"));
+      document.body.classList.toggle("rc-modal-open", hasOverlay);
+      // Put keyboard focus back where it was, unless that control belonged to
+      // an overlay that has since been closed or replaced.
+      if (opener && typeof opener.focus === "function") {
+        const connected = typeof document.contains === "function"
+          ? document.contains(opener)
+          : Boolean(opener.isConnected);
+        if (connected && !opener.disabled) {
+          try { opener.focus(); } catch { /* focus is best effort */ }
+        }
+      }
       if (typeof config.onClose === "function") config.onClose();
-    }
-    function onKey(event) {
-      if (event.key === "Escape") close();
     }
     overlay.addEventListener("mousedown", (event) => {
       if (event.target === overlay) close();
     });
-    document.addEventListener("keydown", onKey);
     return {
       overlay,
       panel,
@@ -1602,11 +1632,15 @@
             node("span", { class: "rc-mono", text: `${Number(row.confidence || 0)}` })
           )
         ),
-        node("td", {},
+        node("td", {
+          title: row.left.length ? [displayRef(row.left, left.reference), left.file_name].filter(Boolean).join(" · ") : "",
+        },
           node("strong", { class: "rc-mono rc-block", text: displayRef(row.left, left.reference) }),
           node("span", { class: "rc-subtle rc-block", text: `${left.date || "—"} · ${fmtMoney(amountA || (left.amount ?? null), left.currency)}` })
         ),
-        node("td", {},
+        node("td", {
+          title: row.right.length ? [displayRef(row.right, right.reference), right.file_name].filter(Boolean).join(" · ") : "",
+        },
           node("strong", { class: "rc-mono rc-block", text: displayRef(row.right, right.reference) }),
           node("span", { class: "rc-subtle rc-block", text: `${right.date || "—"} · ${fmtMoney(amountB || (right.amount ?? null), right.currency)}` })
         ),
@@ -1630,7 +1664,12 @@
       body.append(tr);
     }
     table.append(body);
-    section.append(node("div", { class: "rc-table-wrap rc-table-tall" }, table));
+    section.append(node("div", {
+      class: "rc-table-wrap rc-table-tall",
+      role: "region",
+      tabindex: "0",
+      "aria-label": "Reconciliation rows",
+    }, table));
     return section;
   }
 
@@ -1805,10 +1844,10 @@
       match.classification !== "reversal_candidate" &&
       !["accepted", "manual"].includes(match.status)
     ) {
-      actions.append(modalButton("Manual match", "ui-btn-secondary", () => openManualMatch(match)));
+      actions.append(modalButton("Manual match", "ui-btn-secondary", () => openManualMatch(match, undefined, drawer)));
     }
     if (!match.left.length || !match.right.length) {
-      actions.append(modalButton("Find counterpart", "ui-btn-primary", () => openManualMatch(match)));
+      actions.append(modalButton("Find counterpart", "ui-btn-primary", () => openManualMatch(match, undefined, drawer)));
     }
     actions.append(modalButton("Add note", "ui-btn-secondary", () => addMatchNote(match, drawer)));
     const content = node("div", { class: "rc-drawer-content" });
@@ -1858,7 +1897,7 @@
               type: "button",
               class: "rc-link-btn",
               text: "Use this candidate",
-              onclick: () => openManualMatch(match, candidate),
+              onclick: () => openManualMatch(match, candidate, drawer),
             })
           )
         );
@@ -2018,7 +2057,10 @@
       return;
     }
     toast("Note added.", "ok");
-    openMatch(match.id);
+    // Replace the open drawer instead of leaving the pre-note copy underneath;
+    // reopening loads the fresh audit trail (including the note just saved).
+    if (drawer) drawer.close();
+    await openMatch(match.id);
   }
 
   async function openSourceFile(fileId) {
@@ -2045,11 +2087,15 @@
   // Manual match
   // ---------------------------------------------------------------------
 
-  async function openManualMatch(match, presetCandidate) {
+  async function openManualMatch(match, presetCandidate, parentDrawer) {
     if (!state.run) {
       toast("Open the run before making a manual match.", "bad");
       return;
     }
+    // Manual match replaces the Investigate drawer's pre-decision snapshot;
+    // leaving that drawer underneath showed stale UNMATCHED evidence behind
+    // the modal and after the match had already been saved.
+    if (parentDrawer) parentDrawer.close();
     let leftIds = (match.left || []).map((row) => row.row_id).filter(Boolean);
     let rightIds = (match.right || []).map((row) => row.row_id).filter(Boolean);
     let fixedLeft = leftIds.length > 0;
@@ -2429,7 +2475,7 @@
       bar,
       node("section", { class: "rc-panel" },
         data.exceptions && data.exceptions.length
-          ? node("div", { class: "rc-table-wrap rc-table-tall" }, table)
+          ? node("div", { class: "rc-table-wrap rc-table-tall", role: "region", tabindex: "0", "aria-label": "Exception queue" }, table)
           : node("div", { class: "rc-quiet-state" },
               node("strong", { text: "No exceptions match these filters" }),
               node("p", { text: "Try Outstanding or clear the filters. Every run keeps its exception history." })
@@ -2821,7 +2867,7 @@
       compareBar,
       node("section", { class: "rc-panel" },
         (data.runs || []).length
-          ? node("div", { class: "rc-table-wrap rc-table-tall" }, table)
+          ? node("div", { class: "rc-table-wrap rc-table-tall", role: "region", tabindex: "0", "aria-label": "Run history" }, table)
           : node("div", { class: "rc-quiet-state" }, node("strong", { text: "No runs match these filters" }), node("p", { text: "Clear filters or start a reconciliation." }))
       ),
       pagination
@@ -3060,9 +3106,71 @@
   // Export / rerun
   // ---------------------------------------------------------------------
 
+  function askExportConsent(detail) {
+    // The backend refuses the first write outside the library with
+    // `export_warning_required` and writes nothing. Ask plainly, persist the
+    // acknowledgement through the same bridge call the import flow uses, and
+    // let the caller retry only after the person agrees.
+    return new Promise((resolve) => {
+      let settled = false;
+      const finish = (value) => {
+        if (settled) return;
+        settled = true;
+        resolve(value);
+      };
+      const modal = createModal({
+        title: "Export outside the library",
+        subtitle: "Client packs are not encrypted once they leave the app’s private library.",
+        onClose: () => finish(false),
+      });
+      const error = node("p", { class: "error", hidden: true });
+      const accept = modalButton("I understand — export", "ui-btn-primary", async () => {
+        accept.disabled = true;
+        error.hidden = true;
+        const result = await call("acknowledge_export_warning");
+        if (!result || !result.ok) {
+          accept.disabled = false;
+          error.hidden = false;
+          error.textContent = (result && result.error) || "Could not save the export notice acknowledgement.";
+          return;
+        }
+        finish(true);
+        modal.close();
+      });
+      modal.body.append(
+        node("p", { text: detail || "This export will be saved in a folder outside the app’s private library." }),
+        node("p", { text: "Excel packs and PDF reports are ordinary, unencrypted files anyone with the file can read. Cover sheets include the client’s name, GSTIN and period, and they do not encrypt the exported copies." }),
+        node("ul", { class: "rc-rule-list" },
+          node("li", { text: "Share an export only with the client or people who need it, using a secure method agreed with them." }),
+          node("li", { text: "Avoid shared drives, public links and consumer AI tools unless you are sure who can open the copy." }),
+          node("li", { text: "Delete copies from synced or shared folders when they are no longer needed." })
+        ),
+        node("p", { class: "rc-subtle", text: "This is asked once on this PC. After you accept, exports can be saved to this folder without asking again." }),
+        error
+      );
+      modal.footer.append(
+        modalButton("Cancel", "ui-btn-secondary", () => modal.close()),
+        accept
+      );
+      accept.focus();
+    });
+  }
+
   async function exportRun(runId) {
     toast("Building the Excel evidence pack and PDF summary…", "ok");
-    const result = await call("export_recon_run", runId);
+    let result = await call("export_recon_run", runId);
+    if (result && !result.ok && result.export_warning_required) {
+      const accepted = await askExportConsent(result.error);
+      if (!accepted) {
+        toast("Export cancelled. Nothing was written.", "bad");
+        return;
+      }
+      result = await call("export_recon_run", runId);
+      if (result && !result.ok && result.export_warning_required) {
+        toast(result.error || "Accept the export notice before writing outside the library.", "bad");
+        return;
+      }
+    }
     if (!result || !result.ok) {
       toast((result && result.error) || "Could not export this run.", "bad");
       return;

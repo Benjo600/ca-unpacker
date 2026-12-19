@@ -2883,7 +2883,14 @@ async function exportReconFile(kind) {
     setReconNote(reconExportNoteEl, "This build cannot export yet.");
     return;
   }
-  const result = await fn(periodId);
+  // Saving outside the library is refused once with export_warning_required;
+  // the shared guard shows the sharing notice, records the acknowledgement and
+  // retries the same export instead of surfacing a generic failure.
+  const result = await guardExportWrite(() => fn(periodId));
+  if (result && result.cancelled) {
+    setReconNote(reconExportNoteEl, "Export cancelled. Nothing was written.");
+    return;
+  }
   if (!result || !result.ok) {
     setReconNote(reconExportNoteEl, (result && result.error) || "Could not write the file.");
     return;
