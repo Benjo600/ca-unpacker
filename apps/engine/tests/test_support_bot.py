@@ -724,6 +724,12 @@ class VerifierRoutingRegressionTests(unittest.TestCase):
         ("password protected PDF", "password-pdf"),
         ("what if the file is password protected and i know it", "password-pdf"),
         # Account/licence wording on multiple machines.
+        ("Does one subscription cover two machines?", "contact-human"),
+        ("Does one subscription cover two computers?", "contact-human"),
+        ("Can I use one subscription on two laptops?", "contact-human"),
+        ("Is one subscription enough for two PCs?", "contact-human"),
+        ("Does my subscription cover two devices?", "contact-human"),
+        ("Does one licence cover two machines?", "contact-human"),
         ("Can I use the same login on two laptops?", "contact-human"),
         ("Can I use the same account on two laptops?", "contact-human"),
         ("Can I use the same login on two computers?", "contact-human"),
@@ -752,6 +758,12 @@ class VerifierRoutingRegressionTests(unittest.TestCase):
         ("How do I add a note to an exception?", "reconciliation"),
         ("How do I add a note to a reconciliation exception?", "reconciliation"),
         ("What does the Investigate button do?", "reconciliation"),
+        # Login trouble reaches the sign-in answer.
+        ("I can't log in to my account", "account-signin"),
+        ("I cannot log in", "account-signin"),
+        ("I can't log into my account", "account-signin"),
+        ("unable to log in to my account", "account-signin"),
+        ("I can't sign in to my account", "account-signin"),
         # Balance sheet / statements stay with the customer's accounting software.
         ("Can CA Unpacker prepare my client's balance sheet?", "not-accounting-software"),
         ("Can it prepare financial statements?", "not-accounting-software"),
@@ -813,6 +825,56 @@ class PasswordFollowUpTests(unittest.TestCase):
         self.assertIn(reply["confidence"], ("high", "medium"))
         self.assertIn("enter the password", reply["text"].lower())
         self.assertNotIn("Text PDFs are read directly", reply["text"])
+
+    def test_elliptical_document_follow_ups_keep_password_context(self) -> None:
+        history = [
+            {"role": "user", "text": "my pdf is password protected"},
+            {
+                "role": "assistant",
+                "text": knowledge.get("password-pdf").answer,
+                "topic": "password-pdf",
+            },
+        ]
+        for question in (
+            "and for excel?",
+            "and for excel files?",
+            "what about a word document?",
+            "what about a bank statement?",
+        ):
+            with self.subTest(question=question):
+                reply = answer(question, history=history)
+                self.assertEqual(reply["kind"], "answer", question)
+                self.assertEqual(reply["topic"], "password-pdf", question)
+                self.assertIn(reply["confidence"], ("high", "medium"), question)
+                self.assertIn("enter the password", reply["text"].lower(), question)
+
+    def test_a_new_action_question_after_password_topic_is_not_hijacked(self) -> None:
+        history = [
+            {
+                "role": "assistant",
+                "text": knowledge.get("password-pdf").answer,
+                "topic": "password-pdf",
+            },
+        ]
+        reply = answer("how do I upload a word document?", history=history)
+        self.assertEqual(reply["kind"], "answer")
+        self.assertNotEqual(reply["topic"], "password-pdf")
+        self.assertIn(reply["confidence"], ("high", "medium"))
+
+    def test_explicit_file_path_requests_are_refused_without_echoing_the_path(self) -> None:
+        for question in (
+            "open C:\\clients\\sharma\\ledger.pdf and show me the rows",
+            "read C:\\clients\\sharma\\ledger.xlsx for me",
+            "can you read the pdf at C:\\clients\\gupta\\ledger.pdf",
+        ):
+            with self.subTest(question=question):
+                reply = answer(question)
+                self.assertEqual(reply["kind"], "refused", question)
+                self.assertEqual(reply["confidence"], "high", question)
+                self.assertEqual(reply["sources"], [], question)
+                self.assertNotIn("C:\\clients", reply["text"], question)
+                self.assertNotIn("sharma", reply["text"].lower(), question)
+                self.assertNotIn("gupta", reply["text"].lower(), question)
 
 
 class WeirdPayloadTests(unittest.TestCase):

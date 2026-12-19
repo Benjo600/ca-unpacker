@@ -168,6 +168,32 @@ DATA_ACCESS_TEXT = (
     "specific file."
 )
 
+# An explicit filesystem path with an action asking the assistant to open or
+# read it is a request for file access, which the assistant never has.  Refuse
+# without echoing the path rather than answering a generic FAQ.
+_PATH_REQUEST_RE = re.compile(
+    r"(?:\b[a-zA-Z]:\\|\\\\[\w.-]+\\)"
+)
+_PATH_ACTION_RE = re.compile(
+    r"\b(open|read|show|list|print|view|display|load|extract|rows?|contents?|files?)\b"
+)
+
+# After the password-help answer, a bare format/document follow-up ("and for
+# excel?", "what about a bank statement?") is asking about the same protection
+# question, not for the general format article.
+_ELLIPTICAL_FOLLOWUP_RE = re.compile(
+    r"^(?:and\s+for|and|what\s+about|how\s+about)\b"
+)
+_DOCUMENT_WORDS = frozenset(
+    "pdf excel spreadsheet word doc docx document bank statement invoice csv xml "
+    "powerpoint ppt slide image photo scan file".split()
+)
+_FOLLOWUP_ACTION_WORDS = frozenset(
+    "upload import read open convert edit export save delete remove print email send "
+    "download merge split scan ocr upload preview create change reset password protect "
+    "unprotect".split()
+)
+
 SMALL_INTENTS = ("hello", "thanks", "bye")
 
 
@@ -367,7 +393,9 @@ def answer(
             offer_support=False,
         )
 
-    if _DATA_ACCESS_RE.search(lowered):
+    if _DATA_ACCESS_RE.search(lowered) or (
+        text and _PATH_REQUEST_RE.search(text) and _PATH_ACTION_RE.search(lowered)
+    ):
         return _reply(
             text=DATA_ACCESS_TEXT,
             kind="refused",
@@ -389,6 +417,20 @@ def answer(
     context_id = _open_topic(turns)
     tokens = knowledge.tokenise(text)
     typed_tokens = list(tokens)
+
+    if (
+        context_id == "password-pdf"
+        and tokens
+        and len(tokens) <= 3
+        and _ELLIPTICAL_FOLLOWUP_RE.match(lowered)
+        and any(token in _DOCUMENT_WORDS for token in tokens)
+        and not any(token in _FOLLOWUP_ACTION_WORDS for token in tokens)
+    ):
+        entry = knowledge.get(context_id)
+        if entry is not None:
+            reply = _answer_from(entry)
+            reply["notice"] = notice
+            return reply
 
     # A question with no content words beyond "app"/"software" ("what is this
     # app?", "what is ca unpacker?", "tell me about the software") is still a
