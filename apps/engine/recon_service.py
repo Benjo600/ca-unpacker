@@ -2996,6 +2996,99 @@ def _record_tax_field(record: Mapping[str, Any], key: str) -> Any:
     return _as_float(record.get(key))
 
 
+def _pack_event_decision(event: ReconAuditEvent, decision: str) -> dict:
+    return {
+        "decision": decision,
+        "decision_reason": str(event.reason or ""),
+        "decision_note": "",
+        "decision_by": str(event.actor or ""),
+        "decision_at": _local_iso(event.created_at) or "",
+    }
+
+
+def _legacy_row_decision(
+    match: ReconMatch,
+    exceptions: Sequence[ReconException],
+    events: Sequence[ReconAuditEvent],
+) -> dict | None:
+    """Derive a truthful legacy decision for a match row.
+
+    Matched/accepted matches use the match's own decision.  One-sided rows
+    record decisions on their linked exceptions and audit trail: resolved
+    exceptions mean accepted; a reopen/clear returns the row to undecided; a
+    recorded rejection/note maps to rejected/noted.  Rejected-after-accepted
+    and a manual reopen share the same exception state (reopened); until the
+    bridge records an explicit marker they are shown as undecided rather than
+    guessing.
+    """
+    status = str(match.status or "").lower()
+    if bool(match.decided_by) and (status in MATCHED_STATUSES or status == "accepted"):
+        return {
+            "decision": "accepted",
+            "decision_reason": match.decision_reason or "",
+            "decision_note": "",
+            "decision_by": match.decided_by or "",
+            "decision_at": _local_iso(match.decided_at) or "",
+        }
+    if status in MATCHED_STATUSES:
+        return None
+    linked = list(exceptions or [])
+    ordered_events = list(events or [])
+    if linked and all(
+        str(item.status or "").lower() in RESOLVED_EXCEPTION_STATUSES
+        for item in linked
+    ):
+        resolved_events = [
+            event
+            for event in ordered_events
+            if event.action == "exception_updated"
+            and str(event.new_status or "").lower() in RESOLVED_EXCEPTION_STATUSES
+        ]
+        chosen = resolved_events[-1] if resolved_events else (ordered_events[-1] if ordered_events else None)
+        if chosen is not None:
+            info = _pack_event_decision(chosen, "accepted")
+        else:
+            info = {"decision": "accepted", "decision_reason": "", "decision_note": "", "decision_by": "", "decision_at": ""}
+        if not info["decision_reason"]:
+            for item in linked:
+                if item.resolution_reason:
+                    info["decision_reason"] = str(item.resolution_reason)
+                    break
+        if not info["decision_at"]:
+            latest = max(linked, key=lambda item: item.id or 0)
+            info["decision_at"] = _local_iso(latest.resolved_at or latest.updated_at) or ""
+        return info
+    if not ordered_events:
+        return None
+    latest = ordered_events[-1]
+    action = str(latest.action or "")
+    if action == "note_added":
+        return _pack_event_decision(latest, "noted")
+    if action in {"match_rejected", "match_unmatched"}:
+        return _pack_event_decision(latest, "rejected")
+    if action in {"match_accepted", "manual_match"}:
+        return _pack_event_decision(latest, "accepted")
+    if action == "exception_updated":
+        new_status = str(latest.new_status or "").lower()
+        previous_status = str(latest.previous_status or "").lower()
+        reason = str(latest.reason or "")
+        if new_status in RESOLVED_EXCEPTION_STATUSES:
+            return None
+        if new_status == "reopened" and previous_status in RESOLVED_EXCEPTION_STATUSES:
+            # Undo/clear or a manual reopen after an accepted exception.
+            return None
+        if new_status in {"open", "reopened", "investigating", "assigned"}:
+            resolution_reasons = {
+                str(item.resolution_reason or "")
+                for item in linked
+                if item.resolution_reason
+            }
+            if reason and reason in resolution_reasons:
+                return _pack_event_decision(latest, "rejected")
+        return None
+    return None
+
+
 def _legacy_pack_decisions(rows: Sequence[Mapping[str, Any]]) -> dict:
     """Legacy decision summary, counting currency-mismatch rows too."""
     from apps.engine import decisions as legacy_decisions
@@ -3060,6 +3153,30 @@ def latest_pack_recon(period_id: int) -> dict | None:
             .order_by(ReconMatch.ordinal.asc(), ReconMatch.id.asc())
             .all()
         )
+        run_exceptions = (
+            session.query(ReconException)
+            .filter(ReconException.run_id == run.id)
+            .order_by(ReconException.id.asc())
+            .all()
+        )
+        exceptions_by_match: dict[int, list[ReconException]] = {}
+        exception_to_match: dict[int, int] = {}
+        for exception in run_exceptions:
+            if exception.match_id is not None:
+                exceptions_by_match.setdefault(int(exception.match_id), []).append(exception)
+                exception_to_match[int(exception.id)] = int(exception.match_id)
+        run_events = (
+            session.query(ReconAuditEvent)
+            .filter(ReconAuditEvent.run_id == run.id)
+            .order_by(ReconAuditEvent.id.asc())
+            .all()
+        )
+        events_by_match: dict[int, list[ReconAuditEvent]] = {}
+        for event in run_events:
+            match_id = event.match_id or exception_to_match.get(int(event.exception_id or 0))
+            if match_id is None:
+                continue
+            events_by_match.setdefault(int(match_id), []).append(event)
         rows: list[dict] = []
         counts = {key: 0 for key in LEGACY_COUNT_KEYS}
         counts.setdefault("currency_mismatch", 0)
@@ -3081,21 +3198,23 @@ def latest_pack_recon(period_id: int) -> dict | None:
                 difference = round(left_amount - right_amount, 2)
             elif match.difference_amount is not None:
                 difference = _as_float(match.difference_amount)
-            accepted = bool(match.decided_by) and (
-                match.status in MATCHED_STATUSES or match.status == "accepted"
-            )
-            decision = "accepted" if accepted else ""
-            reason_text = match.decision_reason or ""
+            decision_info = _legacy_row_decision(
+                match,
+                exceptions_by_match.get(int(match.id), []),
+                events_by_match.get(int(match.id), []),
+            ) or {}
+            decision = str(decision_info.get("decision") or "")
+            reason_text = str(decision_info.get("decision_reason") or "")
             row = {
                 "status": status,
                 "reason": match.explanation or "",
                 "decision": decision,
                 "decision_label": legacy_decisions.decision_label(decision),
                 "decision_reason_code": "",
-                "decision_reason": reason_text if accepted else "",
-                "decision_note": "",
-                "decision_by": (match.decided_by or "") if accepted else "",
-                "decision_at": (_local_iso(match.decided_at) or "") if accepted else "",
+                "decision_reason": reason_text,
+                "decision_note": str(decision_info.get("decision_note") or ""),
+                "decision_by": str(decision_info.get("decision_by") or ""),
+                "decision_at": str(decision_info.get("decision_at") or ""),
                 "needs_decision": (
                     legacy_decisions.needs_decision({"status": status})
                     or status == "currency_mismatch"
