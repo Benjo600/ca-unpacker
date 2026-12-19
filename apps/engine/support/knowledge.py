@@ -146,6 +146,8 @@ PHRASE_SYNONYMS = (
     (r"\bback up\b", "backup"),
     (r"\bper\s+(?:upload|import|batch)\b", "batch"),
     (r"\bbalance\s+sheet\b", "balancesheet"),
+    (r"\blog\s+in(?:to)?\b", "sign in"),
+    (r"\blogged\s+in\b", "sign in"),
     (r"\b(won t|wont|will not|does not|doesn t|not)\s+(start|open|launch)\b", "crash"),
     (r"\bone go\b", "batch"),
     (r"\bat the same time\b", "batch"),
@@ -206,8 +208,8 @@ _INTENT_RULES: tuple[tuple[str, frozenset[str], frozenset[str], float], ...] = (
     ),
     (
         "contact-human",
-        frozenset({"account", "sign", "license"}),
-        frozenset({"desktop", "laptop", "computer", "pc", "device"}),
+        frozenset({"account", "sign", "license", "subscription"}),
+        frozenset({"desktop", "laptop", "computer", "pc", "device", "machine"}),
         8.0,
     ),
 )
