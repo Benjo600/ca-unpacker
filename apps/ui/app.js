@@ -146,6 +146,8 @@ const previewPaneEl = document.getElementById("preview-pane");
 const previewBodyEl = document.getElementById("preview-body");
 const previewFootEl = document.getElementById("preview-foot");
 const previewTitleEl = document.getElementById("preview-title");
+
+
 const previewMetaEl = document.getElementById("preview-meta");
 const unlockModal = document.getElementById("unlock-modal");
 const unlockFilenameEl = document.getElementById("unlock-filename");
@@ -1654,7 +1656,7 @@ function renderFiles(files) {
 function setOutputLabel(path) {
   const label = document.getElementById("output-label");
   const field = document.getElementById("output-path");
-  if (field && path) field.value = path;
+  if (field) field.value = path || "";
   if (label) label.textContent = path ? path : "No output folder";
 }
 
@@ -4678,7 +4680,7 @@ function openFilePreview(file, page = 1, reviewButton = null) {
   previewFormatted = true;
   previewSheet = "";
   previewFit = true;
-  previewTitleEl.textContent = file.original_name || file.filename || "File";
+  setPreviewTitle(file.original_name || file.filename || "File");
   previewMetaEl.textContent = "";
   previewPaneEl.classList.remove("hidden");
   document.getElementById("preview-external")?.classList.toggle("hidden", Boolean(file.evidenceSource));
@@ -4706,6 +4708,12 @@ function closeFilePreview() {
     // A live refresh can replace the button while the preview is open.
     reviewPreviewButtons().find((button) => button.dataset.reviewFileId === fileId)?.focus();
   }
+}
+
+
+function setPreviewTitle(name) {
+  previewTitleEl.textContent = name;
+  previewTitleEl.title = name;
 }
 
 function renderPreviewLoading() {
@@ -4746,7 +4754,7 @@ async function loadFilePreview() {
     renderPreviewError((result && result.error) || "Could not open this file.");
     return;
   }
-  if (result.name) previewTitleEl.textContent = result.name;
+  if (result.name) setPreviewTitle(result.name);
   previewMetaEl.textContent = previewMetaText(result);
   renderPreviewResult(result);
 }
@@ -5118,6 +5126,7 @@ async function chooseZipImport(paths, api, periodId) {
   dialog.innerHTML = '<h2 id="zip-import-title">Choose files from ZIP</h2>'
     + '<p>Tick only the files you want to import. Unticked files are not processed.</p>'
     + '<p role="status">Reading the ZIP file list…</p>'
+    + '<label>Filter ZIP filenames <input type="search" class="zip-import-search" disabled></label>'
     + '<div class="zip-import-options" style="max-height: min(55vh, 28rem); overflow: auto"></div>'
     + '<div class="drop-actions"><button type="button" class="ghost" autofocus>Cancel</button>'
     + '<button type="button" disabled>Import selected files</button></div>';
@@ -5125,6 +5134,7 @@ async function chooseZipImport(paths, api, periodId) {
   const [cancel, submit] = dialog.querySelectorAll("button");
   const status = dialog.querySelector('[role="status"]');
   const options = dialog.querySelector(".zip-import-options");
+  const search = dialog.querySelector(".zip-import-search");
   const groups = [];
   let rowsRendered = 0;
   let accepted = false, filesListed = false;
@@ -5138,10 +5148,24 @@ async function chooseZipImport(paths, api, periodId) {
     const tooMany = groups.some(group => selected(group).length > group.result.max_selected);
     submit.disabled = !filesListed || tooMany || (count + ordinary.length) === 0;
     if (!filesListed) return;
+    const query = search.value.trim().toLowerCase();
+    let matches = 0;
+    for (const group of groups) {
+      let groupMatches = 0;
+      for (const { line, name } of group.rows) {
+        const visible = !query || name.includes(query);
+        line.style.display = visible ? "block" : "none";
+        if (visible) groupMatches++;
+      }
+      group.field.hidden = !!query && groupMatches === 0;
+      matches += groupMatches;
+    }
     status.textContent = tooMany
       ? "Too many files selected in one ZIP. Untick some files before importing."
-      : count + " ZIP files selected" + (ordinary.length ? " · " + ordinary.length + " other items included" : "");
+      : count + " ZIP files selected" + (ordinary.length ? " · " + ordinary.length + " other items included" : "")
+        + (query ? (matches ? " · " + matches + " matching files" : " · No filenames match") : "");
   };
+  search.addEventListener("input", refresh);
   cancel.addEventListener("click", () => dialog.close());
   submit.addEventListener("click", () => { accepted = true; dialog.close(); });
   dialog.showModal();
@@ -5166,6 +5190,7 @@ async function chooseZipImport(paths, api, periodId) {
       rowsRendered += resultRows.length;
       if (rowsRendered > 2000) throw new Error("This selection has too many ZIP entries to review at once. Choose fewer archives.");
       if (!resultRows.length) field.append("No selectable files in this ZIP.");
+      const rows = [];
       const boxes = resultRows.map(member => {
         const line = document.createElement("label");
         line.style.display = "block";
@@ -5175,12 +5200,14 @@ async function chooseZipImport(paths, api, periodId) {
         box.addEventListener("change", refresh);
         line.append(box, " " + member.name);
         field.append(line);
+        rows.push({ line, name: String(member.name).toLowerCase() });
         return box;
       });
-      groups.push({ path, result, boxes });
+      groups.push({ path, result, boxes, rows, field });
       options.append(field);
     }
     filesListed = true;
+    search.disabled = rowsRendered === 0;
     refresh();
     if (!(await confirmed) || !viewingPeriod(periodId)) return null;
     const choices = groups.map(group => ({

@@ -21,9 +21,10 @@ function mockElement() {
 }
 function getHarness() {
   const calls = [], notices = [];
-  const dialog = mockElement(), [cancel, submit, status, options] = Array.from({ length: 4 }, mockElement);
+  const dialog = mockElement(), [cancel, submit, status, options, search] = Array.from({ length: 5 }, mockElement);
   dialog.querySelectorAll = () => [cancel, submit];
-  dialog.querySelector = selector => selector === ".zip-import-options" ? options : status;
+  search.value = "";
+  dialog.querySelector = selector => selector === ".zip-import-options" ? options : selector === ".zip-import-search" ? search : status;
   const api = {
     list_zip_import_members: async () => ({ ok: true, snapshot: "stamp", max_selected: 200,
       members: [{ index: 1, name: "a.csv" }, { index: 2, name: "b.csv" }] }),
@@ -38,7 +39,7 @@ function getHarness() {
     document: { createElement: tag => tag === "dialog" ? dialog : mockElement(), body: mockElement() },
   };
   runInNewContext(block + "\nthis.start = startDump;", context);
-  return { api, calls, dialog, cancel, submit, options, notices, start: context.start };
+  return { api, calls, dialog, cancel, submit, options, search, status, notices, start: context.start };
 }
 
 test("explicit ZIP shows source entries and submits only checked members", async () => {
@@ -103,4 +104,32 @@ test("a bridge error arriving between dialog dismissal and its close event stays
   await pending;
   assert.deepEqual(h.notices, []);
   assert.deepEqual(h.calls, []);
+});
+
+test("filename filtering keeps checked files selected even when hidden", async () => {
+  const h = getHarness();
+  const pending = h.start(["received.zip"]);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(h.search.disabled, false);
+  const [, first, second] = h.options.children[0].children;
+  first.children[0].checked = true;
+  first.children[0].listeners.change();
+  h.search.value = " B.CSV ";
+  h.search.listeners.input();
+  assert.equal(first.style.display, "none");
+  assert.equal(second.style.display, "block");
+  assert.equal(h.submit.disabled, false);
+  assert.match(h.status.textContent, /1 ZIP files selected.*1 matching files/);
+  second.children[0].checked = true;
+  second.children[0].listeners.change();
+  h.search.value = "nothing";
+  h.search.listeners.input();
+  assert.match(h.status.textContent, /No filenames match/);
+  h.search.value = "";
+  h.search.listeners.input();
+  assert.equal(first.style.display, "block");
+  assert.equal(second.style.display, "block");
+  h.submit.listeners.click();
+  await pending;
+  assert.deepEqual(Array.from(h.calls[0][2][0].members), [1, 2]);
 });
