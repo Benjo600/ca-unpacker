@@ -159,7 +159,11 @@ PHRASE_SYNONYMS = (
     (r"\bfiles?\s+(?=(?:my|our|your|the|a|an|gst|gstr|returns?|return|income|tax|itr|it|them|these|those|nil|all|employee|client|and|or)\b)", "efile "),
     (r"\b7\s+zip\b", "7zip"),
     (r"\bsigned\s+in\b", "sign in"),
-    (r"\bhow\s+much\s+(?:is|are|for)\s+(?:a\s+|an\s+|the\s+|my\s+|your\s+|our\s+|one\s+)?(subscriptions?|plans?)\b", r"\1 billing"),
+    # Pricing words carry a distinct planprice marker so a plan/subscription
+    # price question can be told apart from a payment failure or refund.
+    (r"\b(?:price|pricing|costs?|fees?)\b", "billing planprice"),
+    (r"\bcharges?\b", "billing planprice"),
+    (r"\bhow\s+much\s+(?:is|are|for)\s+(?:a\s+|an\s+|the\s+|my\s+|your\s+|our\s+|one\s+)?(subscriptions?|plans?|suite|starter|pro)\b", r"\1 billing planprice"),
     (r"\bp\s*&\s*l\b", "profit loss"),
     (r"\bp\s+l\b", "profit loss"),
     (r"\bp\s+and\s+l\b", "profit loss"),
@@ -276,25 +280,56 @@ _INTENT_RULES: tuple[
         frozenset({"prepare", "make", "create", "generate", "calculate"}),
         frozenset({"trial"}),
         12.0,
-        frozenset({"9", "9c"}),
+        frozenset({"sap", "9", "9c"}),
     ),
     # Uploading/pushing a return to the GST portal is filing, which the app
     # does not do.  Reading a downloaded GSTR file remains gst-returns.
     (
         "not-accounting-software",
         frozenset({"upload", "push", "send", "submit", "efile"}),
-        frozenset({"portal", "gstn", "gstr", "government", "gst"}),
+        frozenset({"portal", "gstn", "government"}),
         22.0,
         frozenset(),
     ),
-    # Plan pricing questions should show the plan prices (plan-and-quota),
-    # while payment/invoice/refund questions without plan words stay billing.
+    # Plan pricing questions should show the plan prices (plan-and-quota).
+    # Only a price/cost/fee word produces "planprice", so a payment failure,
+    # chargeback or invoice request that mentions a plan does not match here.
     (
         "plan-and-quota",
         frozenset({"subscription", "plan", "starter", "pro", "suite"}),
-        frozenset({"billing"}),
-        6.0,
+        frozenset({"planprice"}),
+        10.0,
         frozenset(),
+    ),
+    # A payment problem (failed/charged twice/deducted but not active) is a
+    # billing support question, even when it names a plan or subscription.
+    (
+        "billing",
+        frozenset({"failed", "failure", "deducted", "deduct", "paid", "twice", "succeeded", "success", "active", "activated", "showing", "pending", "money", "stuck"}),
+        frozenset({"billing", "plan", "subscription", "starter", "pro", "suite", "card", "money", "invoice"}),
+        8.0,
+        frozenset({"planprice"}),
+    ),
+    # Asking for a GST/tax invoice for a plan payment is billing, not the
+    # sales/purchase invoice parsing entry.  Reading/extracting/formatting an
+    # invoice stays on invoices.
+    (
+        "billing",
+        frozenset({"gst", "tax"}),
+        frozenset({"invoice"}),
+        8.0,
+        frozenset(
+            "read reads extract extracts parse parses handle handles verify verifies check checks format formats scan scans ocr supplier customer purchase purchases sales cgst sgst igst gstin amount amounts total totals number numbers line lines page pages multi wrong missing round note notes reverse composition".split()
+        ),
+    ),
+    # Sending or emailing a GSTR file to a person is delivery/sharing (the app
+    # does not send email); uploading/pushing to the portal is filing above.
+    (
+        "delivery-and-sharing",
+        frozenset({"gstr"}),
+        frozenset({"send", "email", "share", "client", "attach", "whatsapp"}),
+        8.0,
+        frozenset({"portal", "gstn", "government"}),
     ),
     # A limit/quantity on the number of clients is about adding clients, not
     # file size or the file plan quota.  "does pro include unlimited clients"

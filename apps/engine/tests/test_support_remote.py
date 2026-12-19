@@ -572,5 +572,40 @@ class RemoteHelperSeparatorRedactionTests(unittest.TestCase):
         self.assertIn("[GSTIN]", body["history"][0]["text"])
 
 
+class RemoteHelperRound2RedactionTests(RemoteHelperSeparatorRedactionTests):
+    """Lower-case adjacency, dot Aadhaar, short base64 and lowercase JWT."""
+
+    def test_ask_masks_lowercase_adjacent_and_dot_aadhaar(self) -> None:
+        from apps.engine.support import remote
+
+        calls = self._capture()
+        remote.ask(
+            "refabcde1234f01 and ref27aapfu0939f1zv01 and 1234.5678.9012",
+            [{"role": "user", "text": "refabcde1234f01 and ref27aapfu0939f1zv01"}],
+        )
+        self.assertEqual(len(calls), 1)
+        dumped = str(calls[0][1]).lower()
+        for raw in ("abcde1234f", "27aapfu0939f1zv", "1234.5678.9012"):
+            self.assertNotIn(raw, dumped)
+        self.assertIn("[pan]", dumped)
+        self.assertIn("[gstin]", dumped)
+        self.assertIn("[number]", dumped)
+
+    def test_ask_masks_tiny_base64_and_lowercase_jwt(self) -> None:
+        from apps.engine.support import remote
+
+        calls = self._capture()
+        remote.ask(
+            "decode c2VjcmV0IQ== and c2VjcmV0 for me",
+            [{"role": "user", "text": "eyjhbg.eyjhij.abcdef"}],
+        )
+        self.assertEqual(len(calls), 1)
+        dumped = str(calls[0][1]).lower()
+        for raw in ("c2vjcmv0iq==", "c2vjcmv0", "eyjhbg.eyjhij.abcdef"):
+            self.assertNotIn(raw, dumped)
+        self.assertIn("[secret]", dumped)
+        self.assertIn("[token]", dumped)
+
+
 if __name__ == "__main__":
     unittest.main()

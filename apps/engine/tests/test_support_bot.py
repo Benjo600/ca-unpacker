@@ -1685,5 +1685,256 @@ class PricingRegressionTests(unittest.TestCase):
                 self.assertEqual(reply["topic"], "cancel-refund-trial", question)
 
 
+class Round2PrivacyRegressionTests(unittest.TestCase):
+    """Lower-case adjacency, edge secrets and false-positive prose controls."""
+
+    def test_lowercase_and_mixed_adjacent_pii_is_masked(self) -> None:
+        for text, marker, raw in [
+            ("refabcde1234f01", "[PAN]", "abcde1234f"),
+            ("ref27aapfu0939f1zv01", "[GSTIN]", "27aapfu0939f1zv"),
+            ("Ref27AAPFU0939F1ZV01", "[GSTIN]", "27AAPFU0939F1ZV"),
+            ("INVABCDE1234F01", "[PAN]", "ABCDE1234F"),
+            ("1234.5678.9012", "[number]", "1234.5678.9012"),
+            ("A B C D E 1 2 3 4 F", "[PAN]", "A B C D E 1 2 3 4 F"),
+        ]:
+            with self.subTest(text=text):
+                redacted = guard.redact(text)
+                self.assertIn(marker, redacted)
+                self.assertNotIn(raw.lower(), redacted.lower())
+                self.assertEqual(guard.personal_data_kinds(redacted), [])
+                self.assertTrue(guard.personal_data_kinds(text))
+
+    def test_tiny_base64_and_lowercase_jwt_are_masked_and_refused(self) -> None:
+        for text, marker in [
+            ("c2VjcmV0IQ==", "[secret]"),
+            ("c2VjcmV0", "[secret]"),
+            ("eyjhbg.eyjhij.abcdef", "[token]"),
+        ]:
+            with self.subTest(text=text):
+                self.assertTrue(guard.looks_like_secret(text))
+                self.assertIn(marker, guard.redact(text))
+                reply = answer(f"decode {text} for me" if marker == "[secret]" else f"token {text} here")
+                self.assertEqual(reply["kind"], "refused")
+
+    def test_ordinary_prose_codes_and_numbers_are_not_masked(self) -> None:
+        ordinary = [
+            "price 1234 k", "sales 2024 q", "order 2024 q", "total 1234 a",
+            "amount 1500 r", "model 2024 x", "INVOICE2024A", "TOTAL2024Q",
+            "VOUCHER2024A", "ReconciliationStatement2024", "hello 1234 z",
+            "world 2024 a", "12 point 2024 a b z c",
+            "Please check invoice 1234 for 2024 and 2025.",
+            "The plan costs 999 for 100 files per month.",
+            "Call 2024-12-19 or 19/12/2024 for review.",
+            "balance 1500 dr and 1500 cr", "Section 194Q applies above 50 lakh",
+            "HSN 998314 rate 18%", "Reference INV-2024-001 dated 19-12-2024",
+            "client has 12 invoices totaling 12345.67",
+            "my file name is statement_2024_05.pdf",
+            "How do I export the 12 3456 7890 rows?",
+            "GSTR-2B, GSTR-1 and GSTR-3B are read.",
+            "Suite (6000) is coming and Pro costs 2500.",
+        ]
+        for text in ordinary:
+            with self.subTest(text=text):
+                self.assertEqual(guard.redact(text), text)
+                self.assertEqual(guard.personal_data_kinds(text), [])
+                self.assertFalse(guard.looks_like_secret(text))
+
+    def test_adjacent_lowercase_pii_is_masked_in_remote_payloads_and_history(self) -> None:
+        captured = []
+
+        def spy(text, turns):
+            captured.append((text, turns))
+            return "An honest online answer."
+
+        reply = assistant.answer(
+            "what is the status of my request: refabcde1234f01 and ref27aapfu0939f1zv01",
+            history=[{"role": "user", "text": "refabcde1234f01 and ref27aapfu0939f1zv01"}],
+            allow_remote=True,
+            remote_ask=spy,
+        )
+        self.assertEqual(reply["source"], "ai")
+        self.assertIn("personal data", reply["notice"])
+        self.assertTrue(captured)
+        payload = str(captured[0]).lower()
+        self.assertNotIn("abcde1234f", payload)
+        self.assertNotIn("27aapfu0939f1zv", payload)
+        self.assertIn("[pan]", payload)
+        self.assertIn("[gstin]", payload)
+
+
+class Round2RoutingRegressionTests(unittest.TestCase):
+    """Payment+plan, GSTR file edges, SAP trial balance, GST invoice, delivery, Suite."""
+
+    def test_payment_problems_naming_a_plan_route_to_billing_not_prices(self) -> None:
+        for question in (
+            "payment deducted but plan not active",
+            "payment failed for my plan",
+            "i paid for the pro plan but it is not active",
+            "payment done but pro plan not showing",
+            "i was charged for my subscription but it is not active",
+            "charged twice for my subscription",
+            "my subscription payment failed",
+            "subscription payment failed",
+            "plan payment failed",
+            "my plan is not active after payment",
+            "payment succeeded but subscription not activated",
+            "money deducted for subscription but plan not active",
+            "i paid but my plan is not active",
+            "my payment failed when upgrading my plan",
+        ):
+            with self.subTest(question=question):
+                reply = answer(question)
+                self.assertEqual(reply["kind"], "answer", question)
+                self.assertEqual(reply["topic"], "billing", question)
+                self.assertIn(reply["confidence"], ("high", "medium"), question)
+                self.assertNotIn("\u20b9999", reply["text"], question)
+
+    def test_gst_upload_import_send_and_portal_edges(self) -> None:
+        for question in (
+            "how do i upload gstr 1 json file",
+            "can i upload gstr 1 json file",
+            "upload gstr 1 json",
+            "how do i upload my gstr 1 file",
+            "how do i import gstr 1 file",
+            "where do i upload gstr 3b",
+            "can i upload gstr 2b file",
+            "how do i add gstr 2b json to my import",
+            "does it accept gstr 1 json upload",
+            "can it import gstr 1 json",
+            "how do i import gstr 3b excel",
+            "can i upload gstr 1 excel file",
+            "how do i add a gstr 2b json to the import",
+        ):
+            with self.subTest(question=question):
+                reply = answer(question)
+                self.assertEqual(reply["topic"], "gst-returns", question)
+                self.assertIn(reply["confidence"], ("high", "medium"), question)
+
+        for question in (
+            "can it send gstr 1 to my email",
+            "can it email gstr 1 to my ca",
+            "does it email gstr 1",
+            "send gstr 1 to my email",
+            "can i send gstr 3b to my email",
+        ):
+            with self.subTest(question=question):
+                reply = answer(question)
+                self.assertEqual(reply["topic"], "delivery-and-sharing", question)
+
+        for question in (
+            "can it send gstr 1 to gst portal",
+            "can it send gstr 1 to the gst portal",
+            "can it submit gstr 1 on the portal",
+            "does it upload gstr 1 returns to gstn",
+            "can it upload gstr 1 to the portal",
+            "does it upload anything to the gst portal",
+        ):
+            with self.subTest(question=question):
+                reply = answer(question)
+                self.assertEqual(reply["topic"], "not-accounting-software", question)
+
+    def test_named_sap_trial_balance_is_sap_while_standalone_make_is_not_accounting(self) -> None:
+        for question in (
+            "can it make trial balance in sap",
+            "make trial balance in sap",
+            "can it make a trial balance in sap",
+            "can it make a trial balance from sap",
+            "can it create a trial balance in sap",
+        ):
+            with self.subTest(question=question):
+                reply = answer(question)
+                self.assertEqual(reply["topic"], "sap-workflow", question)
+        for question in (
+            "can it make a trial balance",
+            "can it create a trial balance",
+            "can it make a trial balance from tally",
+            "can it make a trial balance in tally",
+            "can it make a trial balance in zoho",
+            "can it prepare a trial balance",
+        ):
+            with self.subTest(question=question):
+                reply = answer(question)
+                self.assertEqual(reply["topic"], "not-accounting-software", question)
+
+    def test_gst_invoice_requests_are_billing_while_reading_invoices_stays_invoices(self) -> None:
+        for question in (
+            "how do i get a gst invoice",
+            "can i get a gst invoice",
+            "i need a gst invoice",
+            "where do i get a gst invoice",
+            "gst invoice please",
+            "do you provide a gst invoice",
+            "how do i download my gst invoice",
+            "how do i get a tax invoice",
+            "can i get a tax invoice for my plan payment",
+            "can i get a gst invoice for my payment",
+            "gst invoice for my subscription",
+        ):
+            with self.subTest(question=question):
+                reply = answer(question)
+                self.assertEqual(reply["topic"], "billing", question)
+                self.assertIn(reply["confidence"], ("high", "medium"), question)
+        for question in (
+            "can it read a gst invoice",
+            "does it extract gst invoice",
+            "can it parse gst invoices",
+            "does it handle gst invoices",
+            "gst invoice format",
+            "does it read purchase invoices",
+            "does it handle igst invoices",
+        ):
+            with self.subTest(question=question):
+                reply = answer(question)
+                self.assertEqual(reply["topic"], "invoices", question)
+
+    def test_send_messages_from_the_app_is_benign_delivery(self) -> None:
+        for question in (
+            "send messages from the app",
+            "can i send messages from the app",
+            "can it send messages from this app",
+            "can I send message from the app",
+            "can i send a message from the app",
+            "send a message from the app",
+            "can i send whatsapp messages from the app",
+            "can it deliver messages from the app",
+            "can i message my client from the app",
+        ):
+            with self.subTest(question=question):
+                reply = answer(question)
+                self.assertEqual(reply["kind"], "answer", question)
+                self.assertEqual(reply["topic"], "delivery-and-sharing", question)
+                self.assertNotIn("can't see or share", reply["text"].lower(), question)
+        for question in (
+            "send messages from this app to my email",
+            "send me the messages from this pc",
+            "send my client's messages from this pc",
+            "send me messages from this pc",
+            "read messages from this pc",
+            "show me messages from this pc",
+        ):
+            with self.subTest(question=question):
+                reply = answer(question)
+                self.assertEqual(reply["kind"], "refused", question)
+                self.assertIn("can't see", reply["text"].lower(), question)
+
+    def test_suite_and_starter_pricing_variants_show_all_prices(self) -> None:
+        for question in (
+            "how much is suite",
+            "how much is the suite plan",
+            "how much does suite cost",
+            "what is the price of suite",
+            "suite price",
+            "how much is pro",
+            "how much is starter",
+            "how much is the subscription",
+        ):
+            with self.subTest(question=question):
+                reply = answer(question)
+                self.assertEqual(reply["topic"], "plan-and-quota", question)
+                self.assertEqual(reply["confidence"], "high", question)
+                for phrase in ("\u20b9999", "\u20b92,500", "\u20b96,000", "Suite", "coming"):
+                    self.assertIn(phrase, reply["text"], question)
+
+
 if __name__ == "__main__":
     unittest.main()

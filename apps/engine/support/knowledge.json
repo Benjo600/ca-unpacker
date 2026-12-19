@@ -1222,7 +1222,8 @@
         "files per month",
         "subscription",
         "100 files",
-        "over the limit"
+        "over the limit",
+        "suite"
       ],
       "questions": [
         "what plans are there",
@@ -1240,7 +1241,11 @@
         "does it cost extra",
         "what happens when i hit the 100 file limit",
         "what happens when i reach the 100 file limit",
-        "what happens after 100 files"
+        "what happens after 100 files",
+        "how much is suite",
+        "how much is the suite plan",
+        "how much is starter",
+        "how much is pro"
       ],
       "answer": "Starter costs ₹999 for 100 imported files in a calendar month. Pro costs ₹2,500 and removes the monthly file limit, so files are unlimited. Suite (₹6,000) is coming; Starter and Pro are available now. The Profile panel shows your plan and this month's count, and the count resets at the start of each month. If a Starter import would take you over 100 files, it is refused with a message to upgrade to Pro or wait until next month. To change plan, use 'Contact support' in this chat; the team handles the change and the app shows the new plan after your next sign-in.",
       "steps": [
