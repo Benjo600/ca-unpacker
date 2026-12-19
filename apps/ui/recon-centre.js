@@ -1444,7 +1444,7 @@
       metricCard("Records in run", fmtInt(totals.records_processed), `${fmtInt(totals.left_rows)} source A · ${fmtInt(totals.right_rows)} source B`),
       metricCard("Matched", fmtInt(totals.matched_records), "Confirmed or reviewed", "ok"),
       metricCard("Unmatched", fmtInt(totals.unmatched_records), "Both sides retained", "bad"),
-      metricCard("Requires review", fmtInt(totals.proposed_records), "Proposed, partial and reversal positions", "warn"),
+      metricCard("Requires review", fmtInt((Number(totals.proposed_records) || 0) + (Number(totals.reversal_records) || 0)), "Proposed, partial and reversal positions", "warn"),
       metricCard("Duplicate records", fmtInt(totals.duplicate_records), totals.duplicate_records ? "Identical copies — remove them to reconcile" : "None found", totals.duplicate_records ? "bad" : ""),
       metricCard("Amount discrepancies", fmtInt(totals.amount_discrepancies), "Exception count"),
       metricCard("Open exceptions", fmtInt(totals.open_exceptions), `${fmtInt(totals.total_exceptions)} total`),

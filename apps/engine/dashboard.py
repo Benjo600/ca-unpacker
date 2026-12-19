@@ -77,7 +77,8 @@ def _latest_persisted_run() -> dict:
                 "matched": int(totals.get("matched_records") or 0),
                 "unmatched": int(totals.get("unmatched_records") or 0),
                 "review": int(totals.get("proposed_records") or 0)
-                + int(totals.get("duplicate_records") or 0),
+                + int(totals.get("duplicate_records") or 0)
+                + int(totals.get("reversal_records") or 0),
                 "duplicate": int(totals.get("duplicate_records") or 0),
                 "match_rate": float(totals.get("match_rate") or 0),
                 "records_processed": int(totals.get("records_processed") or 0),
