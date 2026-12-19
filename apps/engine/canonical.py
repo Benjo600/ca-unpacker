@@ -11,7 +11,9 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
+import stat
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -46,6 +48,14 @@ _KNOWN_UNREADABLE = {
 }
 
 _TEXT_SUFFIXES = frozenset({".json", ".xml", ".txt", ".csv"})
+
+#: Bounds for one folder analysis.  The file cap matches the import cap in
+#: ``dump.MAX_FOLDER_FILES`` so folder health never reads more documents than an
+#: import would; the entry/depth caps keep a tree of empty folders or a link loop
+#: from turning the scan itself into unbounded work.
+MAX_FOLDER_FILES = 400
+MAX_SCAN_ENTRIES = 12_000
+MAX_SCAN_DEPTH = 64
 
 
 @dataclass
@@ -101,6 +111,15 @@ class FileItem:
 @dataclass
 class FolderPlan:
     items: list[FileItem] = field(default_factory=list)
+    #: Symlinks/junctions met while scanning.  Only the path inside the chosen
+    #: folder and a plain-language reason are kept; the link target is never
+    #: followed or printed.
+    linked: list[dict] = field(default_factory=list)
+    truncated: bool = False
+    limit: int = MAX_FOLDER_FILES
+    discovered: int = 0
+    scan_truncated: bool = False
+    scan_errors: list[str] = field(default_factory=list)
 
     @property
     def canonical(self) -> list[FileItem]:
@@ -124,6 +143,26 @@ class FolderPlan:
             grouped.setdefault(item.kind, []).append(item)
         return grouped
 
+    def warnings(self) -> list[str]:
+        notes: list[str] = []
+        if self.discovered > len(self.items):
+            notes.append(
+                f"Found {self.discovered} files; only the first {len(self.items)} were "
+                f"analysed (limit {self.limit}). Choose smaller subfolders to cover the rest."
+            )
+        if self.scan_truncated:
+            notes.append(
+                "This folder was too large to scan completely, so some folders or files "
+                "were not checked. Choose smaller subfolders."
+            )
+        if self.linked:
+            notes.append(
+                f"{len(self.linked)} linked item(s) (junction or symbolic link) were not "
+                "opened because they can point outside the chosen folder."
+            )
+        notes.extend(self.scan_errors)
+        return notes
+
     def summary(self) -> dict:
         return {
             "files": len(self.items),
@@ -132,6 +171,11 @@ class FolderPlan:
             "unreadable": len(self.unreadable),
             "converted": len(self.converted),
             "kinds": {kind: len(items) for kind, items in self.by_kind().items()},
+            "truncated": self.truncated,
+            "limit": self.limit,
+            "discovered": self.discovered,
+            "scan_truncated": self.scan_truncated,
+            "linked": len(self.linked),
         }
 
 
@@ -344,17 +388,130 @@ def _mark_similar(items: list[FileItem], threshold: float = 0.97) -> None:
                     break
 
 
-def plan_folder(paths: list[Path | str]) -> FolderPlan:
-    """Inventory a folder: read, hash, group duplicates, pick one copy each."""
+def _is_inside(path: Path, root: Path) -> bool:
+    """True only when the resolved path is below the resolved folder root."""
+    try:
+        child = os.path.normcase(str(path))
+        base = os.path.normcase(str(root))
+        return os.path.commonpath([child, base]) == base
+    except ValueError:
+        # Different drives on Windows.
+        return False
+
+
+def _entry_is_reparse(info: os.stat_result) -> bool:
+    if os.name != "nt":
+        return False
+    attributes = getattr(info, "st_file_attributes", 0)
+    return bool(attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT)
+
+
+def _linked_entry(path: Path, reason: str = "linked item (junction or symbolic link) — not opened") -> dict:
+    # Only the path as it appears inside the chosen folder is kept.  Never
+    # resolve or print the target: it may be outside the folder the user chose.
+    return {"path": str(path), "reason": reason}
+
+
+def plan_folder(paths: list[Path | str], *, max_files: int | None = None) -> FolderPlan:
+    """Inventory a folder: read, hash, group duplicates, pick one copy each.
+
+    Directory links, Windows junctions and other reparse points are reported
+    but never followed or read.  Every regular file is also checked after
+    resolving its real path: a file whose target is outside the chosen folder
+    root is skipped the same way.  Reading stops at ``max_files`` documents (or
+    ``MAX_FOLDER_FILES``) and the plan records the limit, how many files were
+    found, and a warning so callers can stay honest about a partial result.
+    """
     plan = FolderPlan()
+    limit = MAX_FOLDER_FILES if max_files is None else max(0, int(max_files))
+    plan.limit = limit
+    candidates: list[Path] = []
+    visited_entries = 0
+
     for raw in paths:
+        if plan.scan_truncated:
+            break
         path = Path(raw)
         if path.is_dir():
-            for child in sorted(path.rglob("*"), key=lambda p: str(p).lower()):
-                if child.is_file() and not child.name.startswith("."):
-                    plan.items.append(inspect_file(child))
+            try:
+                root = path.resolve(strict=True)
+            except OSError:
+                root = path.absolute()
+            directory_candidates: list[Path] = []
+            stack: list[tuple[Path, int]] = [(path, 0)]
+            while stack and not plan.scan_truncated:
+                folder, depth = stack.pop()
+                if depth > MAX_SCAN_DEPTH:
+                    plan.scan_truncated = True
+                    continue
+                try:
+                    with os.scandir(folder) as entries:
+                        for entry in entries:
+                            if visited_entries >= MAX_SCAN_ENTRIES:
+                                plan.scan_truncated = True
+                                break
+                            visited_entries += 1
+                            child = folder / entry.name
+                            try:
+                                if entry.is_symlink():
+                                    plan.linked.append(_linked_entry(child))
+                                    continue
+                                info = entry.stat(follow_symlinks=False)
+                            except OSError:
+                                continue
+                            if _entry_is_reparse(info):
+                                plan.linked.append(_linked_entry(child))
+                                continue
+                            if stat.S_ISDIR(info.st_mode):
+                                if depth + 1 > MAX_SCAN_DEPTH:
+                                    plan.scan_truncated = True
+                                    continue
+                                stack.append((child, depth + 1))
+                            elif stat.S_ISREG(info.st_mode):
+                                if entry.name.startswith("."):
+                                    continue
+                                try:
+                                    resolved = child.resolve(strict=True)
+                                except OSError:
+                                    plan.linked.append(
+                                        _linked_entry(child, "could not be verified inside the chosen folder — not opened")
+                                    )
+                                    continue
+                                if not _is_inside(resolved, root):
+                                    plan.linked.append(
+                                        _linked_entry(child, "resolves outside the chosen folder — not opened")
+                                    )
+                                    continue
+                                directory_candidates.append(child)
+                except OSError as exc:
+                    if folder == path:
+                        raise
+                    plan.scan_errors.append(
+                        f"Could not scan a subfolder inside the chosen folder: {exc}"
+                    )
+            directory_candidates.sort(key=lambda p: str(p).lower())
+            candidates.extend(directory_candidates)
         elif path.is_file():
-            plan.items.append(inspect_file(path))
+            try:
+                info = os.lstat(path)
+            except OSError:
+                info = None
+            if info is not None and (
+                stat.S_ISLNK(info.st_mode)
+                or (
+                    os.name == "nt"
+                    and getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
+                )
+            ):
+                plan.linked.append(_linked_entry(path))
+            else:
+                candidates.append(path)
+
+    plan.linked.sort(key=lambda entry: entry["path"].lower())
+    plan.discovered = len(candidates)
+    plan.truncated = plan.scan_truncated or plan.discovered > limit
+    for child in candidates[:limit]:
+        plan.items.append(inspect_file(child))
 
     # Exact duplicates: same bytes, whatever the names say.  Only readable
     # copies are collapsed: "this one is a duplicate" is a claim the reader can
@@ -401,6 +558,8 @@ def plan_folder(paths: list[Path | str]) -> FolderPlan:
 def report(plan: FolderPlan) -> dict:
     return {
         "summary": plan.summary(),
+        "warnings": plan.warnings(),
+        "linked": [dict(entry) for entry in plan.linked],
         "duplicates": [
             {
                 "path": str(item.path),
