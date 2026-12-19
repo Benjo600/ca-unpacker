@@ -411,6 +411,18 @@ def parse_period(period_id: int, job_id: int | None = None) -> dict | None:
         return _parse_period_locked(period_id, job_id)
 
 
+def _retained_unread_conditions():
+    # NULL processed_at is the durable marker left by cancellation. The other
+    # checks exclude diagnosed failures and rows without a usable library copy.
+    return (
+        StoredFile.processed_at.is_(None),
+        StoredFile.storage_key.is_not(None),
+        StoredFile.storage_key != "",
+        StoredFile.parse_outcome == "unclassified",
+        StoredFile.parse_reason_code.is_(None),
+    )
+
+
 def _parse_period_locked(period_id: int, job_id: int | None = None) -> dict | None:
     from apps.engine.classifier import is_raster_path
     from apps.engine.dump import JobCancelled, job_cancel_requested
@@ -437,6 +449,7 @@ def _parse_period_locked(period_id: int, job_id: int | None = None) -> dict | No
                 raise JobCancelled()
 
         bank_files: list[dict] = []
+        seen_bank_pdfs: dict[str, StoredFile] = {}
         purchase_rows: list[dict] = []
         line_item_rows: list[dict] = []
         sales_rows: list[dict] = []
@@ -495,6 +508,16 @@ def _parse_period_locked(period_id: int, job_id: int | None = None) -> dict | No
                 )
                 session.commit()
                 continue
+            if (
+                kind == "unknown" and stored.processed_at is None
+                and stored.parse_outcome == "unclassified" and stored.parse_reason_code is None
+            ):
+                from apps.engine import vault_access
+                from apps.engine.dump import _classify_resumed_row
+
+                with vault_access.readable(path) as readable_path:
+                    _classify_resumed_row(session, stored, job_id, readable_path)
+                kind = file_kind(stored)
             if is_raster_path(path):
                 from apps.engine.ocr import extract_image
 
@@ -584,6 +607,22 @@ def _parse_period_locked(period_id: int, job_id: int | None = None) -> dict | No
                 session.commit()
                 continue
             if kind == "bank":
+                fingerprint = extra.get("pdf_document_digest")
+                if stored.parse_reason_code == "repeat_bank_pdf":
+                    stored.classify_reason = ""
+                if rows and fingerprint:
+                    previous = seen_bank_pdfs.setdefault(fingerprint, stored)
+                    if previous.id != stored.id:
+                        message = (
+                            f"Repeat bank PDF: same statement content as {previous.original_name}. "
+                            "The original was kept for review; these transactions were not exported."
+                        )
+                        stored.classify_reason = message
+                        persist_file_outcome(
+                            stored, FileOutcomeResult(FileOutcome.NEEDS_REVIEW, "repeat_bank_pdf", message)
+                        )
+                        session.commit()
+                        continue
                 detected = extra.get("currency") or {}
                 _persist_currency(stored, detected)
                 detected_code = (detected.get("currency_code") or "").upper() or None
@@ -1729,6 +1768,33 @@ def get_source_crop(file_id: int, page: int, bbox: str | None) -> dict:
     return {"ok": True, "data_url": "data:image/png;base64," + base64.b64encode(raw).decode("ascii")}
 
 
+def _bank_pdf_document_digest(path: Path) -> str | None:
+    """Match the complete PDF document, not its extracted rows or a masked account.
+
+    Run inside the parser worker. Normalize only document-info metadata and the
+    trailer ID; page content, account headers and all other PDF objects remain
+    in the comparison. An unfamiliar, protected or large file is not guessed.
+    """
+    if path.suffix.lower() != ".pdf":
+        return None
+    try:
+        import pymupdf
+
+        if path.stat().st_size > 16 * 1024 * 1024:
+            return None
+        with pymupdf.open(path) as document:
+            if not document.is_pdf or document.needs_pass or not document.page_count:
+                return None
+            if document.is_repaired or document.xref_length() > 50_000:
+                return None
+            document.set_metadata({})
+            document.xref_set_key(-1, "ID", "null")
+            normalized = document.tobytes(garbage=2, no_new_id=True)
+        return hashlib.sha256(normalized).hexdigest()
+    except (OSError, RuntimeError, ValueError):
+        return None
+
+
 def _dispatch(path: Path, kind: str, filename: str, client_id: int | None = None) -> tuple[list[dict], dict]:
     # The invoice parser reaches the OCR stack, which imports numpy and Pillow.
     # It is imported here so neither is loaded until an invoice is actually read.
@@ -1783,6 +1849,7 @@ def _dispatch(path: Path, kind: str, filename: str, client_id: int | None = None
         }
         return parsed["rows"], {
             "check": check,
+            "pdf_document_digest": _bank_pdf_document_digest(path) if parsed["rows"] else None,
             "meta": meta,
             "currency": parsed.get("currency") or {},
             "error": parsed.get("error"),
@@ -1980,6 +2047,11 @@ def _get_period_pack_locked(period_id: int) -> dict | None:
             # Even when Windows locks a file against deletion, an empty period
             # cannot present a surviving workbook as historical/current output.
             return None
+        if session.query(StoredFile.id).filter(
+            StoredFile.period_id == period_id, *_retained_unread_conditions()
+        ).first() is not None:
+            return {"period_id": period_id, "outputs": [], "exists": False,
+                    "rebuild_required": True, "retained_unread": True}
         try:
             dest_dir = isolated_period_output_dir(period)
             pack = _recover_period_output(session, period_id, dest_dir)

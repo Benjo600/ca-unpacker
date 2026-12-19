@@ -34,7 +34,7 @@ function harness(options = {}) {
     reviewListEl,
     window: {
       pywebview: { api: { pick_files: options.pick || (async () => ({ ok: true, paths: ["chosen.pdf"] })) } },
-      CAStatusSummary: { outcomeLabel: (outcome) => outcome },
+      CAStatusSummary: { isUnreadFile: () => false, outcomeLabel: (outcome) => outcome },
     },
     fileNeedsPassword: () => true,
     kindSelect: () => make("kind"),

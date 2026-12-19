@@ -1553,8 +1553,9 @@ function appendFileRow(container, file, className) {
     }
   }
   const outcome = document.createElement("span");
-  const outcomeName = window.CAStatusSummary.outcomeLabel(file.parse_outcome, file.parse_reason_code);
-  outcome.className = `pill outcome-${file.parse_outcome || "unclassified"}`;
+  const outcomeKey = window.CAStatusSummary.isUnreadFile(file) ? "unread" : file.parse_outcome;
+  const outcomeName = window.CAStatusSummary.outcomeLabel(outcomeKey, file.parse_reason_code);
+  outcome.className = `pill outcome-${outcomeKey || "unclassified"}`;
   outcome.textContent = outcomeName;
   outcome.setAttribute("aria-label", `Outcome: ${outcomeName}`);
   details.append(name, outcome);
@@ -1632,10 +1633,10 @@ function renderFiles(files) {
   lastFiles = files || [];
   lastFileCount = lastFiles.length;
   const review = lastFiles.filter((file) =>
-    window.CAStatusSummary.isReviewOutcome(file.parse_outcome)
+    !window.CAStatusSummary.isUnreadFile(file) && window.CAStatusSummary.isReviewOutcome(file.parse_outcome)
   );
   const rest = lastFiles.filter((file) =>
-    !window.CAStatusSummary.isReviewOutcome(file.parse_outcome)
+    window.CAStatusSummary.isUnreadFile(file) || !window.CAStatusSummary.isReviewOutcome(file.parse_outcome)
   );
   reviewBlock.classList.toggle("hidden", review.length === 0);
   updateReviewNote();
@@ -2318,7 +2319,7 @@ async function openPeriod(periodId, { onlyIfViewing = false } = {}) {
   renderPack(result.pack);
   renderFileReviewHint(result.client, result.pack);
   renderTreatmentHint(result.client, result.pack);
-  renderPreview(result.pack && result.pack.historical ? null : result.preview);
+  renderPreview(lastFiles.some(window.CAStatusSummary.isUnreadFile) || result.pack?.historical ? null : result.preview);
   setDumpStatus(window.CAStatusSummary.summarizeFiles(result.files || []));
   showPane("dump");
   window.CAClientReminders?.open(result.period.id, result.pack?.evidence_review?.expected_missing || []);
@@ -2392,6 +2393,8 @@ function renderEvidenceReview(pack) {
 }
 
 function renderPack(pack) {
+  const unread = lastFiles.some(window.CAStatusSummary.isUnreadFile);
+  if (unread) pack = { rebuild_required: true, outputs: [] };
   renderEvidenceReview(pack);
   renderFileReview(pack);
   renderTreatment(pack);
@@ -2415,12 +2418,14 @@ function renderPack(pack) {
   packBlock.classList.remove("hidden");
   const packTitleEl = document.getElementById("pack-title");
   if (packTitleEl) {
-    packTitleEl.textContent = pack.rebuild_required ? "Pack needs rebuilding"
+    packTitleEl.textContent = unread ? "Reading incomplete" : pack.rebuild_required ? "Pack needs rebuilding"
       : pack.historical ? "Restored Excel pack"
       : blocked ? "Pack stopped before writing" : "Normalized Excel Data Pack";
   }
   const openPackBtn = document.getElementById("open-pack");
   if (openPackBtn) openPackBtn.disabled = !packVisible;
+  const openFolderBtn = document.getElementById("open-folder");
+  if (openFolderBtn) openFolderBtn.disabled = unread;
   const bankOut = (pack.outputs || []).find((out) => out.key === "bank");
   const purchaseOut = (pack.outputs || []).find((out) => out.key === "purchase");
   packHasBank = Boolean(bankOut);
@@ -2430,7 +2435,9 @@ function renderPack(pack) {
   const packRows = Number(pack.row_count || 0);
   const preflightNote = preflightApi ? preflightApi.summaryText(pack.preflight) : "";
   if (pack.rebuild_required) {
-    packMetaEl.textContent = "Rebuild from the period's source files to open the current Excel.";
+    packMetaEl.textContent = unread
+      ? "Any previous Excel is out of date. Resume reading saved files to make a current pack."
+      : "Rebuild from the period's source files to open the current Excel.";
   } else if (pack.historical) {
     packMetaEl.textContent = `Earlier version · ${window.CAFormat.rowsLabel(packRows)}. The live source preview and reconciliation are hidden so they can’t be mistaken for this Excel.`;
   } else if (blocked) {
@@ -2445,7 +2452,7 @@ function renderPack(pack) {
     const rebuild = document.createElement("button");
     rebuild.type = "button";
     rebuild.className = "ui-btn ui-btn-secondary";
-    rebuild.textContent = "Rebuild pack from source files";
+    rebuild.textContent = unread ? "Resume reading saved files" : "Rebuild pack from source files";
     rebuild.addEventListener("click", () => rebuildCurrentPack(rebuild));
     packFilesEl.append(rebuild);
   }
@@ -4074,6 +4081,19 @@ function renderReports(packs) {
       meta.className = "practice-note";
       const when = window.CAFormat.formatWhen(pack.created_at);
       meta.textContent = `${window.CAFormat.rowsLabel(pack.row_count)}${when ? ` · ${when}` : ""}`;
+      if (pack.retained_unread) {
+        meta.textContent = "Previous Excel is out of date. Open the period to resume reading saved files.";
+        titleWrap.append(title, meta);
+        const resume = document.createElement("button");
+        resume.type = "button";
+        resume.className = "ui-btn ui-btn-primary";
+        resume.textContent = "Open period";
+        resume.addEventListener("click", () => openPeriod(pack.period_id));
+        head.append(titleWrap, resume);
+        section.append(head);
+        groupSection.append(section);
+        continue;
+      }
       titleWrap.append(title, meta);
       const folder = document.createElement("button");
       folder.type = "button";
@@ -4208,6 +4228,10 @@ async function openReportFolder(periodId) {
 async function rebuildCurrentPack(button) {
   const api = desktopApi();
   if (!api || !api.reparse_period || !currentPeriod || periodBusy(currentPeriod.id)) return;
+  if (!devMode && authState && !authState.signed_in) {
+    showError(dumpErrorEl, "Sign in to process files.");
+    return;
+  }
   const periodId = currentPeriod.id;
   button.disabled = true;
   showError(dumpErrorEl, "");
@@ -5338,6 +5362,8 @@ function pollJob(jobId, periodId, { intake = false } = {}) {
         } : nothingNew ? {
           tone: "neutral",
           text: `Nothing new: ${skipped.label} ${skipped.count === 1 ? "file matched a copy already counted" : "files matched a copy already counted"} in this period.`,
+        } : job.status === "cancelled" && lastFiles.some(window.CAStatusSummary.isUnreadFile) ? {
+          tone: "warning", text: "Import cancelled. " + window.CAStatusSummary.summarizeFiles(lastFiles).text,
         } : window.CAStatusSummary.summarizeJobStatus(job));
         if (failed) {
           showError(dumpErrorEl, job.error_message || "Could not sort those files.");
@@ -5657,7 +5683,7 @@ async function confirmRemoveFile() {
     if (result.period) currentPeriod = result.period;
     renderFiles(result.files || []);
     renderPack(result.pack);
-    renderPreview(result.pack && result.pack.historical ? null : result.preview);
+    renderPreview(lastFiles.some(window.CAStatusSummary.isUnreadFile) || result.pack?.historical ? null : result.preview);
     setDumpStatus(window.CAStatusSummary.summarizeFiles(result.files || []));
     syncGuide();
     return;

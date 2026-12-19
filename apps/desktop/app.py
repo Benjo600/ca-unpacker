@@ -98,7 +98,6 @@ from apps.engine.reports import list_reports as report_packs
 from apps.engine import decisions
 from apps.engine.settings import (
     EXPORT_SHARING_GUIDANCE,
-    acknowledge_export_warning as _acknowledge_export_warning,
     get_default_profession,
     get_last_import_folder,
     get_output_root,
@@ -211,20 +210,20 @@ def resume_interrupted_imports() -> list[int]:
     return run()
 
 
-def _resume_interrupted_in_background() -> None:
-    """Finish interrupted imports after startup without holding up the window."""
+def _resume_interrupted_in_background() -> bool:
+    """Schedule interrupted imports; return False if scheduling can be retried."""
     global _resume_thread_running
     try:
         from apps.engine.dump import pending_resume_job_ids
 
         if not pending_resume_job_ids():
-            return
+            return True
     except Exception as exc:
         _log.warning("Could not inspect interrupted imports (%s)", type(exc).__name__)
-        return
+        return False
     with _resume_thread_lock:
         if _resume_thread_running:
-            return
+            return True
         _resume_thread_running = True
 
     def work() -> None:
@@ -237,7 +236,16 @@ def _resume_interrupted_in_background() -> None:
             with _resume_thread_lock:
                 _resume_thread_running = False
 
-    threading.Thread(target=work, daemon=True).start()
+    try:
+        threading.Thread(target=work, daemon=True).start()
+    except Exception as exc:
+        # A system under resource pressure may briefly refuse a new thread.
+        # Leave the durable plan untouched and let the next workspace read retry.
+        with _resume_thread_lock:
+            _resume_thread_running = False
+        _log.warning("Could not start interrupted-import recovery (%s)", type(exc).__name__)
+        return False
+    return True
 
 
 def reparse_period(period_id: int, job_id: int | None = None) -> dict:
@@ -1460,8 +1468,7 @@ class DesktopApi:
         if _require_cloud_auth() and not self._workspace_prepared:
             get_engine()
             reconcile_interrupted_work()
-            _resume_interrupted_in_background()
-            self._workspace_prepared = True
+            self._workspace_prepared = _resume_interrupted_in_background()
         output = get_output_root()
         library = get_library_path()
         return {
@@ -2191,7 +2198,9 @@ class DesktopApi:
 
     def acknowledge_export_warning(self) -> dict:
         try:
-            _acknowledge_export_warning()
+            from apps.engine import export_notice
+
+            export_notice.acknowledge(include_external_pack_warning=True)
             return {"ok": True, "required": pack_export_warning_required()}
         except Exception:
             return {"ok": False, "error": "Could not save the export notice acknowledgement."}
