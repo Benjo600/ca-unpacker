@@ -284,6 +284,16 @@ def _canonical_row(record: dict[str, Any], register: str | None, source: str) ->
         "taxable_value": taxable_value,
         "tax": tax,
         "invoice_value": invoice_value,
+        # Books-register column names shared with the Tally parser. Zoho
+        # invoices are sales documents and Zoho bills are purchases; the
+        # Books workbook prints these fields directly, so without the aliases
+        # its Type/Number/Date/Party/GSTIN/Amount columns came out blank.
+        "voucher_type": _voucher_type(register),
+        "voucher_number": invoice_number,
+        "date": invoice_date,
+        "party_name": supplier_name,
+        "gstin": gstin,
+        "amount": invoice_value,
         "hsn": hsn,
         "igst": igst,
         "cgst": cgst,
@@ -295,6 +305,14 @@ def _canonical_row(record: dict[str, Any], register: str | None, source: str) ->
         "flags": flags,
         "source": source,
     }
+
+
+def _voucher_type(register: str | None) -> str | None:
+    if register == "sales":
+        return "Sales"
+    if register == "purchase":
+        return "Purchase"
+    return register.capitalize() if register else None
 
 
 def _split_total(igst: Any, cgst: Any, sgst: Any, cess: Any) -> float | None:

@@ -310,6 +310,9 @@ class _Values:
     hsn: str | None = None
     uncertain: bool = False
     notes: list[str] = field(default_factory=list)
+    # True when a competing in-order reading explained the row's columns and
+    # replaced an incomplete/contradictory positional reading.
+    recovered: bool = False
 
 
 # ---------------------------------------------------------------------------
@@ -983,23 +986,26 @@ def _is_contiguous_money_run(tokens: list[_Token], numeric_columns: list[_Column
     values in order exactly like the sequential mapper does.  Real columnar
     tables (visible gaps between cells) keep the positional path.
     """
-    run = _packed_money_run(tokens)
+    run = _packed_money_run(tokens, len(numeric_columns))
     if run is None:
         return False
-    money_tokens, hsn_token = run
-    body = money_tokens[1:] if hsn_token else money_tokens
+    money_tokens, _hsn_token, hsn_index = run
+    body = money_tokens[hsn_index + 1 :] if hsn_index is not None else money_tokens
     return len(body) == len(numeric_columns)
 
 
 def _packed_money_run(
-    tokens: list[_Token],
-) -> tuple[list[_Token], _Token | None] | None:
+    tokens: list[_Token], numeric_count: int | None = None
+) -> tuple[list[_Token], _Token | None, int | None] | None:
     """Detect a packed run of money-like tokens with ordinary word spacing.
 
-    Returns ``(money_tokens, hsn_token)`` where ``hsn_token`` is a leading
-    token that looks like an HSN/SAC code (a bare integer that would otherwise
-    be mistaken for an amount).  ``None`` when the values are column-separated
-    (visible gaps) or there is no run of at least two.
+    Returns ``(money_tokens, hsn_token, hsn_index)`` where ``hsn_token`` looks
+    like an HSN/SAC code (a bare integer that would otherwise be mistaken for
+    an amount).  A packed row can carry a numeric description suffix (e.g.
+    "Design sprint block 12") before the HSN, so the HSN token is located by
+    choosing the candidate whose following values fill the numeric columns.
+    ``None`` when the values are column-separated (visible gaps) or there is no
+    run of at least two.
     """
     money_tokens = [token for token in tokens if _money(token.text) is not None]
     if len(money_tokens) < 2:
@@ -1010,10 +1016,27 @@ def _packed_money_run(
     for previous, nxt in zip(money_tokens, money_tokens[1:]):
         if nxt.x0 - previous.x1 > tolerance:
             return None
-    hsn_token: _Token | None = None
-    if money_tokens and _HSN_TOKEN_RE.match(money_tokens[0].text):
-        hsn_token = money_tokens[0]
-    return money_tokens, hsn_token
+    candidates = [
+        index for index, token in enumerate(money_tokens) if _HSN_TOKEN_RE.match(token.text)
+    ]
+    hsn_index: int | None = None
+    if numeric_count is not None:
+        for index in candidates:
+            if len(money_tokens) - index - 1 == numeric_count:
+                hsn_index = index
+                break
+        if hsn_index is None:
+            for index in candidates:
+                trailing = len(money_tokens) - index - 1
+                if 2 <= trailing < numeric_count:
+                    hsn_index = index
+                    break
+        if hsn_index is None and candidates and candidates[0] == 0:
+            hsn_index = 0
+    elif candidates and candidates[0] == 0:
+        hsn_index = 0
+    hsn_token: _Token | None = money_tokens[hsn_index] if hsn_index is not None else None
+    return money_tokens, hsn_token, hsn_index
 
 
 def _positional_values(tokens: list[_Token], header: _Header, text: str) -> _Values:
@@ -1026,10 +1049,11 @@ def _positional_values(tokens: list[_Token], header: _Header, text: str) -> _Val
     span = max(40.0, (last_numeric - first_numeric) / max(1, len(numeric_columns)))
     description_parts: list[str] = []
 
-    packed = _packed_money_run(tokens)
+    packed = _packed_money_run(tokens, len(numeric_columns))
     if packed is not None:
-        money_tokens, hsn_token = packed
-        body = money_tokens[1:] if hsn_token else money_tokens
+        money_tokens, hsn_token, hsn_index = packed
+        body = money_tokens[hsn_index + 1 :] if hsn_index is not None else money_tokens
+        first_data_token = money_tokens[hsn_index] if hsn_index is not None else money_tokens[0]
         if len(body) == len(numeric_columns):
             ordered = sorted(numeric_columns, key=lambda column: column.center)
             for token, column in zip(body, ordered):
@@ -1039,12 +1063,10 @@ def _positional_values(tokens: list[_Token], header: _Header, text: str) -> _Val
                 result.values[column.field] = money
             if hsn_token is not None:
                 result.hsn = hsn_token.text
-            first_money_center = money_tokens[0].center
             for token in tokens:
-                if _money(token.text) is not None:
-                    continue
-                if token.center < first_money_center:
-                    description_parts.append(token.text)
+                if token is first_data_token:
+                    break
+                description_parts.append(token.text)
             result.description = _strip_hsn(_join_description(description_parts))
             inline_hsn = _hsn_from_text(text)
             if inline_hsn:
@@ -1064,12 +1086,10 @@ def _positional_values(tokens: list[_Token], header: _Header, text: str) -> _Val
                 result.values[column.field] = money
             if hsn_token is not None:
                 result.hsn = hsn_token.text
-            first_money_center = money_tokens[0].center
             for token in tokens:
-                if _money(token.text) is not None:
-                    continue
-                if token.center < first_money_center:
-                    description_parts.append(token.text)
+                if token is first_data_token:
+                    break
+                description_parts.append(token.text)
             result.description = _strip_hsn(_join_description(description_parts))
             inline_hsn = _hsn_from_text(text)
             if inline_hsn:
@@ -1184,6 +1204,7 @@ def _reconcile_positional_with_sequence(
             merged.notes = list(values.notes)
             merged.notes.append("positional reading failed row math; used in-order columns")
             merged.uncertain = True
+            merged.recovered = True
             return merged
         return values
     missing = [field for field in numeric_fields if field not in values.values]
@@ -1212,6 +1233,7 @@ def _reconcile_positional_with_sequence(
             "positional reading of " + ", ".join(sorted(dropped)) + " replaced by in-order columns"
         )
     merged.uncertain = values.uncertain or bool(conflicts) or bool(dropped)
+    merged.recovered = True
     return merged
 
 
@@ -1558,6 +1580,25 @@ def _absorb_totals(totals: dict[str, Decimal], values: dict[str, Decimal]) -> No
             totals[name] = values[name]
 
 
+_UNRELIABLE_LAYOUT_NOTES = {
+    "duplicate column value",
+    "unmapped amount",
+    "column count mismatch",
+}
+_TRUST_ANCHOR_FIELDS = ("rate", "gross", "discount", "sgst", "cgst", "igst", "cess", "tax")
+
+
+def _values_unreliable(values: _Values) -> bool:
+    """True when an uncertain row has no reliable basis for its money cells."""
+    if not values.uncertain or values.recovered:
+        return False
+    if any(note in _UNRELIABLE_LAYOUT_NOTES for note in values.notes):
+        return True
+    # One out-of-table amount alone, with no rate/gross/discount/tax split to
+    # anchor the row, is exactly the shape a mis-columned row takes.
+    return not any(name in values.values for name in _TRUST_ANCHOR_FIELDS)
+
+
 def _item_from_values(
     values: _Values, line: LineBox, text: str, header: _Header | None
 ) -> dict | None:
@@ -1614,6 +1655,14 @@ def _item_from_values(
         # The bill prints taxable value and tax but no "18 %" line. The rate is
         # not guessed: it is derived only when the ratio lands on a GST slab.
         combined_rate = implied_tax_rate(taxable, tax)
+    if _values_unreliable(values):
+        # A row whose columns could not be mapped reliably must not write
+        # guessed numbers: an HSN code or quantity could otherwise land in a
+        # money column and inflate the register and expense-head totals.
+        # Rows with a complete tax/gross split are still usable and stay.
+        qty = rate = gross = discount = None
+        taxable = sgst = cgst = igst = cess = generic_tax = tax = amount = None
+        sgst_rate = cgst_rate = igst_rate = combined_rate = None
     notes = list(values.notes)
     return {
         "invoice_number": None,
@@ -2583,6 +2632,13 @@ def _supplier_name(lines: list[LineBox]) -> str | None:
         ):
             continue
         if find_gstins(text) or "address" in text.lower():
+            continue
+        # An item row can mention "Enterprise" or "Traders" in its description
+        # ("Enterprise retainer 998314 1 2500000.00 ..."). It is merchandise,
+        # not the supplier's name: never read a numeric/item line as a party.
+        if _looks_numeric_row(text) or _looks_like_summary(text):
+            continue
+        if any(_HSN_TOKEN_RE.match(token) for token in text.split()):
             continue
         name = _first_name_fragment(text)
         if name:
