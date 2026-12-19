@@ -206,7 +206,8 @@
 .rc-input { min-width: 140px; }
 .rc-field .rc-input { width: 100%; }
 .rc-input-small { width: 105px; min-width: 105px; }
-.rc-search { min-width: 220px; flex: 1 1 220px; }
+.rc-search { min-width: 220px; flex: 1 1 220px; text-overflow: ellipsis; }
+.rc-search::placeholder { text-overflow: ellipsis; }
 .rc-textarea {
   width: 100%;
   resize: vertical;

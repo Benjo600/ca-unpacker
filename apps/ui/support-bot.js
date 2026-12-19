@@ -200,7 +200,7 @@
       }
       if (reply.related && reply.related.length) {
         const labels = reply.related.map((topic) => topic.label || topic);
-        const row = chipsRow(labels, ask, "chat-related");
+        const row = chipsRow(labels, submit, "chat-related");
         if (row) el.append(row);
       }
       if (reply.offer_support && !escalated) {
@@ -234,7 +234,7 @@
         chip.type = "button";
         chip.className = "chat-chip";
         chip.textContent = label;
-        chip.addEventListener("click", () => ask(label));
+        chip.addEventListener("click", () => submit(label));
         suggestionsEl.append(chip);
       }
       suggestionsEl.scrollTop = 0;
@@ -366,10 +366,31 @@
       }
     }
 
+    // One send path for the Send button, Enter, and every question chip. The
+    // composer is emptied synchronously when the question is accepted, so a
+    // second click cannot resend the same draft to the saved conversation.
+    function submit(value) {
+      if (busy) return false;
+      const raw = value === undefined ? (inputEl ? inputEl.value : "") : value;
+      const question = String(raw == null ? "" : raw).trim();
+      if (!question) return false;
+      if (inputEl) inputEl.value = "";
+      ask(question);
+      return true;
+    }
+
     function newConversation() {
+      // New starts a fresh question: any draft left in the composer belongs to
+      // the old thread and must not linger after the reset.
+      if (inputEl) {
+        inputEl.value = "";
+        inputEl.focus();
+      }
       const api = bridge();
       if (!api || typeof api.support_bot_new_conversation !== "function") {
         clearNode(messagesEl);
+        clearNode(suggestionsEl);
+        renderSuggestions(SUGGESTIONS);
         return;
       }
       api
@@ -382,8 +403,6 @@
           escalated = false;
           showWelcome((state && state.welcome) || { text: "How can I help?", suggestions: SUGGESTIONS });
           if (messagesEl) messagesEl.scrollTop = 0;
-          // New resets the thread, not the composer: the customer can type
-          // the next question straight away.
           if (inputEl) inputEl.focus();
         })
         .catch(() => {
@@ -538,13 +557,12 @@
     launcher.addEventListener("click", toggle);
     if (closeBtn) closeBtn.addEventListener("click", close);
     if (newBtn) newBtn.addEventListener("click", newConversation);
-    if (sendBtn) sendBtn.addEventListener("click", () => ask(inputEl ? inputEl.value : ""));
+    if (sendBtn) sendBtn.addEventListener("click", () => submit());
     if (inputEl) {
       inputEl.addEventListener("keydown", (event) => {
         if (event.key === "Enter" && !event.shiftKey) {
           event.preventDefault();
-          ask(inputEl.value);
-          inputEl.value = "";
+          submit();
         }
       });
     }

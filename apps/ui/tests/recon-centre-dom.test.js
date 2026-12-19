@@ -714,6 +714,98 @@ async function testInvestigateDrawerShowsStatusOnceAndTidiesExplanation() {
   assert.ok(drawer.textContent.includes("unclear... but"), "a deliberate ellipsis is preserved");
 }
 
+async function testAsymmetricFieldComparisonExplainsMissingSide() {
+  const acme = {
+    row_id: 10, reference: "ACME/26-27/0142", party: "", date: "2026-07-12",
+    amount: 11800, currency: "INR", file_id: 11, file_name: "Tax_Invoice_Acme.pdf",
+    source_page: 1, source_bbox: "", direction: "debit", document_type: "",
+  };
+  const pur = {
+    row_id: 8, reference: "PUR-88", party: "Acme Traders", date: "2026-07-12",
+    amount: 11800, currency: "INR", file_id: 12, file_name: "Tally_Daybook.xml",
+    source_page: 1, source_bbox: "", direction: "debit", document_type: "INV",
+  };
+  const harness = buildHarness({
+    async get_recon_match() {
+      return {
+        ok: true,
+        match: {
+          id: 3, classification: "manual", status: "manual", match_type: "manual",
+          confidence: 100, left: [acme], right: [pur], left_amount: 11800,
+          right_amount: 11800, difference_amount: 0, differences: { date_days: 0 },
+          currency: "INR",
+          explanation: "Manually matched by local user. Reason: Same invoice. Source values were not modified.",
+          matched_fields: [
+            { field: "Party", left: "", right: "Acme Traders", matched: null, note: "" },
+            { field: "Party", left: "Acme Traders", right: "Acme Traders", matched: true, note: "Token overlap" },
+            { field: "GSTIN", left: "27AAPFU0939F1ZV", right: "", matched: null, note: "" },
+            {
+              field: "Document type", left: "", right: "INV", matched: null,
+              note: "Source document classification is preserved; the engine does not reclassify it",
+            },
+            { field: "Amount", left: 11800, right: 11800, matched: true, note: "Difference ₹0.00 within tolerance" },
+            { field: "Taxable value", left: 10000, right: null, matched: null, note: "" },
+          ],
+          tolerances: [], exception_categories: [], candidates: [], allocations: [],
+        },
+        run: {
+          workflow_label: "Purchase Invoices vs Purchase Register",
+          client_name: "Sunrise Traders LLP", period_label: "Dec 2026",
+        },
+        exceptions: [], previous_attempts: [], audit: [],
+      };
+    },
+  });
+  await waitForRun(harness.win);
+  const row = all(doc.getElementById("recon-centre"), (el) => el.tagName === "TR" && el.textContent.includes("Acme Traders"))[0];
+  await openDrawerFor(row);
+  const table = byClass(overlays()[0], "rc-field-table")[0];
+  assert.ok(table, "field-by-field comparison table rendered");
+  const rows = all(table, (el) => el.tagName === "TR").slice(1);
+  const cells = (tr) => all(tr, (el) => el.tagName === "TD").map((td) => td.textContent);
+  const resultText = (tr) => {
+    const pillEl = byClass(tr, "rc-pill")[0];
+    return pillEl ? pillEl.textContent : "";
+  };
+
+  const missingParty = rows[0];
+  assert.equal(cells(missingParty)[1], "—", "blank Source A stays a dash");
+  assert.equal(cells(missingParty)[2], "Acme Traders", "Source B party is shown");
+  assert.equal(resultText(missingParty), "Not compared", "asymmetric party is labelled Not compared, not unexplained Not comparable");
+  assert.ok(
+    cells(missingParty)[3].includes("Only one side has a party value — Source A is blank, so it was not compared."),
+    "evidence says which side is blank and why it was not compared"
+  );
+
+  const agreedParty = rows[1];
+  assert.equal(cells(agreedParty)[1], "Acme Traders");
+  assert.equal(cells(agreedParty)[2], "Acme Traders");
+  assert.equal(resultText(agreedParty), "Agrees", "same party on both sides agrees");
+  assert.equal(cells(agreedParty)[3], "Token overlap");
+
+  const missingGstin = rows[2];
+  assert.equal(resultText(missingGstin), "Not compared");
+  assert.ok(
+    cells(missingGstin)[3].includes("Only one side has a GSTIN value — Source B is blank, so it was not compared."),
+    "the same explanation works for GSTIN with its acronym preserved"
+  );
+
+  const missingDocType = rows[3];
+  assert.equal(resultText(missingDocType), "Not compared");
+  assert.ok(cells(missingDocType)[3].includes("Only one side has a document type value — Source A is blank"));
+  assert.ok(cells(missingDocType)[3].includes("Source document classification is preserved"), "engine note is kept beside the explanation");
+
+  const agreedAmount = rows[4];
+  assert.equal(resultText(agreedAmount), "Agrees");
+
+  const missingTaxable = rows[5];
+  assert.equal(resultText(missingTaxable), "Not compared");
+  assert.ok(
+    cells(missingTaxable)[3].includes("Only one side has a taxable value — Source B is blank, so it was not compared."),
+    "a field already ending in 'value' is not described as 'value value'"
+  );
+}
+
 async function run() {
   await testEscClosesOnlyTopLayer();
   await testNoteRefreshReplacesDrawer();
@@ -725,6 +817,7 @@ async function run() {
   await testFailedAcknowledgementAfterEscapeAttemptCanCancel();
   await testWorkbenchTableSemantics();
   await testInvestigateDrawerShowsStatusOnceAndTidiesExplanation();
+  await testAsymmetricFieldComparisonExplainsMissingSide();
   console.log("recon-centre layers, drawer refresh, export consent and table semantics passed");
 }
 
