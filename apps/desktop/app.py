@@ -98,7 +98,6 @@ from apps.engine.reports import list_reports as report_packs
 from apps.engine import decisions
 from apps.engine.settings import (
     EXPORT_SHARING_GUIDANCE,
-    acknowledge_export_warning as _acknowledge_export_warning,
     get_default_profession,
     get_last_import_folder,
     get_output_root,
@@ -2191,7 +2190,9 @@ class DesktopApi:
 
     def acknowledge_export_warning(self) -> dict:
         try:
-            _acknowledge_export_warning()
+            from apps.engine import export_notice
+
+            export_notice.acknowledge(include_external_pack_warning=True)
             return {"ok": True, "required": pack_export_warning_required()}
         except Exception:
             return {"ok": False, "error": "Could not save the export notice acknowledgement."}

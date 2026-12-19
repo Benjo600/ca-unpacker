@@ -17,7 +17,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from apps.engine.library import get_library_path
-from apps.engine.settings import load_settings, save_settings
+from apps.engine.settings import EXPORT_WARNING_SETTING, load_settings, save_settings
 
 NOTICE_VERSION = 1
 _ACKNOWLEDGED_AT = "export_notice_acknowledged_at"
@@ -34,7 +34,7 @@ POINTS = (
     "Anyone who can open or receive the file can read the client's figures.",
     "A shared, network or cloud-synced folder may copy exports off this PC.",
     "Keep exports in a private local folder, and share them only by a method you trust.",
-    "The app's encrypted library and backups do not encrypt these exported copies.",
+    "Protected backups are separate and do not encrypt these exported copies.",
 )
 
 
@@ -86,16 +86,17 @@ def note_export_written(path: str | Path) -> dict:
     return {"outside_library": True, **status()}
 
 
-def acknowledge() -> dict:
-    """Record the one-time acknowledgement and clear any pending notice."""
-    save_settings(
-        {
-            _ACKNOWLEDGED_AT: _stamp(),
-            _ACKNOWLEDGED_VERSION: NOTICE_VERSION,
-            _PENDING: False,
-            _PENDING_SINCE: "",
-        }
-    )
+def acknowledge(*, include_external_pack_warning: bool = False) -> dict:
+    """Record the notice, including the pre-write guard only when shown together."""
+    changes = {
+        _ACKNOWLEDGED_AT: _stamp(),
+        _ACKNOWLEDGED_VERSION: NOTICE_VERSION,
+        _PENDING: False,
+        _PENDING_SINCE: "",
+    }
+    if include_external_pack_warning:
+        changes[EXPORT_WARNING_SETTING] = True
+    save_settings(changes)
     return status()
 
 
