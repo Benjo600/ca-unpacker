@@ -20,6 +20,8 @@ def get_firm() -> dict | None:
 
 
 def save_firm(name: str) -> dict:
+    if name is not None and not isinstance(name, str):
+        raise ValueError("Firm name is required.")
     cleaned = (name or "").strip()
     if not cleaned:
         raise ValueError("Firm name is required.")

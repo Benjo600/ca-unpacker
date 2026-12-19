@@ -3,7 +3,7 @@ from __future__ import annotations
 import re
 from datetime import date
 
-from apps.engine.clients import get_client
+from apps.engine.clients import _remove_empty_dir, get_client
 from apps.engine.db import Client, Period, get_session, next_workspace_id
 
 _MONTHS = {
@@ -107,16 +107,40 @@ def get_period(period_id: int) -> dict | None:
 
 
 def set_period_tolerances(period_id: int, days=None, amount=None) -> dict:
-    """Set (or clear, with None) this month's allowance override."""
+    """Set (or clear, with both None) this month's allowance override.
+
+    A single side may be given on its own: the other side then keeps this
+    month's existing override or, if none, the client's saved default, so the
+    override actually takes effect instead of storing a half-empty pair.
+    """
     from apps.engine.clients import _clean_amount, _clean_days
 
-    days_value = None if days in (None, "") else _clean_days(days)
-    amount_value = None if amount in (None, "") else _clean_amount(amount)
+    days_blank = days is None or (isinstance(days, str) and not days.strip())
+    amount_blank = amount is None or (isinstance(amount, str) and not amount.strip())
     session = get_session()
     try:
         row = session.get(Period, period_id)
         if row is None:
             raise ValueError("Period was not found.")
+        if days_blank and amount_blank:
+            days_value = None
+            amount_value = None
+        else:
+            if not days_blank:
+                days_value = _clean_days(days)
+            elif row.tolerance_days_override is not None:
+                days_value = int(row.tolerance_days_override)
+            else:
+                client = session.get(Client, row.client_id)
+                days_value = int(getattr(client, "tolerance_days", 0) or 0)
+            if not amount_blank:
+                amount_value = _clean_amount(amount)
+            elif row.tolerance_amount_override is not None:
+                amount_value = float(row.tolerance_amount_override)
+            else:
+                client = session.get(Client, row.client_id)
+                stored = getattr(client, "tolerance_amount", None)
+                amount_value = float(stored if stored is not None else 1.0)
         row.tolerance_days_override = days_value
         row.tolerance_amount_override = amount_value
         session.commit()
@@ -184,6 +208,14 @@ def delete_period(period_id: int) -> dict:
     forget_ui_location(period_ids=[period_id])
     if dest is not None and dest.is_dir():
         secure_delete_tree(dest)
+    if dest is not None:
+        _remove_empty_dir(dest.parent)
+    try:
+        from apps.engine.preflight import report_path
+
+        report_path(int(period_id)).unlink(missing_ok=True)
+    except Exception:  # noqa: BLE001 - stale report cleanup must not fail deletion
+        pass
     return {"period_id": period_id, "client_id": client_id, "label": label}
 
 

@@ -1,6 +1,10 @@
 from __future__ import annotations
 
 import json
+import math
+import re
+import stat
+from pathlib import Path
 
 from apps.engine.db import (
     Client,
@@ -27,9 +31,37 @@ from apps.engine.settings import (
 from apps.engine.validators.gstin import GSTIN_RE, gstin_checksum_ok
 
 
+_UNSET = object()
+
+
+def _remove_empty_dir(path: Path) -> None:
+    """Remove a folder only when it is an empty, ordinary directory."""
+    try:
+        info = Path(path).lstat()
+    except OSError:
+        return
+    if not stat.S_ISDIR(info.st_mode):
+        return
+    if getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT:
+        return
+    try:
+        next(Path(path).iterdir())
+        return
+    except StopIteration:
+        pass
+    except OSError:
+        return
+    try:
+        Path(path).rmdir()
+    except OSError:
+        pass
+
+
 def _normalize_gstin(value: str | None) -> str | None:
     if value is None:
         return None
+    if not isinstance(value, str):
+        raise ValueError("GSTIN must be 15 characters if you enter one.")
     cleaned = value.strip().upper()
     if not cleaned:
         return None
@@ -48,6 +80,8 @@ def _normalize_gstin(value: str | None) -> str | None:
 
 
 def _clean_client_name(name: str | None) -> str:
+    if name is not None and not isinstance(name, str):
+        raise ValueError("Client name is required.")
     cleaned = (name or "").strip()
     if not cleaned:
         raise ValueError("Client name is required.")
@@ -171,7 +205,7 @@ def create_client(name: str, gstin: str | None = None, profile: dict | None = No
 
 
 def update_client_identity(
-    client_id: int, name: str | None, gstin: str | None = None
+    client_id: int, name: str | None, gstin: str | None = _UNSET
 ) -> dict:
     """Correct a client's legal name and GSTIN without deleting the client.
 
@@ -179,10 +213,11 @@ def update_client_identity(
     upload file, so a typo used to mean deleting the client and starting the
     months again. The checks here are the create screen's own, run through the
     same helpers, so an edit cannot slip in an identity that create would have
-    refused.
+    refused. Omitting ``gstin`` keeps the saved GSTIN; passing an empty string
+    clears it.
     """
     cleaned = _clean_client_name(name)
-    gstin_value = _normalize_gstin(gstin)
+    gstin_value = None if gstin is _UNSET else _normalize_gstin(gstin)
     session = get_session()
     try:
         row = session.get(Client, client_id)
@@ -200,7 +235,8 @@ def update_client_identity(
         if duplicate is not None:
             raise ValueError("A client with that name already exists.")
         row.name = cleaned
-        row.gstin = gstin_value
+        if gstin is not _UNSET:
+            row.gstin = gstin_value
         session.commit()
         session.refresh(row)
         return client_to_dict(row)
@@ -241,21 +277,37 @@ def set_client_tolerances(client_id: int, days, amount) -> dict:
 
 
 def _clean_days(value) -> int:
-    try:
+    if isinstance(value, bool):
+        raise ValueError("The date allowance must be a whole number of days.")
+    if isinstance(value, int):
+        days = value
+    elif isinstance(value, float):
+        if not math.isfinite(value) or not value.is_integer():
+            raise ValueError("The date allowance must be a whole number of days.")
         days = int(value)
-    except (TypeError, ValueError):
-        raise ValueError("The date allowance must be a whole number of days.") from None
+    elif isinstance(value, str):
+        text = value.strip()
+        if not re.fullmatch(r"[+-]?\d+", text):
+            raise ValueError("The date allowance must be a whole number of days.")
+        days = int(text)
+    else:
+        raise ValueError("The date allowance must be a whole number of days.")
     if days < 0 or days > 30:
         raise ValueError("The date allowance must be between 0 and 30 days.")
     return days
 
 
 def _clean_amount(value) -> float:
+    if isinstance(value, bool):
+        raise ValueError("The rupee allowance must be a number.")
     try:
-        amount = round(float(value), 2)
+        number = float(value)
     except (TypeError, ValueError):
         raise ValueError("The rupee allowance must be a number.") from None
-    if amount < 0 or amount > 1000:
+    if not math.isfinite(number):
+        raise ValueError("The rupee allowance must be a number.")
+    amount = round(number, 2)
+    if not math.isfinite(amount) or amount < 0 or amount > 1000:
         raise ValueError("The rupee allowance must be between 0 and 1000.")
     return amount
 
@@ -272,6 +324,7 @@ def delete_client(client_id: int) -> None:
         if client is None:
             raise ValueError("Client was not found.")
         cid = client.id
+        client_name = client.name
         busy = (
             session.query(Job)
             .join(Period, Job.period_id == Period.id)
@@ -323,3 +376,21 @@ def delete_client(client_id: int) -> None:
     for dest in folders:
         if dest.is_dir():
             secure_delete_tree(dest)
+        _remove_empty_dir(dest.parent)
+    # Even when every month was deleted before the client, its empty pack
+    # folder must not be left behind inside the library's packs directory.
+    try:
+        root = get_output_root() or (get_library_path() / "packs")
+        _remove_empty_dir(Path(root) / safe_folder_name(client_name))
+    except (OSError, ValueError):
+        pass
+    try:
+        from apps.engine.preflight import report_path
+
+        for period_id in period_ids:
+            try:
+                report_path(int(period_id)).unlink(missing_ok=True)
+            except OSError:
+                pass
+    except Exception:  # noqa: BLE001 - best effort cleanup must not fail deletion
+        pass
