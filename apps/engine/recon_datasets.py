@@ -350,6 +350,21 @@ def _is_vendor_statement(row: Mapping) -> bool:
     return "vendor_statement" in {kind, detected, override}
 
 
+def _is_gstr_1_hsn_summary(row: Mapping) -> bool:
+    """GSTR-1 HSN summary lines are aggregates, not invoice transactions.
+
+    They stay in the GSTR-1 workbook's HSN sheet, but reconciliation compares
+    outward-supply documents only.
+    """
+
+    if str(row.get("document_type") or "").strip().upper() == "HSN":
+        return True
+    if str(row.get("trade_name") or "").strip().lower() == "hsn summary":
+        return True
+    source = str(row.get("source") or "").lower()
+    return ".hsn[" in source or "#hsn" in source
+
+
 def datasets_for_period(period_id: int) -> dict[str, list[dict]]:
     rows = _all_extracted(period_id)
     invoice_headers = [
@@ -357,7 +372,11 @@ def datasets_for_period(period_id: int) -> dict[str, list[dict]]:
     ]
     gstr_2b = [row for row in rows if row.get("_ca_kind") == "gstr_2b"]
     gstr_2a = [row for row in rows if row.get("_ca_kind") == "gstr_2a"]
-    gstr_1 = [row for row in rows if row.get("_ca_kind") == "gstr_1"]
+    gstr_1 = [
+        row
+        for row in rows
+        if row.get("_ca_kind") == "gstr_1" and not _is_gstr_1_hsn_summary(row)
+    ]
     books = [row for row in rows if row.get("_ca_kind") in {"tally", "zoho", "sap"}]
     bank = [row for row in rows if row.get("_ca_kind") == "bank"]
     vendor_statement = [row for row in rows if _is_vendor_statement(row)]

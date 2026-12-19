@@ -14,6 +14,7 @@ from openpyxl import Workbook
 from openpyxl.utils import get_column_letter
 
 from apps.engine.private_workbook import save_workbook
+from apps.engine.timestamps import display_stamp, read_stamp
 from apps.engine.pack.formatting import parse_date_value, plural
 from apps.engine.pack.style import (
     append_row,
@@ -134,6 +135,21 @@ def _date_cell(value):
         return value
     parsed = parse_date_value(value)
     return parsed if parsed is not None else value
+
+
+def format_decision_stamp(value):
+    """Present a decision moment as local DD-MM-YYYY HH:MM in workbooks.
+
+    The API keeps its ISO local timestamps; spreadsheets should read like the
+    surrounding dates instead of showing raw ISO text.
+    """
+
+    if value is None or value == "":
+        return value
+    moment = read_stamp(value)
+    if moment is None:
+        return value
+    return display_stamp(moment)
 
 
 def _header_block(
@@ -266,7 +282,13 @@ def write_exceptions_workbook(
     body_start = row + 1
     for item in rows:
         values = [
-            _source_references(item, key) if key.startswith("source_") else item.get(key)
+            _source_references(item, key)
+            if key.startswith("source_")
+            else (
+                format_decision_stamp(item.get(key))
+                if key == "decision_at"
+                else item.get(key)
+            )
             for key in EXCEPTION_KEYS
         ]
         values[0] = _status_label(item.get("status"))
@@ -396,7 +418,7 @@ def write_audit_summary(
                 item.get("decision_reason"),
                 item.get("decision_note"),
                 item.get("decision_by"),
-                item.get("decision_at"),
+                format_decision_stamp(item.get("decision_at")),
                 _source_references(item, "source_2b"),
                 _source_references(item, "source_books"),
             ],

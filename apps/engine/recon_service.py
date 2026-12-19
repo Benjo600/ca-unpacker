@@ -53,6 +53,7 @@ from apps.engine.recon_engine import (
     normalize_currency,
     public_reason_code,
     rule_summary,
+    sanitise_rules,
 )
 from apps.engine.timestamps import iso_local
 
@@ -129,8 +130,14 @@ def _json_load(text: str | None, fallback):
     return value
 
 
-def _json_dump(value: Any) -> str:
-    return json.dumps(value, ensure_ascii=False, default=str, separators=(",", ":"))
+def _json_dump(value: Any, *, strict: bool = False) -> str:
+    return json.dumps(
+        value,
+        ensure_ascii=False,
+        default=str,
+        separators=(",", ":"),
+        allow_nan=not strict,
+    )
 
 
 def _actor(value: str | None) -> str:
@@ -191,6 +198,17 @@ def _decode(row: ReconMatch) -> dict:
     }
 
 
+def _sanitise_rule_snapshot(raw: Any) -> dict:
+    if not isinstance(raw, Mapping):
+        return {}
+    snapshot = dict(raw)
+    if "config" in snapshot:
+        snapshot["config"] = sanitise_rules(
+            snapshot.get("config") if isinstance(snapshot.get("config"), Mapping) else {}
+        )
+    return snapshot
+
+
 def _decode_run(row: ReconRun) -> dict:
     return {
         "id": row.id,
@@ -213,7 +231,9 @@ def _decode_run(row: ReconRun) -> dict:
         "source_dataset_ids": _json_load(row.source_dataset_ids_json, {}),
         "ruleset_id": row.ruleset_id,
         "ruleset_version": row.ruleset_version,
-        "rules_snapshot": _json_load(row.rules_snapshot_json, {}),
+        "rules_snapshot": _sanitise_rule_snapshot(
+            _json_load(row.rules_snapshot_json, {})
+        ),
         "error_message": row.error_message or "",
         "parent_run_id": row.parent_run_id,
         "input_hash": row.input_hash or "",
@@ -445,6 +465,10 @@ def _decode_ruleset(row: ReconRuleSet) -> dict:
         # Presentation-only relabel: the row is untouched, but a CA sees which
         # workflow each old default belongs to.
         name = default_rule_set_name(row.workflow_id)
+    raw_config = _json_load(row.config_json, {})
+    if not isinstance(raw_config, Mapping):
+        raw_config = {}
+    config = sanitise_rules(raw_config)
     return {
         "id": row.id,
         "name": name,
@@ -452,8 +476,8 @@ def _decode_ruleset(row: ReconRuleSet) -> dict:
         "client_id": row.client_id,
         "version": row.version,
         "is_default": bool(row.is_default),
-        "config": normalise_rules(_json_load(row.config_json, {})),
-        "config_json": _json_load(row.config_json, {}),
+        "config": config,
+        "config_json": dict(config),
         "notes": row.notes or "",
         "created_by": row.created_by or "",
         "created_at": _local_iso(row.created_at),
@@ -495,7 +519,10 @@ def save_rule_set(payload: Mapping[str, Any], actor: str | None = None) -> dict:
     name = str(payload.get("name") or "Reconciliation rules").strip()
     if not name:
         raise ValueError("Give the rule set a name.")
-    config = normalise_rules(payload.get("config") or payload)
+    raw_config = payload.get("config")
+    if raw_config is None:
+        raw_config = payload
+    config = normalise_rules(raw_config)
     client_id = payload.get("client_id")
     try:
         client_id = int(client_id) if client_id not in (None, "") else None
@@ -530,7 +557,7 @@ def save_rule_set(payload: Mapping[str, Any], actor: str | None = None) -> dict:
             client_id=client_id,
             version=version,
             is_default=1 if payload.get("is_default", True) else 0,
-            config_json=_json_dump(config),
+            config_json=_json_dump(config, strict=True),
             notes=str(payload.get("notes") or "").strip() or None,
             created_by=_actor(actor),
             created_at=_now(),
@@ -566,7 +593,7 @@ def _resolve_rules(
             client_id=None,
             version=1,
             is_default=1,
-            config_json=_json_dump(normalise_rules(DEFAULT_RULES)),
+            config_json=_json_dump(normalise_rules(DEFAULT_RULES), strict=True),
             notes="Created automatically from the built-in safe defaults.",
             created_by="system",
             created_at=_now(),
@@ -578,7 +605,7 @@ def _resolve_rules(
         # The config, version and history are untouched.
         row.name = default_rule_set_name(row.workflow_id)
         session.flush()
-    config = normalise_rules(_json_load(row.config_json, {}))
+    config = sanitise_rules(_json_load(row.config_json, {}))
     return row, config
 
 
@@ -697,7 +724,7 @@ def prepare_run(
             source_files_json=_json_dump(sources),
             ruleset_id=ruleset.id if ruleset else None,
             ruleset_version=ruleset.version if ruleset else 1,
-            rules_snapshot_json=_json_dump(snapshot),
+            rules_snapshot_json=_json_dump(snapshot, strict=True),
             counts_json="{}",
             totals_json="{}",
             checks_json="[]",
@@ -883,7 +910,7 @@ def _execute_run(run_id: int) -> None:
             _check_cancelled(run.id)
             _set_progress(run.id, 25)
             snapshot = _json_load(run.rules_snapshot_json, {})
-            config = normalise_rules(snapshot.get("config") or {})
+            config = sanitise_rules(snapshot.get("config") if isinstance(snapshot, Mapping) else {})
             result = match_dataset(
                 left_rows,
                 right_rows,
@@ -1398,9 +1425,12 @@ def _refresh_run_summary(session, run: ReconRun) -> dict:
     unmatched_records = 0
     proposed_records = 0
     duplicate_records = 0
+    reversal_records = 0
     matched_amount = 0.0
     for match in matches:
-        counts[match.classification] = counts.get(match.classification, 0) + 1
+        # Counts are a status histogram: one bucket per live row.  The
+        # classification-specific keys stay present for compatibility but are
+        # not incremented alongside the status bucket.
         record_count = len(_json_load(match.left_records_json, [])) + len(
             _json_load(match.right_records_json, [])
         )
@@ -1412,10 +1442,16 @@ def _refresh_run_summary(session, run: ReconRun) -> dict:
             counts["proposed"] += 1
             proposed_records += record_count
         elif match.status in DUPLICATE_STATUSES:
+            counts["duplicate"] += 1
             duplicate_records += record_count
         elif match.status in REVERSAL_STATUSES:
-            proposed_records += record_count
+            counts["reversal_candidate"] += 1
+            reversal_records += record_count
         elif match.status in UNMATCHED_STATUSES:
+            counts["unmatched"] += 1
+            unmatched_records += record_count
+        else:
+            counts["unmatched"] += 1
             unmatched_records += record_count
     total_records = sum(
         len(_json_load(match.left_records_json, [])) + len(_json_load(match.right_records_json, []))
@@ -1449,6 +1485,7 @@ def _refresh_run_summary(session, run: ReconRun) -> dict:
         "unmatched_records": unmatched_records,
         "proposed_records": proposed_records,
         "duplicate_records": duplicate_records,
+        "reversal_records": reversal_records,
         "matched_amount": None if base_totals.get("mixed_currencies") else matched_amount,
         "unresolved_amount": None if base_totals.get("mixed_currencies") else unresolved_value,
         "open_exceptions": len(open_exceptions),
@@ -2053,7 +2090,9 @@ def get_match_detail(match_id: int) -> dict:
             "exceptions": [_decode_exception(exception) for exception in exceptions],
             "audit": [_decode_audit(event) for event in audit_rows],
             "previous_attempts": previous_attempts,
-            "rules": _json_load(run.rules_snapshot_json, {}) if run else {},
+            "rules": _sanitise_rule_snapshot(
+                _json_load(run.rules_snapshot_json, {})
+            ) if run else {},
         }
     finally:
         session.close()
@@ -2378,7 +2417,7 @@ def manual_match(payload: Mapping[str, Any], actor: str | None = None) -> dict:
             _validate_allocations(
                 allocations, left_ids, right_ids, left_total, right_total
             )
-        config = normalise_rules(
+        config = sanitise_rules(
             _json_load(run.rules_snapshot_json, {}).get("config") or {}
         )
         comparison = compare_pair(left_records, right_records, config)
@@ -3389,7 +3428,7 @@ def latest_pack_recon(period_id: int) -> dict | None:
             str(row.get("row_key") or ""): str(match.status or "").lower()
             for row, match in zip(rows, matches)
         }
-        config = normalise_rules(
+        config = sanitise_rules(
             _json_load(run.rules_snapshot_json, {}).get("config") or {}
         )
         run_totals = _json_load(run.totals_json, {})
