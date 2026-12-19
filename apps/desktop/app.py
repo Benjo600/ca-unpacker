@@ -46,6 +46,9 @@ from apps.engine.db import (
     Client,
     ExtractedRow,
     Period,
+    ReconException,
+    ReconMatch,
+    ReconRun,
     StoredFile,
     get_engine,
     get_session,
@@ -989,10 +992,33 @@ def _clients_payload() -> list[dict]:
 
 def _remembered_ids(entry: dict) -> tuple[int, int] | None:
     """The client and period a saved screen points at, or None if it is junk."""
-    try:
-        return (int(entry.get("clientId") or 0), int(entry.get("periodId") or 0))
-    except (TypeError, ValueError):
+    if not isinstance(entry, dict):
         return None
+    ids: list[int] = []
+    for key in ("clientId", "periodId"):
+        raw = entry.get(key)
+        if isinstance(raw, bool):
+            return None
+        if raw in (None, ""):
+            ids.append(0)
+            continue
+        if not isinstance(raw, (int, float, str)):
+            return None
+        try:
+            value = int(raw)
+        except (TypeError, ValueError, OverflowError):
+            return None
+        if value < 0 or value > 2**63 - 1:
+            return None
+        ids.append(value)
+    return (ids[0], ids[1])
+
+
+def _clear_remembered_screen() -> None:
+    try:
+        save_ui_location(None)
+    except Exception:  # noqa: BLE001 - a bad remembered screen must not crash startup
+        pass
 
 
 def _live_ui_location(entry: dict | None) -> dict | None:
@@ -1002,29 +1028,34 @@ def _live_ui_location(entry: dict | None) -> dict | None:
     left it naming a row that was gone. Restoring it produced a red "Client was
     not found." on every launch, and a page reload could not clear it because
     the pointer was still saved. A pointer with nothing behind it is forgotten
-    silently here instead of surfaced as an error.
+    silently here instead of surfaced as an error. A legacy or hand-edited
+    pointer with an out-of-range id is cleared instead of breaking the desk.
     """
     if not isinstance(entry, dict):
         return None
     ids = _remembered_ids(entry)
     if ids is None:
-        save_ui_location(None)
+        _clear_remembered_screen()
         return None
     client_id, period_id = ids
-    session = get_session()
     try:
-        if client_id and session.get(Client, client_id) is None:
-            stale = True
-        elif period_id:
-            period = session.get(Period, period_id)
-            stale = period is None or bool(client_id and period.client_id != client_id)
-        else:
-            stale = False
-    finally:
-        session.close()
+        session = get_session()
+        try:
+            if client_id and session.get(Client, client_id) is None:
+                stale = True
+            elif period_id:
+                period = session.get(Period, period_id)
+                stale = period is None or bool(client_id and period.client_id != client_id)
+            else:
+                stale = False
+        finally:
+            session.close()
+    except Exception:  # noqa: BLE001 - an unusable pointer must be forgotten, not crash
+        _clear_remembered_screen()
+        return None
     if not stale:
         return entry
-    save_ui_location(None)
+    _clear_remembered_screen()
     return None
 
 
@@ -1104,9 +1135,12 @@ def _clean_ui_location(entry: dict) -> dict:
                 raise ValueError("That screen location was not understood.")
             if isinstance(value, str):
                 text = value.strip()
-                if len(text) > 19 or not re.fullmatch(r"\d+", text):
+                if len(text) > 19 or not re.fullmatch(r"\d+", text or "0"):
                     raise ValueError("That screen location was not understood.")
-                cleaned[key] = int(text) if text else 0
+                parsed = int(text) if text else 0
+                if parsed < 0 or parsed > 2**63 - 1:
+                    raise ValueError("That screen location was not understood.")
+                cleaned[key] = parsed
             else:
                 if value < 0 or value > 2**63 - 1:
                     raise ValueError("That screen location was not understood.")
@@ -1148,7 +1182,21 @@ def _clean_folder_answers(answers: object) -> dict:
         raise ValueError("Those answers were not understood.") from None
     if len(encoded) > 4096:
         raise ValueError("Those answers were too large to save.")
-    return cleaned
+    # Only the three known folder-health answers can affect a rule pack; drop
+    # unknown keys and out-of-choice values so saved profiles stay honest.
+    try:
+        from apps.engine.folder_health import sanitize_answers
+
+        return sanitize_answers(cleaned)
+    except Exception:  # noqa: BLE001 - conservative fallback keeps strict JSON
+        fallback: dict = {}
+        for key, allowed in (("scheme", ("regular", "composition")), ("entity", ("proprietor", "company"))):
+            value = cleaned.get(key)
+            if isinstance(value, str) and value.strip().lower() in allowed:
+                fallback[key] = value.strip().lower()
+        if isinstance(cleaned.get("cash"), bool):
+            fallback["cash"] = cleaned["cash"]
+        return fallback
 
 
 def _remove_empty_dir(path: Path) -> None:
@@ -1172,6 +1220,220 @@ def _remove_empty_dir(path: Path) -> None:
         Path(path).rmdir()
     except OSError:
         pass
+
+
+_OPEN_RECON_EXCEPTION_STATUSES = {"open", "investigating", "assigned", "reopened"}
+_RESOLVED_RECON_EXCEPTION_STATUSES = {
+    "resolved",
+    "approved",
+    "timing_difference",
+    "approved_adjustment",
+    "closed",
+}
+
+
+def _recon_pack_target(period_id: int, row_key: str) -> dict | None:
+    """Latest completed Recon Centre match behind a monthly-pack row, if any.
+
+    Returns ``None`` when the period has no completed Recon Centre run (the
+    legacy monthly-pack store keeps its old behaviour). Returns a dict with
+    ``missing: True`` when the row key belongs to no current adapter row.
+    """
+    from apps.engine.recon_service import latest_pack_recon
+
+    latest = latest_pack_recon(period_id)
+    if latest is None:
+        return None
+    rows = latest.get("rows") or []
+    index = next(
+        (
+            position
+            for position, row in enumerate(rows)
+            if isinstance(row, dict) and row.get("row_key") == row_key
+        ),
+        None,
+    )
+    if index is None:
+        return {"missing": True, "latest": latest}
+    run_id = _clean_bridge_id(latest.get("run_id"))
+    if run_id is None:
+        return {"missing": True, "latest": latest}
+    session = get_session()
+    try:
+        run = session.get(ReconRun, run_id)
+        if run is None or int(run.period_id) != int(period_id) or str(run.status or "") != "completed":
+            return {"missing": True, "latest": latest}
+        matches = (
+            session.query(ReconMatch)
+            .filter(ReconMatch.run_id == run.id, ReconMatch.is_superseded == 0)
+            .order_by(ReconMatch.ordinal.asc(), ReconMatch.id.asc())
+            .all()
+        )
+        if index >= len(matches):
+            return {"missing": True, "latest": latest}
+        match = matches[index]
+        exceptions = (
+            session.query(ReconException)
+            .filter(ReconException.match_id == match.id)
+            .order_by(ReconException.id.asc())
+            .all()
+        )
+        try:
+            left = json.loads(match.left_records_json or "[]")
+        except (TypeError, ValueError):
+            left = []
+        try:
+            right = json.loads(match.right_records_json or "[]")
+        except (TypeError, ValueError):
+            right = []
+        return {
+            "missing": False,
+            "latest": latest,
+            "run_id": run.id,
+            "match_id": match.id,
+            "match_status": str(match.status or "").strip().lower(),
+            "match_type": str(match.match_type or ""),
+            "classification": str(match.classification or "").strip().lower(),
+            "left_count": len(left) if isinstance(left, list) else 0,
+            "right_count": len(right) if isinstance(right, list) else 0,
+            "exceptions": [
+                {
+                    "id": exception.id,
+                    "status": str(exception.status or "").strip().lower(),
+                    "category": str(exception.category or ""),
+                }
+                for exception in exceptions
+            ],
+            "row": rows[index],
+        }
+    finally:
+        session.close()
+
+
+def _legacy_reason_text(reason_code: str, note: str, fallback: str, minimum: int = 3) -> str:
+    label = decisions.reason_label(reason_code)
+    text = " ".join(part for part in (label, note) if part).strip()
+    if len(text) < minimum:
+        return fallback
+    return text[:1000]
+
+
+def _apply_pack_recon_decision(
+    target: dict,
+    decision: str,
+    reason_code: str,
+    note: str,
+    actor: str,
+) -> None:
+    """Apply a monthly-pack decision to the matching Recon Centre row."""
+    status = target["match_status"]
+    both_sides = target["left_count"] > 0 and target["right_count"] > 0
+    exceptions = target.get("exceptions") or []
+    open_exceptions = [
+        item for item in exceptions if item.get("status") in _OPEN_RECON_EXCEPTION_STATUSES
+    ]
+    reversal = status == "reversal_candidate" or target.get("classification") == "reversal_candidate"
+    match_id = target["match_id"]
+
+    if decision == decisions.DECISION_ACCEPTED:
+        reason = _legacy_reason_text(
+            reason_code, note, "Accepted in the monthly pack.", minimum=3
+        )
+        if reversal:
+            if not exceptions:
+                raise ValueError(
+                    "A reversal candidate needs an exception decision in Reconciliation Centre."
+                )
+            for item in exceptions:
+                recon_update_exception(
+                    {"exception_id": item["id"], "status": "approved_adjustment", "reason": reason},
+                    actor,
+                )
+        elif both_sides:
+            recon_accept_match(match_id, reason, actor)
+        elif exceptions:
+            if open_exceptions:
+                for item in open_exceptions:
+                    recon_update_exception(
+                        {"exception_id": item["id"], "status": "resolved", "reason": reason},
+                        actor,
+                    )
+            else:
+                recon_add_match_note({"match_id": match_id, "note": reason}, actor)
+        else:
+            recon_add_match_note({"match_id": match_id, "note": reason}, actor)
+        return
+
+    if decision == decisions.DECISION_REJECTED:
+        reason = _legacy_reason_text(
+            reason_code, note, "Rejected in the monthly pack.", minimum=3
+        )
+        if both_sides and status not in {"unmatched", "duplicate"}:
+            recon_reject_match(match_id, reason, actor)
+        elif exceptions:
+            for item in exceptions:
+                next_status = (
+                    "reopened"
+                    if item.get("status") in _RESOLVED_RECON_EXCEPTION_STATUSES
+                    else "open"
+                )
+                recon_update_exception(
+                    {"exception_id": item["id"], "status": next_status, "reason": reason},
+                    actor,
+                )
+        else:
+            # Let Recon Centre produce its canonical refusal for rows that need
+            # the exception workflow instead of pretending a decision was saved.
+            recon_reject_match(match_id, reason, actor)
+        return
+
+    if decision == decisions.DECISION_NOTED:
+        text = _legacy_reason_text(
+            reason_code, note, "Noted in the monthly pack.", minimum=2
+        )
+        recon_add_match_note({"match_id": match_id, "note": text}, actor)
+        if not both_sides and exceptions:
+            first = (open_exceptions or exceptions)[0]
+            try:
+                recon_add_exception_note(
+                    {"exception_id": first["id"], "note": text}, actor
+                )
+            except ValueError:
+                pass
+        return
+
+    # Empty decision: undo an acceptance recorded in the Recon Centre run.
+    row_decision = str((target.get("row") or {}).get("decision") or "").strip().lower()
+    if row_decision == "accepted":
+        if exceptions:
+            for item in exceptions:
+                recon_update_exception(
+                    {
+                        "exception_id": item["id"],
+                        "status": "reopened",
+                        "reason": "Decision cleared in the monthly pack.",
+                    },
+                    actor,
+                )
+        else:
+            recon_unmatch(
+                match_id,
+                "Decision cleared in the monthly pack.",
+                actor,
+            )
+    elif not both_sides and exceptions and any(
+        item.get("status") in _RESOLVED_RECON_EXCEPTION_STATUSES for item in exceptions
+    ):
+        for item in exceptions:
+            if item.get("status") in _RESOLVED_RECON_EXCEPTION_STATUSES:
+                recon_update_exception(
+                    {
+                        "exception_id": item["id"],
+                        "status": "reopened",
+                        "reason": "Decision cleared in the monthly pack.",
+                    },
+                    actor,
+                )
 
 
 @enforce_workspace_on_bridge
@@ -1645,9 +1907,8 @@ class DesktopApi:
         blocked = self._integrity_refusal()
         if blocked:
             return blocked
-        try:
-            period_key = int(period_id)
-        except (TypeError, ValueError):
+        period_key = _clean_bridge_id(period_id)
+        if period_key is None:
             return {"ok": False, "error": "Period was not found."}
         try:
             result = run_recon_workflow(period_key, str(workflow_id or ""))
@@ -1706,9 +1967,8 @@ class DesktopApi:
         blocked = self._integrity_refusal()
         if blocked:
             return blocked
-        try:
-            period_key = int(period_id)
-        except (TypeError, ValueError):
+        period_key = _clean_bridge_id(period_id)
+        if period_key is None:
             return {"ok": False, "error": "Period was not found."}
         ruleset_key = None
         if ruleset_id not in (None, ""):
@@ -1997,9 +2257,8 @@ class DesktopApi:
         return result
 
     def get_extracted_record(self, row_id: int) -> dict:
-        try:
-            row_pk = int(row_id)
-        except (TypeError, ValueError):
+        row_pk = _clean_bridge_id(row_id)
+        if row_pk is None:
             return {"ok": False, "error": "That extracted record was not found."}
         session = get_session()
         try:
@@ -2266,11 +2525,8 @@ class DesktopApi:
         """Return a status only, never an artifact location or a file handle."""
         from apps.engine.dump import latest_interrupted_copy_job, verified_interrupted_copy_candidates
 
-        try:
-            opened = int(period_id)
-        except (TypeError, ValueError):
-            return {"ok": False, "error": "Open the period before checking its interrupted import."}
-        if opened != self._current_period_id:
+        opened = _clean_bridge_id(period_id)
+        if opened is None or opened != self._current_period_id:
             return {"ok": False, "error": "Open the period before checking its interrupted import."}
         try:
             job_id = latest_interrupted_copy_job(opened)
@@ -2575,11 +2831,28 @@ class DesktopApi:
             if row is None:
                 return {"ok": False, "error": "Client was not found."}
             extras = _profile_extras(row.profile_json)
-            answers = extras.get("pack_answers")
+            try:
+                from apps.engine.folder_health import sanitize_answers
+
+                answers = sanitize_answers(extras.get("pack_answers"))
+            except Exception:  # noqa: BLE001 - strict JSON must survive legacy rows
+                raw = extras.get("pack_answers")
+                answers = {}
+                if isinstance(raw, dict):
+                    choices = {"scheme": ("regular", "composition"), "entity": ("proprietor", "company")}
+                    for key, allowed in choices.items():
+                        value = raw.get(key)
+                        if isinstance(value, str) and value.strip().lower() in allowed:
+                            answers[key] = value.strip().lower()
+                    if isinstance(raw.get("cash"), bool):
+                        answers["cash"] = raw["cash"]
+            pack_key = extras.get("pack_key")
+            if not isinstance(pack_key, str) or not _PACK_KEY_RE.fullmatch(pack_key):
+                pack_key = ""
             return {
                 "ok": True,
-                "pack_key": str(extras.get("pack_key") or ""),
-                "answers": answers if isinstance(answers, dict) else {},
+                "pack_key": pack_key,
+                "answers": answers,
             }
         finally:
             session.close()
@@ -2830,12 +3103,84 @@ class DesktopApi:
         reason_code: str = "",
         note: str = "",
     ) -> dict:
-        try:
-            pid = int(period_id)
-        except (TypeError, ValueError):
+        pid = _clean_bridge_id(period_id)
+        if pid is None or get_period(pid) is None:
             return {"ok": False, "error": "Period was not found."}
-        if get_period(pid) is None:
-            return {"ok": False, "error": "Period was not found."}
+        if not isinstance(row_key, str) or not row_key.strip() or len(row_key) > 320:
+            return {
+                "ok": False,
+                "error": "That reconciliation row was not found. Refresh the pack and try again.",
+            }
+        if decision is None:
+            decision_value = ""
+        elif not isinstance(decision, str):
+            return {"ok": False, "error": "Choose accept, reject or note."}
+        else:
+            decision_value = decision.strip().lower()
+        if decision_value not in {
+            "",
+            decisions.DECISION_ACCEPTED,
+            decisions.DECISION_REJECTED,
+            decisions.DECISION_NOTED,
+        }:
+            return {"ok": False, "error": "Choose accept, reject or note."}
+        if note is not None and not isinstance(note, str):
+            return {"ok": False, "error": "That note was not understood."}
+        note_value = (note or "").strip()
+        reason_value = str(reason_code or "").strip().lower()
+        if reason_value and reason_value not in decisions.REASON_LABELS:
+            return {
+                "ok": False,
+                "error": "That reason is not one of the ready-made choices.",
+            }
+        key_text = row_key.strip()
+
+        # If the monthly pack block is served from the latest completed Recon
+        # Centre run, route the decision there so it survives a reload and
+        # reaches the run rows, audit trail and exports.
+        target = _recon_pack_target(pid, key_text)
+        if target is not None:
+            if target.get("missing"):
+                return {
+                    "ok": False,
+                    "error": "That reconciliation row is no longer in the latest run. Refresh the pack and try again.",
+                }
+            actor = self._actor()
+            try:
+                _apply_pack_recon_decision(
+                    target, decision_value, reason_value, note_value, actor
+                )
+            except ValueError as exc:
+                return {"ok": False, "error": str(exc)}
+            except Exception:
+                return {
+                    "ok": False,
+                    "error": "Could not save that decision to the reconciliation run. Nothing was changed.",
+                }
+            try:
+                pack = get_period_pack(pid)
+            except Exception:
+                pack = None
+            decided_at = ""
+            if isinstance(pack, dict):
+                for row in (pack.get("recon") or {}).get("rows") or []:
+                    if isinstance(row, dict) and row.get("row_key") == key_text:
+                        decided_at = str(row.get("decision_at") or "")
+                        break
+            record = {
+                "row_key": key_text,
+                "decision": decision_value,
+                "reason_code": reason_value,
+                "reason_label": decisions.reason_label(reason_value),
+                "note": note_value[:1000],
+                "decided_by": actor if decision_value else "",
+                "decided_at": decided_at if decision_value else "",
+                "first_seen_at": "",
+            }
+            return {"ok": True, "pack": pack, "decision": record}
+
+        # Legacy monthly-pack store, unchanged for periods with no completed
+        # Recon Centre run.
         record: dict | None = None
         saved: dict[str, dict] = {}
         session = get_session()
@@ -3095,9 +3440,12 @@ class DesktopApi:
 
     def get_source_crop(self, file_id: int, page: int, bbox: str = "") -> dict:
         key = _clean_bridge_id(file_id)
-        if key is None:
+        page_key = _clean_bridge_id(page)
+        if key is None or page_key is None:
             return {"ok": False, "error": "That file was not found."}
-        return get_source_crop(key, int(page), bbox or None)
+        if bbox is not None and (not isinstance(bbox, str) or len(bbox) > 200):
+            return {"ok": False, "error": "Could not crop this page."}
+        return get_source_crop(key, page_key, bbox or None)
 
     def get_file_preview(
         self,
@@ -3108,10 +3456,14 @@ class DesktopApi:
         formatted: bool = True,
     ) -> dict:
         """One page of the source document, for the in-app preview pane."""
+        key = _clean_bridge_id(file_id)
+        page_key = 1 if page in (None, "", 0) else _clean_bridge_id(page)
+        if key is None or page_key is None:
+            return {"ok": False, "error": "Could not open that file.", "reason": "unreadable"}
         try:
             return build_preview(
-                int(file_id),
-                int(page or 1),
+                key,
+                page_key,
                 str(password or ""),
                 str(sheet or ""),
                 bool(formatted),
@@ -3132,36 +3484,43 @@ class DesktopApi:
         formatted: bool = True,
     ) -> dict:
         """Preview only the retained catalog identity named by a finding."""
+        period_key = _clean_bridge_id(period_id)
+        file_key = _clean_bridge_id(file_id)
+        page_key = 1 if page in (None, "", 0) else _clean_bridge_id(page)
         if (
-            type(period_id) is not int or period_id <= 0
-            or type(file_id) is not int or file_id <= 0
+            period_key is None
+            or file_key is None
+            or page_key is None
             or not isinstance(source_sha256, str)
             or not re.fullmatch(r"[0-9a-fA-F]{64}", source_sha256)
         ):
             return {"ok": False, "error": "This finding has no verified source reference.", "reason": "missing"}
-        if period_id != self._current_period_id:
+        if period_key != self._current_period_id:
             return {"ok": False, "error": "Open this period again before previewing its source.", "reason": "missing"}
         try:
             return build_preview(
-                file_id,
-                int(page or 1),
+                file_key,
+                page_key,
                 str(password or ""),
                 str(sheet or ""),
                 bool(formatted),
-                evidence_identity=(period_id, source_sha256.lower()),
+                evidence_identity=(period_key, source_sha256.lower()),
             )
         except Exception:  # noqa: BLE001 - the pane needs a message, not a traceback
             return {"ok": False, "error": "Could not open the retained source.", "reason": "unreadable"}
 
     def open_source_file(self, file_id: int) -> dict:
+        key = _clean_bridge_id(file_id)
+        if key is None:
+            return {"ok": False, "error": "Could not open the stored source file."}
         try:
-            path = source_file_path(int(file_id))
+            path = source_file_path(key)
             if path is None:
                 return {"ok": False, "error": "The stored source file is missing."}
             if not _external_source_allowed(path):
                 return {"ok": False, "error": "For safety, only PDF and standard image sources can be opened externally. Use the in-app preview for other files."}
             _open_path(str(path))
-        except (OSError, TypeError, ValueError):
+        except (OSError, TypeError, ValueError, OverflowError):
             return {"ok": False, "error": "Could not open the stored source file."}
         return {"ok": True}
 
