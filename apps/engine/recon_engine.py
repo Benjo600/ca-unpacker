@@ -29,12 +29,23 @@ from typing import Any, Iterable, Mapping, Sequence
 from apps.engine.pack.formatting import plural
 from apps.engine.recon_parsing import (
     DATE_FORMATS as _DATE_FMTS,
+    normalize_currency_value,
     parse_date_value,
     parse_money_value,
 )
 
 ENGINE_VERSION = "2.0"
+RELEASED_MATCH_REASON = "released_from_rejected_match"
 ZERO = Decimal("0")
+
+
+def public_reason_code(value: Any) -> str:
+    """Strip internal release linkage from a persisted match reason code."""
+    text = str(value or "")
+    prefix = f"{RELEASED_MATCH_REASON}:"
+    if text.startswith(prefix):
+        return RELEASED_MATCH_REASON
+    return text
 DEFAULT_RULES: dict[str, Any] = {
     "amount_tolerance": 1.0,
     "date_tolerance_days": 30,
@@ -211,9 +222,8 @@ def gstin_structure_valid(value: Any) -> bool:
 
 
 def normalize_currency(value: Any) -> str:
-    if value is None:
-        return ""
-    return re.sub(r"[^A-Za-z]", "", str(value)).upper()[:3]
+    """Normalise a currency code, treating blank/unspecified as domestic INR."""
+    return normalize_currency_value(value)
 
 
 def parse_date(value: Any) -> date | None:
@@ -2250,7 +2260,7 @@ def _summarise(
             if record.amount is None:
                 continue
             totals = currencies.setdefault(
-                record.currency or "unknown", {"left": ZERO, "right": ZERO},
+                normalize_currency(record.currency), {"left": ZERO, "right": ZERO},
             )
             totals[side] += record.amount
     mixed_currencies = len(currencies) > 1
