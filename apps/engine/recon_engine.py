@@ -144,6 +144,9 @@ _PARTY_KEYS = (
     "vendor_name",
     "account_name",
     "ledger_name",
+    # Persisted public records (used by manual-match comparisons) carry the
+    # canonical ``party`` key rather than one of the parser-specific names.
+    "party",
 )
 _DATE_KEYS = (
     "invoice_date",
@@ -1590,6 +1593,7 @@ def _bank_charge_or_interest(record: EngineRecord) -> bool:
 
 
 def _unpresented_hint(record: EngineRecord, side: str) -> str:
+    """Bank-statement-only timing hint for an unmatched ledger entry."""
     direction = record.direction
     text = f"{record.description} {record.document_type}".upper()
     if "CHEQUE" in text or "CHQ" in text or record.reference_display:
@@ -1597,6 +1601,24 @@ def _unpresented_hint(record: EngineRecord, side: str) -> str:
             return "Possible unpresented cheque: the books record the payment but the bank has not yet shown it."
         if side == "right" and direction == "credit":
             return "Possible deposit in transit: the books record the receipt but the bank has not yet shown it."
+    return ""
+
+
+def _counterpart_timing_hint(record: EngineRecord, side: str) -> str:
+    """Neutral timing hint for non-bank invoice/register workflows.
+
+    The bank/unpresented-cheque wording only makes sense when a bank statement
+    is one of the datasets.  Invoice, GST and register comparisons should ask
+    the reviewer to look for a missing counterpart or a different-period entry.
+    """
+    if side != "right":
+        return ""
+    text = f"{record.description} {record.document_type}".upper()
+    if "CHEQUE" in text or "CHQ" in text or record.reference_display:
+        return (
+            "This may be a timing difference: check whether the counterpart is "
+            "missing from the other dataset or recorded in a different period."
+        )
     return ""
 
 
@@ -1990,7 +2012,7 @@ def match_records(
         if record.index in used_left:
             continue
         used_left.add(record.index)
-        hint = _unpresented_hint(record, "left")
+        hint = _counterpart_timing_hint(record, "left")
         categories = ["unmatched_transaction"]
         if record.file_id is None:
             categories.append("missing_source_data")
@@ -2017,7 +2039,7 @@ def match_records(
         if record.index in used_right:
             continue
         used_right.add(record.index)
-        hint = _unpresented_hint(record, "right")
+        hint = _counterpart_timing_hint(record, "right")
         categories = ["unmatched_transaction"]
         if record.file_id is None:
             categories.append("missing_source_data")

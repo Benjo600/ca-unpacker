@@ -1,13 +1,13 @@
 from __future__ import annotations
 
 import json
-from datetime import datetime, timezone
 
 from apps.engine.db import Client, DataPack, Job, Period, ReconRun, StoredFile, get_session
 from apps.engine.evidence_review import read_review
 from apps.engine.kinds import KIND_LABELS
 from apps.engine.recon_datasets import reconciliation_workspace
 from apps.engine.recon_workflows import latest_reconciliation_summary
+from apps.engine.timestamps import iso_local
 
 _ATTENTION_OUTCOMES = {"needs_review", "failed", "unclassified"}
 _RECENT_LIMIT = 8
@@ -37,7 +37,8 @@ def _effective_kind(row: StoredFile) -> str:
 
 
 def _iso(value) -> str | None:
-    return value.isoformat() if value else None
+    """Present a stored UTC moment in local time with its offset."""
+    return iso_local(value) if value else None
 
 
 def _json_load(text: str | None, fallback):
@@ -260,7 +261,7 @@ def get_dashboard() -> dict:
         + outcome_counts["unclassified"]
     )
     return {
-        "generated_at": datetime.now(timezone.utc).isoformat(),
+        "generated_at": iso_local(),
         "totals": {
             "clients": len(clients),
             "periods": len(periods),
