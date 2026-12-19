@@ -187,11 +187,11 @@ _LOGIN_TROUBLE_RE = re.compile(
     r"\b(log\s*in(?:to)?|login|log\s*on|logging\s+in(?:to)?|sign\s*in(?:to)?|"
     r"signin|signing\s+in(?:to)?|logged\s+in|signed\s+in)\b.{0,35}"
     r"\b(can'?t|cannot|can not|cant|unable|not working|isn'?t working|isnt working|"
-    r"won'?t|failed|failing|problem|problems|issue|issues|trouble|troubles|"
-    r"difficulty|difficulties|stuck|error)\b"
+    r"won'?t|failed|failing|failure|problem|problems|issue|issues|trouble|troubles|"
+    r"difficulty|difficulties|stuck|error|errors)\b"
     r"|\b(can'?t|cannot|can not|cant|unable|problem|problems|issue|issues|trouble|"
-    r"troubles|difficulty|difficulties)\b.{0,35}"
-    r"\b(log\s*in(?:to)?|login|log\s*on|logging\s+in(?:to)?|sign\s*in(?:to)?|"
+    r"troubles|difficulty|difficulties|error|errors|failed|failing|failure|stuck)\b"
+    r".{0,35}\b(log\s*in(?:to)?|login|log\s*on|logging\s+in(?:to)?|sign\s*in(?:to)?|"
     r"signin|signing\s+in(?:to)?)\b"
 )
 
