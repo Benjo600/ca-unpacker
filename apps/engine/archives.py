@@ -105,6 +105,8 @@ class Expansion:
     paths: list[Path] = field(default_factory=list)
     skipped: list[str] = field(default_factory=list)
     error: str = ""
+    #: Why an otherwise valid archive produced no files: "empty" or "folders".
+    empty_kind: str = ""
 
     @property
     def ok(self) -> bool:
@@ -146,6 +148,32 @@ def is_archive(path: Path) -> bool:
     return name.endswith(_ARCHIVE_SUFFIXES)
 
 
+_IGNORED_MEMBER_NAMES = {
+    "readme.md": "this is a readme note, not an accounting document",
+    "readme.txt": "this is a readme note, not an accounting document",
+    "thumbs.db": "this is a Windows thumbnail cache, not a document",
+    "desktop.ini": "this is a Windows folder setting, not a document",
+}
+
+
+def _unusable_name_reason(raw: str) -> str:
+    """Explain why a member's name cannot be stored, in plain words."""
+    name = PurePosixPath(raw.replace("\\", "/")).name.rstrip(" .")
+    if not name or name in {".", ".."}:
+        return "the name is empty or points at a folder"
+    if name.lower() in _IGNORED_MEMBER_NAMES:
+        return _IGNORED_MEMBER_NAMES[name.lower()]
+    if "__MACOSX" in raw:
+        return "it is macOS archive metadata, not a document"
+    if _WINDOWS_DEVICE.fullmatch(name.split(".", 1)[0].rstrip(" ")):
+        return "it is a name Windows reserves for a device"
+    if name.startswith("."):
+        return "it is a hidden file"
+    if any(ord(c) < 32 or c in '<>:"|?*' for c in name):
+        return "its name contains characters Windows cannot store"
+    return "its name cannot be stored safely"
+
+
 def _safe_name(raw: str, used: set[str]) -> str | None:
     """A flat, harmless file name for a member, or None when it is unusable."""
 
@@ -156,9 +184,7 @@ def _safe_name(raw: str, used: set[str]) -> str | None:
         return None
     if _WINDOWS_DEVICE.fullmatch(name.split(".", 1)[0].rstrip(" ")):
         return None
-    if name.lower() in {"readme.md", "readme.txt", "thumbs.db", "desktop.ini"}:
-        return None
-    if "__MACOSX" in raw:
+    if name.lower() in _IGNORED_MEMBER_NAMES or "__MACOSX" in raw:
         return None
     if name.lower().endswith(_ARCHIVE_SUFFIXES):
         return f"~nested~{name}"
@@ -210,7 +236,7 @@ def _zip_member(info, used: set[str]) -> tuple[str | None, str]:
         return None, ""
     name = _safe_name(info.filename, used)
     if name is None:
-        return None, "hidden or unusable name"
+        return None, _unusable_name_reason(info.filename)
     if name.startswith("~nested~"):
         return None, "archives inside archives are not expanded"
     if info.file_size > MAX_MEMBER_BYTES:
@@ -248,6 +274,7 @@ def _expand_zip(archive: Path, destination: Path, check_cancel=None, selection=N
     result = Expansion(archive)
     running = [0]
     used: set[str] = set()
+    directories = 0
     try:
         with ExitStack() as readers:
             handle = readers.enter_context(archive.open("rb"))
@@ -257,7 +284,8 @@ def _expand_zip(archive: Path, destination: Path, check_cancel=None, selection=N
                 raise ValueError("The ZIP changed after you chose its files. Choose it again. No files were imported.")
             selected = set(selection["members"]) if selection else None
             found = set()
-            for index, info in enumerate(bundle.infolist()):
+            entries = bundle.infolist()
+            for index, info in enumerate(entries):
                 if check_cancel is not None:
                     check_cancel()
                 if index >= MAX_ARCHIVE_HEADERS:
@@ -265,7 +293,10 @@ def _expand_zip(archive: Path, destination: Path, check_cancel=None, selection=N
                     break
                 if selected is not None and index not in selected:
                     continue
-                if info.is_dir() or stat.S_ISLNK(info.external_attr >> 16):
+                if info.is_dir():
+                    directories += 1
+                    continue
+                if stat.S_ISLNK(info.external_attr >> 16):
                     continue
                 if len(result.paths) >= MAX_ARCHIVE_ENTRIES:
                     result.skipped.append(
@@ -290,6 +321,8 @@ def _expand_zip(archive: Path, destination: Path, check_cancel=None, selection=N
                 or _zip_snapshot(handle) != selection["snapshot"]
             ):
                 raise ValueError("Could not read the selected ZIP files. Choose the ZIP again. No files were imported.")
+            if not result.paths and not result.skipped:
+                result.empty_kind = "folders" if directories else "empty"
     except (ArchiveLimit, zipfile.BadZipFile, OSError, RuntimeError) as exc:
         result.error = f"the archive could not be opened: {exc}"
     return result
@@ -299,6 +332,7 @@ def _expand_tar(archive: Path, destination: Path, check_cancel=None, *, compress
     result = Expansion(archive)
     running = [0]
     used: set[str] = set()
+    directories = 0
     try:
         with ExitStack() as readers:
             stream = readers.enter_context(gzip.open(archive, "rb") if compressed else archive.open("rb"))
@@ -309,6 +343,9 @@ def _expand_tar(archive: Path, destination: Path, check_cancel=None, *, compress
                 if index >= MAX_ARCHIVE_HEADERS:
                     result.skipped.append("archive has too many entries")
                     break
+                if member.isdir():
+                    directories += 1
+                    continue
                 if not member.isfile():
                     continue
                 if len(result.paths) >= MAX_ARCHIVE_ENTRIES:
@@ -318,7 +355,9 @@ def _expand_tar(archive: Path, destination: Path, check_cancel=None, *, compress
                     break
                 name = _safe_name(member.name, used)
                 if name is None:
-                    result.skipped.append(f"skipped {member.name}: hidden or unusable name")
+                    result.skipped.append(
+                        f"skipped {member.name}: {_unusable_name_reason(member.name)}"
+                    )
                     continue
                 if name.startswith("~nested~"):
                     result.skipped.append(
@@ -336,6 +375,8 @@ def _expand_tar(archive: Path, destination: Path, check_cancel=None, *, compress
                     result.skipped.append(f"skipped {member.name}: {problem}")
                     continue
                 result.paths.append(destination / name)
+            if not result.paths and not result.skipped:
+                result.empty_kind = "folders" if directories else "empty"
     except (ArchiveLimit, tarfile.TarError, OSError, EOFError) as exc:
         result.error = f"the archive could not be opened: {exc}"
     return result
@@ -475,12 +516,7 @@ def expand_paths(
             result = Expansion(path, error="the archive became unavailable during import")
         if selection and not result.ok:
             raise ValueError("Could not open the selected ZIP. Choose it again. No files were imported.")
-        reports.append({
-            "archive": Path(path).name,
-            "files": len(result.paths),
-            "skipped": result.skipped,
-            "error": result.error,
-        })
+        retained = False
         if result.ok:
             # An archive whose every member was refused (a device name, a
             # nested archive) contributes nothing: handing the archive itself
@@ -491,6 +527,15 @@ def expand_paths(
             pass
         else:
             add(path)
+            retained = True
+        reports.append({
+            "archive": Path(path).name,
+            "files": len(result.paths),
+            "skipped": result.skipped,
+            "error": result.error,
+            "empty_kind": result.empty_kind if result.ok and not result.paths else "",
+            "retained": retained,
+        })
     if pending:
         raise ValueError("A selected ZIP is no longer available. Choose it again. No files were imported.")
     return flattened, reports

@@ -5,7 +5,7 @@ import os
 import sys
 from datetime import date, datetime, timezone
 
-from apps.engine.settings import load_settings, save_settings
+from apps.engine.settings import load_settings, mutate_settings, save_settings
 
 STARTER_LIMIT = 100
 PLANS = {
@@ -80,6 +80,44 @@ def _use_supabase() -> bool:
     return bool(get_auth_state().get("signed_in"))
 
 
+def _local_license_status(data: dict, today: date | None = None) -> dict:
+    plan_id = str(data.get("license_plan") or "starter")
+    if plan_id not in PLANS:
+        plan_id = "starter"
+    plan = PLANS[plan_id]
+    month = str(data.get("license_month") or "")
+    try:
+        used = int(data.get("license_files_used") or 0)
+    except (TypeError, ValueError):
+        used = 0
+    current = _month_key(today)
+    if month != current:
+        used = 0
+        month = current
+    limit = plan["file_limit"]
+    remaining = None if limit is None else max(0, limit - used)
+    return {
+        "plan": plan_id,
+        "plan_label": plan["label"],
+        "price_inr": plan["price_inr"],
+        "file_limit": limit,
+        "files_used": used,
+        "files_remaining": remaining,
+        "month": month,
+        "activated": bool(data.get("license_key")),
+        "auth_mode": "dev" if _dev_mode() else "supabase",
+        "signed_in": False,
+        "email": None,
+        "offline": False,
+        "suite": SUITE,
+        "plans": {
+            "starter": {**PLANS["starter"], "modules": "all four"},
+            "pro": {**PLANS["pro"], "modules": "all four"},
+            "suite": SUITE,
+        },
+    }
+
+
 def get_license_status(today: date | None = None) -> dict:
     if _use_supabase():
         from apps.engine.auth import get_auth_state
@@ -113,39 +151,7 @@ def get_license_status(today: date | None = None) -> dict:
             },
         }
 
-    data = load_settings()
-    plan_id = str(data.get("license_plan") or "starter")
-    if plan_id not in PLANS:
-        plan_id = "starter"
-    plan = PLANS[plan_id]
-    month = str(data.get("license_month") or "")
-    used = int(data.get("license_files_used") or 0)
-    current = _month_key(today)
-    if month != current:
-        used = 0
-        month = current
-    limit = plan["file_limit"]
-    remaining = None if limit is None else max(0, limit - used)
-    return {
-        "plan": plan_id,
-        "plan_label": plan["label"],
-        "price_inr": plan["price_inr"],
-        "file_limit": limit,
-        "files_used": used,
-        "files_remaining": remaining,
-        "month": month,
-        "activated": bool(data.get("license_key")),
-        "auth_mode": "dev" if _dev_mode() else "supabase",
-        "signed_in": False,
-        "email": None,
-        "offline": False,
-        "suite": SUITE,
-        "plans": {
-            "starter": {**PLANS["starter"], "modules": "all four"},
-            "pro": {**PLANS["pro"], "modules": "all four"},
-            "suite": SUITE,
-        },
-    }
+    return _local_license_status(load_settings(), today)
 
 
 def activate_key(key: str, *, network_available: bool | None = None) -> dict:
@@ -190,6 +196,18 @@ def assert_can_ingest(file_count: int, today: date | None = None) -> None:
         raise ValueError(_QUOTA_MESSAGE)
 
 
+def receipt_already_recorded(receipt_id: str | None) -> bool:
+    """True when this local (signed-out/dev) library already applied the receipt."""
+    if not isinstance(receipt_id, str) or not receipt_id:
+        return False
+    if _use_supabase():
+        return False
+    existing = load_settings().get("license_applied_receipts")
+    return isinstance(existing, list) and receipt_id in [
+        str(value) for value in existing if isinstance(value, str)
+    ]
+
+
 def record_ingested(
     file_count: int, today: date | None = None, *, receipt_id: str | None = None
 ) -> dict:
@@ -204,21 +222,30 @@ def record_ingested(
     count = int(file_count or 0)
     if count <= 0:
         return get_license_status(today)
-    applied: list[str] = []
-    if receipt_id:
-        existing = load_settings().get("license_applied_receipts")
-        if isinstance(existing, list):
-            applied = [str(value) for value in existing if isinstance(value, str)]
-        if receipt_id in applied:
-            return get_license_status(today)
-    status = get_license_status(today)
-    used = status["files_used"] + count
-    patch = {
-        "license_plan": status["plan"],
-        "license_month": status["month"],
-        "license_files_used": used,
-    }
-    if receipt_id:
-        patch["license_applied_receipts"] = (applied + [receipt_id])[-2000:]
-    save_settings(patch)
+
+    def apply(current: dict) -> dict | None:
+        # Receipt check and increment share one locked read-modify-write, so
+        # two threads charging at once can never lose one increment, and a
+        # replayed receipt can never be charged twice.
+        applied: list[str] = []
+        if receipt_id:
+            existing = current.get("license_applied_receipts")
+            if isinstance(existing, list):
+                applied = [str(value) for value in existing if isinstance(value, str)]
+            if receipt_id in applied:
+                return None
+        status = _local_license_status(current, today)
+        updated = dict(current)
+        updated.update(
+            {
+                "license_plan": status["plan"],
+                "license_month": status["month"],
+                "license_files_used": status["files_used"] + count,
+            }
+        )
+        if receipt_id:
+            updated["license_applied_receipts"] = (applied + [receipt_id])[-2000:]
+        return updated
+
+    mutate_settings(apply)
     return get_license_status(today)

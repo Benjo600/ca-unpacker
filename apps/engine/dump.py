@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+import inspect
 import json
 import logging
 import mimetypes
@@ -20,7 +21,13 @@ from typing import TYPE_CHECKING
 from apps.engine import archives
 from apps.engine.currency import currency_label, is_known
 from apps.engine.db import Job, Period, StoredFile, get_session, utcnow
-from apps.engine.license import assert_can_ingest, record_ingested
+from apps.engine.license import (
+    _QUOTA_MESSAGE,
+    assert_can_ingest,
+    get_license_status,
+    receipt_already_recorded,
+    record_ingested,
+)
 from apps.engine.kinds import KIND_LABELS, KINDS
 from apps.engine.library import files_root, resolve_storage_key
 from apps.engine.outcomes import (
@@ -49,8 +56,8 @@ MAX_PERIOD_BYTES = 2 * 1024 * 1024 * 1024
 _SCAN_LIMIT = "This folder is too large to scan in one go. Choose smaller subfolders."
 TRUNCATION_WARNING = "This folder had more than 400 files. Only the first 400 were imported."
 INTERRUPTED_MESSAGE = (
-    "This period was interrupted before it finished. Add its files again, or "
-    "use Retry to process what is already here."
+    "This period was interrupted before it finished. Use Retry to process what "
+    "is already here; add the files again only if some are still missing."
 )
 STALE_JOB_MINUTES = 30
 _SKIP_NAMES = {"readme.md", "readme.txt", "thumbs.db", "desktop.ini"}
@@ -101,6 +108,18 @@ class IntakePreflight:
     # file) and never imports: name plus a one-line reason, so the import
     # summary can name them instead of leaving the CA to wonder.
     skipped: list[dict] = field(default_factory=list)
+
+
+def _parse_id(value) -> int | None:
+    """Return a positive integer id, or None for malformed/missing input."""
+    if type(value) is int:
+        return value if value > 0 else None
+    if isinstance(value, str):
+        text = value.strip()
+        if text.isdigit():
+            number = int(text)
+            return number if number > 0 else None
+    return None
 
 
 def _file_dict(row: StoredFile) -> dict:
@@ -207,11 +226,14 @@ def _warnings_from_files(file_dicts: list[dict], extra: list[str] | None = None)
 
 
 def list_period_files(period_id: int) -> list[dict]:
+    key = _parse_id(period_id)
+    if key is None:
+        return []
     session = get_session()
     try:
         rows = (
             session.query(StoredFile)
-            .filter(StoredFile.period_id == period_id)
+            .filter(StoredFile.period_id == key)
             .order_by(StoredFile.created_at.asc())
             .all()
         )
@@ -221,9 +243,12 @@ def list_period_files(period_id: int) -> list[dict]:
 
 
 def get_job(job_id: int) -> dict | None:
+    key = _parse_id(job_id)
+    if key is None:
+        return None
     session = get_session()
     try:
-        job = session.get(Job, job_id)
+        job = session.get(Job, key)
         if job is None:
             return None
         files = (
@@ -297,7 +322,11 @@ def get_job(job_id: int) -> dict | None:
             # import must not repeat the whole period's numbers.
             **({"run_outcome_counts": run_outcomes} if report_run_counts else {}),
             "files": file_dicts,
-            "warnings": _warnings_from_files(file_dicts, extra),
+            # Warnings belong to this run: another job's failed file in the
+            # same period must not appear on an unrelated job's report.
+            "warnings": _warnings_from_files(
+                [_file_dict(row) for row in job_files], extra
+            ),
             "preflight": report.to_dict() if report else None,
             "blocked": bool(report and report.blocked),
         }
@@ -511,9 +540,12 @@ def cancel_job(job_id: int) -> dict:
     Cancellation is cooperative: the ingest/parse loops check the flag between
     files, so a page already being parsed finishes and its results are kept.
     """
+    key = _parse_id(job_id)
+    if key is None:
+        raise ValueError("Job was not found.")
     session = get_session()
     try:
-        job = session.get(Job, job_id)
+        job = session.get(Job, key)
         if job is None:
             raise ValueError("Job was not found.")
         if job.status not in _ACTIVE_JOB_STATUSES:
@@ -526,11 +558,12 @@ def cancel_job(job_id: int) -> dict:
 
 
 def job_cancel_requested(job_id: int | None) -> bool:
-    if not job_id:
+    key = _parse_id(job_id)
+    if key is None:
         return False
     session = get_session()
     try:
-        job = session.get(Job, int(job_id))
+        job = session.get(Job, key)
         return bool(job is not None and job.status == "cancel_requested")
     except Exception:
         return False
@@ -538,12 +571,21 @@ def job_cancel_requested(job_id: int | None) -> bool:
         session.close()
 
 
-def finish_cancelled_job(job_id: int) -> None:
+def finish_cancelled_job(job_id: int, *, usage_session=None) -> None:
     """Mark a cancelled job terminal, keeping files already processed."""
+    key = _parse_id(job_id)
+    if key is None:
+        return
     session = get_session()
     try:
-        job = session.get(Job, int(job_id))
+        job = session.get(Job, key)
         if job is None or job.status != "cancel_requested":
+            return
+        # Charge only the files already copied before the cancel, and record
+        # the charge before the terminal "cancelled" status is committed.
+        # The deterministic per-job receipt keeps a retry from charging twice.
+        _charge_stored_rows(session, job.id, usage_session)
+        if job.status != "cancel_requested":
             return
         session.query(StoredFile).filter(
             StoredFile.job_id == job.id,
@@ -563,7 +605,7 @@ def finish_cancelled_job(job_id: int) -> None:
             session.rollback()
         except Exception:
             pass
-        _log.warning("Could not mark job %s as cancelled (%s)", job_id, type(exc).__name__)
+        _log.warning("Could not mark job %s as cancelled (%s)", key, type(exc).__name__)
     finally:
         session.close()
 
@@ -626,20 +668,28 @@ def _claim_job(job_id: int):
 
 def reconcile_interrupted_work(grace_minutes: int = 0) -> int:
     with _JOB_ADMISSION:
-        return _reconcile_interrupted_work_locked(grace_minutes)
+        count = _reconcile_interrupted_work_locked(grace_minutes)
+        try:
+            reconcile_unrecorded_usage()
+        except Exception as exc:  # noqa: BLE001 - recovery must not crash startup
+            _log.warning("Could not retry unrecorded usage (%s)", type(exc).__name__)
+        return count
 
 
 def _reconcile_interrupted_work_locked(grace_minutes: int) -> int:
-    """Fail jobs left running by a crash or a restart.
+    """Fail or settle jobs left running by a crash or a restart.
 
     Only one process may write the library, so at startup every active job is
     orphaned - its thread died with the previous process. Left alone, such a job
-    blocks the period forever with "already being processed".
+    blocks the period forever with "already being processed". A job whose
+    persisted status is ``cancel_requested`` finishes as ``cancelled`` (keeping
+    only files already copied) instead of being recovered and resumed.
     """
     session = get_session()
     if session is None:
         return 0
     failed = 0
+    cancelled_ids: list[int] = []
     try:
         cutoff = _as_naive_utc(utcnow()) - timedelta(minutes=max(0, grace_minutes))
         active = (
@@ -650,6 +700,11 @@ def _reconcile_interrupted_work_locked(grace_minutes: int) -> int:
                 continue
             created = _as_naive_utc(job.created_at)
             if created is not None and created > cutoff:
+                continue
+            if job.status == "cancel_requested":
+                # The user asked to cancel before the crash. Finish that
+                # request; never turn it back into a resumable interruption.
+                cancelled_ids.append(job.id)
                 continue
             _mark_interrupted(session, job)
             failed += 1
@@ -666,7 +721,14 @@ def _reconcile_interrupted_work_locked(grace_minutes: int) -> int:
         return 0
     finally:
         session.close()
-    return failed
+    settled = 0
+    for job_id in cancelled_ids:
+        try:
+            finish_cancelled_job(job_id)
+            settled += 1
+        except Exception as exc:  # noqa: BLE001 - one bad job must not stop recovery
+            _log.warning("Could not finish cancelled job %s (%s)", job_id, type(exc).__name__)
+    return failed + settled
 
 
 def _fail_stale_jobs(session, period_id: int) -> None:
@@ -678,16 +740,22 @@ def _fail_stale_jobs(session, period_id: int) -> None:
         .all()
     )
     changed = False
+    cancelled_ids: list[int] = []
     for job in active:
         if job.id in _RUNNING_JOBS:
             continue
         created = _as_naive_utc(job.created_at)
         if created is not None and created > cutoff:
             continue
+        if job.status == "cancel_requested":
+            cancelled_ids.append(job.id)
+            continue
         _mark_interrupted(session, job)
         changed = True
-    if changed:
+    if changed or cancelled_ids:
         session.commit()
+    for job_id in cancelled_ids:
+        finish_cancelled_job(job_id)
 
 
 def start_job(period_id: int) -> dict:
@@ -747,13 +815,16 @@ class InterruptedCopyCandidate:
 
 def latest_interrupted_copy_job(period_id: int) -> int | None:
     """Find the latest pending copy intent in one period without reading files."""
+    period_key = _parse_id(period_id)
+    if period_key is None:
+        return None
     with get_session() as session:
         job = (
             session.query(Job.id)
             .join(Period, Period.id == Job.period_id)
             .join(StoredFile, StoredFile.job_id == Job.id)
             .filter(
-                Job.period_id == period_id,
+                Job.period_id == period_key,
                 Job.client_id == Period.client_id,
                 Job.status == "failed",
                 Job.error_message == INTERRUPTED_MESSAGE,
@@ -777,10 +848,13 @@ def verified_interrupted_copy_candidates(
     directory scan, an unverified temporary file or a different period's job.
     A separate resume operation must handle usage and cataloging atomically.
     """
+    key_id = _parse_id(job_id)
+    if key_id is None:
+        return []
     with _JOB_ADMISSION, get_session() as session:
-        if job_id in _RUNNING_JOBS:
+        if key_id in _RUNNING_JOBS:
             return []
-        job = session.get(Job, job_id)
+        job = session.get(Job, key_id)
         if job is None or job.status != "failed" or job.error_message != INTERRUPTED_MESSAGE:
             return []
         period = session.get(Period, job.period_id)
@@ -1118,11 +1192,178 @@ def _counts_toward_allowance(row: StoredFile) -> bool:
     return True
 
 
+_USAGE_PENDING_JOBS = "usage_pending_job_ids"
+
+
+def _job_usage_receipt_id(job_id: int) -> str:
+    # One stable receipt for the whole job, shared by the normal completion
+    # path, cancellation and crash recovery, so a replay never charges twice.
+    return str(uuid.uuid5(uuid.NAMESPACE_URL, f"ca-unpacker-resume-job:{int(job_id)}"))
+
+
+def _accepts_keyword(function, keyword: str) -> bool:
+    try:
+        signature = inspect.signature(function)
+    except (TypeError, ValueError):
+        return True
+    return keyword in signature.parameters or any(
+        parameter.kind == inspect.Parameter.VAR_KEYWORD
+        for parameter in signature.parameters.values()
+    )
+
+
+def _record_job_usage_count(count: int, receipt_id: str, usage_session) -> None:
+    from apps.engine import auth
+
+    if usage_session is None:
+        if _accepts_keyword(record_ingested, "receipt_id"):
+            record_ingested(count, receipt_id=receipt_id)
+        else:
+            record_ingested(count)
+    elif _accepts_keyword(auth.record_usage, "receipt_id"):
+        auth.record_usage(count, import_session=usage_session, receipt_id=receipt_id)
+    else:
+        auth.record_usage(count, import_session=usage_session)
+
+
+def _pending_usage_job_ids() -> list[int]:
+    try:
+        from apps.engine.settings import load_settings
+
+        raw = load_settings().get(_USAGE_PENDING_JOBS)
+    except Exception:  # noqa: BLE001 - a broken settings read has no pending list
+        return []
+    if not isinstance(raw, list):
+        return []
+    return [value for value in raw if type(value) is int and value > 0]
+
+
+def _remember_pending_usage_job(job_id: int) -> None:
+    """Persist a job whose charge failed so startup reconciliation can retry."""
+    try:
+        from apps.engine.settings import mutate_settings
+
+        def add(current: dict) -> dict:
+            raw = current.get(_USAGE_PENDING_JOBS)
+            ids = [v for v in raw if type(v) is int] if isinstance(raw, list) else []
+            if job_id not in ids:
+                ids.append(job_id)
+            current[_USAGE_PENDING_JOBS] = ids[-2000:]
+            return current
+
+        mutate_settings(add)
+    except Exception as exc:  # noqa: BLE001 - the import itself still stands
+        _log.warning("Could not note an unrecorded usage charge (%s)", type(exc).__name__)
+
+
+def _forget_pending_usage_job(job_id: int) -> None:
+    try:
+        from apps.engine.settings import mutate_settings
+
+        def remove(current: dict) -> dict | None:
+            raw = current.get(_USAGE_PENDING_JOBS)
+            if not isinstance(raw, list):
+                return None
+            ids = [v for v in raw if type(v) is int and v != job_id]
+            if ids == raw:
+                return None
+            current[_USAGE_PENDING_JOBS] = ids
+            return current
+
+        mutate_settings(remove)
+    except Exception as exc:  # noqa: BLE001 - only housekeeping
+        _log.warning("Could not clear an unrecorded usage note (%s)", type(exc).__name__)
+
+
+def _charge_stored_rows(session, job_id: int, usage_session=None) -> int | None:
+    """Charge this job's copied, eligible, not-yet-charged files.
+
+    Returns the number charged, 0 when nothing was chargeable, or None when
+    recording failed (in which case the job id is kept in settings for a
+    durable retry). Marks the rows in the same step so a later resume or
+    reconciliation never charges them again.
+    """
+    rows = (
+        session.query(StoredFile)
+        .filter(
+            StoredFile.job_id == job_id,
+            StoredFile.storage_key != "",
+            StoredFile.usage_recorded_at.is_(None),
+        )
+        .order_by(StoredFile.id.asc())
+        .all()
+    )
+    eligible = [row for row in rows if _counts_toward_allowance(row)]
+    if not eligible:
+        return 0
+    count = len(eligible)
+    receipt_id = _job_usage_receipt_id(job_id)
+    try:
+        _record_job_usage_count(count, receipt_id, usage_session)
+    except Exception:  # noqa: BLE001 - the import stands; retry durably later
+        _log.warning("Usage for this import could not be recorded yet.")
+        _remember_pending_usage_job(job_id)
+        return None
+    now = utcnow()
+    for row in eligible:
+        row.usage_recorded_at = now
+    session.commit()
+    _forget_pending_usage_job(job_id)
+    return count
+
+
+def reconcile_unrecorded_usage() -> int:
+    """Retry charges whose recording failed before a job became terminal.
+
+    Only jobs explicitly noted as pending are retried, never old rows from a
+    previous version of the app (which never set ``usage_recorded_at``), so an
+    upgrade cannot charge the whole existing library a second time.
+    """
+    from apps.engine import auth
+
+    pending = _pending_usage_job_ids()
+    if not pending:
+        return 0
+    charged = 0
+    for job_id in pending:
+        if job_id in _RUNNING_JOBS:
+            continue
+        session = get_session()
+        try:
+            job = session.get(Job, job_id)
+            if job is None:
+                _forget_pending_usage_job(job_id)
+                continue
+            if job.status in _ACTIVE_JOB_STATUSES:
+                continue
+            if job.status == "failed" and job.error_message == INTERRUPTED_MESSAGE:
+                # The resume path will finalize classification and charge the
+                # eligible rows itself; retrying here could bill a file that
+                # turns out to be unreadable.
+                continue
+            result = _charge_stored_rows(session, job_id, auth.get_session())
+            if result is None:
+                continue
+            charged += result
+            if result == 0:
+                _forget_pending_usage_job(job_id)
+        except Exception as exc:  # noqa: BLE001 - one job must not stop others
+            try:
+                session.rollback()
+            except Exception:
+                pass
+            _log.warning("Could not retry usage for job %s (%s)", job_id, type(exc).__name__)
+        finally:
+            session.close()
+    return charged
+
+
 def _resume_job_claimed(job_id: int) -> dict:
     from apps.engine import auth
 
     session = get_session()
     usage_session = auth.get_session()
+    charge_blocked = False
     try:
         job = session.get(Job, job_id)
         if job is None:
@@ -1232,31 +1473,17 @@ def _resume_job_claimed(job_id: int) -> dict:
             row for row in stored_rows
             if row.usage_recorded_at is None and _counts_toward_allowance(row)
         ]
+        charge_blocked = False
         if uncharged:
-            count = len(uncharged)
-            receipt_id = str(
-                uuid.uuid5(uuid.NAMESPACE_URL, f"ca-unpacker-resume-job:{job_id}")
-            )
             try:
-                if usage_session is None:
-                    try:
-                        record_ingested(count, receipt_id=receipt_id)
-                    except TypeError:
-                        record_ingested(count)
-                else:
-                    try:
-                        auth.record_usage(
-                            count, import_session=usage_session, receipt_id=receipt_id
-                        )
-                    except TypeError:
-                        auth.record_usage(count, import_session=usage_session)
-            except Exception:  # noqa: BLE001 - same contract as the normal import
-                _log.warning("Usage for this resumed import could not be recorded yet.")
-            else:
-                now = utcnow()
-                for row in uncharged:
-                    row.usage_recorded_at = now
-                session.commit()
+                if not receipt_already_recorded(_job_usage_receipt_id(job_id)):
+                    assert_can_ingest(len(uncharged))
+            except ValueError:
+                # Do not silently charge past the allowance on a recovered
+                # batch; fail this recovery and leave the caller to report it.
+                charge_blocked = True
+                raise
+            _charge_stored_rows(session, job_id, usage_session)
 
         session.expire_all()
         job = session.get(Job, job_id)
@@ -1267,7 +1494,7 @@ def _resume_job_claimed(job_id: int) -> dict:
         try:
             pack_result = parse_period_banks(period_id, job_id)
         except JobCancelled:
-            finish_cancelled_job(job_id)
+            finish_cancelled_job(job_id, usage_session=usage_session)
             raise
         job = session.get(Job, job_id)
         if job is not None:
@@ -1285,13 +1512,15 @@ def _resume_job_claimed(job_id: int) -> dict:
             session.rollback()
         except Exception:
             pass
-        finish_cancelled_job(job_id)
+        finish_cancelled_job(job_id, usage_session=usage_session)
         raise
     except Exception as exc:
         try:
             session.rollback()
         except Exception:
             pass
+        if not charge_blocked:
+            _charge_stored_rows(session, job_id, usage_session)
         _mark_unfinished_files_failed(session, job_id)
         fail_job(job_id, _user_job_error(exc))
         _clear_resume_plan_for_job(job_id)
@@ -1302,10 +1531,13 @@ def _resume_job_claimed(job_id: int) -> dict:
 
 def resume_interrupted_job(job_id: int) -> bool:
     """Finish one interrupted import automatically if a durable plan exists."""
+    key = _parse_id(job_id)
+    if key is None:
+        return False
     with _JOB_ADMISSION:
         session = get_session()
         try:
-            job = session.get(Job, int(job_id))
+            job = session.get(Job, key)
             if (
                 job is None
                 or job.status != "failed"
@@ -1332,8 +1564,8 @@ def resume_interrupted_job(job_id: int) -> bool:
             session.commit()
         finally:
             session.close()
-        with _claim_job(int(job_id)):
-            _resume_job_claimed(int(job_id))
+        with _claim_job(key):
+            _resume_job_claimed(key)
         return True
 
 
@@ -1471,8 +1703,62 @@ def copy_verified(source: Path, dest: Path) -> tuple[str | None, str | None]:
 
 
 def ingest_paths(job_id: int, paths: list[str], *, zip_selections: dict | None = None) -> dict:
-    with _claim_job(job_id):
-        return _ingest_paths_claimed(job_id, paths, zip_selections)
+    key = _parse_id(job_id)
+    if key is None:
+        raise ValueError("Job was not found.")
+    with _claim_job(key):
+        return _ingest_paths_claimed(key, paths, zip_selections)
+
+
+def _discard_job_intake(session, job_id: int) -> None:
+    """Remove rows and managed copies created by a refused import."""
+    rows = session.query(StoredFile).filter(StoredFile.job_id == job_id).all()
+    for row in rows:
+        keys = [row.storage_key] if row.storage_key else []
+        if row.pending_copy_key:
+            keys.extend([row.pending_copy_key, row.pending_copy_key + ".incoming"])
+        for key in keys:
+            try:
+                resolve_storage_key(key).unlink(missing_ok=True)
+            except (OSError, ValueError):
+                continue
+        session.delete(row)
+    session.commit()
+
+
+def _archive_review_message(reports: list[dict]) -> str:
+    """One specific, truthful warning line for archives that need attention."""
+    parts: list[str] = []
+    for report in reports:
+        name = str(report.get("archive") or "archive")
+        error = str(report.get("error") or "").strip()
+        skipped = [str(item).strip() for item in (report.get("skipped") or []) if str(item).strip()]
+        if error:
+            if report.get("retained"):
+                parts.append(
+                    f"{name} could not be opened as an archive ({error}), so it was kept "
+                    "as an ordinary file for review"
+                )
+            elif skipped:
+                parts.append(f"{name} could not be opened ({error}); {'; '.join(skipped[:3])}")
+            else:
+                parts.append(f"{name} could not be opened ({error})")
+            continue
+        if skipped:
+            shown = "; ".join(skipped[:3])
+            if len(skipped) > 3:
+                shown += f"; and {len(skipped) - 3} more"
+            parts.append(f"{name}: {shown}")
+            continue
+        if not report.get("files"):
+            if report.get("empty_kind") == "folders":
+                parts.append(f"{name} contains only folders, so no files were imported")
+            else:
+                parts.append(f"{name} is empty, so no files were imported")
+    if not parts:
+        return ""
+    message = "Archive review: " + "; ".join(parts) + "."
+    return redact_known_passwords(message)[:500]
 
 
 def _ingest_paths_claimed(job_id: int, paths: list[str], zip_selections: dict | None = None) -> dict:
@@ -1483,6 +1769,8 @@ def _ingest_paths_claimed(job_id: int, paths: list[str], zip_selections: dict | 
     session = get_session()
     staging = ExitStack()
     copied_count = 0
+    quota_deferred = False
+    remaining_hint: int | None = None
     try:
         job = session.get(Job, job_id)
         if job is None:
@@ -1521,7 +1809,27 @@ def _ingest_paths_claimed(job_id: int, paths: list[str], zip_selections: dict | 
                 "This period would exceed 2,000 documents or 2 GiB. "
                 "Split the work into smaller periods. No files were imported."
             )
-        assert_can_ingest(accepted_count)
+        try:
+            assert_can_ingest(accepted_count)
+        except ValueError as exc:
+            # Only a plain quota refusal is re-checked after classification:
+            # junk/unreadable files are never charged, so a batch whose
+            # chargeable files fit must not be refused for including them.
+            # Sign-in, suspension, offline and other refusals still stop here
+            # before anything is copied.
+            if str(exc).strip() != _QUOTA_MESSAGE.strip():
+                raise
+            quota_deferred = True
+            try:
+                status = get_license_status()
+                raw_remaining = status.get("files_remaining")
+                remaining_hint = (
+                    max(0, int(raw_remaining))
+                    if raw_remaining is not None
+                    else accepted_count
+                )
+            except Exception:  # noqa: BLE001 - fall back to re-checking at the end
+                remaining_hint = accepted_count
         # Re-read the row: a cancel request committed after this job started
         # must not be overwritten by the routine queued→routing transition.
         session.expire(job)
@@ -1710,6 +2018,27 @@ def _ingest_paths_claimed(job_id: int, paths: list[str], zip_selections: dict | 
         session.refresh(job)
         if job.status == "cancel_requested":
             raise JobCancelled()
+        if quota_deferred:
+            try:
+                if copied_count == 0:
+                    # Keep conservative admission for a batch with no
+                    # chargeable files at all (the pinned unknown-only-at-cap
+                    # rule): the operator still sees the allowance message.
+                    raise ValueError(_QUOTA_MESSAGE)
+                assert_can_ingest(copied_count)
+            except ValueError:
+                # The chargeable files do not fit after all: remove every
+                # copy/row from this refused job so it stays "No files were
+                # imported" and nothing is charged.
+                _discard_job_intake(session, job_id)
+                session.expire(job)
+                session.refresh(job)
+                job.intake_accepted_count = 0
+                job.intake_duplicate_count = 0
+                job.intake_duplicate_names_json = "[]"
+                job.intake_skipped_names_json = "[]"
+                session.commit()
+                raise
         job.status = "parsing"
         session.commit()
         period_id = period.id
@@ -1722,18 +2051,18 @@ def _ingest_paths_claimed(job_id: int, paths: list[str], zip_selections: dict | 
             check_cancel()
             pack_result = None if reuse else parse_period_banks(period_id, job_id)
         except JobCancelled:
-            finish_cancelled_job(job_id)
+            finish_cancelled_job(job_id, usage_session=usage_session)
             raise
         job = session.get(Job, job_id)
         if job is not None:
+            # Record the charge before the terminal status becomes visible.
+            _charge_stored_rows(session, job_id, usage_session)
+            job = session.get(Job, job_id) or job
             job.status = _period_job_status(session, period_id)
             job.error_message = _job_error_message(pack_result, job.status)
-            archives_with_issues = [report for report in preflight.archives if report["error"] or report["skipped"]]
-            if archives_with_issues and not job.error_message:
-                names = ", ".join(report["archive"] for report in archives_with_issues[:3])
-                job.error_message = redact_known_passwords(
-                    f"Archive review: some files in {names} could not be imported."
-                )[:500]
+            review_message = _archive_review_message(preflight.archives)
+            if review_message and not job.error_message:
+                job.error_message = review_message
                 if job.status == "done":
                     job.status = "done_with_warnings"
             job.finished_at = utcnow()
@@ -1748,28 +2077,27 @@ def _ingest_paths_claimed(job_id: int, paths: list[str], zip_selections: dict | 
             session.rollback()
         except Exception:
             pass
-        finish_cancelled_job(job_id)
+        if quota_deferred and remaining_hint is not None and copied_count > remaining_hint:
+            # A deferred batch cancelled after copying more chargeable files
+            # than the allowance has left must not retain or charge them.
+            _discard_job_intake(session, job_id)
+            fail_job(job_id, _QUOTA_MESSAGE)
+            _clear_resume_plan_for_job(job_id)
+            raise ValueError(_QUOTA_MESSAGE) from None
+        finish_cancelled_job(job_id, usage_session=usage_session)
         raise
     except Exception as exc:
         try:
             session.rollback()
         except Exception:
             pass
+        _charge_stored_rows(session, job_id, usage_session)
         _mark_unfinished_files_failed(session, job_id)
         fail_job(job_id, _user_job_error(exc))
         _clear_resume_plan_for_job(job_id)
         raise
     finally:
         session.close()
-        if copied_count:
-            # Retained eligible files count even if later parsing is cancelled.
-            try:
-                if usage_session is None:
-                    record_ingested(copied_count)
-                else:
-                    auth.record_usage(copied_count, import_session=usage_session)
-            except Exception:  # noqa: BLE001 - the import stands
-                _log.warning("Usage for this import could not be recorded yet.")
         try:
             staging.close()
         except OSError:
@@ -1779,9 +2107,12 @@ def _ingest_paths_claimed(job_id: int, paths: list[str], zip_selections: dict | 
 def override_kind(file_id: int, kind: str) -> dict:
     if kind not in KINDS:
         raise ValueError("That is not a known file type.")
+    key = _parse_id(file_id)
+    if key is None:
+        raise ValueError("File was not found.")
     session = get_session()
     try:
-        row = session.get(StoredFile, file_id)
+        row = session.get(StoredFile, key)
         if row is None:
             raise ValueError("File was not found.")
         row.override_kind = None if kind == row.detected_kind else kind
@@ -1804,9 +2135,12 @@ def set_file_currency(file_id: int, code: str | None) -> dict:
     chosen = (code or "").strip().upper() or None
     if chosen is not None and not is_known(chosen):
         raise ValueError("That is not a known ISO currency code.")
+    key = _parse_id(file_id)
+    if key is None:
+        raise ValueError("File was not found.")
     session = get_session()
     try:
-        row = session.get(StoredFile, file_id)
+        row = session.get(StoredFile, key)
         if row is None:
             raise ValueError("File was not found.")
         detected_code = (getattr(row, "currency_code", None) or "").upper() or None
@@ -1830,10 +2164,16 @@ def set_file_currency(file_id: int, code: str | None) -> dict:
 
 
 def reparse_period(period_id: int, job_id: int | None = None) -> dict:
+    pid = _parse_id(period_id)
+    if pid is None:
+        raise ValueError("Period was not found.")
     if job_id is None:
-        job_id = start_job(period_id)["id"]
-    with _claim_job(job_id):
-        return _reparse_period_claimed(period_id, job_id)
+        job_id = start_job(pid)["id"]
+    key = _parse_id(job_id)
+    if key is None:
+        raise ValueError("Job was not found.")
+    with _claim_job(key):
+        return _reparse_period_claimed(pid, key)
 
 
 def _reparse_period_claimed(period_id: int, job_id: int) -> dict:
