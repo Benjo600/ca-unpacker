@@ -533,6 +533,116 @@ async function testFailedAcknowledgementKeepsConsentOpen() {
   assert.ok(overlays()[0].textContent.includes("Reconciliation export created"));
 }
 
+async function testEscapeDuringAcknowledgementDoesNotStrandConsent() {
+  const harness = buildHarness();
+  const win = harness.win;
+  let warningPending = true;
+  let exportCalls = 0;
+  let ackCalls = 0;
+  let resolveAck = null;
+  harness.api.export_recon_run = async () => {
+    exportCalls += 1;
+    if (warningPending) {
+      return { ok: false, export_warning_required: true, error: "Client packs saved outside the app library are not encrypted." };
+    }
+    return { ok: true, export: { xlsx: "C:\\out\\run.xlsx", pdf: "C:\\out\\run.pdf", folder: "C:\\out" } };
+  };
+  harness.api.acknowledge_export_warning = () => {
+    ackCalls += 1;
+    return new Promise((resolve) => {
+      resolveAck = () => {
+        warningPending = false;
+        resolve({ ok: true, required: false });
+      };
+    });
+  };
+  await waitForRun(win);
+  const pending = win.CAReconCentre.exportRun(1);
+  await flush();
+  let modal = overlays()[0];
+  assert.ok(modal.textContent.includes("Export outside the library"));
+  const accept = buttonByText(modal, "I understand — export");
+  const cancel = buttonByText(modal, "Cancel");
+  clickFocused(accept);
+  await flush();
+  assert.equal(ackCalls, 1);
+  assert.equal(exportCalls, 1);
+  assert.equal(accept.disabled, true, "consent button is busy while acknowledgement is pending");
+  assert.equal(cancel.disabled, true, "cancel is disabled while acknowledgement is pending");
+
+  // Esc, Cancel, the close button and the backdrop are all ignored while the
+  // acknowledgement is in flight, so the UI cannot claim cancellation.
+  doc.dispatchKey("Escape");
+  cancel.click();
+  const closeButton = all(modal, (el) => el.tagName === "BUTTON" && el.getAttribute("aria-label") === "Close")[0];
+  assert.ok(closeButton, "modal close button exists");
+  closeButton.click();
+  modal.dispatch("mousedown", { target: modal });
+  assert.equal(overlays().length, 1, "consent modal stays open while acknowledgement is pending");
+  assert.equal(doc.body.textContent.includes("Export cancelled. Nothing was written."), false);
+
+  // The late acknowledgement completes once; the export retries once and the
+  // success dialog appears instead of a false cancellation.
+  resolveAck();
+  await pending;
+  await flush();
+  assert.equal(ackCalls, 1, "acknowledgement is saved once");
+  assert.equal(exportCalls, 2, "export retries after acceptance");
+  modal = overlays()[0];
+  assert.ok(modal && modal.textContent.includes("Reconciliation export created"));
+  assert.equal(doc.body.textContent.includes("Export cancelled. Nothing was written."), false);
+  clickFocused(buttonByText(overlays()[0], "Close"));
+  await flush();
+  assert.equal(overlays().length, 0);
+  assert.equal(doc.body.classList.contains("rc-modal-open"), false);
+}
+
+async function testFailedAcknowledgementAfterEscapeAttemptCanCancel() {
+  const harness = buildHarness();
+  const win = harness.win;
+  let warningPending = true;
+  let exportCalls = 0;
+  let ackCalls = 0;
+  let failAck = null;
+  harness.api.export_recon_run = async () => {
+    exportCalls += 1;
+    if (warningPending) {
+      return { ok: false, export_warning_required: true, error: "Client packs saved outside the app library are not encrypted." };
+    }
+    return { ok: true, export: { xlsx: "C:\\out\\run.xlsx", pdf: "C:\\out\\run.pdf", folder: "C:\\out" } };
+  };
+  harness.api.acknowledge_export_warning = () => {
+    ackCalls += 1;
+    return new Promise((resolve) => {
+      failAck = () => resolve({ ok: false, error: "Could not save the export notice acknowledgement." });
+    });
+  };
+  await waitForRun(win);
+  const pending = win.CAReconCentre.exportRun(1);
+  await flush();
+  const modal = overlays()[0];
+  clickFocused(buttonByText(modal, "I understand — export"));
+  await flush();
+  doc.dispatchKey("Escape");
+  assert.equal(overlays().length, 1, "Esc ignored while acknowledgement pending");
+  failAck();
+  await flush();
+  assert.equal(ackCalls, 1);
+  assert.equal(exportCalls, 1, "nothing retried after failed acknowledgement");
+  assert.equal(overlays().length, 1, "dialog stays open with the error");
+  assert.match(modal.textContent, /Could not save the export notice acknowledgement/);
+  const accept = buttonByText(modal, "I understand — export");
+  const cancel = buttonByText(modal, "Cancel");
+  assert.equal(accept.disabled, false, "consent button is usable again");
+  assert.equal(cancel.disabled, false, "cancel is usable again after failure");
+  clickFocused(cancel);
+  await pending;
+  await flush();
+  assert.equal(overlays().length, 0, "cancel closes once no acknowledgement is in flight");
+  assert.ok(doc.body.textContent.includes("Export cancelled. Nothing was written."));
+  assert.equal(warningPending, true, "failed acknowledgement did not stick");
+}
+
 async function testWorkbenchTableSemantics() {
   const { win } = buildHarness();
   await waitForRun(win);
@@ -556,6 +666,8 @@ async function run() {
   await testManualMatchCancelAlsoLeavesNoStaleDrawer();
   await testExportWarningConsentFlow();
   await testFailedAcknowledgementKeepsConsentOpen();
+  await testEscapeDuringAcknowledgementDoesNotStrandConsent();
+  await testFailedAcknowledgementAfterEscapeAttemptCanCancel();
   await testWorkbenchTableSemantics();
   console.log("recon-centre layers, drawer refresh, export consent and table semantics passed");
 }
