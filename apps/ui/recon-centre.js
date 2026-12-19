@@ -411,6 +411,10 @@
 
     function close() {
       if (closed) return;
+      // A modal whose action is in flight can refuse dismissal (Esc, backdrop,
+      // close button, Cancel) until that action settles, so a late completion
+      // can never contradict a cancellation the person was shown.
+      if (typeof config.canClose === "function" && !config.canClose()) return;
       closed = true;
       const index = modalLayers.indexOf(layer);
       if (index !== -1) modalLayers.splice(index, 1);
@@ -3113,6 +3117,7 @@
     // let the caller retry only after the person agrees.
     return new Promise((resolve) => {
       let settled = false;
+      let acknowledging = false;
       const finish = (value) => {
         if (settled) return;
         settled = true;
@@ -3121,19 +3126,30 @@
       const modal = createModal({
         title: "Export outside the library",
         subtitle: "Client packs are not encrypted once they leave the app’s private library.",
+        // While the one-time acknowledgement is being saved, Esc, backdrop,
+        // close and Cancel are ignored. Otherwise a late success could persist
+        // the sharing notice after the UI already said the export was cancelled.
+        canClose: () => !acknowledging,
         onClose: () => finish(false),
       });
       const error = node("p", { class: "error", hidden: true });
+      const cancel = modalButton("Cancel", "ui-btn-secondary", () => modal.close());
       const accept = modalButton("I understand — export", "ui-btn-primary", async () => {
+        if (acknowledging || settled) return;
+        acknowledging = true;
         accept.disabled = true;
+        cancel.disabled = true;
         error.hidden = true;
         const result = await call("acknowledge_export_warning");
         if (!result || !result.ok) {
+          acknowledging = false;
           accept.disabled = false;
+          cancel.disabled = false;
           error.hidden = false;
           error.textContent = (result && result.error) || "Could not save the export notice acknowledgement.";
           return;
         }
+        acknowledging = false;
         finish(true);
         modal.close();
       });
@@ -3148,10 +3164,7 @@
         node("p", { class: "rc-subtle", text: "This is asked once on this PC. After you accept, exports can be saved to this folder without asking again." }),
         error
       );
-      modal.footer.append(
-        modalButton("Cancel", "ui-btn-secondary", () => modal.close()),
-        accept
-      );
+      modal.footer.append(cancel, accept);
       accept.focus();
     });
   }
