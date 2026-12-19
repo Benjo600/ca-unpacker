@@ -7,6 +7,7 @@ decides whether it is income, a loan, a capital purchase or something else.
 
 from __future__ import annotations
 
+import json
 import re
 from typing import Any, Callable, Mapping, Sequence
 
@@ -560,7 +561,8 @@ def _capital_flags(
     payments: Sequence[Mapping],
 ) -> list[dict]:
     candidates: list[Mapping] = []
-    for row in list(purchase_rows) + list(line_item_rows):
+    usable_line_rows = [row for row in line_item_rows if not _untrusted_line(row)]
+    for row in list(purchase_rows) + usable_line_rows:
         text = _row_text(row)
         amount = _amount(row.get("amount"))
         if amount is None:
@@ -657,6 +659,28 @@ def _line_amount(row: Mapping) -> float | None:
     return None
 
 
+def _row_flags(row: Mapping) -> set[str]:
+    raw = row.get("flags") or row.get("validation_flags") or ()
+    if isinstance(raw, str):
+        text = raw.strip()
+        if not text:
+            return set()
+        try:
+            parsed = json.loads(text)
+        except (ValueError, TypeError):
+            parsed = text.split(",")
+        raw = parsed if isinstance(parsed, (list, tuple, set)) else [parsed]
+    return {str(flag).strip() for flag in raw if str(flag).strip()}
+
+
+def _untrusted_line(row: Mapping) -> bool:
+    """A row whose parser withheld its numeric cells must not feed totals."""
+    flags = _row_flags(row)
+    if "item_values_withheld" in flags:
+        return True
+    return "item_layout_uncertain" in flags and _line_amount(row) is None
+
+
 def _head_keywords(head: str) -> tuple[str, ...]:
     words = re.findall(r"[a-z]{3,}", head.lower())
     expanded: list[str] = []
@@ -679,6 +703,7 @@ def _expense_heads(
 ) -> tuple[list[dict], dict]:
     heads = (profile.get("rules") or {}).get("expense_heads") or []
     rows = list(line_item_rows) or list(purchase_rows)
+    rows = [row for row in rows if not _untrusted_line(row)]
     used: set[int] = set()
     mapped: list[dict] = []
     for head in heads:

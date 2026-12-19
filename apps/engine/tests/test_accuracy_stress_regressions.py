@@ -17,6 +17,7 @@ if str(ROOT) not in sys.path:
 FIXTURES = Path(__file__).resolve().parent / "fixtures" / "stress2_accuracy"
 BIG = FIXTURES / "Tax_Invoice_Big_30_lines.pdf"
 HIGH = FIXTURES / "Tax_Invoice_HighValue_lakh.pdf"
+VAR_E = FIXTURES / "VarE_GarbageHsnRow.pdf"
 TALLY_BUSY = FIXTURES / "Tally_Daybook_busy.xml"
 TALLY_XML = FIXTURES / "Tally_Daybook.xml"
 ZOHO_40 = FIXTURES / "Zoho_Books_40rows.csv"
@@ -172,6 +173,62 @@ class AccuracyStressRegressionTests(unittest.TestCase):
         self.assertNotIn("enterprise", detail)
         self.assertNotIn("retainer", detail)
         self.assertEqual(identity["observed"]["name_count"], 2)
+
+    def test_f1_malformed_hsn_row_withholds_numbers_and_treatment_ignores_it(self) -> None:
+        pack = self._import([VAR_E, HIGH], profile=LAWYER_PROFILE)
+        outputs = {item["key"]: item for item in pack["outputs"]}
+        lines = _sheet_rows(outputs["purchase"]["path"], "Line items")
+        garbage = next(row for row in lines if row["Invoice no"] == "GARBAGE/26-27/0005")
+        self.assertEqual(garbage["Description"], "Mystery")
+        for column in (
+            "Qty",
+            "Rate",
+            "Gross",
+            "Discount",
+            "Taxable",
+            "CGST",
+            "SGST",
+            "IGST",
+            "Tax",
+            "Tax rate %",
+            "Amount",
+        ):
+            self.assertIsNone(garbage[column], column)
+        flags = str(garbage["Flags"] or "")
+        self.assertIn("item_layout_uncertain", flags)
+        self.assertIn("item_values_withheld", flags)
+
+        treatment = pack["treatment"]
+        self.assertEqual(treatment["unmapped"]["count"], 1)
+        self.assertAlmostEqual(treatment["unmapped"]["amount"], 2950000.0, places=2)
+        samples = treatment["unmapped"]["samples"]
+        self.assertTrue(samples)
+        self.assertTrue(all("Mystery" not in str(sample) for sample in samples))
+        for head in treatment["expense_heads"]:
+            self.assertNotIn("Mystery", str(head))
+
+    def test_treatment_expense_heads_skip_withheld_rows_but_keep_usable_uncertain(self) -> None:
+        from apps.engine.treatment import evaluate_treatment
+        from apps.engine.tests.test_treatment import make_profile
+
+        rows = [
+            {"description": "Recovered uncertain item", "amount": 1000.0, "flags": ["item_layout_uncertain"]},
+            {
+                "description": "Unusable forged row",
+                "amount": None,
+                "taxable": None,
+                "flags": ["item_layout_uncertain", "item_values_withheld"],
+            },
+            {"description": "Ordinary item", "amount": 2000.0, "flags": []},
+        ]
+        treatment = evaluate_treatment(profile=make_profile(), line_item_rows=rows)
+        self.assertEqual(treatment["expense_heads"], [])
+        self.assertEqual(treatment["unmapped"]["count"], 2)
+        self.assertAlmostEqual(treatment["unmapped"]["amount"], 3000.0, places=2)
+        narrations = " ".join(str(sample["narration"]) for sample in treatment["unmapped"]["samples"])
+        self.assertIn("recovered uncertain item", narrations.lower())
+        self.assertIn("ordinary item", narrations.lower())
+        self.assertNotIn("unusable forged row", narrations.lower())
 
     def test_f4_zoho_book_rows_carry_source_identity_and_amounts(self) -> None:
         pack = self._import([ZOHO_40, ZOHO_1, TALLY_XML], period_name="Aug 2026")
