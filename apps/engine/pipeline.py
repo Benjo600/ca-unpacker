@@ -437,6 +437,7 @@ def _parse_period_locked(period_id: int, job_id: int | None = None) -> dict | No
                 raise JobCancelled()
 
         bank_files: list[dict] = []
+        seen_bank_pdfs: dict[str, StoredFile] = {}
         purchase_rows: list[dict] = []
         line_item_rows: list[dict] = []
         sales_rows: list[dict] = []
@@ -584,6 +585,22 @@ def _parse_period_locked(period_id: int, job_id: int | None = None) -> dict | No
                 session.commit()
                 continue
             if kind == "bank":
+                fingerprint = extra.get("pdf_document_digest")
+                if stored.parse_reason_code == "repeat_bank_pdf":
+                    stored.classify_reason = ""
+                if rows and fingerprint:
+                    previous = seen_bank_pdfs.setdefault(fingerprint, stored)
+                    if previous.id != stored.id:
+                        message = (
+                            f"Repeat bank PDF: same statement content as {previous.original_name}. "
+                            "The original was kept for review; these transactions were not exported."
+                        )
+                        stored.classify_reason = message
+                        persist_file_outcome(
+                            stored, FileOutcomeResult(FileOutcome.NEEDS_REVIEW, "repeat_bank_pdf", message)
+                        )
+                        session.commit()
+                        continue
                 detected = extra.get("currency") or {}
                 _persist_currency(stored, detected)
                 detected_code = (detected.get("currency_code") or "").upper() or None
@@ -1729,6 +1746,33 @@ def get_source_crop(file_id: int, page: int, bbox: str | None) -> dict:
     return {"ok": True, "data_url": "data:image/png;base64," + base64.b64encode(raw).decode("ascii")}
 
 
+def _bank_pdf_document_digest(path: Path) -> str | None:
+    """Match the complete PDF document, not its extracted rows or a masked account.
+
+    Run inside the parser worker. Normalize only document-info metadata and the
+    trailer ID; page content, account headers and all other PDF objects remain
+    in the comparison. An unfamiliar, protected or large file is not guessed.
+    """
+    if path.suffix.lower() != ".pdf":
+        return None
+    try:
+        import pymupdf
+
+        if path.stat().st_size > 16 * 1024 * 1024:
+            return None
+        with pymupdf.open(path) as document:
+            if not document.is_pdf or document.needs_pass or not document.page_count:
+                return None
+            if document.is_repaired or document.xref_length() > 50_000:
+                return None
+            document.set_metadata({})
+            document.xref_set_key(-1, "ID", "null")
+            normalized = document.tobytes(garbage=2, no_new_id=True)
+        return hashlib.sha256(normalized).hexdigest()
+    except (OSError, RuntimeError, ValueError):
+        return None
+
+
 def _dispatch(path: Path, kind: str, filename: str, client_id: int | None = None) -> tuple[list[dict], dict]:
     # The invoice parser reaches the OCR stack, which imports numpy and Pillow.
     # It is imported here so neither is loaded until an invoice is actually read.
@@ -1783,6 +1827,7 @@ def _dispatch(path: Path, kind: str, filename: str, client_id: int | None = None
         }
         return parsed["rows"], {
             "check": check,
+            "pdf_document_digest": _bank_pdf_document_digest(path) if parsed["rows"] else None,
             "meta": meta,
             "currency": parsed.get("currency") or {},
             "error": parsed.get("error"),
