@@ -189,6 +189,19 @@ def _row_amount(row: dict) -> float:
     return 0.0
 
 
+def _money_value(totals: dict, key: str):
+    """A real figure when recorded; explicit null is not printed as zero."""
+    if not totals or key not in totals:
+        return 0.0
+    value = totals.get(key)
+    if value is None:
+        return "Not available"
+    try:
+        return float(value) + 0.0
+    except (TypeError, ValueError):
+        return "Not available"
+
+
 def _tolerance_text(recon: dict) -> str:
     tol = (recon or {}).get("tolerances") or {}
     days = int(tol.get("days") or 0)
@@ -316,7 +329,7 @@ def write_audit_summary(
             (
                 "Money at stake",
                 [
-                    (label, float(totals.get(key) or 0) + 0.0)
+                    (label, _money_value(totals, key))
                     for label, key in MONEY_ORDER
                 ],
             ),

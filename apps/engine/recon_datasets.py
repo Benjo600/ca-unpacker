@@ -13,6 +13,8 @@ import re
 from datetime import date, datetime, timezone
 from typing import Iterable, Mapping
 
+from apps.engine.timestamps import iso_local
+
 from sqlalchemy import func
 
 from apps.engine.row_approvals import decisions_for, exportable_bank_row, is_inferred, row_key
@@ -432,7 +434,7 @@ def _period_summary(period: Period, client: Client, file_count: int, datasets: M
         "id": period.id,
         "label": period.label,
         "file_count": file_count,
-        "created_at": period.created_at.isoformat() if period.created_at else None,
+        "created_at": iso_local(period.created_at) if period.created_at else None,
         "datasets": {key: len(value or []) for key, value in datasets.items() if key != "all_books"},
         "workflows": availability,
         "has_comparison": any(item["available"] for item in availability),
@@ -472,7 +474,7 @@ def reconciliation_workspace() -> dict:
         "periods": periods,
         "workflows": [_public_workflow(workflow) for workflow in WORKFLOWS],
         "selected_period_id": selected,
-        "generated_at": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
+        "generated_at": iso_local(datetime.now(timezone.utc)),
     }
 
 

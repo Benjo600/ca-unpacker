@@ -9,6 +9,7 @@ from decimal import Decimal, InvalidOperation
 
 from apps.engine.recon_parsing import (
     DATE_FORMATS as _DATE_FMTS,
+    normalize_currency_value,
     parse_date_value,
     parse_money_value,
 )
@@ -1240,7 +1241,7 @@ def _value_record(row: dict, index: int) -> _ValueRecord:
         taxable=_row_money(row, "taxable_value", "taxable"),
         tax=_tax_total(row),
         source=_first_text(row, "source"),
-        currency=_first_text(row, "currency_code", "currency"),
+        currency=normalize_currency_value(_first_text(row, "currency_code", "currency")),
     )
 
 
@@ -1275,7 +1276,7 @@ def _bank_record(row: dict, index: int) -> _BankRecord:
         amount=amount,
         direction=direction,
         source=_first_text(row, "source"),
-        currency=_first_text(row, "currency_code", "currency"),
+        currency=normalize_currency_value(_first_text(row, "currency_code", "currency")),
     )
 
 

@@ -13,6 +13,7 @@ from apps.engine.recon import (
     compare_records,
     money,
 )
+from apps.engine.timestamps import iso_local
 
 WORKFLOWS: tuple[dict, ...] = (
     {
@@ -213,7 +214,7 @@ def _period_summary(period: Period, client: Client, file_count: int, datasets: d
         "client_id": client.id,
         "client_name": client.name,
         "file_count": file_count,
-        "created_at": period.created_at.isoformat() if period.created_at else None,
+        "created_at": iso_local(period.created_at) if period.created_at else None,
         "datasets": {
             key: len(rows or []) for key, rows in datasets.items()
         },
@@ -378,7 +379,7 @@ def run_reconciliation(period_id: int, workflow_id: str) -> dict:
         "available": True,
         "workflow": public_workflow,
         "period": period_payload,
-        "generated_at": datetime.now(timezone.utc).isoformat(),
+        "generated_at": iso_local(datetime.now(timezone.utc)),
         "datasets": {
             "left": {
                 "label": workflow["left_label"],

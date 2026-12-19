@@ -45,12 +45,15 @@ from apps.engine.recon_engine import (
     DEFAULT_RULES,
     ENGINE_VERSION,
     EXCEPTION_LABELS,
+    RELEASED_MATCH_REASON,
     STATUS_LABELS,
     compare_pair,
     match_dataset,
     normalise_rules,
+    public_reason_code,
     rule_summary,
 )
+from apps.engine.timestamps import iso_local
 
 RESOLVED_EXCEPTION_STATUSES = {
     "resolved",
@@ -91,6 +94,11 @@ class ReconciliationCancelled(Exception):
 
 def _now() -> datetime:
     return datetime.now(timezone.utc)
+
+
+def _local_iso(value: datetime | None) -> str | None:
+    """Presentation helper: DB keeps UTC, API reports local time with offset."""
+    return iso_local(value) if value is not None else None
 
 
 def _json_load(text: str | None, fallback):
@@ -139,7 +147,7 @@ def _decode(row: ReconMatch) -> dict:
         "match_type": row.match_type,
         "confidence": row.confidence,
         "requires_review": bool(row.requires_review),
-        "reason_code": row.reason_code,
+        "reason_code": public_reason_code(row.reason_code),
         "explanation": row.explanation,
         "matched_fields": _json_load(row.matched_fields_json, []),
         "differences": _json_load(row.differences_json, {}),
@@ -156,10 +164,10 @@ def _decode(row: ReconMatch) -> dict:
         "difference_amount": row.difference_amount,
         "currency": row.currency or "",
         "decided_by": row.decided_by,
-        "decided_at": row.decided_at.isoformat() if row.decided_at else None,
+        "decided_at": _local_iso(row.decided_at),
         "decision_reason": row.decision_reason,
         "is_superseded": bool(row.is_superseded),
-        "created_at": row.created_at.isoformat() if row.created_at else None,
+        "created_at": _local_iso(row.created_at),
     }
 
 
@@ -189,9 +197,9 @@ def _decode_run(row: ReconRun) -> dict:
         "error_message": row.error_message or "",
         "parent_run_id": row.parent_run_id,
         "input_hash": row.input_hash or "",
-        "started_at": row.started_at.isoformat() if row.started_at else None,
-        "completed_at": row.completed_at.isoformat() if row.completed_at else None,
-        "created_at": row.created_at.isoformat() if row.created_at else None,
+        "started_at": _local_iso(row.started_at),
+        "completed_at": _local_iso(row.completed_at),
+        "created_at": _local_iso(row.created_at),
     }
 
 
@@ -215,9 +223,9 @@ def _decode_exception(row: ReconException) -> dict:
         "evidence": _json_load(row.evidence_json, []),
         "previous_status": row.previous_status or "",
         "source_refs": _json_load(row.source_refs_json, []),
-        "created_at": row.created_at.isoformat() if row.created_at else None,
-        "updated_at": row.updated_at.isoformat() if row.updated_at else None,
-        "resolved_at": row.resolved_at.isoformat() if row.resolved_at else None,
+        "created_at": _local_iso(row.created_at),
+        "updated_at": _local_iso(row.updated_at),
+        "resolved_at": _local_iso(row.resolved_at),
     }
 
 
@@ -234,7 +242,7 @@ def _decode_audit(row: ReconAuditEvent) -> dict:
         "reason": row.reason or "",
         "record_refs": _json_load(row.record_refs_json, []),
         "evidence_refs": _json_load(row.evidence_refs_json, []),
-        "created_at": row.created_at.isoformat() if row.created_at else None,
+        "created_at": _local_iso(row.created_at),
     }
 
 
@@ -428,7 +436,7 @@ def _decode_ruleset(row: ReconRuleSet) -> dict:
         "config_json": _json_load(row.config_json, {}),
         "notes": row.notes or "",
         "created_by": row.created_by or "",
-        "created_at": row.created_at.isoformat() if row.created_at else None,
+        "created_at": _local_iso(row.created_at),
     }
 
 
@@ -1260,6 +1268,89 @@ def _create_exception(
     return exception
 
 
+def _match_exposure(match: ReconMatch) -> float:
+    """Money exposed by one unresolved match row, counted once.
+
+    Mirrors the engine's unresolved convention: the left/source value when
+    present, otherwise the right/destination value.  Never adds both sides of
+    one matched pair.
+    """
+    left = abs(_as_float(match.left_amount) or 0.0)
+    right = abs(_as_float(match.right_amount) or 0.0)
+    return left if left else right
+
+
+def _unresolved_exposure(session, run_id: int) -> float:
+    """Total value of unresolved exposures in a run, each exposure once.
+
+    A single record can carry several open exception categories (for example
+    unmatched_transaction + timing_difference); those describe one exposure
+    and must not multiply the amount.  Rejecting or unmatching a paired match
+    releases both sides into separate rows; they came from one original pair
+    and are counted as one exposure (the left/source value when present).
+    """
+    open_exceptions = (
+        session.query(ReconException)
+        .filter(
+            ReconException.run_id == run_id,
+            ReconException.status.notin_(list(RESOLVED_EXCEPTION_STATUSES)),
+        )
+        .all()
+    )
+    if not open_exceptions:
+        return 0.0
+    matches = (
+        session.query(ReconMatch)
+        .filter(ReconMatch.run_id == run_id, ReconMatch.is_superseded == 0)
+        .all()
+    )
+    by_id = {match.id: match for match in matches}
+    open_match_ids = {
+        exception.match_id
+        for exception in open_exceptions
+        if exception.match_id in by_id
+    }
+    grouped: dict[Any, list[ReconMatch]] = {}
+    for match in matches:
+        if match.id not in open_match_ids:
+            continue
+        code = str(match.reason_code or "")
+        if code == RELEASED_MATCH_REASON or code.startswith(f"{RELEASED_MATCH_REASON}:"):
+            if ":" in code:
+                key: Any = ("released", code.split(":", 1)[1])
+            else:
+                # Older persisted runs had no parent marker; released rows
+                # from one original match shared its ordinal.
+                key = ("released-legacy", int(match.ordinal or 0))
+        else:
+            key = ("match", match.id)
+        grouped.setdefault(key, []).append(match)
+    total = 0.0
+    for key, group in grouped.items():
+        if key[0] in {"released", "released-legacy"}:
+            left = sum(abs(_as_float(item.left_amount) or 0.0) for item in group)
+            right = sum(abs(_as_float(item.right_amount) or 0.0) for item in group)
+            total += left if left else right
+        else:
+            total += _match_exposure(group[0])
+    # An exception with no live match row (legacy/orphaned) still counts once
+    # per logical match, not once per category row.
+    orphans: dict[Any, set[int]] = {}
+    for exception in open_exceptions:
+        if exception.match_id in by_id:
+            continue
+        key = exception.match_id if exception.match_id is not None else ("exception", exception.id)
+        orphans.setdefault(key, set()).add(exception.id)
+    if orphans:
+        by_exception = {exception.id: exception for exception in open_exceptions}
+        for ids in orphans.values():
+            total += max(
+                (abs(_as_float(by_exception[identifier].amount) or 0.0) for identifier in ids),
+                default=0.0,
+            )
+    return round(total, 2)
+
+
 def _refresh_run_summary(session, run: ReconRun) -> dict:
     matches = (
         session.query(ReconMatch)
@@ -1315,7 +1406,7 @@ def _refresh_run_summary(session, run: ReconRun) -> dict:
     open_exceptions = [
         exception for exception in exceptions if exception.status not in RESOLVED_EXCEPTION_STATUSES
     ]
-    unresolved_value = sum(abs(float(exception.amount or 0)) for exception in open_exceptions)
+    unresolved_value = _unresolved_exposure(session, run.id)
     amount_discrepancies = sum(
         1
         for exception in exceptions
@@ -1526,15 +1617,15 @@ def control_centre(filters: Mapping[str, Any] | None = None) -> dict:
             .all()
         )
         open_count = int(open_exceptions_query.count())
-        unresolved_value = float(
-            session.query(func.coalesce(func.sum(func.abs(ReconException.amount)), 0.0))
-            .filter(
-                ReconException.run_id.in_(scope_run_ids or [-1]),
-                ReconException.status.notin_(list(RESOLVED_EXCEPTION_STATUSES)),
-            )
-            .scalar()
-            or 0
-        )
+        unresolved_value = 0.0
+        unresolved_mixed = False
+        for scope_run in scope_runs:
+            scope_totals = _json_load(scope_run.totals_json, {})
+            if scope_totals.get("mixed_currencies"):
+                unresolved_mixed = True
+                continue
+            unresolved_value += _unresolved_exposure(session, scope_run.id)
+        unresolved_value = round(unresolved_value, 2)
         category_rows = (
             session.query(ReconException.category, func.count(ReconException.id))
             .filter(
@@ -1634,7 +1725,7 @@ def control_centre(filters: Mapping[str, Any] | None = None) -> dict:
                 payload["period_label"] = run.period_label
             exceptions_payload.append(payload)
         return {
-            "generated_at": _now().isoformat(),
+            "generated_at": iso_local(),
             "metrics": {
                 "total_runs": total_runs,
                 "records_processed": records_processed,
@@ -1650,7 +1741,7 @@ def control_centre(filters: Mapping[str, Any] | None = None) -> dict:
                 "credit_total": None if len(currencies) > 1 else credit_total,
                 "undirected_total": None if len(currencies) > 1 else undirected_total,
                 "records_amount_total": None if len(currencies) > 1 else records_amount_total,
-                "unresolved_exception_value": None if len(currencies) > 1 else unresolved_value,
+                "unresolved_exception_value": None if len(currencies) > 1 or unresolved_mixed else unresolved_value,
                 "open_exceptions": open_count,
                 "completion_counts": completion_counts,
             },
@@ -1928,7 +2019,7 @@ def get_match_detail(match_id: int) -> dict:
                         "reason_code": other.reason_code,
                         "explanation": other.explanation,
                         "decided_by": other.decided_by or "",
-                        "decided_at": other.decided_at.isoformat() if other.decided_at else None,
+                        "decided_at": _local_iso(other.decided_at),
                         "decision_reason": other.decision_reason or "",
                         "is_superseded": bool(other.is_superseded),
                     }
@@ -2096,7 +2187,7 @@ def _release_match(
                 match_type="none",
                 confidence=0,
                 requires_review=1,
-                reason_code="released_from_rejected_match",
+                reason_code=f"{RELEASED_MATCH_REASON}:{match.id}",
                 explanation=f"Released after {action.replace('_', ' ')}: {reason}",
                 matched_fields_json="[]",
                 differences_json=_json_dump(
@@ -2855,6 +2946,167 @@ def review_workload() -> dict:
                 {"name": name or "Unassigned", "count": int(count)}
                 for name, count in rows
             ]
+        }
+    finally:
+        session.close()
+
+
+# ---------------------------------------------------------------------------
+# Reconciliation Centre -> legacy monthly pack reconciliation block
+# ---------------------------------------------------------------------------
+
+
+def _legacy_status_for_match(match: ReconMatch) -> str:
+    status = str(match.status or "").lower()
+    if status in {"matched", "manual", "timing_difference", "approved_adjustment"}:
+        return "matched"
+    if status == "duplicate":
+        return "duplicate"
+    if status == "reversal_candidate":
+        return "credit_note"
+    left = _json_load(match.left_records_json, [])
+    right = _json_load(match.right_records_json, [])
+    code = public_reason_code(match.reason_code)
+    if status in UNMATCHED_STATUSES or status == "rejected":
+        if left and right:
+            return "amount_mismatch" if code in {"amount_mismatch", "total_differs"} else "likely"
+        return "portal_only" if left else "books_only"
+    if match.match_type in {"one_to_many", "many_to_one", "partial"}:
+        return "split_merged"
+    if code in {"amount_mismatch", "total_differs"} or match.classification == "partial":
+        return "amount_mismatch"
+    if code in {"tax_difference", "tax_differs"}:
+        return "tax_mismatch"
+    if code == "duplicate_reference":
+        return "duplicate"
+    if code == "possible_reversal":
+        return "credit_note"
+    if left and right:
+        return "likely"
+    return "portal_only" if left else "books_only"
+
+
+def _record_tax_field(record: Mapping[str, Any], key: str) -> Any:
+    return _as_float(record.get(key))
+
+
+def latest_pack_recon(period_id: int) -> dict | None:
+    """Present the latest completed Recon Centre run as a monthly pack block.
+
+    The legacy monthly pack (pack_summary.json -> ``recon``) was written from
+    the older ``run_reconciliation`` store, so its rows and decisions stayed
+    disconnected from Recon Centre decisions.  This adapter returns the same
+    shape read by the pack UI and the Exceptions_Only / Summary exporters,
+    derived from the latest completed run and its current decisions.  Returns
+    ``None`` when the period has no completed Recon Centre run, in which case
+    callers should keep the existing legacy pack block.
+    """
+    from apps.engine import decisions as legacy_decisions
+    from apps.engine.recon import COUNT_KEYS as LEGACY_COUNT_KEYS, _totals as legacy_totals
+
+    session = get_session()
+    try:
+        run = (
+            session.query(ReconRun)
+            .filter(
+                ReconRun.period_id == int(period_id),
+                ReconRun.status == "completed",
+                _live_run(),
+            )
+            .order_by(ReconRun.created_at.desc(), ReconRun.id.desc())
+            .first()
+        )
+        if run is None:
+            return None
+        matches = (
+            session.query(ReconMatch)
+            .filter(ReconMatch.run_id == run.id, ReconMatch.is_superseded == 0)
+            .order_by(ReconMatch.ordinal.asc(), ReconMatch.id.asc())
+            .all()
+        )
+        rows: list[dict] = []
+        counts = {key: 0 for key in LEGACY_COUNT_KEYS}
+        for match in matches:
+            left = _json_load(match.left_records_json, [])
+            right = _json_load(match.right_records_json, [])
+            left_first = left[0] if left else {}
+            right_first = right[0] if right else {}
+            status = _legacy_status_for_match(match)
+            counts[status] = counts.get(status, 0) + 1
+            left_amount = _as_float(match.left_amount) if left else None
+            right_amount = _as_float(match.right_amount) if right else None
+            difference = None
+            if left_amount is not None and right_amount is not None:
+                difference = round(left_amount - right_amount, 2)
+            elif match.difference_amount is not None:
+                difference = _as_float(match.difference_amount)
+            accepted = bool(match.decided_by) and (
+                match.status in MATCHED_STATUSES or match.status == "accepted"
+            )
+            decision = "accepted" if accepted else ""
+            reason_text = match.decision_reason or ""
+            row = {
+                "status": status,
+                "reason": match.explanation or "",
+                "decision": decision,
+                "decision_label": legacy_decisions.decision_label(decision),
+                "decision_reason_code": "",
+                "decision_reason": reason_text if accepted else "",
+                "decision_note": "",
+                "decision_by": (match.decided_by or "") if accepted else "",
+                "decision_at": (_local_iso(match.decided_at) or "") if accepted else "",
+                "needs_decision": legacy_decisions.needs_decision({"status": status}),
+                "is_new": False,
+                "gstin": str(left_first.get("gstin") or right_first.get("gstin") or ""),
+                "party": str(left_first.get("party") or right_first.get("party") or ""),
+                "invoice_2b": str(left_first.get("reference") or ""),
+                "invoice_books": str(right_first.get("reference") or ""),
+                "date_2b": str(left_first.get("date") or ""),
+                "date_books": str(right_first.get("date") or ""),
+                "amount_2b": round(left_amount, 2) if left_amount is not None else None,
+                "amount_books": round(right_amount, 2) if right_amount is not None else None,
+                "amount_diff": difference,
+                "tax_taxable_2b": _record_tax_field(left_first, "taxable"),
+                "tax_taxable_books": _record_tax_field(right_first, "taxable"),
+                "tax_cgst_2b": _record_tax_field(left_first, "cgst"),
+                "tax_cgst_books": _record_tax_field(right_first, "cgst"),
+                "tax_sgst_2b": _record_tax_field(left_first, "sgst"),
+                "tax_sgst_books": _record_tax_field(right_first, "sgst"),
+                "tax_igst_2b": _record_tax_field(left_first, "igst"),
+                "tax_igst_books": _record_tax_field(right_first, "igst"),
+                "bank_hint": "",
+                "source_2b": str(left_first.get("source") or left_first.get("file_name") or ""),
+                "source_books": str(right_first.get("source") or right_first.get("file_name") or ""),
+                "source_2b_all": [
+                    str(item.get("source") or item.get("file_name") or "")
+                    for item in left
+                    if item.get("source") or item.get("file_name")
+                ],
+                "source_books_all": [
+                    str(item.get("source") or item.get("file_name") or "")
+                    for item in right
+                    if item.get("source") or item.get("file_name")
+                ],
+            }
+            rows.append(row)
+        for row, key in zip(rows, legacy_decisions.row_keys(rows)):
+            row["row_key"] = key
+        config = normalise_rules(
+            _json_load(run.rules_snapshot_json, {}).get("config") or {}
+        )
+        return {
+            "counts": counts,
+            "totals": legacy_totals(rows),
+            "tolerances": {
+                "days": int(config.get("date_tolerance_days") or 0),
+                "amount": float(config.get("amount_tolerance") or 0),
+            },
+            "rows": rows,
+            "decisions": legacy_decisions.summarize(rows),
+            "run_id": run.id,
+            "run_uuid": run.run_uuid,
+            "workflow_id": run.workflow_id,
+            "workflow_label": run.workflow_label,
         }
     finally:
         session.close()

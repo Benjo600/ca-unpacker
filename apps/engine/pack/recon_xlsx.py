@@ -212,9 +212,18 @@ def _write_cover(
     ]
     count_pairs = [(label, int(counts.get(key) or 0)) for key, label in COUNT_ORDER]
     count_pairs.append(("Total rows", row_count))
-    money_pairs = [
-        (label, float((totals or {}).get(key) or 0) + 0.0) for label, key in MONEY_LABELS
-    ]
+    def money_value(key: str):
+        if not totals or key not in totals:
+            return 0.0
+        value = totals.get(key)
+        if value is None:
+            return "Not available"
+        try:
+            return float(value) + 0.0
+        except (TypeError, ValueError):
+            return "Not available"
+
+    money_pairs = [(label, money_value(key)) for label, key in MONEY_LABELS]
     decision_counts = (decisions or {}).get("counts") or {}
     decision_pairs = [
         (label, int(decision_counts.get(key) or 0)) for label, key in DECISION_LABELS

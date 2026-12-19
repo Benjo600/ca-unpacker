@@ -43,9 +43,10 @@ from apps.engine.pack.style import (
     style_body,
     style_header,
 )
-from apps.engine.recon_engine import EXCEPTION_LABELS
+from apps.engine.recon_engine import EXCEPTION_LABELS, public_reason_code
 from apps.engine.row_approvals import APPROVED, decisions_for, is_inferred, row_key
 from apps.engine.settings import isolated_period_output_dir
+from apps.engine.timestamps import as_local
 
 
 def _json_load(text: str | None, fallback):
@@ -81,7 +82,7 @@ def _money(value: Any):
         return None
 
 
-def _direction_summary(totals: Mapping) -> list[tuple[str, float]]:
+def _direction_summary(totals: Mapping) -> list[tuple[str, Any]]:
     """Money lines that account for every record, exactly once.
 
     Debit and credit are shown only when they carry money.  Rows with a single
@@ -89,20 +90,26 @@ def _direction_summary(totals: Mapping) -> list[tuple[str, float]]:
     registers) are reported as their own line, never as a zero that reads like
     "no money".  Older persisted runs have no undirected key: their remainder
     after debit and credit is shown instead, so the totals still add up.
+    When currencies were not combined, no numeric total is invented (never a
+    false zero): the line names why a total is unavailable instead.
     """
 
-    debit = _money(totals.get("debit_total")) or 0.0
-    credit = _money(totals.get("credit_total")) or 0.0
+    mixed = bool(totals.get("mixed_currencies"))
+    debit = _money(totals.get("debit_total"))
+    credit = _money(totals.get("credit_total"))
     total = _money(totals.get("records_amount_total"))
-    if total is None:
-        total = (
-            (_money(totals.get("left_amount")) or 0.0)
-            + (_money(totals.get("right_amount")) or 0.0)
-        )
+    if total is None and not mixed:
+        left = _money(totals.get("left_amount"))
+        right = _money(totals.get("right_amount"))
+        if left is not None or right is not None:
+            total = round((left or 0.0) + (right or 0.0), 2)
+    if mixed or total is None:
+        reason = "Not combined (mixed currencies)" if mixed else "Not available"
+        return [("Total value of all records", reason)]
     undirected = _money(totals.get("undirected_total"))
     if undirected is None:
-        undirected = max(0.0, round(total - debit - credit, 2))
-    lines: list[tuple[str, float]] = []
+        undirected = max(0.0, round(total - (debit or 0.0) - (credit or 0.0), 2))
+    lines: list[tuple[str, Any]] = []
     if debit:
         lines.append(("Total debit value", debit))
     if credit:
@@ -111,6 +118,20 @@ def _direction_summary(totals: Mapping) -> list[tuple[str, float]]:
         lines.append(("Total value with no debit/credit direction", undirected))
     lines.append(("Total value of all records", total))
     return lines
+
+
+def _stamp(value: datetime | None, *, seconds: bool = False) -> str:
+    """Present a stored UTC moment in the machine's local time, like Reports."""
+    if value is None:
+        return ""
+    fmt = "%d-%b-%Y %H:%M:%S" if seconds else "%d-%b-%Y %H:%M"
+    return as_local(value).strftime(fmt)
+
+
+def _combined_money(totals: Mapping, key: str) -> Any:
+    if totals.get("mixed_currencies"):
+        return "Not combined (mixed currencies)"
+    return _money(totals.get(key))
 
 
 def _status_label(status: str) -> str:
@@ -391,8 +412,8 @@ def _write_summary(
         ("Run ID", run.run_uuid),
         ("Export ID", export_id),
         ("Bundle ID", bundle_id),
-        ("Run timestamp", run.created_at.strftime("%d-%b-%Y %H:%M") if run.created_at else ""),
-        ("Generated", generated.strftime("%d-%b-%Y %H:%M")),
+        ("Run timestamp", _stamp(run.created_at)),
+        ("Generated", _stamp(generated)),
         ("Rules version", f"{rules.get('ruleset', {}).get('name', 'Default')} v{rules.get('ruleset', {}).get('version', 1)}"),
         ("Engine", rules.get("engine_version") or ""),
         ("Completion status", _status_label(run.completion_status)),
@@ -419,7 +440,7 @@ def _write_summary(
         ("Total exceptions", int(totals.get("total_exceptions") or 0)),
         ("Match rate %", float(totals.get("match_rate") or 0)),
         *_direction_summary(totals),
-        ("Unresolved exception value", _money(totals.get("unresolved_amount"))),
+        ("Unresolved exception value", _combined_money(totals, "unresolved_amount")),
     ]
     for label, value in metrics:
         put(sheet, row, 1, label).border = BORDER
@@ -433,7 +454,7 @@ def _write_summary(
     row += 1
     row = _write_header(sheet, row, ["Side", "Rows", "Value"])
     for side_key, label in (("left", "Source A"), ("right", "Source B")):
-        amount = _money(totals.get(f"{side_key}_amount"))
+        amount = _combined_money(totals, f"{side_key}_amount")
         values = [
             label,
             int(totals.get(f"{side_key}_rows") or 0),
@@ -568,7 +589,7 @@ def _write_match_sheet(workbook: Workbook, title: str, matches: Sequence[ReconMa
             _money(match.right_amount),
             _money(match.difference_amount),
             match.currency or "",
-            match.reason_code,
+            public_reason_code(match.reason_code),
             match.explanation,
             str(left_first.get("file_name") or left_first.get("source") or ""),
             left_first.get("source_page") or "",
@@ -665,8 +686,8 @@ def _write_exceptions_sheet(
                 + (f" p.{item.get('page')}" if item.get("page") else "")
                 for item in source_refs
             ),
-            exception.created_at.strftime("%d-%b-%Y %H:%M") if exception.created_at else "",
-            exception.resolved_at.strftime("%d-%b-%Y %H:%M") if exception.resolved_at else "",
+            _stamp(exception.created_at),
+            _stamp(exception.resolved_at),
         ]
         for column, value in enumerate(values, start=1):
             cell = put(sheet, row, column, value)
@@ -735,7 +756,7 @@ def _write_adjustments_sheet(
             _money(match.right_amount),
             _money(match.difference_amount),
             match.decided_by or "",
-            match.decided_at.strftime("%d-%b-%Y %H:%M") if match.decided_at else "",
+            _stamp(match.decided_at),
             match.decision_reason or "",
         ]
         for column, value in enumerate(values, start=1):
@@ -765,7 +786,7 @@ def _write_adjustments_sheet(
         }:
             continue
         values = [
-            event.created_at.strftime("%d-%b-%Y %H:%M") if event.created_at else "",
+            _stamp(event.created_at),
             event.actor,
             event.action.replace("_", " ").title(),
             _status_label(event.previous_status or ""),
@@ -804,7 +825,7 @@ def _write_audit_sheet(workbook: Workbook, audit: Sequence[ReconAuditEvent], run
     for event in audit:
         values = [
             event.id,
-            event.created_at.strftime("%d-%b-%Y %H:%M:%S") if event.created_at else "",
+            _stamp(event.created_at, seconds=True),
             event.actor,
             event.action.replace("_", " ").title(),
             event.match_id or "",
@@ -1042,16 +1063,20 @@ def _write_pdf_summary(
 
     line("Reconciliation Executive Summary", 18, bold=True)
     line(f"{run.client_name}  |  {run.period_label}  |  {run.workflow_label}", 10)
-    line(f"Run ID {run.run_uuid}   Generated {generated.strftime('%d-%b-%Y %H:%M')}", 8.5)
+    line(f"Run ID {run.run_uuid}   Generated {_stamp(generated)}", 8.5)
+    line(f"Run timestamp {_stamp(run.created_at)}", 8.5)
     line(f"Export ID: {export_id}", 8.5)
     line(f"Bundle ID: {bundle_id}", 8.5)
     line("", 4, rule=True)
     def total_text(key: str) -> str:
         if totals.get("mixed_currencies"):
             return "Not combined (mixed currencies)"
+        value = totals.get(key)
+        if value is None:
+            return "Not available"
         currency = next(iter(totals.get("by_currency") or {}), "")
         prefix = "" if currency in ("", "unknown") else currency + " "
-        return f"{prefix}{float(totals.get(key) or 0):,.2f}"
+        return f"{prefix}{float(value):,.2f}"
 
     line("Run position", 11, bold=True)
     metrics = [
@@ -1069,7 +1094,11 @@ def _write_pdf_summary(
         ("Completion", _status_label(run.completion_status)),
     ]
     metrics.extend(
-        (label, f"Rs. {value:,.2f}") for label, value in _direction_summary(totals)
+        (
+            label,
+            f"Rs. {value:,.2f}" if isinstance(value, (int, float)) else str(value),
+        )
+        for label, value in _direction_summary(totals)
     )
     metrics.append(("Completion", _status_label(run.completion_status)))
     for label, value in metrics:

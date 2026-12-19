@@ -49,9 +49,39 @@ _DATE_SPLIT = re.compile(r"[/\-.]")
 
 __all__ = [
     "DATE_FORMATS",
+    "DOMESTIC_CURRENCY",
+    "normalize_currency_value",
     "parse_date_value",
     "parse_money_value",
 ]
+
+#: Indian domestic default.  Invoice PDFs declare ``INR`` while GSTR-2B and
+#: Tally/Zoho register rows normally omit the currency altogether; treating a
+#: blank/unspecified code as the domestic rupee keeps those all-INR documents in
+#: one currency bucket instead of inventing an ``unknown`` currency.  Explicit
+#: foreign codes (USD, EUR ...) are preserved and still raise a mixed-currency
+#: flag when combined with INR or with each other.
+DOMESTIC_CURRENCY = "INR"
+_UNSPECIFIED_CURRENCY_MARKERS = frozenset(
+    {"", "UNK", "UNKNOWN", "UNSPECIFIED", "NONE", "NULL", "NA"}
+)
+
+
+def normalize_currency_value(value: Any) -> str:
+    """Return a three-letter upper-case currency code, defaulting to INR.
+
+    Blank values and placeholders such as ``unknown``/``N/A`` are treated as
+    the domestic rupee default.  Foreign codes are never converted or guessed.
+    """
+    if value is None:
+        return DOMESTIC_CURRENCY
+    raw = str(value).strip().upper()
+    letters = re.sub(r"[^A-Za-z]", "", raw).upper()
+    if not letters or raw in _UNSPECIFIED_CURRENCY_MARKERS:
+        return DOMESTIC_CURRENCY
+    if letters in _UNSPECIFIED_CURRENCY_MARKERS or letters in {"RS", "RUPEES", "RUPEE"}:
+        return DOMESTIC_CURRENCY
+    return letters[:3]
 
 
 def parse_money_value(value: Any) -> Decimal | None:
