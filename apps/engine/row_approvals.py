@@ -60,7 +60,9 @@ def set_decision(
     note: str | None = None,
 ) -> str:
     """Record (or replace) the decision for one row fingerprint."""
-    decision = (decision or APPROVED).strip().lower()
+    if not isinstance(decision, str) or not decision.strip():
+        raise ValueError("Choose approved or rejected.")
+    decision = decision.strip().lower()
     if decision not in {APPROVED, REJECTED, PENDING}:
         raise ValueError(f"Unknown approval decision: {decision!r}")
     session = get_session()

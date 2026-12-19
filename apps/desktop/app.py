@@ -3,9 +3,11 @@ from __future__ import annotations
 import json
 import hashlib
 import logging
+import math
 import os
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -1052,6 +1054,124 @@ def _support_payload(payload: dict | None, allowed: tuple[str, ...]) -> dict:
 
 
 _EMAIL_RE = re.compile(r"^[^@\s]{1,64}@[^@\s]{1,190}\.[^@\s]{2,}$")
+_UNSET = object()
+_UI_LOCATION_KEYS = frozenset({"pane", "clientId", "periodId", "reconPeriodId"})
+_UI_LOCATION_MAX_BYTES = 512
+_ANSWER_KEY_RE = re.compile(r"^[A-Za-z0-9_.-]{1,64}$")
+_PACK_KEY_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
+
+
+def _clean_bridge_id(value) -> int | None:
+    """A positive database id from a bridge argument, or None (never raises)."""
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, int):
+        key = value
+    elif isinstance(value, float):
+        if not math.isfinite(value):
+            return None
+        try:
+            key = int(value)
+        except (OverflowError, ValueError):
+            return None
+    elif isinstance(value, str):
+        text = value.strip()
+        if not text or len(text) > 19 or not re.fullmatch(r"[+-]?\d+", text):
+            return None
+        try:
+            key = int(text)
+        except ValueError:
+            return None
+    else:
+        return None
+    if key <= 0 or key > 2**63 - 1:
+        return None
+    return key
+
+
+def _clean_ui_location(entry: dict) -> dict:
+    """Keep only a small, known screen pointer so settings.json cannot bloat."""
+    if any(not isinstance(key, str) or key not in _UI_LOCATION_KEYS for key in entry):
+        raise ValueError("That screen location was not understood.")
+    cleaned: dict = {}
+    for key, value in entry.items():
+        if key == "pane":
+            if not isinstance(value, str) or len(value) > 64:
+                raise ValueError("That screen location was not understood.")
+            cleaned[key] = value
+        else:
+            if isinstance(value, bool) or not isinstance(value, (int, str)):
+                raise ValueError("That screen location was not understood.")
+            if isinstance(value, str):
+                text = value.strip()
+                if len(text) > 19 or not re.fullmatch(r"\d+", text):
+                    raise ValueError("That screen location was not understood.")
+                cleaned[key] = int(text) if text else 0
+            else:
+                if value < 0 or value > 2**63 - 1:
+                    raise ValueError("That screen location was not understood.")
+                cleaned[key] = value
+    if len(json.dumps(cleaned, allow_nan=False).encode("utf-8")) > _UI_LOCATION_MAX_BYTES:
+        raise ValueError("That screen location was too large to save.")
+    return cleaned
+
+
+def _clean_folder_answers(answers: object) -> dict:
+    """Validate remembered folder-health answers so strict JSON always holds."""
+    if not isinstance(answers, dict):
+        raise ValueError("Those answers were not understood.")
+    if len(answers) > 16:
+        raise ValueError("Too many answers were sent. Answer the questions on this screen again.")
+    cleaned: dict = {}
+    for key, value in answers.items():
+        if not isinstance(key, str) or not _ANSWER_KEY_RE.fullmatch(key):
+            raise ValueError("Those answers were not understood.")
+        if isinstance(value, bool) or value is None:
+            cleaned[key] = value
+        elif isinstance(value, str):
+            if len(value) > 200:
+                raise ValueError("Those answers were not understood.")
+            cleaned[key] = value
+        elif isinstance(value, int):
+            if abs(value) > 10**12:
+                raise ValueError("Those answers were not understood.")
+            cleaned[key] = value
+        elif isinstance(value, float):
+            if not math.isfinite(value) or abs(value) > 10**15:
+                raise ValueError("Those answers were not understood.")
+            cleaned[key] = value
+        else:
+            raise ValueError("Those answers were not understood.")
+    try:
+        encoded = json.dumps(cleaned, allow_nan=False, ensure_ascii=False).encode("utf-8")
+    except (TypeError, ValueError):
+        raise ValueError("Those answers were not understood.") from None
+    if len(encoded) > 4096:
+        raise ValueError("Those answers were too large to save.")
+    return cleaned
+
+
+def _remove_empty_dir(path: Path) -> None:
+    """Remove a folder only when it is an empty, ordinary directory."""
+    try:
+        info = Path(path).lstat()
+    except OSError:
+        return
+    if not stat.S_ISDIR(info.st_mode):
+        return
+    if getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT:
+        return
+    try:
+        next(Path(path).iterdir())
+        return
+    except StopIteration:
+        pass
+    except OSError:
+        return
+    try:
+        Path(path).rmdir()
+    except OSError:
+        pass
 
 
 @enforce_workspace_on_bridge
@@ -1121,12 +1241,24 @@ class DesktopApi:
     def support_bot_ask(self, payload: dict | None = None) -> dict:
         try:
             body = _support_payload(payload, ("conversation_id", "text"))
-            text = str(body.get("text") or "")
+            text = body.get("text")
+            if not isinstance(text, str):
+                return {"ok": False, "error": "Type a question as text."}
             if not text.strip():
                 return {"ok": False, "error": "Type a question first."}
-            conversation = str(body.get("conversation_id") or "").strip()
-            if not conversation:
+            conversation = body.get("conversation_id")
+            if not isinstance(conversation, str):
                 return {"ok": False, "error": "Refresh the chat and try again."}
+            conversation = conversation.strip()
+            if (
+                not conversation
+                or len(conversation) > 64
+                or not re.fullmatch(r"[A-Za-z0-9_-]+", conversation)
+            ):
+                return {
+                    "ok": False,
+                    "error": "That conversation is no longer valid. Refresh the chat and try again.",
+                }
             history = support_store.history_for_model(conversation, limit=10)
             reply = support_assistant.answer(
                 text,
@@ -1184,8 +1316,13 @@ class DesktopApi:
         return {"ok": True, "removed": removed, "conversation_id": support_store.new_conversation_id()}
 
     def support_bot_set_consent(self, enabled: bool = False) -> dict:
+        if not isinstance(enabled, bool):
+            return {
+                "ok": False,
+                "error": "Choose whether to turn the online helper on or off.",
+            }
         try:
-            allowed = support_remote.set_consent(bool(enabled))
+            allowed = support_remote.set_consent(enabled)
         except Exception:
             return {"ok": False, "error": "Could not save that preference."}
         return {
@@ -1573,11 +1710,16 @@ class DesktopApi:
             period_key = int(period_id)
         except (TypeError, ValueError):
             return {"ok": False, "error": "Period was not found."}
+        ruleset_key = None
+        if ruleset_id not in (None, ""):
+            ruleset_key = _clean_bridge_id(ruleset_id)
+            if ruleset_key is None:
+                return {"ok": False, "error": "Choose a reconciliation rule set from the list."}
         try:
             result = recon_start(
                 period_key,
                 str(workflow_id or ""),
-                ruleset_id=int(ruleset_id) if ruleset_id not in (None, "") else None,
+                ruleset_id=ruleset_key,
                 actor=self._actor(),
                 background=True,
             )
@@ -1595,32 +1737,44 @@ class DesktopApi:
         return {"ok": True, **result}
 
     def get_recon_run(self, run_id: int) -> dict:
+        key = _clean_bridge_id(run_id)
+        if key is None:
+            return {"ok": False, "error": "That reconciliation run was not found."}
         try:
-            return {"ok": True, **recon_get_run(int(run_id))}
+            return {"ok": True, **recon_get_run(key)}
         except ValueError as exc:
             return {"ok": False, "error": str(exc)}
         except Exception:
             return {"ok": False, "error": "Could not load this reconciliation run."}
 
     def cancel_recon_run(self, run_id: int) -> dict:
+        key = _clean_bridge_id(run_id)
+        if key is None:
+            return {"ok": False, "error": "That reconciliation run was not found."}
         try:
-            return {"ok": True, **recon_cancel_run(int(run_id), self._actor())}
+            return {"ok": True, **recon_cancel_run(key, self._actor())}
         except ValueError as exc:
             return {"ok": False, "error": str(exc)}
         except Exception:
             return {"ok": False, "error": "Could not cancel this reconciliation."}
 
     def get_recon_run_rows(self, run_id: int, filters: dict | None = None) -> dict:
+        key = _clean_bridge_id(run_id)
+        if key is None:
+            return {"ok": False, "error": "That reconciliation run was not found."}
         try:
-            return {"ok": True, **recon_run_rows(int(run_id), filters or {})}
+            return {"ok": True, **recon_run_rows(key, filters or {})}
         except ValueError as exc:
             return {"ok": False, "error": str(exc)}
         except Exception:
             return {"ok": False, "error": "Could not load these reconciliation rows."}
 
     def get_recon_match(self, match_id: int) -> dict:
+        key = _clean_bridge_id(match_id)
+        if key is None:
+            return {"ok": False, "error": "That reconciliation row was not found."}
         try:
-            return {"ok": True, **recon_match_detail(int(match_id))}
+            return {"ok": True, **recon_match_detail(key)}
         except ValueError as exc:
             return {"ok": False, "error": str(exc)}
         except Exception:
@@ -1633,24 +1787,32 @@ class DesktopApi:
             return {"ok": False, "error": "Could not load the exception queue."}
 
     def get_recon_exception(self, exception_id: int) -> dict:
+        key = _clean_bridge_id(exception_id)
+        if key is None:
+            return {"ok": False, "error": "That exception was not found."}
         try:
-            return {"ok": True, **recon_exception_detail(int(exception_id))}
+            return {"ok": True, **recon_exception_detail(key)}
         except ValueError as exc:
             return {"ok": False, "error": str(exc)}
         except Exception:
             return {"ok": False, "error": "Could not load this exception."}
 
     def recon_decide(self, payload: dict | None = None) -> dict:
-        data = payload or {}
+        data = payload if isinstance(payload, dict) else {}
         action = str(data.get("action") or "").strip()
         reason = str(data.get("reason") or "").strip()
+        match_key = None
+        if action in {"accept", "reject", "unmatch"}:
+            match_key = _clean_bridge_id(data.get("match_id"))
+            if match_key is None:
+                return {"ok": False, "error": "That reconciliation row was not found."}
         try:
             if action == "accept":
-                result = recon_accept_match(int(data.get("match_id")), reason, self._actor())
+                result = recon_accept_match(match_key, reason, self._actor())
             elif action == "reject":
-                result = recon_reject_match(int(data.get("match_id")), reason, self._actor())
+                result = recon_reject_match(match_key, reason, self._actor())
             elif action == "unmatch":
-                result = recon_unmatch(int(data.get("match_id")), reason, self._actor())
+                result = recon_unmatch(match_key, reason, self._actor())
             elif action == "manual_match":
                 result = recon_manual_match(data, self._actor())
             else:
@@ -1700,16 +1862,23 @@ class DesktopApi:
             return {"ok": False, "error": "Could not load reconciliation history."}
 
     def compare_recon_runs(self, run_a: int, run_b: int) -> dict:
+        first = _clean_bridge_id(run_a)
+        second = _clean_bridge_id(run_b)
+        if first is None or second is None:
+            return {"ok": False, "error": "Choose two reconciliation runs to compare."}
         try:
-            return {"ok": True, **recon_compare_runs(int(run_a), int(run_b))}
+            return {"ok": True, **recon_compare_runs(first, second)}
         except ValueError as exc:
             return {"ok": False, "error": str(exc)}
         except Exception:
             return {"ok": False, "error": "Could not compare these reconciliation runs."}
 
     def rerun_reconciliation(self, run_id: int) -> dict:
+        key = _clean_bridge_id(run_id)
+        if key is None:
+            return {"ok": False, "error": "That reconciliation run was not found."}
         try:
-            result = recon_rerun(int(run_id), self._actor(), background=True)
+            result = recon_rerun(key, self._actor(), background=True)
             if not result.get("available"):
                 return {
                     "ok": False,
@@ -1724,16 +1893,25 @@ class DesktopApi:
             return {"ok": False, "error": "Could not re-run this reconciliation."}
 
     def get_recon_audit(self, run_id: int) -> dict:
+        key = _clean_bridge_id(run_id)
+        if key is None:
+            return {"ok": False, "error": "That reconciliation run was not found."}
         try:
-            return {"ok": True, **recon_run_audit(int(run_id))}
+            return {"ok": True, **recon_run_audit(key)}
         except ValueError as exc:
             return {"ok": False, "error": str(exc)}
         except Exception:
             return {"ok": False, "error": "Could not load the audit trail."}
 
     def export_recon_run(self, run_id: int) -> dict:
+        key = _clean_bridge_id(run_id)
+        if key is None:
+            return {"ok": False, "error": "That reconciliation run was not found."}
+        refusal = self._export_warning_refusal()
+        if refusal:
+            return refusal
         try:
-            result = export_reconciliation(int(run_id))
+            result = export_reconciliation(key)
             return {"ok": True, "export": result}
         except ValueError as exc:
             return {"ok": False, "error": str(exc)}
@@ -1796,10 +1974,22 @@ class DesktopApi:
         Inferred rows are not printed in the statement, so a person has to
         accept them before they can leave the approval sheet.
         """
+        key = _clean_bridge_id(row_id)
+        if key is None:
+            return {"ok": False, "error": "That row is no longer in the library."}
+        if not isinstance(decision, str) or not decision.strip():
+            return {"ok": False, "error": "Choose approved or rejected."}
+        normalized = decision.strip().lower()
+        if normalized not in {"approved", "rejected"}:
+            return {"ok": False, "error": "Choose approved or rejected."}
+        if note is not None and not isinstance(note, str):
+            return {"ok": False, "error": "That note was not understood."}
         try:
             from apps.engine.row_approvals import decide_row
 
-            result = decide_row(int(row_id), decision, note or None)
+            result = decide_row(key, normalized, note or None)
+        except ValueError as exc:
+            return {"ok": False, "error": str(exc)}
         except Exception:
             return {"ok": False, "error": "Could not save that decision. Try again."}
         if not result.get("ok"):
@@ -1836,13 +2026,23 @@ class DesktopApi:
             session.close()
 
     def save_ui_location(self, entry: dict | None) -> dict:
+        if not isinstance(entry, dict):
+            try:
+                save_ui_location(None)
+                return {"ok": True}
+            except Exception:
+                return {"ok": False}
         try:
-            save_ui_location(entry if isinstance(entry, dict) else None)
+            save_ui_location(_clean_ui_location(entry))
             return {"ok": True}
+        except ValueError as exc:
+            return {"ok": False, "error": str(exc)}
         except Exception:
             return {"ok": False}
 
     def save_firm(self, name: str) -> dict:
+        if not isinstance(name, str):
+            return {"ok": False, "error": "Firm name is required."}
         try:
             firm = save_firm(name)
             return {
@@ -1851,7 +2051,7 @@ class DesktopApi:
                 "clients": _clients_payload(),
                 "license": get_license_status(),
             }
-        except ValueError as exc:
+        except (TypeError, ValueError) as exc:
             return {"ok": False, "error": str(exc)}
 
     def set_guide_dismissed(self, dismissed: bool = True) -> dict:
@@ -1862,26 +2062,36 @@ class DesktopApi:
         try:
             client = create_client(name, gstin, profile)
             return {"ok": True, "client": client, "clients": _clients_payload()}
-        except ValueError as exc:
+        except (TypeError, ValueError) as exc:
             return {"ok": False, "error": str(exc)}
 
     def update_client_profile(self, client_id: int, profile: dict | None = None) -> dict:
+        key = _clean_bridge_id(client_id)
+        if key is None:
+            return {"ok": False, "error": "Client was not found."}
         try:
-            client = update_client_profile(int(client_id), profile)
+            client = update_client_profile(key, profile)
             return {"ok": True, "client": client, "clients": _clients_payload()}
-        except ValueError as exc:
+        except (TypeError, ValueError) as exc:
             return {"ok": False, "error": str(exc)}
 
     def update_client_identity(
-        self, client_id: int, name: str, gstin: str = ""
+        self, client_id: int, name: str, gstin=_UNSET
     ) -> dict:
         """Correct a client's legal name or GSTIN in place.
 
         Deleting and recreating the client was the only way to fix a typo,
-        which also threw away its months and packs.
+        which also threw away its months and packs. Omitting ``gstin`` keeps
+        the saved GSTIN; pass an empty string to clear it.
         """
+        key = _clean_bridge_id(client_id)
+        if key is None:
+            return {"ok": False, "error": "Client was not found."}
         try:
-            client = update_client_identity(int(client_id), name, gstin)
+            if gstin is _UNSET:
+                client = update_client_identity(key, name)
+            else:
+                client = update_client_identity(key, name, gstin)
             return {"ok": True, "client": client, "clients": _clients_payload()}
         except (TypeError, ValueError) as exc:
             return {"ok": False, "error": str(exc)}
@@ -1892,8 +2102,11 @@ class DesktopApi:
         return {"ok": True, **profile_options()}
 
     def delete_client_desk(self, client_id: int) -> dict:
+        key = _clean_bridge_id(client_id)
+        if key is None:
+            return {"ok": False, "error": "Client was not found."}
         try:
-            delete_client(int(client_id))
+            delete_client(key)
             return {"ok": True, "clients": _clients_payload()}
         except ValueError as exc:
             return {"ok": False, "error": str(exc)}
@@ -1906,7 +2119,10 @@ class DesktopApi:
             return {"ok": False, "error": str(exc)}
 
     def get_client_desk(self, client_id: int) -> dict:
-        client = get_client(int(client_id))
+        key = _clean_bridge_id(client_id)
+        if key is None:
+            return {"ok": False, "error": "Client was not found."}
+        client = get_client(key)
         if client is None:
             return {"ok": False, "error": "Client was not found."}
         return {
@@ -1917,21 +2133,46 @@ class DesktopApi:
         }
 
     def create_period(self, client_id: int, label: str) -> dict:
+        key = _clean_bridge_id(client_id)
+        if key is None:
+            return {"ok": False, "error": "Client was not found."}
         try:
-            period = create_period(int(client_id), label)
+            period = create_period(key, label)
             return {
                 "ok": True,
                 "period": period,
-                "periods": list_periods(int(client_id)),
+                "periods": list_periods(key),
             }
         except ValueError as exc:
             return {"ok": False, "error": str(exc)}
 
     def delete_period_desk(self, period_id: int) -> dict:
+        key = _clean_bridge_id(period_id)
+        if key is None:
+            return {"ok": False, "error": "Period was not found."}
+        pack_parent = None
         try:
-            removed = delete_period(int(period_id))
+            from apps.engine.settings import safe_folder_name
+
+            period = get_period(key)
+            client = get_client(period["client_id"]) if period else None
+            if client:
+                root = get_output_root() or (get_library_path() / "packs")
+                pack_parent = root / safe_folder_name(client["name"])
+        except Exception:
+            pack_parent = None
+        try:
+            removed = delete_period(key)
         except ValueError as exc:
             return {"ok": False, "error": str(exc)}
+        try:
+            from apps.engine.preflight import report_path
+
+            report_path(int(removed["period_id"])).unlink(missing_ok=True)
+        except Exception:
+            pass
+        if pack_parent is not None:
+            _remove_empty_dir(pack_parent)
         return {
             "ok": True,
             "removed": removed,
@@ -1939,15 +2180,52 @@ class DesktopApi:
         }
 
     def set_client_tolerances(self, client_id: int, days, amount) -> dict:
+        key = _clean_bridge_id(client_id)
+        if key is None:
+            return {"ok": False, "error": "Client was not found."}
         try:
-            client = set_client_tolerances(int(client_id), days, amount)
+            client = set_client_tolerances(key, days, amount)
         except (TypeError, ValueError) as exc:
             return {"ok": False, "error": str(exc)}
         return {"ok": True, "client": client}
 
     def set_period_tolerances(self, period_id: int, days=None, amount=None) -> dict:
+        key = _clean_bridge_id(period_id)
+        if key is None:
+            return {"ok": False, "error": "Period was not found."}
         try:
-            period = set_period_tolerances(int(period_id), days, amount)
+            from apps.engine.clients import (
+                _clean_amount as clean_tolerance_amount,
+                _clean_days as clean_tolerance_days,
+            )
+
+            period_row = get_period(key)
+            if period_row is None:
+                raise ValueError("Period was not found.")
+            days_blank = days is None or (isinstance(days, str) and not days.strip())
+            amount_blank = amount is None or (isinstance(amount, str) and not amount.strip())
+            if days_blank and amount_blank:
+                days_value = None
+                amount_value = None
+            else:
+                client_row = get_client(period_row["client_id"]) or {}
+                if not days_blank:
+                    days_value = clean_tolerance_days(days)
+                elif period_row.get("tolerance_days_override") is not None:
+                    days_value = int(period_row["tolerance_days_override"])
+                else:
+                    days_value = int(client_row.get("tolerance_days") or 0)
+                if not amount_blank:
+                    amount_value = clean_tolerance_amount(amount)
+                elif period_row.get("tolerance_amount_override") is not None:
+                    amount_value = float(period_row["tolerance_amount_override"])
+                else:
+                    amount_value = float(
+                        client_row.get("tolerance_amount")
+                        if client_row.get("tolerance_amount") is not None
+                        else 1.0
+                    )
+            period = set_period_tolerances(key, days_value, amount_value)
         except (TypeError, ValueError) as exc:
             return {"ok": False, "error": str(exc)}
         return {
@@ -1959,7 +2237,10 @@ class DesktopApi:
     def get_period_desk(self, period_id: int) -> dict:
         from apps.engine.dump import latest_interrupted_copy_job
 
-        period = get_period(int(period_id))
+        key = _clean_bridge_id(period_id)
+        if key is None:
+            return {"ok": False, "error": "Period was not found."}
+        period = get_period(key)
         if period is None:
             return {"ok": False, "error": "Period was not found."}
         self._current_period_id = period["id"]
@@ -2000,16 +2281,19 @@ class DesktopApi:
 
     def client_reminder_view(self, period_id: int) -> dict:
         from apps.engine import client_reminders
+        key = _clean_bridge_id(period_id)
+        if key is None:
+            return {"ok": False, "error": "Period was not found."}
         try:
-            return {"ok": True, **client_reminders.view(int(period_id))}
+            return {"ok": True, **client_reminders.view(key)}
         except (TypeError, ValueError) as exc:
             return {"ok": False, "error": str(exc)}
 
     def client_reminder_preview(self, period_id: int, recipient, items) -> dict:
         from apps.engine import client_reminders
         try:
-            period = int(period_id)
-            if period != self._current_period_id:
+            period = _clean_bridge_id(period_id)
+            if period is None or period != self._current_period_id:
                 raise ValueError("Open the client period before preparing an email.")
             draft = client_reminders.preview(period, recipient, items)
         except (TypeError, ValueError) as exc:
@@ -2035,8 +2319,11 @@ class DesktopApi:
 
     def client_reminder_resolve(self, period_id: int, items=None, close: bool = False) -> dict:
         from apps.engine import client_reminders
+        key = _clean_bridge_id(period_id)
+        if key is None:
+            return {"ok": False, "error": "Period was not found."}
         try:
-            return {"ok": True, **client_reminders.resolve(int(period_id), items, close=close is True)}
+            return {"ok": True, **client_reminders.resolve(key, items, close=close is True)}
         except (TypeError, ValueError) as exc:
             return {"ok": False, "error": str(exc)}
 
@@ -2279,9 +2566,8 @@ class DesktopApi:
 
     def get_folder_answers(self, client_id: int) -> dict:
         """The answers this client gave last time, so the questions are asked once."""
-        try:
-            client_pk = int(client_id)
-        except (TypeError, ValueError):
+        client_pk = _clean_bridge_id(client_id)
+        if client_pk is None:
             return {"ok": False, "error": "Client was not found."}
         session = get_session()
         try:
@@ -2305,22 +2591,28 @@ class DesktopApi:
         pack_key: str | None = None,
     ) -> dict:
         """Remember this client's answers without touching the rest of the profile."""
-        try:
-            client_pk = int(client_id)
-        except (TypeError, ValueError):
+        client_pk = _clean_bridge_id(client_id)
+        if client_pk is None:
             return {"ok": False, "error": "Client was not found."}
-        if not isinstance(answers, dict):
-            return {"ok": False, "error": "Those answers were not understood."}
+        try:
+            cleaned_answers = _clean_folder_answers(answers)
+            if pack_key not in (None, ""):
+                if not isinstance(pack_key, str) or not _PACK_KEY_RE.fullmatch(pack_key):
+                    raise ValueError("That rule pack name was not understood.")
+            else:
+                pack_key = ""
+        except ValueError as exc:
+            return {"ok": False, "error": str(exc)}
         session = get_session()
         try:
             row = session.get(Client, client_pk)
             if row is None:
                 return {"ok": False, "error": "Client was not found."}
             extras = _profile_extras(row.profile_json)
-            extras["pack_answers"] = dict(answers)
+            extras["pack_answers"] = cleaned_answers
             if pack_key:
-                extras["pack_key"] = str(pack_key)
-            row.profile_json = json.dumps(extras)
+                extras["pack_key"] = pack_key
+            row.profile_json = json.dumps(extras, allow_nan=False)
             session.commit()
         except Exception:  # noqa: BLE001 - a failed save must not reach the window
             session.rollback()
@@ -2376,6 +2668,9 @@ class DesktopApi:
                 if key not in supplied or key in selections:
                     return {"ok": False, "error": "Choose the ZIP files again."}
                 selections[key] = {"snapshot": snapshot, "members": members}
+        period_key = _clean_bridge_id(period_id)
+        if period_key is None:
+            return {"ok": False, "error": "Period was not found."}
         try:
             # The worker walks folders, expands archives, and charges quota
             # against the actual count. Never run those disk operations twice.
@@ -2388,7 +2683,7 @@ class DesktopApi:
                     return ingest_paths(job_id, paths, zip_selections=selections)
                 return ingest_paths(job_id, paths)
 
-            job = _admit_job(int(period_id), run)
+            job = _admit_job(period_key, run)
         except ValueError as exc:
             return {"ok": False, "error": str(exc)}
         # Remembered here (not in the worker) so the folder is offered again
@@ -2398,31 +2693,43 @@ class DesktopApi:
         return {"ok": True, "job_id": job["id"]}
 
     def get_job(self, job_id: int) -> dict:
-        job = get_job(int(job_id))
+        key = _clean_bridge_id(job_id)
+        if key is None:
+            return {"ok": False, "error": "Job was not found."}
+        job = get_job(key)
         if job is None:
             return {"ok": False, "error": "Job was not found."}
         return {"ok": True, "job": job}
 
     def override_kind(self, file_id: int, kind: str) -> dict:
+        key = _clean_bridge_id(file_id)
+        if key is None:
+            return {"ok": False, "error": "That file was not found."}
         try:
-            row = override_kind(int(file_id), kind)
+            row = override_kind(key, kind)
             return {"ok": True, "file": row}
         except ValueError as exc:
             return {"ok": False, "error": str(exc)}
 
     def set_file_currency(self, file_id: int, code: str = "") -> dict:
+        key = _clean_bridge_id(file_id)
+        if key is None:
+            return {"ok": False, "error": "That file was not found."}
         try:
-            row = set_file_currency(int(file_id), code or None)
+            row = set_file_currency(key, code or None)
             return {"ok": True, "file": row}
         except ValueError as exc:
             return {"ok": False, "error": str(exc)}
 
     def remove_period_file(self, file_id: int) -> dict:
+        key = _clean_bridge_id(file_id)
+        if key is None:
+            return {"ok": False, "error": "That file was not found."}
         refusal = self._export_warning_refusal()
         if refusal:
             return refusal
         try:
-            removed = remove_period_file(int(file_id))
+            removed = remove_period_file(key)
         except ValueError as exc:
             return {"ok": False, "error": str(exc)}
         except Exception:
@@ -2439,11 +2746,14 @@ class DesktopApi:
         Everything after the earliest copy is removed and the pack is rebuilt
         once per removal, so the month stops counting each record twice.
         """
+        key = _clean_bridge_id(period_id)
+        if key is None:
+            return {"ok": False, "removed": 0, "names": [], "error": "Period was not found."}
         refusal = self._export_warning_refusal()
         if refusal:
             return refusal
         try:
-            return remove_duplicate_files(int(period_id))
+            return remove_duplicate_files(key)
         except (TypeError, ValueError) as exc:
             return {"ok": False, "removed": 0, "names": [], "error": str(exc)}
         except Exception:
@@ -2459,22 +2769,27 @@ class DesktopApi:
             updates.assert_update_allows_ingest()
         except ValueError as exc:
             return {"ok": False, "error": str(exc)}
+        key = _clean_bridge_id(period_id)
+        if key is None:
+            return {"ok": False, "error": "Period was not found."}
         refusal = self._export_warning_refusal()
         if refusal:
             return refusal
         try:
-            pid = int(period_id)
-            job = _admit_job(pid, lambda job_id: reparse_period(pid, job_id))
+            job = _admit_job(key, lambda job_id: reparse_period(key, job_id))
         except ValueError as exc:
             return {"ok": False, "error": str(exc)}
         return {"ok": True, "job_id": job["id"]}
 
     def cancel_job(self, job_id: int) -> dict:
         """Ask the running import to stop after the file it is on."""
+        key = _clean_bridge_id(job_id)
+        if key is None:
+            return {"ok": False, "error": "Job was not found."}
         try:
             from apps.engine.dump import cancel_job
 
-            result = cancel_job(int(job_id))
+            result = cancel_job(key)
             return {"ok": True, **result}
         except ValueError as exc:
             return {"ok": False, "error": str(exc)}
@@ -2482,8 +2797,11 @@ class DesktopApi:
             return {"ok": False, "error": "Could not cancel this job."}
 
     def open_bank_pack(self, period_id: int, key: str = "") -> dict:
+        period_key = _clean_bridge_id(period_id)
+        if period_key is None:
+            return {"ok": False, "error": "Period was not found."}
         try:
-            path = open_pack_path(int(period_id), key or None)
+            path = open_pack_path(period_key, key or None)
             _open_path(path)
             return {"ok": True, "path": path}
         except ValueError as exc:
@@ -2492,8 +2810,11 @@ class DesktopApi:
             return {"ok": False, "error": f"Could not open Excel. {exc}"}
 
     def open_pack_folder(self, period_id: int) -> dict:
+        period_key = _clean_bridge_id(period_id)
+        if period_key is None:
+            return {"ok": False, "error": "Period was not found."}
         try:
-            path = open_pack_folder(int(period_id))
+            path = open_pack_folder(period_key)
             _open_path(path)
             return {"ok": True, "path": path}
         except ValueError as exc:
@@ -2557,10 +2878,12 @@ class DesktopApi:
         return self._export_recon_file(period_id, "summary")
 
     def _export_recon_file(self, period_id: int, kind: str) -> dict:
-        try:
-            pid = int(period_id)
-        except (TypeError, ValueError):
+        pid = _clean_bridge_id(period_id)
+        if pid is None:
             return {"ok": False, "error": "Period was not found."}
+        refusal = self._export_warning_refusal()
+        if refusal:
+            return refusal
         pack = get_period_pack(pid)
         if not pack or not pack.get("recon"):
             return {
@@ -2615,12 +2938,18 @@ class DesktopApi:
             pass
         return {"ok": True, "path": str(dest), "export_id": export_id}
     def list_pack_versions(self, period_id: int) -> dict:
+        key = _clean_bridge_id(period_id)
+        if key is None:
+            return {"ok": False, "error": "Period was not found."}
         try:
-            return {"ok": True, "versions": list_pack_versions(int(period_id))}
-        except (OSError, ValueError) as exc:
+            return {"ok": True, "versions": list_pack_versions(key)}
+        except (OSError, ValueError, TypeError) as exc:
             return {"ok": False, "error": str(exc)}
 
     def restore_pack_version(self, period_id: int, snapshot_id: str) -> dict:
+        key = _clean_bridge_id(period_id)
+        if key is None:
+            return {"ok": False, "error": "Period was not found."}
         blocked = self._integrity_refusal()
         if blocked:
             return blocked
@@ -2628,10 +2957,10 @@ class DesktopApi:
         if refusal:
             return refusal
         try:
-            result = restore_pack_version(int(period_id), str(snapshot_id))
+            result = restore_pack_version(key, str(snapshot_id))
         except (OSError, ValueError) as exc:
             return {"ok": False, "error": str(exc)}
-        return {"ok": True, **result, "pack": get_period_pack(int(period_id))}
+        return {"ok": True, **result, "pack": get_period_pack(key)}
 
     def get_default_profession(self) -> dict:
         return {
@@ -2756,13 +3085,19 @@ class DesktopApi:
             return {"ok": False, "error": "Could not read that recovery key file."}
 
     def set_file_password(self, file_id: int, password: str) -> dict:
+        key = _clean_bridge_id(file_id)
+        if key is None:
+            return {"ok": False, "error": "That file was not found."}
         if not str(password or "").strip():
             return {"ok": False, "error": "Enter the PDF password."}
-        store_file_password(int(file_id), str(password))
+        store_file_password(key, str(password))
         return {"ok": True}
 
     def get_source_crop(self, file_id: int, page: int, bbox: str = "") -> dict:
-        return get_source_crop(int(file_id), int(page), bbox or None)
+        key = _clean_bridge_id(file_id)
+        if key is None:
+            return {"ok": False, "error": "That file was not found."}
+        return get_source_crop(key, int(page), bbox or None)
 
     def get_file_preview(
         self,
