@@ -545,6 +545,94 @@ class UnresolvedExposureRegressionTests(_ServiceCase):
         self.assertEqual(get_run(run_id)["totals"]["unresolved_amount"], 14160.0)
         self.assertEqual(control_centre({})["metrics"]["unresolved_exception_value"], 14160.0)
 
+    def test_partial_resolution_of_asymmetric_released_pair_keeps_pair_exposure(self) -> None:
+        from apps.engine.recon_service import (
+            accept_match,
+            control_centre,
+            get_exceptions,
+            get_run,
+            get_run_rows,
+            reject_match,
+            unmatch,
+            update_exception,
+        )
+
+        run_id = self._seed_four_row_run()
+        rows = get_run_rows(run_id, {"page_size": 100})["rows"]
+        diff_id = next(
+            row["id"]
+            for row in rows
+            if any(record.get("reference") == "DIFF/001" for record in row.get("left", []))
+            and any(record.get("reference") == "DIFF/001" for record in row.get("right", []))
+        )
+        acme_id = next(
+            row["id"]
+            for row in rows
+            if any(record.get("reference") == "ACME/26-27/0142" for record in row.get("left", []))
+            and any(record.get("reference") == "ACME/26-27/0142" for record in row.get("right", []))
+        )
+        accept_match(diff_id, "Supplier confirmed rate difference", "reviewer@firm.in")
+        unmatch(diff_id, "Accepted by mistake", "reviewer@firm.in")
+        reject_match(acme_id, "Wrong invoice booked", "reviewer@firm.in")
+        self.assertEqual(get_run(run_id)["totals"]["unresolved_amount"], 18290.0)
+
+        released_rows = [
+            row
+            for row in get_run_rows(run_id, {"page_size": 100})["rows"]
+            if row.get("status") == "unmatched"
+        ]
+        diff_left_match = next(
+            row["id"]
+            for row in released_rows
+            if any(record.get("reference") == "DIFF/001" for record in row.get("left", []))
+        )
+        diff_right_match = next(
+            row["id"]
+            for row in released_rows
+            if any(record.get("reference") == "DIFF/001" for record in row.get("right", []))
+        )
+        open_exceptions = get_exceptions({"run_id": run_id, "status": "outstanding"})["exceptions"]
+        by_match = {item["match_id"]: item for item in open_exceptions}
+        left_exception = by_match[diff_left_match]
+        right_exception = by_match[diff_right_match]
+        self.assertEqual(left_exception["amount"], 2360.0)
+        self.assertEqual(right_exception["amount"], 2400.0)
+
+        update_exception(
+            {"id": left_exception["id"], "status": "resolved", "reason": "Left side cleared"},
+            "reviewer@firm.in",
+        )
+        # Resolving only the left side must keep the pair's 2,360 exposure,
+        # not fall back to the right side's 2,400.
+        self.assertEqual(get_run(run_id)["totals"]["unresolved_amount"], 18290.0)
+        self.assertEqual(control_centre({})["metrics"]["unresolved_exception_value"], 18290.0)
+
+        update_exception(
+            {"id": left_exception["id"], "status": "reopened", "reason": "Reopened left side"},
+            "reviewer@firm.in",
+        )
+        self.assertEqual(get_run(run_id)["totals"]["unresolved_amount"], 18290.0)
+
+        update_exception(
+            {"id": right_exception["id"], "status": "resolved", "reason": "Right side cleared"},
+            "reviewer@firm.in",
+        )
+        self.assertEqual(get_run(run_id)["totals"]["unresolved_amount"], 18290.0)
+
+        update_exception(
+            {"id": left_exception["id"], "status": "resolved", "reason": "Left side cleared"},
+            "reviewer@firm.in",
+        )
+        # Both sides resolved: the pair's exposure comes off once.
+        self.assertEqual(get_run(run_id)["totals"]["unresolved_amount"], 15930.0)
+        self.assertEqual(control_centre({})["metrics"]["unresolved_exception_value"], 15930.0)
+
+        update_exception(
+            {"id": right_exception["id"], "status": "reopened", "reason": "Reopened right side"},
+            "reviewer@firm.in",
+        )
+        self.assertEqual(get_run(run_id)["totals"]["unresolved_amount"], 18290.0)
+
 
 class TimestampPresentationRegressionTests(_ServiceCase):
     def test_db_stores_utc_and_api_and_workbooks_present_local_time(self) -> None:

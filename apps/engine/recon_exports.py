@@ -36,6 +36,7 @@ STATUS_LABELS = {
     "amount_mismatch": "Amount mismatch",
     "likely": "Likely (confirm)",
     "tax_mismatch": "Tax differs",
+    "currency_mismatch": "Currency mismatch",
     "duplicate": "Duplicate",
     "split_merged": "Split or merged",
     "credit_note": "Credit note",
@@ -49,6 +50,7 @@ COUNT_ORDER = (
     ("amount_mismatch", "Amount mismatch"),
     ("likely", "Likely (confirm)"),
     ("tax_mismatch", "Tax differs"),
+    ("currency_mismatch", "Currency mismatch"),
     ("duplicate", "Duplicate"),
     ("split_merged", "Split or merged"),
     ("credit_note", "Credit notes"),
@@ -211,6 +213,11 @@ def _tolerance_text(recon: dict) -> str:
     return f"Allowance used: dates {day_text}, amounts ₹{amount_text}"
 
 
+def _is_mixed(recon: dict) -> bool:
+    totals = (recon or {}).get("totals") or {}
+    return bool((recon or {}).get("mixed_currencies") or totals.get("mixed_currencies"))
+
+
 def write_exceptions_workbook(
     path: Path,
     *,
@@ -242,6 +249,7 @@ def write_exceptions_workbook(
         notes=[
             _tolerance_text(recon),
             "Every problem row is listed once; clean matches are not included.",
+            *(["Currencies were not converted; amounts in different currencies are not combined."] if _is_mixed(recon) else []),
         ],
         legend=(),
         sign_off=False,
@@ -308,6 +316,7 @@ def write_audit_summary(
     totals = (recon or {}).get("totals") or {}
     decisions = (recon or {}).get("decisions") or {}
     decision_counts = decisions.get("counts") or {}
+    mixed_currencies = _is_mixed(recon)
 
     book = Workbook()
     sheet = book.active
@@ -329,7 +338,12 @@ def write_audit_summary(
             (
                 "Money at stake",
                 [
-                    (label, _money_value(totals, key))
+                    (
+                        label,
+                        "Not combined (mixed currencies)"
+                        if mixed_currencies
+                        else _money_value(totals, key),
+                    )
                     for label, key in MONEY_ORDER
                 ],
             ),
@@ -347,6 +361,7 @@ def write_audit_summary(
         notes=[
             _tolerance_text(recon),
             "A decision records what the firm chose; it never changes the difference above.",
+            *(["Currencies were not converted; money figures are not combined."] if mixed_currencies else []),
         ],
         legend=(),
         sign_off=False,

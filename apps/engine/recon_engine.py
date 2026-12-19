@@ -246,6 +246,16 @@ def _first_text(row: Mapping[str, Any], keys: Sequence[str]) -> str:
     return ""
 
 
+def _first_currency_text(row: Mapping[str, Any]) -> str:
+    """Explicit per-file override (``_ca_currency``) wins over row metadata."""
+    override = row.get("_ca_currency")
+    if override not in (None, ""):
+        text = normalize_text(override)
+        if text:
+            return text
+    return _first_text(row, _CURRENCY_KEYS)
+
+
 def _first_money(row: Mapping[str, Any], keys: Sequence[str]) -> Decimal | None:
     for key in keys:
         if key in row:
@@ -555,7 +565,7 @@ def build_record(row: Mapping[str, Any], index: int, side: str) -> EngineRecord:
         taxable=_first_money(row, _TAXABLE_KEYS),
         tax=_tax_total(row),
         tax_parts=_tax_components(row),
-        currency=normalize_currency(_first_text(row, _CURRENCY_KEYS)),
+        currency=normalize_currency(_first_currency_text(row)),
         direction=_signed_direction(row, amount),
         description=_first_text(row, _DESCRIPTION_KEYS),
         document_type=_first_text(row, _DOCUMENT_TYPE_KEYS),
@@ -2616,7 +2626,7 @@ def match_bank_ledger(
 
 def _balance_check(bank_rows: Sequence[Mapping[str, Any]], ledger_rows: Sequence[Mapping[str, Any]]) -> list[dict]:
     currencies = {
-        normalize_currency(_first_text(row, _CURRENCY_KEYS))
+        normalize_currency(_first_currency_text(row))
         for row in itertools.chain(bank_rows or [], ledger_rows or [])
     }
     bank_accounts = {

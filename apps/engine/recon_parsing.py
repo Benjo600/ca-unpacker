@@ -67,19 +67,73 @@ _UNSPECIFIED_CURRENCY_MARKERS = frozenset(
 )
 
 
+_SYMBOL_CURRENCIES = {
+    "US": "USD",
+    "CA": "CAD",
+    "AU": "AUD",
+    "NZ": "NZD",
+    "HK": "HKD",
+    "SG": "SGD",
+}
+
+
 def normalize_currency_value(value: Any) -> str:
     """Return a three-letter upper-case currency code, defaulting to INR.
 
     Blank values and placeholders such as ``unknown``/``N/A`` are treated as
-    the domestic rupee default.  Foreign codes are never converted or guessed.
+    the domestic rupee default.  Common symbol/name forms are understood:
+    ``US$``/``$``/``US Dollar(s)``/``USD`` -> USD, and
+    ``Indian Rupees``/``Rupee``/``INR``/``₹``/``Rs.`` -> INR.  A bare ``$`` is
+    ambiguous across dollar currencies; it is read as USD (not silently INR)
+    so it agrees with explicit USD rows and is still flagged as mixed against
+    INR.  Unknown three-letter codes are preserved, never guessed.
     """
     if value is None:
         return DOMESTIC_CURRENCY
-    raw = str(value).strip().upper()
-    letters = re.sub(r"[^A-Za-z]", "", raw).upper()
-    if not letters or raw in _UNSPECIFIED_CURRENCY_MARKERS:
+    raw = str(value).strip()
+    if not raw:
         return DOMESTIC_CURRENCY
-    if letters in _UNSPECIFIED_CURRENCY_MARKERS or letters in {"RS", "RUPEES", "RUPEE"}:
+    upper = re.sub(r"\s+", " ", raw.upper())
+    letters = re.sub(r"[^A-Za-z]", "", upper).upper()
+    if not letters:
+        if "$" in raw:
+            return "USD"
+        if "€" in raw:
+            return "EUR"
+        if "£" in raw:
+            return "GBP"
+        if "¥" in raw:
+            return "JPY"
+        return DOMESTIC_CURRENCY
+    if upper in _UNSPECIFIED_CURRENCY_MARKERS or letters in _UNSPECIFIED_CURRENCY_MARKERS:
+        return DOMESTIC_CURRENCY
+    words = re.findall(r"[A-Z]+", upper)
+    if "$" in raw:
+        prefix = re.search(r"([A-Z]{2})\s*\$", upper)
+        if prefix:
+            mapped = _SYMBOL_CURRENCIES.get(prefix.group(1))
+            if mapped:
+                return mapped
+        return "USD"
+    if "DOLLAR" in words or "DOLLARS" in words:
+        if "CANADIAN" in words:
+            return "CAD"
+        if "AUSTRALIAN" in words:
+            return "AUD"
+        if "NEW" in words and "ZEALAND" in words:
+            return "NZD"
+        return "USD"
+    if "RUPEE" in words or "RUPEES" in words or "INR" in words:
+        return DOMESTIC_CURRENCY
+    if words and words[0] == "RS":
+        return DOMESTIC_CURRENCY
+    if "EURO" in words or "EUROS" in words:
+        return "EUR"
+    if "POUND" in words or "POUNDS" in words or "STERLING" in words:
+        return "GBP"
+    if "YEN" in words:
+        return "JPY"
+    if letters in {"RS", "RUPEE", "RUPEES", "INDIANRUPEES"}:
         return DOMESTIC_CURRENCY
     return letters[:3]
 

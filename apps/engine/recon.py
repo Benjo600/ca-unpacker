@@ -1208,6 +1208,15 @@ def _first_text(row: dict, *keys: str) -> str:
     return ""
 
 
+def _first_currency_text(row: dict) -> str:
+    override = row.get("_ca_currency")
+    if override not in (None, ""):
+        text = str(override).strip()
+        if text:
+            return text
+    return _first_text(row, "currency_code", "currency")
+
+
 def _value_record(row: dict, index: int) -> _ValueRecord:
     reference_display = _first_text(
         row, "invoice_number", "voucher_number", "reference", "bill_number"
@@ -1241,7 +1250,7 @@ def _value_record(row: dict, index: int) -> _ValueRecord:
         taxable=_row_money(row, "taxable_value", "taxable"),
         tax=_tax_total(row),
         source=_first_text(row, "source"),
-        currency=normalize_currency_value(_first_text(row, "currency_code", "currency")),
+        currency=normalize_currency_value(_first_currency_text(row)),
     )
 
 
@@ -1276,7 +1285,7 @@ def _bank_record(row: dict, index: int) -> _BankRecord:
         amount=amount,
         direction=direction,
         source=_first_text(row, "source"),
-        currency=normalize_currency_value(_first_text(row, "currency_code", "currency")),
+        currency=normalize_currency_value(_first_currency_text(row)),
     )
 
 
