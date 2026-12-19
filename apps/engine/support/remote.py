@@ -30,6 +30,7 @@ import time
 
 from apps.engine import auth
 from apps.engine.settings import load_settings, save_settings
+from apps.engine.support import guard
 
 AI_FUNCTION = "support-bot"
 REQUEST_FUNCTION = "support-request"
@@ -131,18 +132,29 @@ def ask(question: str, history: list[dict] | None = None) -> str | None:
     global _failures
     if not available():
         return None
-    body = {
-        "question": question[:1200] if isinstance(question, str) else "",
-        "history": [
+    raw_question = question[:1200] if isinstance(question, str) else ""
+    # Defence in depth: the assistant redacts before calling, and this wrapper
+    # redacts again so no other caller can put raw personal data or a secret
+    # into the request body.  Instruction attacks are not forwarded at all.
+    if guard.injection_category(raw_question):
+        return None
+    remote_history = []
+    for item in list(history or [])[-6:]:
+        if (
+            not isinstance(item, dict)
+            or not isinstance(item.get("text"), str)
+            or not item.get("text", "").strip()
+        ):
+            continue
+        remote_history.append(
             {
                 "role": "assistant" if item.get("role") == "assistant" else "user",
-                "text": item.get("text", "")[:600],
+                "text": guard.remote_safe_text(item["text"][:600]),
             }
-            for item in list(history or [])[-6:]
-            if isinstance(item, dict)
-            and isinstance(item.get("text"), str)
-            and item.get("text", "").strip()
-        ],
+        )
+    body = {
+        "question": guard.redact(raw_question),
+        "history": remote_history,
     }
     _calls.append(time.monotonic())
     try:

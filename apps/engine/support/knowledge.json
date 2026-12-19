@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "updated": "2026-12-04",
+  "updated": "2026-12-19",
   "entries": [
     {
       "id": "what-is-ca-unpacker",
@@ -165,7 +165,10 @@
         "drop",
         "drag",
         "folder",
-        "add files"
+        "add files",
+        "cancel import",
+        "cancel upload",
+        "stop import"
       ],
       "questions": [
         "how do I upload documents",
@@ -175,9 +178,14 @@
         "how do I choose files",
         "can i remove a file i uploaded by mistake",
         "does it accept a file with unicode name",
-        "how do i know upload finished"
+        "how do i know upload finished",
+        "how do i cancel a running import",
+        "how do i cancel an import",
+        "can i stop an import in progress",
+        "can i cancel a running import",
+        "can i cancel an upload in progress"
       ],
-      "answer": "Open the client's month and add documents with 'Choose files' or 'Choose folder'. You can also drag a folder onto the window. Before anything is read, the app lists what it found and flags obvious problems, so you can cancel without importing junk. Press start and each file is imported, classified and read in turn.",
+      "answer": "Open the client's month and add documents with 'Choose files' or 'Choose folder'. You can also drag a folder onto the window. Before anything is read, the app lists what it found and flags obvious problems, so you can cancel without importing junk. Press start and each file is imported, classified and read in turn. While an import is running, use the Cancel button: cancellation is cooperative, files already read are kept, the rest are skipped, and only the files already imported count against your plan.",
       "steps": [
         "Open the client's month.",
         "Choose files or a folder, or drag a folder onto the window.",
@@ -189,7 +197,7 @@
         "supported-formats",
         "failed-upload"
       ],
-      "source": "apps/ui/app.js"
+      "source": "apps/engine/dump.py"
     },
     {
       "id": "upload-limits",
@@ -484,7 +492,13 @@
     {
       "id": "credit-card-statements",
       "title": "Credit card purchases",
-      "tags": ["credit card", "credit-card", "card", "card transactions", "card purchases"],
+      "tags": [
+        "credit card",
+        "credit-card",
+        "card",
+        "card transactions",
+        "card purchases"
+      ],
       "questions": [
         "can it read a credit card statement",
         "can I import my HDFC credit card PDF",
@@ -493,13 +507,24 @@
       ],
       "answer": "CA Unpacker can read transaction rows from some credit card statement layouts, including a tested HDFC-style PDF. Import it with your bank documents and review the extracted purchases, payments and refunds against the original. A credit card statement may not have a running balance, so the app does not invent one. Other layouts and low-quality scans are not guaranteed to read correctly.",
       "steps": [],
-      "related": ["bank-statements", "extraction-review", "unclassified-file"],
+      "related": [
+        "bank-statements",
+        "extraction-review",
+        "unclassified-file"
+      ],
       "source": "apps/engine/tests/test_credit_card_statement.py"
     },
     {
       "id": "bank-not-supported",
       "title": "Loan, FD, demat and mutual fund statements are not read",
-      "tags": ["loan", "fd", "demat", "mutual fund", "forex", "not supported"],
+      "tags": [
+        "loan",
+        "fd",
+        "demat",
+        "mutual fund",
+        "forex",
+        "not supported"
+      ],
       "questions": [
         "does it read loan statements",
         "can it read a loan statement",
@@ -1151,7 +1176,10 @@
         "forgot password",
         "signed out",
         "email",
-        "reset"
+        "reset",
+        "signed in offline",
+        "stay signed in",
+        "seven days"
       ],
       "questions": [
         "I cannot sign in",
@@ -1163,7 +1191,10 @@
         "how do i change my email",
         "forgot password",
         "i am signed out every time",
-        "it logged me out during import"
+        "it logged me out during import",
+        "how long can i stay signed in offline",
+        "how long am i signed in offline",
+        "how long does offline sign in last"
       ],
       "answer": "Sign in with the email and password you registered. 'Email or password is incorrect' means the pair did not match; use 'Forgot password' to get a reset link. You can stay signed in offline for up to seven days, then the app asks you to reconnect to verify your plan. Your client documents are not affected by signing out; they stay on this PC.",
       "steps": [
@@ -1189,7 +1220,9 @@
         "pro",
         "upgrade",
         "files per month",
-        "subscription"
+        "subscription",
+        "100 files",
+        "over the limit"
       ],
       "questions": [
         "what plans are there",
@@ -1204,9 +1237,12 @@
         "what if i need more files",
         "does pro include unlimited clients",
         "does that need pro",
-        "does it cost extra"
+        "does it cost extra",
+        "what happens when i hit the 100 file limit",
+        "what happens when i reach the 100 file limit",
+        "what happens after 100 files"
       ],
-      "answer": "Starter covers 100 imported files in a calendar month at ₹999. Pro removes the monthly file limit. The Profile panel shows your plan and this month's count, and the count resets at the start of each month. To change plan, use 'Contact support' in this chat; the team handles the change and the app shows the new plan after your next sign-in.",
+      "answer": "Starter covers 100 imported files in a calendar month at ₹999. Pro removes the monthly file limit. The Profile panel shows your plan and this month's count, and the count resets at the start of each month. If a Starter import would take you over 100 files, it is refused with a message to upgrade to Pro or wait until next month. To change plan, use 'Contact support' in this chat; the team handles the change and the app shows the new plan after your next sign-in.",
       "steps": [
         "Open the Profile panel to see this month's count.",
         "If you are near the limit, finish the month or ask for an upgrade.",
@@ -1232,7 +1268,10 @@
         "price",
         "pay",
         "last payment",
-        "subscription"
+        "subscription",
+        "card details",
+        "card stored",
+        "payment details"
       ],
       "questions": [
         "how do I pay",
@@ -1244,9 +1283,12 @@
         "payment failed",
         "how do i get an invoice for payment",
         "where do i see my invoices",
-        "how do i update my card"
+        "how do i update my card",
+        "is my card details stored in the app",
+        "are my card details safe",
+        "do you store my card details"
       ],
-      "answer": "Plans are billed to your firm's account, and the Profile panel names the plan in force. The app does not take card details; a payment problem is handled by the support team, so use 'Contact support' and say which plan and month you mean. Ask for a GST invoice in the same request and include your GSTIN. The chatbot cannot change a plan, charge or refund anything itself.",
+      "answer": "Plans are billed to your firm's account, and the Profile panel names the plan in force. The app does not take or store card details in the app; a payment problem is handled by the support team, so use 'Contact support' and say which plan and month you mean. Ask for a GST invoice in the same request and include your GSTIN. The chatbot cannot change a plan, charge or refund anything itself.",
       "steps": [
         "Note the plan and month in your Profile panel.",
         "Use 'Contact support' in this chat.",
@@ -1367,7 +1409,7 @@
         "do you have documentation",
         "how do i raise a complaint"
       ],
-      "answer": "Use 'Contact support' below the chat. It sends your question and the recent messages to our support team, and you get a reference number once it is saved. Only what you see in the chat is sent; your documents and library stay on your PC. If you are offline, the message is not sent: the app will show it so you can copy it and send it when you are back online.",
+      "answer": "Use 'Contact support' below the chat. It sends your question and the recent messages to our support team, and you get a reference number once it is saved. Only what you see in the chat is sent; your documents and library stay on your PC. If you are offline, the message is not sent: the app will show it so you can copy it and send it when you are back online. The assistant does not hold an office address or phone number; use 'Contact support' and the team will share the right details.",
       "steps": [
         "Type your question in the chat.",
         "Choose 'Contact support'.",
@@ -1697,7 +1739,10 @@
         "validation",
         "checksum",
         "checks",
-        "balance"
+        "balance",
+        "pan validation",
+        "pan rejected",
+        "tax portal"
       ],
       "questions": [
         "does it check gstin",
@@ -1706,9 +1751,13 @@
         "does it verify the balance",
         "what checks does it run",
         "does it flag a supplier gstin that is invalid",
-        "does it validate place of supply"
+        "does it validate place of supply",
+        "does it check pan",
+        "does it validate pan",
+        "why is my pan not validating",
+        "my pan is rejected by the tax portal"
       ],
-      "answer": "It validates the figures it reads rather than trusting them: a GSTIN's checksum and state code are verified, HSN codes are checked for a plausible length, invoice totals are compared with their line items and taxes, and a bank statement's running balance is reconciled against its opening and closing balances. Every finding is a flag on the row or the file, so you see what was checked and what did not agree.",
+      "answer": "It validates the figures it reads rather than trusting them: a GSTIN's checksum and state code are verified, HSN codes are checked for a plausible length, invoice totals are compared with their line items and taxes, and a bank statement's running balance is reconciled against its opening and closing balances. Every finding is a flag on the row or the file, so you see what was checked and what did not agree. PAN is only matched as a text token and is not validated against a pattern, so a PAN rejected by the tax portal is not something the app can diagnose.",
       "steps": [],
       "related": [
         "extraction-review",
@@ -1852,6 +1901,77 @@
         "what-bot-can-do"
       ],
       "source": "apps/ui/support-bot.js"
+    },
+    {
+      "id": "excel-encryption",
+      "title": "Plaintext output",
+      "tags": [
+        "plaintext"
+      ],
+      "questions": [
+        "is the excel password protected"
+      ],
+      "answer": "No. Exported Excel packs are plaintext: they are not password protected or encrypted. The app only asks for a password when opening a password-protected source document; it does not add a password to the Excel workbooks it writes. Treat exported packs as confidential files and share them carefully.",
+      "steps": [],
+      "related": [
+        "exporting-results",
+        "data-privacy",
+        "password-pdf"
+      ],
+      "source": "docs/ENCRYPTION-DATA-PROTECTION-AUDIT.md"
+    },
+    {
+      "id": "identity-cards",
+      "title": "Identity documents are not read",
+      "tags": [
+        "identity",
+        "supporting"
+      ],
+      "questions": [
+        "can it read pan card",
+        "can it read aadhaar card",
+        "can it read pan",
+        "can it read aadhaar"
+      ],
+      "answer": "PAN cards are recognised as supporting documents and deliberately left out of the packs, with no fields extracted. Aadhaar cards and other identity cards have no reader: the app does not extract rows or identity numbers from them. Importing one will not produce ledger rows.",
+      "steps": [],
+      "related": [
+        "supported-formats",
+        "unclassified-file",
+        "compliance-gaps"
+      ],
+      "source": "docs/COVERAGE-MATRIX.md"
+    },
+    {
+      "id": "salary-slips-not-read",
+      "title": "Salary slips are not read",
+      "tags": [
+        "salary slip",
+        "salary",
+        "payslip",
+        "pay slip",
+        "payroll",
+        "payroll register",
+        "not supported"
+      ],
+      "questions": [
+        "can it read salary slips",
+        "can it read salary slip",
+        "can it read payslip",
+        "can it read payslips",
+        "can it read payroll register",
+        "does it read salary slips",
+        "can it import salary slips",
+        "are salary slips supported"
+      ],
+      "answer": "Salary slips and payroll registers are not read: there is no reader for them, so they do not produce rows or ledger entries. TDS certificates such as Form 16 are recognised and deliberately kept out of the books.",
+      "steps": [],
+      "related": [
+        "compliance-gaps",
+        "supported-formats",
+        "bank-not-supported"
+      ],
+      "source": "docs/COVERAGE-MATRIX.md"
     }
   ]
 }

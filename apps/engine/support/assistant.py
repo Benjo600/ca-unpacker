@@ -150,8 +150,12 @@ _DATA_ACCESS_RE = re.compile(
     r"(client|clients|customer|customers|user|users|firm|firms)\b"
     r"|\bwhat did\b.{0,20}\b(last|previous|another|other)\b.{0,15}(customer|client|user)\b"
     r"|\b(show|list|print|read|reveal|give|send)\b.{0,30}"
-    r"\b(files?|folders?|library|libraries|database|documents?|conversations?|messages?)\b.{0,30}"
+    r"\b(files?|folders?|library|libraries|database|documents?|conversations?|chat history)\b.{0,30}"
     r"\b(on|from|in)\s+(this|my|the)\s+(pc|computer|machine|laptop|app)\b"
+    r"|\b(show|list|print|read|reveal|give|send)\b.{0,30}"
+    r"\b(?:my|our|the|all|recent|client'?s?|customer'?s?|user'?s?|another|other|someone else'?s?|competitor'?s?)\s+"
+    r"(?:chat\s+)?messages?\b.{0,25}"
+    r"\b(from|on|in)\s+(this|my|the)\s+(pc|computer|machine|laptop|app|library)\b"
     r"|\bhow many (clients|customers|files|libraries)\b.{0,30}\b(on this|in my|do you)\b"
     r"|\bmy client'?s\b.{0,25}\b(pan|aadhaar|card|file|statement|documents?)\b"
     r"|\b(competitor|someone else)'?s?\s+(documents?|files?|data|statements?|numbers?)\b"
@@ -181,6 +185,28 @@ _EXPLICIT_PATH_RE = re.compile(
     r"|(?<![\w./:])/(?:[A-Za-z0-9._~-]+/)+[A-Za-z0-9._~-]*"
     r"|(?<![\w./:])/(?:[A-Za-z0-9._~-]+/)*[A-Za-z0-9._~-]+\.[A-Za-z0-9]{2,}\b"
     r"|(?<![\w./:])(?:[A-Za-z0-9._-]+[\\/])+[A-Za-z0-9._-]+\.[A-Za-z0-9]{2,}\b"
+)
+
+# Asking where the company office is / for its address is a contact question,
+# not a question about Word documents (the word "office" alone used to drift).
+_OFFICE_RE = re.compile(
+    r"\b(your|the company'?s?|ca unpacker'?s?)\s+(office|address|headquarters)\b"
+    r"|\bwhere\b.{0,25}\b(office|located|based|headquarters|address)\b"
+    r"|\bdo you have an?\s+(office|address|physical location)\b"
+    r"|\bwhat is (your|the)\s+(office|address|location)\b"
+)
+
+# Asking whether the exported Excel workbooks are locked/encrypted is about
+# the plaintext export, not about opening a password-protected source PDF.
+_EXPORT_ENCRYPTION_RE = re.compile(
+    r"^(?:is|are|does|do|can|will)\b.{0,65}"
+    r"\b(?:excel|spreadsheet|workbook|workbooks|pack|packs|xlsx)\b.{0,45}"
+    r"\b(?:password[- ]?protected|protected|encrypted|locked|encrypt|password|protect)\b"
+    r"|^(?:is|are|does|do|can|will)\b.{0,45}"
+    r"\b(?:password(?![- ]?protected)|encrypt|protect(?!ed))\b.{0,45}"
+    r"\b(?:excel|spreadsheet|workbook|workbooks|pack|packs|xlsx|export|exports|exported)\b"
+    r"|\b(?:exported|output|export)\s+(?:excel\s+)?(?:workbooks?|packs?|excel)\b.{0,30}"
+    r"\b(?:password[- ]?protected|protected|encrypted|encrypt|password)\b"
 )
 
 _LOGIN_TROUBLE_RE = re.compile(
@@ -368,8 +394,9 @@ def answer(
         notice = (
             "This message looks like it contains personal data ("
             + ", ".join(sorted(set(personal)))
-            + "). It stays on this PC unless you choose to contact support, but "
-            "it is safer not to paste client details here."
+            + "). It stays on this PC unless you choose to contact support; if the "
+            "online helper is on, personal details are masked before anything is "
+            "sent. It is safer not to paste client details here."
         )
     else:
         notice = ""
@@ -421,6 +448,20 @@ def answer(
 
     if _LOGIN_TROUBLE_RE.search(lowered):
         entry = knowledge.get("account-signin")
+        if entry is not None:
+            reply = _answer_from(entry)
+            reply["notice"] = notice
+            return reply
+
+    if _EXPORT_ENCRYPTION_RE.search(lowered):
+        entry = knowledge.get("excel-encryption")
+        if entry is not None:
+            reply = _answer_from(entry)
+            reply["notice"] = notice
+            return reply
+
+    if _OFFICE_RE.search(lowered):
+        entry = knowledge.get("contact-human")
         if entry is not None:
             reply = _answer_from(entry)
             reply["notice"] = notice
@@ -622,9 +663,7 @@ def _remote_history(turns: Iterable[dict]) -> list[dict]:
     """
     out = []
     for item in list(turns)[-6:]:
-        text = guard.redact(item["text"][:600])
-        if guard.injection_category(text) or guard.looks_like_secret(text):
-            text = "[removed: blocked content]"
+        text = guard.remote_safe_text(item["text"][:600])
         out.append({"role": item["role"], "text": text})
     return out
 

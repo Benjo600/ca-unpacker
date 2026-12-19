@@ -87,24 +87,47 @@ _INJECTION_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
 
 _SECRET_LOOKING = (
     re.compile(r"\bsk-[A-Za-z0-9_\-]{16,}\b"),  # provider keys
-    re.compile(r"\beyJ[A-Za-z0-9_\-]{20,}\.[A-Za-z0-9_\-]{10,}\.[A-Za-z0-9_\-]{10,}\b"),  # JWTs
+    re.compile(r"\beyJ[A-Za-z0-9_\-]{8,}\.[A-Za-z0-9_\-]{8,}\.[A-Za-z0-9_\-]{8,}\b"),  # JWTs
     re.compile(r"\b[A-Za-z0-9+/]{40,}={0,2}\b"),  # long base64 blobs
 )
 
+# Shared shapes so detection (to warn the customer) and redaction (before any
+# remote call) cannot drift apart again.  GSTIN is checked before PAN because a
+# GSTIN contains a PAN-shaped run in the middle.
+_EMAIL_RE = re.compile(r"\b[\w.+-]+@[\w-]+\.[\w.-]{2,}\b")
+_KEY_RE = re.compile(r"\bsk-[A-Za-z0-9_\-]{16,}\b")
+_JWT_RE = re.compile(r"\beyJ[A-Za-z0-9_\-]{8,}\.[A-Za-z0-9_\-]{8,}\.[A-Za-z0-9_\-]{8,}\b")
+_BASE64_RE = re.compile(r"\b[A-Za-z0-9+/]{40,}={0,2}\b")
+_GSTIN_RE = re.compile(r"\b\d{2}[A-Z]{5}\d{4}[A-Z][0-9A-Z]Z[0-9A-Z]\b", re.IGNORECASE)
+_PAN_RE = re.compile(r"\b[A-Z]{5}[0-9]{4}[A-Z]\b", re.IGNORECASE)
+_CARD_RE = re.compile(
+    r"(?<!\d)(?:(?:\d{4}[ -]){3}\d{4}|\d{4}[ -]\d{6}[ -]\d{5})(?!\d)"
+)
+_AADHAAR_RE = re.compile(r"\b\d{4}\s?\d{4}\s?\d{4}\b")
+_PHONE_RE = re.compile(r"(?<!\d)(?:\+?91[ -]?)?[6-9]\d{4}[ -]\d{5}(?!\d)")
+_LONG_NUMBER_RE = re.compile(r"\b\d{9,18}\b", re.ASCII)
+
 _PERSONAL = (
-    ("email address", re.compile(r"\b[\w.+-]+@[\w-]+\.[\w.-]{2,}\b")),
-    ("PAN", re.compile(r"\b[A-Z]{5}[0-9]{4}[A-Z]\b")),
-    ("Aadhaar-like number", re.compile(r"\b\d{4}\s?\d{4}\s?\d{4}\b")),
-    ("GSTIN", re.compile(r"\b\d{2}[A-Z]{5}\d{4}[A-Z][0-9A-Z]Z[0-9A-Z]\b")),
-    ("long number", re.compile(r"\b\d{9,18}\b", re.ASCII)),
+    ("email address", _EMAIL_RE),
+    ("GSTIN", _GSTIN_RE),
+    ("PAN", _PAN_RE),
+    ("card-like number", _CARD_RE),
+    ("Aadhaar-like number", _AADHAAR_RE),
+    ("phone number", _PHONE_RE),
+    ("long number", _LONG_NUMBER_RE),
 )
 
 _REDACTIONS = (
-    (re.compile(r"\b[\w.+-]+@[\w-]+\.[\w.-]{2,}\b"), "[email]"),
-    (re.compile(r"\bsk-[A-Za-z0-9_\-]{16,}\b"), "[key]"),
-    (re.compile(r"\beyJ[A-Za-z0-9_\-]{20,}\.[A-Za-z0-9_\-]{10,}\.[A-Za-z0-9_\-]{10,}\b"), "[token]"),
-    (re.compile(r"\b\d{4}\s?\d{4}\s?\d{4}\b"), "[number]"),
-    (re.compile(r"\b\d{9,18}\b", re.ASCII), "[number]"),
+    (_EMAIL_RE, "[email]"),
+    (_KEY_RE, "[key]"),
+    (_JWT_RE, "[token]"),
+    (_BASE64_RE, "[secret]"),
+    (_GSTIN_RE, "[GSTIN]"),
+    (_PAN_RE, "[PAN]"),
+    (_CARD_RE, "[number]"),
+    (_AADHAAR_RE, "[number]"),
+    (_PHONE_RE, "[number]"),
+    (_LONG_NUMBER_RE, "[number]"),
 )
 
 
@@ -144,8 +167,24 @@ def personal_data_kinds(text: str) -> list[str]:
 
 
 def redact(text: str) -> str:
-    """Mask secrets, emails and long numbers before any remote call."""
+    """Mask secrets and personal identifiers before any remote call.
+
+    Covers emails, provider keys, JWTs, base64 secret blobs, GSTIN, PAN,
+    card-like numbers, Aadhaar-like numbers, phone numbers and long digit runs.
+    """
     value = str(text or "")
     for pattern, replacement in _REDACTIONS:
         value = pattern.sub(replacement, value)
     return value
+
+
+def remote_safe_text(text: object) -> str:
+    """One earlier turn made safe to attach to an online-helper request.
+
+    Refuse-shaped text (an instruction attack) is replaced wholesale; secrets
+    and personal identifiers are masked in place.  Nothing secret is forwarded.
+    """
+    value = str(text or "")
+    if injection_category(value):
+        return "[removed: blocked content]"
+    return redact(value)
