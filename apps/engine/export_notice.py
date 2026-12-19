@@ -42,9 +42,21 @@ def _stamp() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
 
+def strip_extended_prefix(path: str | Path) -> str:
+    """Drop Windows extended-length prefixes so paths compare normally."""
+    text = str(path)
+    if text.upper().startswith("\\\\?\\UNC\\"):
+        return "\\\\" + text[8:]
+    if text.startswith("\\\\?\\"):
+        return text[4:]
+    return text
+
+
 def _inside_library(path: Path) -> bool:
     try:
-        Path(path).resolve().relative_to(get_library_path().resolve())
+        target = Path(strip_extended_prefix(path)).resolve()
+        library = Path(strip_extended_prefix(get_library_path())).resolve()
+        target.relative_to(library)
         return True
     except (OSError, ValueError):
         return False
@@ -108,4 +120,5 @@ __all__ = [
     "acknowledge",
     "note_export_written",
     "status",
+    "strip_extended_prefix",
 ]

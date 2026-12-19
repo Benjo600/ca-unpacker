@@ -73,6 +73,32 @@ class ExportNoticeTests(unittest.TestCase):
         self.assertIn("shared", text)
         self.assertIn("share", text)
 
+    def test_extended_length_in_library_path_does_not_trigger_the_notice(self) -> None:
+        if os.name != "nt":
+            self.skipTest("Windows extended-length paths only")
+        inside = "\\\\?\\" + str(self.library / "packs" / "client" / "Jul")
+        result = export_notice.note_export_written(inside)
+        self.assertFalse(result["outside_library"])
+        self.assertFalse(export_notice.status()["pending"])
+
+    def test_extended_length_external_path_still_triggers_the_notice(self) -> None:
+        if os.name != "nt":
+            self.skipTest("Windows extended-length paths only")
+        external = "\\\\?\\" + str(self.external / "Acme" / "Jul")
+        result = export_notice.note_export_written(external)
+        self.assertTrue(result["outside_library"])
+        self.assertTrue(result["pending"])
+
+    def test_extended_prefix_stripping_handles_unc(self) -> None:
+        self.assertEqual(
+            export_notice.strip_extended_prefix("\\\\?\\UNC\\server\\share\\dir"),
+            "\\\\server\\share\\dir",
+        )
+        self.assertEqual(
+            export_notice.strip_extended_prefix("\\\\?\\C:\\work"),
+            "C:\\work",
+        )
+
     def test_writing_a_pack_outside_the_library_sets_pending_without_changing_the_pack(self) -> None:
         from apps.engine.clients import create_client
         from apps.engine.dump import ingest_paths, start_job
