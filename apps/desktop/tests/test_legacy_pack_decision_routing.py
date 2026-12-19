@@ -291,6 +291,236 @@ def test_legacy_note_and_clear_on_recon_backed_pack_stay_consistent(library):
     )
 
 
+def _row_by_ref(recon: dict, reference: str) -> dict:
+    return next(
+        row
+        for row in recon["rows"]
+        if reference in (row.get("invoice_2b"), row.get("invoice_books"))
+    )
+
+
+def _match_id_for_ref(api, run_id: int, reference: str) -> int:
+    rows = api.get_recon_run_rows(run_id, {"page_size": 100})["rows"]
+    return next(
+        row["id"]
+        for row in rows
+        if any(
+            record.get("reference") == reference
+            for record in [*row.get("left", []), *row.get("right", [])]
+        )
+    )
+
+
+def test_one_sided_reject_after_accept_shows_rejected_after_reload(library):
+    api, period_id, _client_id = _build_pack(library)
+    run_id = _start_run(api, period_id)
+    _pack, before = _recon(api, period_id)
+    row_key = _row_by_ref(before, "ONLY2B/001")["row_key"]
+    match_id = _match_id_for_ref(api, run_id, "ONLY2B/001")
+
+    accepted = api.set_recon_decision(period_id, row_key, "accepted", "other", "Accepted one side")
+    assert accepted["ok"] is True, accepted
+    _pack1, recon1 = _recon(api, period_id)
+    assert accepted["pack"]["recon"] == recon1
+    assert _row_by_ref(recon1, "ONLY2B/001")["decision"] == "accepted"
+
+    rejected = api.set_recon_decision(
+        period_id, row_key, "rejected", "other", "Rejected after accept"
+    )
+    assert rejected["ok"] is True, rejected
+    _pack2, recon2 = _recon(api, period_id)
+    assert rejected["pack"]["recon"] == recon2
+    row = _row_by_ref(recon2, "ONLY2B/001")
+    assert row["decision"] == "rejected"
+    assert row["decision_label"] == "Rejected"
+    assert row["decision_reason"] == "Something else Rejected after accept"
+    detail = api.get_recon_match(match_id)
+    assert detail["ok"] and detail["match"]["status"] == "unmatched"
+    audit = api.get_recon_audit(run_id)
+    assert any(event["action"] == "pack_decision_rejected" for event in audit["events"])
+
+    reset_engine()
+    reopened = app.DesktopApi()
+    _pack3, reopened_recon = _recon(reopened, period_id)
+    row = _row_by_ref(reopened_recon, "ONLY2B/001")
+    assert row["decision"] == "rejected"
+    assert row["decision_reason"] == "Something else Rejected after accept"
+    exported = reopened.export_recon_exceptions(period_id)
+    assert exported["ok"] is True, exported
+    text = _workbook_text(exported["path"])
+    assert "ONLY2B/001" in text
+    assert "Rejected" in text
+    assert "Rejected after accept" in text
+
+
+def test_one_sided_open_reject_then_clear_drops_rejection(library):
+    api, period_id, _client_id = _build_pack(library)
+    run_id = _start_run(api, period_id)
+    _pack, before = _recon(api, period_id)
+    row_key = _row_by_ref(before, "ONLYBOOKS/9")["row_key"]
+
+    rejected = api.set_recon_decision(
+        period_id, row_key, "rejected", "supplier_not_filed", "Supplier has not filed yet"
+    )
+    assert rejected["ok"] is True, rejected
+    _pack1, recon1 = _recon(api, period_id)
+    assert rejected["pack"]["recon"] == recon1
+    row = _row_by_ref(recon1, "ONLYBOOKS/9")
+    assert row["decision"] == "rejected"
+    assert "Supplier has not filed yet" in row["decision_reason"]
+
+    cleared = api.clear_recon_decision(period_id, row_key)
+    assert cleared["ok"] is True, cleared
+    _pack2, recon2 = _recon(api, period_id)
+    assert cleared["pack"]["recon"] == recon2
+    row = _row_by_ref(recon2, "ONLYBOOKS/9")
+    assert row["decision"] == ""
+    assert row["decision_label"] == "Not decided"
+    assert row["decision_reason"] == ""
+    audit = api.get_recon_audit(run_id)
+    assert any(event["action"] == "pack_decision_cleared" for event in audit["events"])
+
+
+def test_one_sided_note_then_clear_returns_undecided_and_drops_note(library):
+    api, period_id, _client_id = _build_pack(library)
+    run_id = _start_run(api, period_id)
+    _pack, before = _recon(api, period_id)
+    row_key = _row_by_ref(before, "ONLY2B/001")["row_key"]
+    note = "Chase portal-only supplier"
+
+    noted = api.set_recon_decision(period_id, row_key, "noted", "supplier_not_filed", note)
+    assert noted["ok"] is True, noted
+    _pack1, recon1 = _recon(api, period_id)
+    assert noted["pack"]["recon"] == recon1
+    row = _row_by_ref(recon1, "ONLY2B/001")
+    assert row["decision"] == "noted"
+    assert note in row["decision_reason"]
+
+    cleared = api.clear_recon_decision(period_id, row_key)
+    assert cleared["ok"] is True, cleared
+    _pack2, recon2 = _recon(api, period_id)
+    assert cleared["pack"]["recon"] == recon2
+    row = _row_by_ref(recon2, "ONLY2B/001")
+    assert row["decision"] == ""
+    assert row["decision_reason"] == ""
+    audit = api.get_recon_audit(run_id)
+    assert any(event["action"] == "pack_decision_cleared" for event in audit["events"])
+    exported = api.export_recon_exceptions(period_id)
+    assert exported["ok"] is True, exported
+    text = _workbook_text(exported["path"])
+    assert "Noted" not in text
+    assert note not in text
+    summary = api.export_recon_audit_summary(period_id)
+    assert summary["ok"] is True, summary
+    summary_text = _workbook_text(summary["path"])
+    assert "Rows noted" in summary_text
+    assert note not in summary_text
+
+
+def test_one_sided_accept_with_no_exceptions_uses_marker_then_clears(library):
+    from apps.engine.db import ReconException
+
+    api, period_id, _client_id = _build_pack(library)
+    run_id = _start_run(api, period_id)
+    _pack, before = _recon(api, period_id)
+    row_key = _row_by_ref(before, "ONLYBOOKS/9")["row_key"]
+    match_id = _match_id_for_ref(api, run_id, "ONLYBOOKS/9")
+
+    session = get_session()
+    try:
+        session.query(ReconException).filter(
+            ReconException.match_id == match_id
+        ).delete(synchronize_session=False)
+        session.commit()
+    finally:
+        session.close()
+    _pack_no_exc, recon_no_exc = _recon(api, period_id)
+    assert _row_by_ref(recon_no_exc, "ONLYBOOKS/9")["decision"] == ""
+
+    accepted = api.set_recon_decision(
+        period_id, row_key, "accepted", "other", "Accepted without exception"
+    )
+    assert accepted["ok"] is True, accepted
+    _pack1, recon1 = _recon(api, period_id)
+    assert accepted["pack"]["recon"] == recon1
+    row = _row_by_ref(recon1, "ONLYBOOKS/9")
+    assert row["decision"] == "accepted"
+    assert row["decision_reason"] == "Something else Accepted without exception"
+
+    cleared = api.clear_recon_decision(period_id, row_key)
+    assert cleared["ok"] is True, cleared
+    _pack2, recon2 = _recon(api, period_id)
+    assert cleared["pack"]["recon"] == recon2
+    row = _row_by_ref(recon2, "ONLYBOOKS/9")
+    assert row["decision"] == ""
+    assert row["decision_reason"] == ""
+    audit = api.get_recon_audit(run_id)
+    actions = [event["action"] for event in audit["events"]]
+    assert "pack_decision_accepted" in actions
+    assert "pack_decision_cleared" in actions
+
+    rejected = api.set_recon_decision(
+        period_id, row_key, "rejected", "other", "Rejected without exception"
+    )
+    assert rejected["ok"] is True, rejected
+    _pack3, recon3 = _recon(api, period_id)
+    assert rejected["pack"]["recon"] == recon3
+    row = _row_by_ref(recon3, "ONLYBOOKS/9")
+    assert row["decision"] == "rejected"
+    assert row["decision_reason"] == "Something else Rejected without exception"
+    cleared_again = api.clear_recon_decision(period_id, row_key)
+    assert cleared_again["ok"] is True, cleared_again
+    _pack4, recon4 = _recon(api, period_id)
+    assert cleared_again["pack"]["recon"] == recon4
+    assert _row_by_ref(recon4, "ONLYBOOKS/9")["decision"] == ""
+
+
+def test_one_sided_accept_with_exception_then_clear_returns_undecided(library):
+    api, period_id, _client_id = _build_pack(library)
+    _run_id = _start_run(api, period_id)
+    _pack, before = _recon(api, period_id)
+    row_key = _row_by_ref(before, "ONLY2B/001")["row_key"]
+
+    accepted = api.set_recon_decision(period_id, row_key, "accepted", "other", "Accept exception")
+    assert accepted["ok"] is True, accepted
+    _pack1, recon1 = _recon(api, period_id)
+    assert _row_by_ref(recon1, "ONLY2B/001")["decision"] == "accepted"
+    cleared = api.clear_recon_decision(period_id, row_key)
+    assert cleared["ok"] is True, cleared
+    _pack2, recon2 = _recon(api, period_id)
+    assert cleared["pack"]["recon"] == recon2
+    row = _row_by_ref(recon2, "ONLY2B/001")
+    assert row["decision"] == ""
+    assert row["decision_reason"] == ""
+
+
+def test_matched_row_note_then_clear_returns_undecided(library):
+    api, period_id, _client_id = _build_pack(library)
+    _run_id = _start_run(api, period_id)
+    _pack, before = _recon(api, period_id)
+    matched = next(
+        row
+        for row in before["rows"]
+        if row["status"] == "matched"
+        and row.get("invoice_2b") == "ACME/26-27/0142"
+        and row.get("invoice_books") == "ACME/26-27/0142"
+    )
+    row_key = matched["row_key"]
+    noted = api.set_recon_decision(period_id, row_key, "noted", "other", "Matched note")
+    assert noted["ok"] is True, noted
+    _pack1, recon1 = _recon(api, period_id)
+    assert noted["pack"]["recon"] == recon1
+    assert _row_by_ref(recon1, "ACME/26-27/0142")["decision"] == "noted"
+
+    cleared = api.clear_recon_decision(period_id, row_key)
+    assert cleared["ok"] is True, cleared
+    _pack2, recon2 = _recon(api, period_id)
+    assert cleared["pack"]["recon"] == recon2
+    row = _row_by_ref(recon2, "ACME/26-27/0142")
+    assert row["decision"] == ""
+    assert row["decision_reason"] == ""
+
+
 def test_legacy_decision_refuses_stale_row_key_on_recon_backed_pack(library):
     api, period_id, _client_id = _build_pack(library)
     run_id = _start_run(api, period_id)

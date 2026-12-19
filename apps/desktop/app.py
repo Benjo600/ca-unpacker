@@ -88,6 +88,7 @@ from apps.engine.recon_service import (
     list_runs as recon_list_runs,
     manual_match as recon_manual_match,
     recon_filter_options as recon_filter_options_service,
+    record_pack_marker as recon_record_pack_marker,
     reject_match as recon_reject_match,
     rerun as recon_rerun,
     run_audit as recon_run_audit,
@@ -1359,9 +1360,17 @@ def _apply_pack_recon_decision(
                         actor,
                     )
             else:
-                recon_add_match_note({"match_id": match_id, "note": reason}, actor)
+                recon_record_pack_marker(
+                    {"match_id": match_id, "action": "pack_decision_accepted", "reason": reason},
+                    actor,
+                )
         else:
-            recon_add_match_note({"match_id": match_id, "note": reason}, actor)
+            # One-sided rows with no exception cannot use accept_match; record
+            # the explicit pack marker so the adapter shows accepted, not noted.
+            recon_record_pack_marker(
+                {"match_id": match_id, "action": "pack_decision_accepted", "reason": reason},
+                actor,
+            )
         return
 
     if decision == decisions.DECISION_REJECTED:
@@ -1381,6 +1390,21 @@ def _apply_pack_recon_decision(
                     {"exception_id": item["id"], "status": next_status, "reason": reason},
                     actor,
                 )
+            if not both_sides:
+                # Reject-after-accepted/one-sided open rows share the same
+                # exception state with a manual reopen; the marker makes the
+                # refusal visible in the pack, summary and exports.
+                recon_record_pack_marker(
+                    {"match_id": match_id, "action": "pack_decision_rejected", "reason": reason},
+                    actor,
+                )
+        elif not both_sides:
+            # A one-sided row with no linked exception still records its
+            # rejection through the explicit pack marker.
+            recon_record_pack_marker(
+                {"match_id": match_id, "action": "pack_decision_rejected", "reason": reason},
+                actor,
+            )
         else:
             # Let Recon Centre produce its canonical refusal for rows that need
             # the exception workflow instead of pretending a decision was saved.
@@ -1402,8 +1426,17 @@ def _apply_pack_recon_decision(
                 pass
         return
 
-    # Empty decision: undo an acceptance recorded in the Recon Centre run.
+    # Empty decision: undo an acceptance recorded in the Recon Centre run, or
+    # clear a one-sided/matched note or rejection via an explicit marker.
+    cleared_reason = "Decision cleared in the monthly pack."
     row_decision = str((target.get("row") or {}).get("decision") or "").strip().lower()
+
+    def record_cleared() -> None:
+        recon_record_pack_marker(
+            {"match_id": match_id, "action": "pack_decision_cleared", "reason": cleared_reason},
+            actor,
+        )
+
     if row_decision == "accepted":
         if exceptions:
             for item in exceptions:
@@ -1411,17 +1444,19 @@ def _apply_pack_recon_decision(
                     {
                         "exception_id": item["id"],
                         "status": "reopened",
-                        "reason": "Decision cleared in the monthly pack.",
+                        "reason": cleared_reason,
                     },
                     actor,
                 )
+            record_cleared()
+        elif both_sides:
+            recon_unmatch(match_id, cleared_reason, actor)
         else:
-            recon_unmatch(
-                match_id,
-                "Decision cleared in the monthly pack.",
-                actor,
-            )
-    elif not both_sides and exceptions and any(
+            # A one-sided marker-accepted row has no pair to unmatch.
+            record_cleared()
+        return
+
+    if not both_sides and exceptions and any(
         item.get("status") in _RESOLVED_RECON_EXCEPTION_STATUSES for item in exceptions
     ):
         for item in exceptions:
@@ -1430,10 +1465,16 @@ def _apply_pack_recon_decision(
                     {
                         "exception_id": item["id"],
                         "status": "reopened",
-                        "reason": "Decision cleared in the monthly pack.",
+                        "reason": cleared_reason,
                     },
                     actor,
                 )
+        record_cleared()
+        return
+
+    # Noted/rejected one-sided rows, noted matched rows, and any otherwise
+    # undecided row still receive a clear marker so Undo always has an effect.
+    record_cleared()
 
 
 @enforce_workspace_on_bridge
