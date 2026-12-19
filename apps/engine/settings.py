@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import errno
 import hashlib
 import json
 import os
@@ -7,8 +8,9 @@ import re
 import stat
 import tempfile
 import threading
+import time
 import uuid
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from pathlib import Path, PureWindowsPath
 
 from apps.engine.library import get_library_path, init_library
@@ -16,24 +18,61 @@ from apps.engine.library import get_library_path, init_library
 # settings.json is written from several threads (the UI thread, the import
 # worker, the auth refresh). Read-merge-write has to be serialised or two
 # saves interleave and leave invalid JSON. One lock for the whole process.
+# Readers take the same lock: on Windows a file opened for reading blocks
+# os.replace until the reader closes it, so a lock-free read made a concurrent
+# save fail with PermissionError [WinError 5] and silently dropped data.
 _SAVE_LOCK = threading.RLock()
+_WRITE_RETRY_SECONDS = 2.0
+_WRITE_RETRY_INITIAL_SLEEP = 0.005
+_WRITE_RETRY_MAX_SLEEP = 0.05
 
 
 def settings_path() -> Path:
     return get_library_path() / "settings.json"
 
 
-def load_settings() -> dict:
-    path = settings_path()
-    if not path.exists():
-        return {}
+def _is_transient_file_lock(exc: BaseException) -> bool:
+    """True for sharing/lock errors Windows raises while another handle is open."""
+    if isinstance(exc, PermissionError):
+        return True
+    if isinstance(exc, OSError):
+        if getattr(exc, "winerror", None) in {5, 32, 33}:
+            return True
+        return exc.errno in {errno.EACCES, errno.EPERM, errno.EBUSY}
+    return False
+
+
+def _read_settings_file(path: Path) -> dict:
+    """Read and parse settings.json, retrying briefly if a handle holds it."""
+    deadline = time.monotonic() + _WRITE_RETRY_SECONDS
+    sleep = _WRITE_RETRY_INITIAL_SLEEP
+    while True:
+        try:
+            raw = path.read_text(encoding="utf-8")
+            break
+        except FileNotFoundError:
+            return {}
+        except (OSError, ValueError) as exc:
+            # A briefly locked file (antivirus, backup tool, another handle)
+            # gets a short retry. A genuinely half-written or corrupt file is
+            # not a lock error: it degrades to "nothing saved yet" so a crash
+            # can never be caused by a bad settings file.
+            if _is_transient_file_lock(exc) and time.monotonic() < deadline:
+                time.sleep(sleep)
+                sleep = min(_WRITE_RETRY_MAX_SLEEP, sleep * 1.5)
+                continue
+            return {}
     try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        # A half-written or locked file must never crash the app; the caller
-        # treats it as "nothing saved yet" and the next save rewrites it.
+        data = json.loads(raw)
+    except (ValueError, TypeError):
         return {}
     return data if isinstance(data, dict) else {}
+
+
+def load_settings() -> dict:
+    path = settings_path()
+    with _SAVE_LOCK:
+        return _read_settings_file(path)
 
 
 def _write_settings_atomic(path: Path, payload: dict) -> None:
@@ -45,7 +84,20 @@ def _write_settings_atomic(path: Path, payload: dict) -> None:
             json.dump(payload, handle, indent=2)
             handle.flush()
             os.fsync(handle.fileno())
-        os.replace(temp, path)
+        deadline = time.monotonic() + _WRITE_RETRY_SECONDS
+        sleep = _WRITE_RETRY_INITIAL_SLEEP
+        while True:
+            try:
+                os.replace(temp, path)
+                break
+            except OSError as exc:
+                # Even with the in-process lock, a scanner or backup tool may
+                # hold settings.json open for a few milliseconds on Windows.
+                if _is_transient_file_lock(exc) and time.monotonic() < deadline:
+                    time.sleep(sleep)
+                    sleep = min(_WRITE_RETRY_MAX_SLEEP, sleep * 1.5)
+                    continue
+                raise
     finally:
         try:
             temp.unlink(missing_ok=True)
@@ -57,10 +109,31 @@ def save_settings(data: dict) -> dict:
     init_library()
     path = settings_path()
     with _SAVE_LOCK:
-        current = load_settings()
+        current = _read_settings_file(path)
         current.update(data)
         _write_settings_atomic(path, current)
     return current
+
+
+def mutate_settings(mutator: Callable[[dict], dict | None]) -> dict:
+    """Atomically read-modify-write settings under the save lock.
+
+    ``mutator`` receives the current settings dict and returns the replacement
+    dict (or ``None`` to leave the file untouched). Usage charging and other
+    counters must use this instead of reading then calling ``save_settings``,
+    so two concurrent updates can never overwrite each other's increment.
+    """
+    init_library()
+    path = settings_path()
+    with _SAVE_LOCK:
+        current = _read_settings_file(path)
+        updated = mutator(dict(current))
+        if updated is None:
+            return current
+        if not isinstance(updated, dict):
+            raise TypeError("A settings update must return a dict or None.")
+        _write_settings_atomic(path, updated)
+        return updated
 
 
 def get_default_profession() -> str:
