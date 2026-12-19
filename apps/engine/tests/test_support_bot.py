@@ -599,6 +599,117 @@ class SafetyAndAccuracyTests(unittest.TestCase):
         self.assertEqual(reply["confidence"], "high")
 
 
+class RealisticParaphraseRoutingTests(unittest.TestCase):
+    """Natural wording must reach the right entry, not a confident wrong FAQ."""
+
+    CASES = [
+        # Password-protected documents, including a bank statement.
+        ("My bank statement is password protected, what do I do?", "password-pdf"),
+        ("my bank statement is password protected", "password-pdf"),
+        ("my bank statement is encrypted", "password-pdf"),
+        ("forgotten password bank statement", "password-pdf"),
+        ("I forgot the password to my bank statement PDF", "password-pdf"),
+        ("bank statement locked", "password-pdf"),
+        ("password protected PDF", "password-pdf"),
+        ("how do I unprotect a pdf", "password-pdf"),
+        # Sign-in password questions must stay on the account entry.
+        ("I forgot my account password", "account-signin"),
+        ("how do I reset my login password", "account-signin"),
+        # Per-import batch limit versus the monthly plan quota.
+        ("How many files can I import at once?", "upload-limits"),
+        ("How many files can I upload at once?", "upload-limits"),
+        ("how many files can I import in one go", "upload-limits"),
+        ("import limit", "upload-limits"),
+        ("how many documents at once", "upload-limits"),
+        ("how many files at a time", "upload-limits"),
+        ("how many files can I upload in a month", "plan-and-quota"),
+        # Archive formats and the unsupported ones.
+        ("Do you support RAR or 7z files?", "supported-formats"),
+        ("Is RAR supported?", "supported-formats"),
+        ("7zip", "supported-formats"),
+        ("7z file", "supported-formats"),
+        ("rar file", "archives"),
+        ("can I upload zip files", "archives"),
+        # Account, device and licence wording.
+        ("Can I use one account on two computers?", "contact-human"),
+        ("can I use my account on two computers", "contact-human"),
+        ("can I use one licence on two PCs", "contact-human"),
+        ("license for two computers", "contact-human"),
+        ("two devices", "contact-human"),
+        ("use same account on another computer", "contact-human"),
+        ("is my licence per computer", "contact-human"),
+        # Preflight / folder-health report wording.
+        ("What does the preflight report show?", "folder-health"),
+        ("preflight warnings report", "folder-health"),
+        ("preflight report", "folder-health"),
+        ("folder check report", "folder-health"),
+        ("what does the folder check show", "folder-health"),
+        # Other natural paraphrases that used to drift.
+        ("How do I back up my data?", "where-data-lives"),
+        ("The app won't start on Windows 11", "app-wont-start"),
+        ("Is there a Chrome extension or web version?", "platform-windows"),
+    ]
+
+    def test_each_paraphrase_lands_on_its_topic_with_a_real_citation(self) -> None:
+        for question, topic in self.CASES:
+            with self.subTest(question=question):
+                reply = answer(question)
+                self.assertEqual(reply["kind"], "answer", question)
+                self.assertEqual(reply["topic"], topic, question)
+                self.assertIn(reply["confidence"], ("high", "medium"), question)
+                entry = knowledge.get(topic)
+                self.assertIsNotNone(entry)
+                self.assertIn(entry.answer, reply["text"], question)
+                self.assertEqual(reply["sources"], [entry.source], question)
+
+    def test_password_statement_explains_password_text_and_not_unrelated_faq(self) -> None:
+        reply = answer("My bank statement is password protected, what do I do?")
+        text = reply["text"].lower()
+        self.assertIn("enter the password", text)
+        self.assertIn("unlocked copy", text)
+        self.assertNotIn("running balance", text)
+
+    def test_upload_limit_reply_states_the_400_document_batch_limit(self) -> None:
+        reply = answer("How many files can I import at once?")
+        self.assertIn("400 documents", reply["text"])
+        self.assertNotIn("999", reply["text"])
+
+    def test_unsupported_archive_reply_says_rar_is_not_supported(self) -> None:
+        reply = answer("Do you support RAR or 7z files?")
+        self.assertIn("RAR", reply["text"])
+        self.assertIn("not supported", reply["text"])
+
+    def test_preflight_reply_is_about_folder_check_findings(self) -> None:
+        reply = answer("What does the preflight report show?")
+        text = reply["text"].lower()
+        self.assertIn("findings", text)
+        self.assertIn("missing", text)
+
+    def test_no_high_confidence_answer_contains_internal_paths_or_secret_words(self) -> None:
+        for question, _topic in self.CASES:
+            reply = answer(question)
+            self.assertNotIn("C:\\", reply["text"], question)
+            self.assertNotIn("LOCALAPPDATA", reply["text"].upper(), question)
+            self.assertNotIn("traceback", reply["text"].lower(), question)
+            if reply["confidence"] == "high":
+                self.assertNotIn("if that was not what you meant", reply["text"].lower())
+
+
+class WeirdPayloadTests(unittest.TestCase):
+    """Non-text payloads are handled gracefully instead of being answered as text."""
+
+    def test_non_string_question_prompts_instead_of_coercing_and_answering(self) -> None:
+        for payload in (12345, 0, ["hi"], {"q": "hi"}, b"hi", None, True):
+            with self.subTest(payload=payload):
+                reply = assistant.answer(payload, allow_remote=False)  # type: ignore[arg-type]
+                self.assertTrue(reply["ok"], payload)
+                self.assertEqual(reply["kind"], "answer", payload)
+                self.assertIsNone(reply["topic"], payload)
+                self.assertEqual(reply["confidence"], "none", payload)
+                self.assertIn("Type a question", reply["text"], payload)
+                self.assertNotIn("12345", reply["text"], payload)
+
+
 class EscalationSummaryTests(unittest.TestCase):
     def test_summary_uses_only_customer_words(self) -> None:
         history = [

@@ -22,12 +22,25 @@ def new_conversation_id() -> str:
 
 
 def _clean_id(conversation_id: str) -> str:
-    value = str(conversation_id or "").strip()
+    if not isinstance(conversation_id, str):
+        raise ValueError("invalid conversation id")
+    value = conversation_id.strip()
     if not value or len(value) > 64:
         raise ValueError("invalid conversation id")
     if not all(char.isalnum() or char in "-_" for char in value):
         raise ValueError("invalid conversation id")
     return value
+
+
+def _clean_limit(limit: object, default: int = 40) -> int:
+    if limit is None or limit == "" or limit is False or limit == 0:
+        value = default
+    else:
+        try:
+            value = int(limit)  # type: ignore[arg-type]
+        except (TypeError, ValueError, OverflowError):
+            value = default
+    return max(1, min(value, MAX_MESSAGES_PER_CONVERSATION))
 
 
 def save_message(
@@ -40,8 +53,10 @@ def save_message(
 ) -> dict:
     """Append one message. Returns it as the UI payload shape."""
     conversation = _clean_id(conversation_id)
-    kind = "assistant" if str(role) == "assistant" else "user"
-    text = str(body or "").strip()[:MAX_BODY]
+    kind = "assistant" if role == "assistant" else "user"
+    if not isinstance(body, str):
+        raise ValueError("empty message")
+    text = body.strip()[:MAX_BODY]
     if not text:
         raise ValueError("empty message")
     session = get_session()
@@ -50,12 +65,37 @@ def save_message(
             conversation_id=conversation,
             role=kind,
             body=text,
-            topic=(str(topic)[:80] if topic else None),
-            source=(str(source)[:20] if source else None),
+            topic=(topic.strip()[:80] if isinstance(topic, str) and topic.strip() else None),
+            source=(source.strip()[:20] if isinstance(source, str) and source.strip() else None),
         )
         session.add(row)
+        session.flush()
+        # Keep the stored history bounded at write time, not only when it is
+        # read.  Ordering by id keeps the newest messages for this one
+        # conversation and leaves every other conversation untouched.
+        newest_ids = [
+            row_id
+            for (row_id,) in session.query(SupportMessage.id)
+            .filter(SupportMessage.conversation_id == conversation)
+            .order_by(SupportMessage.id.desc())
+            .limit(MAX_MESSAGES_PER_CONVERSATION)
+            .all()
+        ]
+        if len(newest_ids) >= MAX_MESSAGES_PER_CONVERSATION:
+            cutoff = newest_ids[-1]
+            (
+                session.query(SupportMessage)
+                .filter(
+                    SupportMessage.conversation_id == conversation,
+                    SupportMessage.id < cutoff,
+                )
+                .delete(synchronize_session=False)
+            )
         session.commit()
         return _payload(row)
+    except Exception:
+        session.rollback()
+        raise
     finally:
         session.close()
 
@@ -69,7 +109,7 @@ def recent_messages(conversation_id: str, limit: int = 40) -> list[dict]:
             session.query(SupportMessage)
             .filter(SupportMessage.conversation_id == conversation)
             .order_by(SupportMessage.id.desc())
-            .limit(max(1, min(int(limit or 40), MAX_MESSAGES_PER_CONVERSATION)))
+            .limit(_clean_limit(limit))
             .all()
         )
         return [_payload(row) for row in reversed(rows)]

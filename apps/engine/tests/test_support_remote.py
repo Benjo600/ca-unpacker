@@ -274,5 +274,54 @@ class SupportRequestTests(unittest.TestCase):
         self.assertIn("already being sent", result["error"])
 
 
+class RemotePayloadRobustnessTests(unittest.TestCase):
+    """Consent defaults and weird payloads are handled without surprises."""
+
+    def setUp(self) -> None:
+        _isolate_library(self)
+
+    def tearDown(self) -> None:
+        _restore_library(self)
+
+    def test_consent_understands_explicit_words_and_weird_values(self) -> None:
+        from apps.engine.support import remote
+
+        self.assertFalse(remote.consent_enabled())
+        for value, expected in [
+            ("no", False),
+            ("false", False),
+            ("off", False),
+            ("0", False),
+            ("yes", True),
+            ("true", True),
+            ("on", True),
+            ("1", True),
+            (None, False),
+            (0, False),
+            (1, True),
+            (True, True),
+            (False, False),
+        ]:
+            with self.subTest(value=value):
+                self.assertEqual(remote.set_consent(value), expected)  # type: ignore[arg-type]
+                self.assertEqual(remote.consent_enabled(), expected)
+                self.assertIs(remote.consent_enabled(), bool(expected))
+        remote.set_consent(False)
+        self.assertFalse(remote.consent_enabled())
+
+    def test_weird_summary_does_not_crash_or_send(self) -> None:
+        from apps.engine.support import remote
+
+        result = remote.submit_support_request(summary=12345, consent=True)  # type: ignore[arg-type]
+        self.assertFalse(result["ok"])
+        self.assertIn("sentence", result["error"])
+        self.assertIsNone(remote.ask(12345, [None, {"text": 5}]))  # type: ignore[arg-type]
+
+    def test_ask_ignores_weird_history_entries_when_consent_is_off(self) -> None:
+        from apps.engine.support import remote
+
+        self.assertIsNone(remote.ask("anything", [None, {"text": 5}, "junk"]))  # type: ignore[list-item]
+
+
 if __name__ == "__main__":
     unittest.main()
