@@ -36,3 +36,25 @@ test("evidence panel renders the maths and plain source text", () => {
   assert.equal(list.children[0].children[1].textContent, "300 minus 180 = 120");
   assert.equal(list.children[0].children[3].textContent, "Sources: <sample filename>#p2");
 });
+
+test("evidence disclosures give the title and detail their own wrapping columns", () => {
+  const styles = readFileSync(join(__dirname, "../styles.css"), "utf8");
+  const block = (selector) => {
+    const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const match = styles.match(new RegExp("(?:^|\\n)" + escaped + "\\s*\\{([^}]*)\\}"));
+    return match ? match[1] : "";
+  };
+  const row = block("details.practice-row");
+  assert.match(row, /grid-template-columns:\s*minmax\(0,\s*1fr\)\s+minmax\(0,\s*1\.15fr\)/,
+    "the title and detail each get a shrinkable column instead of an auto track");
+  const summary = block("details.practice-row > summary");
+  assert.match(summary, /grid-column:\s*1/, "the title stays in the left column");
+  assert.match(summary, /grid-row:\s*1\s*\/\s*span\s*3/, "the title spans the full disclosure block");
+  assert.match(summary, /min-width:\s*0/, "the title can shrink without overflowing");
+  assert.match(summary, /overflow-wrap:\s*anywhere/, "a long unbroken file name wraps inside the title column");
+  const detail = block("details.practice-row > p");
+  assert.match(detail, /grid-column:\s*2/, "detail, question and sources align in the right column");
+  assert.match(detail, /min-width:\s*0/, "the detail column can shrink");
+  assert.match(detail, /overflow-wrap:\s*anywhere/, "long detail sentences wrap instead of widening the column");
+  assert.match(detail, /margin:\s*0/, "paragraph margins do not collide with the grid gap");
+});

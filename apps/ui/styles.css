@@ -3499,6 +3499,15 @@ select.kind-pick {
 #pane-clients .client-row .client-profile {
   font-size: var(--font-size-sm);
   color: var(--color-text-secondary);
+  /* The full profile ("Wholesale trader · LLP · GST registered") stays
+     readable instead of cutting the entity off behind an ellipsis; the row
+     grows a line when it needs to, and the title still carries the full
+     text for hover/screen readers. */
+  white-space: normal;
+  overflow: visible;
+  text-overflow: clip;
+  overflow-wrap: break-word;
+  line-height: 1.3;
 }
 
 #pane-clients .client-row .client-profile.muted {
@@ -3580,14 +3589,25 @@ select.kind-pick {
 
 @media (max-width: 1180px) {
   #pane-clients {
-    --client-cols: minmax(0, 1.4fr) minmax(0, 1fr) 128px 80px 92px;
+    /* Latest month fits its header and "No periods yet" on one line, while
+       the profile gets the room to wrap the full entity instead of clipping. */
+    --client-cols: minmax(0, 1.35fr) minmax(0, 1.15fr) 128px 80px 116px;
+  }
+  #pane-clients .ledger-head,
+  #pane-clients .client-row {
+    gap: 12px;
+    padding-left: 14px;
+    padding-right: 14px;
+  }
+  #pane-clients .client-open {
+    gap: 12px;
   }
 }
 
 @media (max-width: 900px) {
   #pane-clients {
     padding: 22px 18px 28px;
-    --client-cols: minmax(0, 1.3fr) minmax(0, 1fr) 112px 70px 84px;
+    --client-cols: minmax(0, 1.2fr) minmax(0, 1fr) 116px 80px 108px;
   }
 
   #pane-clients .add-row {
@@ -3895,9 +3915,10 @@ select.kind-pick {
    palette (#edf0f3 ground, white cards, navy buttons); under the dark skin that
    left dark-theme ink on cream cards and light-theme selects on white ones. */
 #pane-dump {
+  --pane-dump-pad-top: 28px;
   background: var(--color-surface);
   color: var(--color-text);
-  padding: 28px 32px 36px;
+  padding: var(--pane-dump-pad-top) 32px 36px;
 }
 
 #pane-dump .eyebrow {
@@ -4095,10 +4116,14 @@ select.kind-pick {
 
 #pane-dump .preview-table thead th {
   /* The pane is the scroll container. Pin the headings to its top edge so
-     DATE / SUPPLIER / GSTIN stay readable while the rows move underneath. */
+     DATE / SUPPLIER / GSTIN stay readable while the rows move underneath.
+     `top: 0` pinned them below the sheet's top padding, leaving a strip above
+     the header where scrolled rows were still painted; the negative offset
+     pulls the header flush to the scrollport edge so every row goes behind
+     its opaque background. */
   position: sticky;
-  top: 0;
-  z-index: 1;
+  top: calc(-1 * var(--pane-dump-pad-top, 28px) - 1px);
+  z-index: 3;
   background: var(--surface-head);
   border-bottom: 1px solid var(--line);
   color: var(--color-text-secondary);
@@ -4193,7 +4218,8 @@ select.kind-pick {
 
 @media (max-width: 900px) {
   #pane-dump {
-    padding: 22px 18px 28px;
+    --pane-dump-pad-top: 22px;
+    padding: var(--pane-dump-pad-top) 18px 28px;
   }
 
   #pane-dump .sheet-head {
@@ -4431,6 +4457,53 @@ select.kind-pick {
 .practice-row:focus-visible {
   outline: 2px solid var(--focus);
   outline-offset: 0;
+}
+
+/* Evidence Review disclosures use the same row shell but hold a summary plus
+   detail, follow-up question and sources. Auto-placed grid tracks let one long
+   detail sentence claim the whole width and collapse the title to 0px, so the
+   title gets its own wrapping column and the paragraphs stack in the second
+   column. Neither side can push the other into an overlap. */
+details.practice-row {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr);
+  gap: 6px 20px;
+  align-items: start;
+}
+
+details.practice-row > summary {
+  grid-column: 1;
+  grid-row: 1 / span 3;
+  min-width: 0;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+  line-height: 1.35;
+}
+
+details.practice-row > p {
+  grid-column: 2;
+  min-width: 0;
+  margin: 0;
+  overflow-wrap: anywhere;
+  line-height: 1.4;
+}
+
+details.practice-row > p.mute-note {
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  background: var(--surface-field);
+}
+
+@media (max-width: 720px) {
+  details.practice-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  details.practice-row > summary {
+    grid-column: 1;
+    grid-row: auto;
+  }
+  details.practice-row > p {
+    grid-column: 1;
+  }
 }
 
 .practice-row-main {

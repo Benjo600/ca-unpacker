@@ -223,9 +223,21 @@
 
     function renderSuggestions(values) {
       clearNode(suggestionsEl);
-      if (!values || !values.length) return;
-      const row = chipsRow(values, ask, "chat-suggestions");
-      if (row && suggestionsEl) suggestionsEl.append(row);
+      if (!values || !values.length || !suggestionsEl) return;
+      // Chips belong directly to the scrolling suggestion region; nesting a
+      // second `.chat-suggestions` row inside it doubled the padding and made
+      // the list unconstrained.
+      for (const value of values) {
+        const label = typeof value === "string" ? value : (value && (value.question || value.label)) || "";
+        if (!label) continue;
+        const chip = document.createElement("button");
+        chip.type = "button";
+        chip.className = "chat-chip";
+        chip.textContent = label;
+        chip.addEventListener("click", () => ask(label));
+        suggestionsEl.append(chip);
+      }
+      suggestionsEl.scrollTop = 0;
     }
 
     function renderHistory(messages) {
@@ -368,10 +380,16 @@
           clearNode(messagesEl);
           clearNode(suggestionsEl);
           escalated = false;
-          showWelcome((state && state.welcome) || { text: "How can I help?" });
+          showWelcome((state && state.welcome) || { text: "How can I help?", suggestions: SUGGESTIONS });
+          if (messagesEl) messagesEl.scrollTop = 0;
+          // New resets the thread, not the composer: the customer can type
+          // the next question straight away.
+          if (inputEl) inputEl.focus();
         })
         .catch(() => {
           clearNode(messagesEl);
+          clearNode(suggestionsEl);
+          renderSuggestions(SUGGESTIONS);
         });
     }
 
