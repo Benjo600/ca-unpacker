@@ -270,6 +270,33 @@ def pack_export_warning_required() -> bool:
     return output_writes_outside_library() and not is_export_warning_acknowledged()
 
 
+EXPORT_CONSENT_PACK_MESSAGE = (
+    "The output folder is outside the app library and the export notice has not "
+    "been acknowledged, so nothing was packed. Acknowledge the notice, or choose "
+    "a folder inside the library, then run the pack again."
+)
+
+
+class ExportConsentRequired(ValueError):
+    """A pack write was stopped before touching an external folder without consent."""
+
+
+def folder_requires_pack_export_consent(folder: Path | str) -> bool:
+    """True when writing pack outputs into *folder* needs the export notice.
+
+    The check is against the concrete folder the pack would be written to, not
+    only the current setting, so changing the output folder while an import is
+    already running cannot bypass the pre-write consent gate.
+    """
+    try:
+        library = _strip_windows_extended_prefix(get_library_path()).resolve()
+        target = _strip_windows_extended_prefix(folder).resolve()
+    except OSError:
+        return True
+    outside = target != library and library not in target.parents
+    return outside and not is_export_warning_acknowledged()
+
+
 def get_ui_location() -> dict | None:
     """Where the user was last looking, so a restart can put them back."""
     entry = load_settings().get("ui_last_nav")
