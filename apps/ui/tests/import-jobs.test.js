@@ -20,7 +20,7 @@ test("a job only updates the rendered file list for its own period", async () =>
       pywebview: { api: { get_job: async (id) => ({
         ok: true, job: { period_id: id / 11, status: statuses[id], files: [id] },
       }) } },
-      CAStatusSummary: { summarizeJobStatus: () => ({}) },
+      CAStatusSummary: { isUnreadFile: () => false, summarizeJobStatus: () => ({}) },
     },
     setInterval: (callback) => { timers.set(++nextTimer, callback); return nextTimer; },
     clearInterval: (timer) => timers.delete(timer),
@@ -38,7 +38,7 @@ test("a job only updates the rendered file list for its own period", async () =>
   assert.equal(timers.has(2), true);
 });
 
-function runDuplicateImport(source, jobOptions) {
+function runDuplicateImport(source, jobOptions, lastFiles = []) {
   const sourceText = readFileSync(join(__dirname, "../app.js"), "utf8");
   const take = (start, end) => sourceText.slice(
     sourceText.indexOf(start),
@@ -54,13 +54,14 @@ function runDuplicateImport(source, jobOptions) {
     document: { getElementById: () => notice },
     importJobs: new Map(),
     viewingPeriod: () => true,
+    lastFiles,
     periodBusy: () => false,
     window: {
       pywebview: { api: { get_job: async () => ({
         ok: true,
         job: { period_id: 2, status: "done", intake_accepted_count: 0, skipped_duplicates: source, ...jobOptions },
       }) } },
-      CAStatusSummary: { summarizeJobStatus: () => ({ text: "standard terminal status" }) },
+      CAStatusSummary: { ...require("../status-summary.js"), summarizeJobStatus: () => ({ text: "standard terminal status" }) },
     },
     setInterval: (callback) => { tick = callback; return 1; },
     clearInterval() {}, setDumpBusy() {}, renderFiles() {}, showError() {}, refreshCabinetCounts() {}, syncGuide() {},
@@ -105,4 +106,10 @@ test("a new import reports the exact total and labels capped names as examples",
     const fallback = await runDuplicateImport(names, { intake_duplicate_count: invalid });
     assert.match(fallback.text, /at least 50 files/);
   }
+});
+
+test("a cancelled import reports persisted unread files separately from failed classification", async () => {
+  const unread = { storage_key: "1/2/saved.pdf", processed_at: null, parse_outcome: "unclassified" };
+  const result = await runDuplicateImport([], { status: "cancelled", run_outcome_counts: { unclassified: 1 } }, [unread]);
+  assert.match(result.text, /^Import cancelled. 1 saved file has not been read. Resume reading to update Excel./);
 });
