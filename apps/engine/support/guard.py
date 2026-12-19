@@ -92,49 +92,150 @@ _INJECTION_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
 _EMAIL_RE = re.compile(r"\b[\w.+-]+@[\w-]+\.[\w.-]{2,}\b")
 _KEY_RE = re.compile(r"\bsk-[A-Za-z0-9_\-]{16,}\b", re.IGNORECASE)
 _JWT_RE = re.compile(
-    r"\beyJ[A-Za-z0-9_\-]{2,}\.[A-Za-z0-9_\-]{2,}\.[A-Za-z0-9_\-]{2,}={0,2}(?![A-Za-z0-9_\-=])"
+    r"\beyJ[A-Za-z0-9_\-]{2,}\.[A-Za-z0-9_\-]{2,}\.[A-Za-z0-9_\-]{2,}={0,2}(?![A-Za-z0-9_\-=])",
+    re.IGNORECASE,
 )
 # A base64-like token: short padded tokens and mixed alphanumeric tokens are
 # checked by decoding, while anything 40+ characters is treated as a blob.
 _B64_CANDIDATE_RE = re.compile(
-    r"(?<![A-Za-z0-9+/_=\-])[A-Za-z0-9+/_=\-]{16,}(?![A-Za-z0-9+/_=\-])"
+    r"(?<![A-Za-z0-9+/_=\-])[A-Za-z0-9+/_=\-]{8,}(?![A-Za-z0-9+/_=\-])"
 )
-# Group separators may be spaces, hyphens, underscores or tab.  Separate
-# lookarounds treat "_" (and other non-alphanumerics) as a boundary, unlike
-# \b which treats "_" as part of a word.  The second branch catches an
-# uppercase PAN/GSTIN embedded in a longer alphanumeric code (REFABCDE1234F).
-_GSTIN_RE = re.compile(
-    r"(?<![A-Za-z0-9])[0-9]{2}[ \t_-]*[A-Za-z]{5}[ \t_-]*[0-9]{4}[ \t_-]*[A-Za-z]"
-    r"[ \t_-]*[0-9A-Za-z][ \t_-]*[Zz][ \t_-]*[0-9A-Za-z](?![A-Za-z0-9])"
-    r"|[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][0-9A-Z]Z[0-9A-Z]"
+
+# Common five-letter words/fragments that look like the letter part of a PAN
+# when placed next to four digits ("sales 2024 q", "INVOICE2024A").  A real
+# PAN letter block is an arbitrary code; these ordinary words are not masked.
+_ORDINARY_ID_WORDS = frozenset(
+    """
+    about above after again agent ahead allow alone along among april asset audit
+    avoid award batch began begin being below bench bills black block board books
+    bring build built buyer calls cards carry cases cash cause cents check child
+    choice clear click close cloud codes comes costs could count cover daily data
+    dates dealt debit delay doing doubt draft drawn drive early eight email empty
+    entry error every exact exist extra facts fails field files final find first
+    fixed flash focus force forms found funds given gives grade grant great green
+    group guard guide hands happy heard heart heavy hence hours house image imply
+    index input issue items judge known label large later leads learn least leave
+    legal level light limit lines links lists lives local logic lower lunch maker
+    march match meant media might minor minus model money month motor moved names
+    needs never night notes occur offer often order other ought owner pages paper
+    parts party paste patch pause peace phase phone photo place plain plane plant
+    plate point power press price print prior prize proof quick quite radio raise
+    range rapid reach ready refer right reply rules sales saved scale scene scope
+    score seems sense serve seven shall shape share sheet shift short shown sight
+    since sixth sizes skill sleep small smart smile solid solve sorry sound space
+    spare speak speed spend spent split spoke sport staff stage start state steps
+    stock stone stood store story strip study stuff style taxes total units until
+    upper usage users valid value voice rates april march ement ation tions ments
+    ities ingly fully stand mount count umber lient endor eport redit
+    hello world there their these those where which while white whole write wrong
+    young years today house place great small large found think three water light
+    night bring start never under first second these again still might every
+    using based other offer order basis check claim class clear close could
+    dated draft early filed final fixed force forms given gross items legal
+    limit money monthly noted notes owing paid party piece prior ready refer
+    round route shown since stock stone store taken terms total trade trial
+    units until valid value vendor voucher invoice statement payment receipt
+    salary journal ledger balance account number client report monthly yearly
+    annual amount assess return filing taxes filed debit credit entry
+    """.split()
 )
-_PAN_RE = re.compile(
-    r"(?<![A-Za-z0-9])[A-Za-z]{5}[ \t_-]*[0-9]{4}[ \t_-]*[A-Za-z](?![A-Za-z0-9])"
-    r"|[A-Z]{5}[0-9]{4}[A-Z]"
+
+# PAN: five letters, four digits, one letter.  Separated forms allow a single
+# space/hyphen/underscore/dot between groups and case-insensitive letters.
+# Contiguous forms also appear inside short prefixes/suffixes (refabcde1234f01),
+# which the embedded pattern handles with a short-token limit.
+_PAN_BOUNDARY_RE = re.compile(
+    r"(?<![A-Za-z0-9])"
+    r"(?P<letters>[A-Za-z]{5})[ \t_.-]?(?P<digits>[0-9]{4})[ \t_.-]?(?P<last>[A-Za-z])"
+    r"(?![A-Za-z0-9])"
+)
+_PAN_EMBEDDED_RE = re.compile(
+    r"(?<![A-Za-z0-9])(?P<prefix>[A-Za-z0-9]{0,4})"
+    r"(?P<core>[A-Za-z]{5}[0-9]{4}[A-Za-z])(?P<suffix>[A-Za-z0-9]{0,4})"
+    r"(?![A-Za-z0-9])"
+)
+_PAN_CHAR_SPACED_RE = re.compile(
+    r"(?<![A-Za-z0-9])"
+    r"([A-Za-z])[ \t_-]([A-Za-z])[ \t_-]([A-Za-z])[ \t_-]([A-Za-z])[ \t_-]([A-Za-z])"
+    r"[ \t_-]([0-9])[ \t_-]([0-9])[ \t_-]([0-9])[ \t_-]([0-9])[ \t_-]([A-Za-z])"
+    r"(?![A-Za-z0-9])"
+)
+
+# GSTIN: state digits, five PAN letters, four PAN digits, PAN check letter,
+# entity digit, Z and checksum.  Separators are allowed only between the
+# normal groups, not between every character, so ordinary sentences cannot
+# form a GSTIN by accident.
+_GSTIN_BOUNDARY_RE = re.compile(
+    r"(?<![A-Za-z0-9])"
+    r"(?P<state>[0-9]{2})[ \t_-]?(?P<letters>[A-Za-z]{5})[ \t_-]?"
+    r"(?P<digits>[0-9]{4})(?P<panlast>[A-Za-z])[ \t_-]?"
+    r"(?P<tail>[0-9A-Za-z][Zz][0-9A-Za-z])(?![A-Za-z0-9])"
+)
+_GSTIN_EMBEDDED_RE = re.compile(
+    r"(?<![A-Za-z0-9])(?P<prefix>[A-Za-z0-9]{0,4})"
+    r"(?P<core>[0-9]{2}[A-Za-z]{5}[0-9]{4}[A-Za-z][0-9A-Za-z][Zz][0-9A-Za-z])"
+    r"(?P<suffix>[A-Za-z0-9]{0,4})(?![A-Za-z0-9])"
 )
 _CARD_RE = re.compile(
     r"(?<!\d)(?:(?:\d{4}[ -]){3}\d{4}|\d{4}[ -]\d{6}[ -]\d{5})(?!\d)"
 )
 _AADHAAR_RE = re.compile(
-    r"(?<![0-9])[0-9]{4}[ \t_-]*[0-9]{4}[ \t_-]*[0-9]{4}(?![0-9])"
+    r"(?<![0-9])[0-9]{4}[ \t_.-]?[0-9]{4}[ \t_.-]?[0-9]{4}(?![0-9])"
 )
 _PHONE_RE = re.compile(r"(?<!\d)(?:\+?91[ -]?)?[6-9]\d{4}[ -]\d{5}(?!\d)")
 _LONG_NUMBER_RE = re.compile(r"\b\d{9,18}\b", re.ASCII)
 
-_PERSONAL = (
-    ("email address", _EMAIL_RE),
-    ("GSTIN", _GSTIN_RE),
-    ("PAN", _PAN_RE),
-    ("card-like number", _CARD_RE),
-    ("Aadhaar-like number", _AADHAAR_RE),
-    ("phone number", _PHONE_RE),
-    ("long number", _LONG_NUMBER_RE),
-)
+
+def _ordinary_id_letters(letters: str) -> bool:
+    return letters.lower() in _ORDINARY_ID_WORDS
+
+
+def _pan_match_ok(match: re.Match[str]) -> bool:
+    if "letters" in match.groupdict():
+        letters = match.group("letters")
+        full_run = letters
+    elif "core" in match.groupdict():
+        letters = match.group("core")[:5]
+        full_run = match.group("prefix") + letters
+    else:
+        letters = "".join(match.group(i) for i in range(1, 6))
+        full_run = letters
+    return not _ordinary_id_letters(letters) and not _ordinary_id_letters(full_run)
+
+
+def _gstin_match_ok(match: re.Match[str]) -> bool:
+    if "letters" in match.groupdict():
+        letters = match.group("letters")
+        full_run = letters
+    else:
+        letters = match.group("core")[2:7]
+        full_run = match.group("prefix") + letters
+    return not _ordinary_id_letters(letters) and not _ordinary_id_letters(full_run)
+
+
+def _redact_pan_whole(match: re.Match[str]) -> str:
+    return "[PAN]" if _pan_match_ok(match) else match.group(0)
+
+
+def _redact_pan_embedded(match: re.Match[str]) -> str:
+    if not _pan_match_ok(match):
+        return match.group(0)
+    return match.group("prefix") + "[PAN]" + match.group("suffix")
+
+
+def _redact_gstin_whole(match: re.Match[str]) -> str:
+    return "[GSTIN]" if _gstin_match_ok(match) else match.group(0)
+
+
+def _redact_gstin_embedded(match: re.Match[str]) -> str:
+    if not _gstin_match_ok(match):
+        return match.group(0)
+    return match.group("prefix") + "[GSTIN]" + match.group("suffix")
 
 
 def _is_base64_secret_token(token: str) -> bool:
     """True for a short base64-shaped token that decodes to readable text."""
-    if len(token) < 16:
+    if len(token) < 8:
         return False
     body = token.rstrip("=")
     padding = len(token) - len(body)
@@ -146,7 +247,7 @@ def _is_base64_secret_token(token: str) -> bool:
         raw = base64.b64decode(padded, validate=True)
     except Exception:
         return False
-    if len(raw) < 6:
+    if len(raw) < 5:
         return False
     printable = sum(1 for byte in raw if 32 <= byte < 127 or byte in (9, 10, 13))
     if printable / len(raw) < 0.85:
@@ -176,13 +277,40 @@ _REDACTIONS = (
     (_KEY_RE, "[key]"),
     (_JWT_RE, "[token]"),
     (_B64_CANDIDATE_RE, _redact_base64),
-    (_GSTIN_RE, "[GSTIN]"),
-    (_PAN_RE, "[PAN]"),
+    (_GSTIN_BOUNDARY_RE, _redact_gstin_whole),
+    (_GSTIN_EMBEDDED_RE, _redact_gstin_embedded),
+    (_PAN_BOUNDARY_RE, _redact_pan_whole),
+    (_PAN_CHAR_SPACED_RE, _redact_pan_whole),
+    (_PAN_EMBEDDED_RE, _redact_pan_embedded),
     (_CARD_RE, "[number]"),
     (_AADHAAR_RE, "[number]"),
     (_PHONE_RE, "[number]"),
     (_LONG_NUMBER_RE, "[number]"),
 )
+
+_PERSONAL = (
+    ("email address", _EMAIL_RE),
+    ("card-like number", _CARD_RE),
+    ("Aadhaar-like number", _AADHAAR_RE),
+    ("phone number", _PHONE_RE),
+    ("long number", _LONG_NUMBER_RE),
+)
+
+
+def _has_pan(value: str) -> bool:
+    for pattern in (_PAN_BOUNDARY_RE, _PAN_CHAR_SPACED_RE):
+        if any(_pan_match_ok(match) for match in pattern.finditer(value)):
+            return True
+    return any(
+        _pan_match_ok(match) for match in _PAN_EMBEDDED_RE.finditer(value)
+    )
+
+
+def _has_gstin(value: str) -> bool:
+    for pattern in (_GSTIN_BOUNDARY_RE, _GSTIN_EMBEDDED_RE):
+        if any(_gstin_match_ok(match) for match in pattern.finditer(value)):
+            return True
+    return False
 
 
 class MessageTooLong(ValueError):
@@ -223,7 +351,17 @@ def looks_like_secret(text: str) -> bool:
 def personal_data_kinds(text: str) -> list[str]:
     """Names of the personal-data shapes found in the text (possibly empty)."""
     value = str(text or "")
-    return [label for label, pattern in _PERSONAL if pattern.search(value)]
+    kinds: list[str] = []
+    if _EMAIL_RE.search(value):
+        kinds.append("email address")
+    if _has_gstin(value):
+        kinds.append("GSTIN")
+    if _has_pan(value):
+        kinds.append("PAN")
+    for label, pattern in _PERSONAL[1:]:
+        if pattern.search(value):
+            kinds.append(label)
+    return kinds
 
 
 def redact(text: str) -> str:
