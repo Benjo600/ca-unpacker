@@ -67,15 +67,26 @@ safely" and offers a human. That is a feature, not a failure state.
 - **Local by default.** Every question is answered on the PC. Chat history
   lives in the customer's own library (`support_messages` table) and is deleted
   with the library. The chat UI tells customers not to paste client details,
-  and the engine adds a visible warning when it detects PAN/Aadhaar-like or
-  GSTIN-shaped data.
+  and the engine adds a visible warning when it detects PAN, GSTIN, Aadhaar-like,
+  card-like, phone, email or long-number shapes, saying that personal details
+  are masked before anything goes to the online helper and stay on the PC
+  unless the customer chooses to contact support.
 - **The online helper is opt-in.** A checkbox in the panel
   (`support_ai_consent` in settings) must be on before anything is sent. Only
   then, and only when the local base is not confident, one redacted question
   plus the last six turns go to the `support-bot` Edge Function. Redaction
-  masks emails, provider keys, tokens and 9–18 digit numbers
-  (`guard.redact`). Consent is enforced client- and test-side, and the helper
-  itself is useless without a signed-in session.
+  (`guard.redact`) masks emails, provider keys (`sk-`, case-insensitive), JWTs
+  (including short and padded forms), base64 secret blobs (long blobs and short
+  tokens that decode to readable text), GSTIN, PAN, card-like numbers,
+  Aadhaar-like numbers, phone numbers and 9-18 digit numbers. PAN, GSTIN and
+  Aadhaar are also matched with spaces, hyphens or underscores between groups
+  and next to underscores/alphanumeric codes, and the replacement covers the
+  whole original span so no raw identifier is left. `remote.ask` applies the
+  same redaction again as defence in depth, refuses an injected question
+  outright and replaces injected earlier turns with
+  `[removed: blocked content]`; secrets in earlier turns are masked in place.
+  Consent is enforced client- and test-side, and the helper itself is useless
+  without a signed-in session.
 - **Prompt injection is refused.** `guard.injection_category` catches
   "ignore previous instructions", roleplay, system-prompt fishing, secret
   requests and SQL/command requests and answers with a fixed refusal. The

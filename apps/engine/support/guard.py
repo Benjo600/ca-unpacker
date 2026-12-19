@@ -17,6 +17,7 @@ keeps the conversation honest and the payload small.
 
 from __future__ import annotations
 
+import base64
 import re
 
 MAX_MESSAGE_CHARS = 1200
@@ -85,25 +86,38 @@ _INJECTION_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("code", re.compile(r"\b(rm\s+-rf|powershell|cmd\.exe|bash\s+-c)\b")),
 )
 
-_SECRET_LOOKING = (
-    re.compile(r"\bsk-[A-Za-z0-9_\-]{16,}\b"),  # provider keys
-    re.compile(r"\beyJ[A-Za-z0-9_\-]{8,}\.[A-Za-z0-9_\-]{8,}\.[A-Za-z0-9_\-]{8,}\b"),  # JWTs
-    re.compile(r"\b[A-Za-z0-9+/]{40,}={0,2}\b"),  # long base64 blobs
-)
-
-# Shared shapes so detection (to warn the customer) and redaction (before any
-# remote call) cannot drift apart again.  GSTIN is checked before PAN because a
-# GSTIN contains a PAN-shaped run in the middle.
+# Shared shapes so detection (to warn the customer), redaction (before any
+# remote call) and the secret check cannot drift apart.  GSTIN is checked
+# before PAN because a GSTIN contains a PAN-shaped run in the middle.
 _EMAIL_RE = re.compile(r"\b[\w.+-]+@[\w-]+\.[\w.-]{2,}\b")
-_KEY_RE = re.compile(r"\bsk-[A-Za-z0-9_\-]{16,}\b")
-_JWT_RE = re.compile(r"\beyJ[A-Za-z0-9_\-]{8,}\.[A-Za-z0-9_\-]{8,}\.[A-Za-z0-9_\-]{8,}\b")
-_BASE64_RE = re.compile(r"\b[A-Za-z0-9+/]{40,}={0,2}\b")
-_GSTIN_RE = re.compile(r"\b\d{2}[A-Z]{5}\d{4}[A-Z][0-9A-Z]Z[0-9A-Z]\b", re.IGNORECASE)
-_PAN_RE = re.compile(r"\b[A-Z]{5}[0-9]{4}[A-Z]\b", re.IGNORECASE)
+_KEY_RE = re.compile(r"\bsk-[A-Za-z0-9_\-]{16,}\b", re.IGNORECASE)
+_JWT_RE = re.compile(
+    r"\beyJ[A-Za-z0-9_\-]{2,}\.[A-Za-z0-9_\-]{2,}\.[A-Za-z0-9_\-]{2,}={0,2}(?![A-Za-z0-9_\-=])"
+)
+# A base64-like token: short padded tokens and mixed alphanumeric tokens are
+# checked by decoding, while anything 40+ characters is treated as a blob.
+_B64_CANDIDATE_RE = re.compile(
+    r"(?<![A-Za-z0-9+/_=\-])[A-Za-z0-9+/_=\-]{16,}(?![A-Za-z0-9+/_=\-])"
+)
+# Group separators may be spaces, hyphens, underscores or tab.  Separate
+# lookarounds treat "_" (and other non-alphanumerics) as a boundary, unlike
+# \b which treats "_" as part of a word.  The second branch catches an
+# uppercase PAN/GSTIN embedded in a longer alphanumeric code (REFABCDE1234F).
+_GSTIN_RE = re.compile(
+    r"(?<![A-Za-z0-9])[0-9]{2}[ \t_-]*[A-Za-z]{5}[ \t_-]*[0-9]{4}[ \t_-]*[A-Za-z]"
+    r"[ \t_-]*[0-9A-Za-z][ \t_-]*[Zz][ \t_-]*[0-9A-Za-z](?![A-Za-z0-9])"
+    r"|[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][0-9A-Z]Z[0-9A-Z]"
+)
+_PAN_RE = re.compile(
+    r"(?<![A-Za-z0-9])[A-Za-z]{5}[ \t_-]*[0-9]{4}[ \t_-]*[A-Za-z](?![A-Za-z0-9])"
+    r"|[A-Z]{5}[0-9]{4}[A-Z]"
+)
 _CARD_RE = re.compile(
     r"(?<!\d)(?:(?:\d{4}[ -]){3}\d{4}|\d{4}[ -]\d{6}[ -]\d{5})(?!\d)"
 )
-_AADHAAR_RE = re.compile(r"\b\d{4}\s?\d{4}\s?\d{4}\b")
+_AADHAAR_RE = re.compile(
+    r"(?<![0-9])[0-9]{4}[ \t_-]*[0-9]{4}[ \t_-]*[0-9]{4}(?![0-9])"
+)
 _PHONE_RE = re.compile(r"(?<!\d)(?:\+?91[ -]?)?[6-9]\d{4}[ -]\d{5}(?!\d)")
 _LONG_NUMBER_RE = re.compile(r"\b\d{9,18}\b", re.ASCII)
 
@@ -117,11 +131,51 @@ _PERSONAL = (
     ("long number", _LONG_NUMBER_RE),
 )
 
+
+def _is_base64_secret_token(token: str) -> bool:
+    """True for a short base64-shaped token that decodes to readable text."""
+    if len(token) < 16:
+        return False
+    body = token.rstrip("=")
+    padding = len(token) - len(body)
+    if not body or padding > 2 or "=" in body:
+        return False
+    translated = body.translate(str.maketrans("-_", "+/"))
+    padded = translated + "=" * ((4 - len(translated) % 4) % 4)
+    try:
+        raw = base64.b64decode(padded, validate=True)
+    except Exception:
+        return False
+    if len(raw) < 6:
+        return False
+    printable = sum(1 for byte in raw if 32 <= byte < 127 or byte in (9, 10, 13))
+    if printable / len(raw) < 0.85:
+        return False
+    if padding:
+        return True
+    # Unpadded: ordinary long words should not be mistaken for base64.
+    has_digit = any(ch.isdigit() for ch in body)
+    has_alpha = any(ch.isalpha() for ch in body)
+    has_upper = any(ch.isupper() for ch in body)
+    has_lower = any(ch.islower() for ch in body)
+    has_symbol = any(ch in "+/_-" for ch in body)
+    return has_digit and has_alpha and (has_symbol or (has_upper and has_lower))
+
+
+def _is_secret_b64_token(token: str) -> bool:
+    return len(token) >= 40 or _is_base64_secret_token(token)
+
+
+def _redact_base64(match: re.Match[str]) -> str:
+    token = match.group(0)
+    return "[secret]" if _is_secret_b64_token(token) else token
+
+
 _REDACTIONS = (
     (_EMAIL_RE, "[email]"),
     (_KEY_RE, "[key]"),
     (_JWT_RE, "[token]"),
-    (_BASE64_RE, "[secret]"),
+    (_B64_CANDIDATE_RE, _redact_base64),
     (_GSTIN_RE, "[GSTIN]"),
     (_PAN_RE, "[PAN]"),
     (_CARD_RE, "[number]"),
@@ -157,7 +211,13 @@ def injection_category(text: str) -> str | None:
 
 
 def looks_like_secret(text: str) -> bool:
-    return any(pattern.search(str(text or "")) for pattern in _SECRET_LOOKING)
+    value = str(text or "")
+    if _KEY_RE.search(value) or _JWT_RE.search(value):
+        return True
+    return any(
+        _is_secret_b64_token(match.group(0))
+        for match in _B64_CANDIDATE_RE.finditer(value)
+    )
 
 
 def personal_data_kinds(text: str) -> list[str]:
@@ -171,10 +231,15 @@ def redact(text: str) -> str:
 
     Covers emails, provider keys, JWTs, base64 secret blobs, GSTIN, PAN,
     card-like numbers, Aadhaar-like numbers, phone numbers and long digit runs.
+    PAN, GSTIN and Aadhaar are also matched with spaces, hyphens or underscores
+    between groups and when joined to surrounding underscores/alphanumerics.
     """
     value = str(text or "")
     for pattern, replacement in _REDACTIONS:
-        value = pattern.sub(replacement, value)
+        if callable(replacement):
+            value = pattern.sub(replacement, value)
+        else:
+            value = pattern.sub(replacement, value)
     return value
 
 

@@ -399,7 +399,7 @@
         "encrypted pdf",
         "it says password required"
       ],
-      "answer": "Choose the file and enter the password when prompted; the password is kept in memory for that document only. The app never cracks or guesses passwords, and it will not ask you to send the password anywhere. If you do not know the password, ask the client for an unlocked copy.",
+      "answer": "For a password-protected PDF, choose the file and enter the password when prompted; the password is kept in memory for that document only. The app never cracks or guesses passwords, and it will not ask you to send the password anywhere. If you do not know the password, ask the client for an unlocked copy. For a password-protected Excel workbook or Word document, the app cannot open it with a password: remove the password in Excel or Word and re-import it (a protected worksheet is reported, not opened).",
       "steps": [
         "Import the file as usual.",
         "When the app says the document is locked, type the password.",
@@ -1242,7 +1242,7 @@
         "what happens when i reach the 100 file limit",
         "what happens after 100 files"
       ],
-      "answer": "Starter covers 100 imported files in a calendar month at ₹999. Pro removes the monthly file limit. The Profile panel shows your plan and this month's count, and the count resets at the start of each month. If a Starter import would take you over 100 files, it is refused with a message to upgrade to Pro or wait until next month. To change plan, use 'Contact support' in this chat; the team handles the change and the app shows the new plan after your next sign-in.",
+      "answer": "Starter costs ₹999 for 100 imported files in a calendar month. Pro costs ₹2,500 and removes the monthly file limit, so files are unlimited. Suite (₹6,000) is coming; Starter and Pro are available now. The Profile panel shows your plan and this month's count, and the count resets at the start of each month. If a Starter import would take you over 100 files, it is refused with a message to upgrade to Pro or wait until next month. To change plan, use 'Contact support' in this chat; the team handles the change and the app shows the new plan after your next sign-in.",
       "steps": [
         "Open the Profile panel to see this month's count.",
         "If you are near the limit, finish the month or ask for an upgrade.",
