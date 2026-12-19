@@ -114,7 +114,9 @@ class MessageTooLong(ValueError):
 
 def clean_input(text: object, *, limit: int = MAX_MESSAGE_CHARS) -> str:
     """A safe, single chat message. Raises ``MessageTooLong`` above ``limit``."""
-    value = _CONTROL_RE.sub(" ", str(text or ""))
+    if not isinstance(text, str):
+        return ""
+    value = _CONTROL_RE.sub(" ", text)
     value = _SPACE_RE.sub(" ", value).strip()
     value = re.sub(r"\n{3,}", "\n\n", value)
     if len(value) > limit:

@@ -81,8 +81,12 @@ def consent_enabled() -> bool:
 
 
 def set_consent(enabled: bool) -> bool:
-    save_settings({CONSENT_KEY: bool(enabled)})
-    if not enabled:
+    if isinstance(enabled, str):
+        value = enabled.strip().lower() in {"1", "true", "yes", "on"}
+    else:
+        value = bool(enabled)
+    save_settings({CONSENT_KEY: value})
+    if not value:
         _reset_breaker()
     return consent_enabled()
 
@@ -128,14 +132,16 @@ def ask(question: str, history: list[dict] | None = None) -> str | None:
     if not available():
         return None
     body = {
-        "question": str(question or "")[:1200],
+        "question": question[:1200] if isinstance(question, str) else "",
         "history": [
             {
                 "role": "assistant" if item.get("role") == "assistant" else "user",
-                "text": str(item.get("text") or "")[:600],
+                "text": item.get("text", "")[:600],
             }
             for item in list(history or [])[-6:]
-            if str(item.get("text") or "").strip()
+            if isinstance(item, dict)
+            and isinstance(item.get("text"), str)
+            and item.get("text", "").strip()
         ],
     }
     _calls.append(time.monotonic())
@@ -220,7 +226,7 @@ def submit_support_request(
     """
     if not consent:
         return {"ok": False, "reference": "", "error": "Consent is required to send this request."}
-    text = " ".join(str(summary or "").split())
+    text = " ".join(summary.split()) if isinstance(summary, str) else ""
     if len(text) < 10:
         return {
             "ok": False,
@@ -231,7 +237,9 @@ def submit_support_request(
         text = text[:1500]
     turns = []
     for item in list(transcript or [])[-10:]:
-        body = " ".join(str(item.get("text") or "").split())[:500]
+        if not isinstance(item, dict) or not isinstance(item.get("text"), str):
+            continue
+        body = " ".join(item.get("text", "").split())[:500]
         if not body:
             continue
         turns.append(
@@ -243,8 +251,8 @@ def submit_support_request(
     body = {
         "summary": text,
         "transcript": turns,
-        "email": str(email or "").strip()[:200],
-        "topic": str(topic or "")[:80],
+        "email": email.strip()[:200] if isinstance(email, str) else "",
+        "topic": topic.strip()[:80] if isinstance(topic, str) else "",
         "consent": True,
     }
     if not _SEND_LOCK.acquire(blocking=False):

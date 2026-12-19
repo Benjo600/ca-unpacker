@@ -406,7 +406,21 @@ def answer(
     # title words would bury that.
     matches = knowledge.search(text, context_id=context_id, limit=3, extra_tokens=tokens)
     best = matches[0] if matches else None
-    if context_id and len(tokens) <= 3 and (best is None or best.confidence != "high"):
+    # A short follow-up that already names its own subject in the rival
+    # title ("and cancelling?") must not be swallowed by the open topic.
+    names_own_title = bool(
+        context_id
+        and best is not None
+        and best.entry.id != context_id
+        and best.confidence in ("high", "medium")
+        and any(token in best.entry.title_tokens for token in tokens)
+    )
+    if (
+        context_id
+        and len(tokens) <= 3
+        and not names_own_title
+        and (best is None or best.confidence != "high")
+    ):
         context_entry = knowledge.get(context_id)
         if context_entry is not None:
             tokens.extend(

@@ -202,7 +202,9 @@
         "too many files",
         "large",
         "maximum",
-        "how many"
+        "how many",
+        "batch",
+        "documents"
       ],
       "questions": [
         "how many files can I upload",
@@ -269,7 +271,10 @@
         "csv",
         "xml",
         "images",
-        "extensions"
+        "extensions",
+        "rar",
+        "7z",
+        "7zip"
       ],
       "questions": [
         "what file formats are supported",
@@ -336,7 +341,9 @@
         "tiff",
         "camera",
         "heic",
-        "scanner"
+        "scanner",
+        "bank statement",
+        "upload"
       ],
       "questions": [
         "can it read scanned documents",
@@ -522,7 +529,9 @@
         "sales",
         "gst",
         "supplier",
-        "credit note"
+        "credit note",
+        "debit note",
+        "multi page"
       ],
       "questions": [
         "does it read invoices",
@@ -832,7 +841,8 @@
         "save",
         "pdf report",
         "csv",
-        "client"
+        "client",
+        "source file"
       ],
       "questions": [
         "how do I download the results",
@@ -905,7 +915,9 @@
         "reason",
         "outcome",
         "warning",
-        "why did it fail"
+        "why did it fail",
+        "unknown schema",
+        "schema"
       ],
       "questions": [
         "what does failed mean",
@@ -982,7 +994,8 @@
         "running balance",
         "off by",
         "balance check",
-        "checks"
+        "checks",
+        "balance error"
       ],
       "questions": [
         "the bank balance is wrong",
@@ -1203,7 +1216,8 @@
         "gst invoice",
         "charge",
         "price",
-        "pay"
+        "pay",
+        "last payment"
       ],
       "questions": [
         "how do I pay",
@@ -1303,7 +1317,17 @@
         "help me",
         "phone",
         "bug",
-        "feature"
+        "feature",
+        "licence",
+        "license",
+        "account",
+        "computer",
+        "device",
+        "two computers",
+        "two devices",
+        "one account",
+        "manual",
+        "another computer"
       ],
       "questions": [
         "can I talk to a human",
@@ -1373,7 +1397,10 @@
         "folder check",
         "preflight",
         "missing documents",
-        "what is missing"
+        "what is missing",
+        "preflight report",
+        "preflight warnings",
+        "report"
       ],
       "questions": [
         "what does the folder check do",
@@ -1510,7 +1537,8 @@
         "quota",
         "limit",
         "dashboard",
-        "plan"
+        "plan",
+        "starter"
       ],
       "questions": [
         "where can i see my usage",
@@ -1573,7 +1601,10 @@
         "macos",
         "phone",
         "installer",
-        "laptop"
+        "laptop",
+        "chrome extension",
+        "web version",
+        "browser"
       ],
       "questions": [
         "does it work on mac",
@@ -1711,7 +1742,8 @@
         "e-invoice",
         "irn",
         "compliance",
-        "returns"
+        "returns",
+        "e-way bill"
       ],
       "questions": [
         "can it read gstr 9",

@@ -125,5 +125,76 @@ class SupportStoreTests(unittest.TestCase):
         )
 
 
+    def test_history_is_capped_in_storage_not_only_when_read(self) -> None:
+        from apps.engine.db import SupportMessage, get_session, reset_engine  # noqa: F401
+        from apps.engine.support import store
+
+        conversation = store.new_conversation_id()
+        other = store.new_conversation_id()
+        store.save_message(other, "user", "other conversation stays intact")
+        for index in range(230):
+            store.save_message(conversation, "user", f"message {index}")
+        session = get_session()
+        try:
+            stored = (
+                session.query(SupportMessage)
+                .filter(SupportMessage.conversation_id == conversation)
+                .count()
+            )
+            other_count = (
+                session.query(SupportMessage)
+                .filter(SupportMessage.conversation_id == other)
+                .count()
+            )
+        finally:
+            session.close()
+        self.assertEqual(stored, store.MAX_MESSAGES_PER_CONVERSATION)
+        self.assertEqual(other_count, 1)
+        messages = store.recent_messages(conversation, limit=500)
+        self.assertEqual(len(messages), store.MAX_MESSAGES_PER_CONVERSATION)
+        self.assertEqual(messages[0]["text"], "message 30")
+        self.assertEqual(messages[-1]["text"], "message 229")
+        self.assertEqual(
+            [item["text"] for item in messages],
+            [f"message {index}" for index in range(30, 230)],
+        )
+        self.assertEqual(
+            [item["text"] for item in store.recent_messages(other)],
+            ["other conversation stays intact"],
+        )
+
+    def test_weird_limit_values_are_tolerated_without_changing_defaults(self) -> None:
+        from apps.engine.support import store
+
+        conversation = store.new_conversation_id()
+        store.save_message(conversation, "user", "one")
+        store.save_message(conversation, "user", "two")
+        for limit in (None, "", 0, False, "abc", ["x"], {"n": 1}):
+            with self.subTest(limit=limit):
+                self.assertEqual(
+                    [item["text"] for item in store.recent_messages(conversation, limit=limit)],  # type: ignore[arg-type]
+                    ["one", "two"],
+                )
+        self.assertEqual(len(store.recent_messages(conversation, limit=1)), 1)
+        self.assertEqual(len(store.recent_messages(conversation, limit=9999)), 2)
+
+    def test_non_text_body_or_ids_are_refused_cleanly(self) -> None:
+        from apps.engine.support import store
+
+        conversation = store.new_conversation_id()
+        for body in (12345, ["hi"], {"q": "hi"}, b"hi", None):
+            with self.subTest(body=body):
+                with self.assertRaises(ValueError):
+                    store.save_message(conversation, "user", body)  # type: ignore[arg-type]
+        for bad_id in (123, ["x"], {"id": "x"}, None, b"x"):
+            with self.subTest(bad_id=bad_id):
+                with self.assertRaises(ValueError):
+                    store.save_message(bad_id, "user", "hello")  # type: ignore[arg-type]
+                with self.assertRaises(ValueError):
+                    store.recent_messages(bad_id)  # type: ignore[arg-type]
+                with self.assertRaises(ValueError):
+                    store.clear_conversation(bad_id)  # type: ignore[arg-type]
+
+
 if __name__ == "__main__":
     unittest.main()

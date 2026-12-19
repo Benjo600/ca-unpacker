@@ -18,7 +18,7 @@ import math
 import re
 from functools import lru_cache
 from pathlib import Path
-from typing import Iterable
+from typing import Iterable, Sequence
 
 DATA_FILE = Path(__file__).with_name("knowledge.json")
 
@@ -60,8 +60,11 @@ SYNONYMS = {
     "image": "photo",
     "uploading": "upload",
     "uploads": "upload",
-    "importing": "import",
-    "imports": "import",
+    "uploaded": "upload",
+    "importing": "upload",
+    "imports": "upload",
+    "imported": "upload",
+    "import": "upload",
     "exporting": "export",
     "exports": "export",
     "downloads": "download",
@@ -107,13 +110,44 @@ SYNONYMS = {
     "frozen": "crash",
     "hang": "crash",
     "hangs": "crash",
+    "simultaneously": "batch",
+    "pc": "computer",
+    "pcs": "computer",
+    "licence": "license",
+    "licences": "license",
+    "licenses": "license",
+    "paying": "billing",
+    "unsupported": "supported",
+    "stopping": "stop",
+    "stopped": "stop",
+    "cancelling": "cancel",
+    "canceling": "cancel",
+    "cancelled": "cancel",
+    "canceled": "cancel",
 }
+
+# Phrases that act like a single subject word.  Applied to the cleaned text
+# before the word-by-word synonym table, so "at once" and "in one go" become
+# the batch-size idea the upload limits entry talks about.
+PHRASE_SYNONYMS = (
+    (r"\b7\s+zip\b", "7zip"),
+    (r"\be invoice\b", "einvoice"),
+    (r"\be\s+way\s+bills?\b", "ewaybill"),
+    (r"\bat once\b", "batch"),
+    (r"\bat a time\b", "batch"),
+    (r"\bback up\b", "backup"),
+    (r"\b(won t|wont|will not|does not|doesn t|not)\s+(start|open|launch)\b", "crash"),
+    (r"\bone go\b", "batch"),
+    (r"\bat the same time\b", "batch"),
+)
 
 _TOKEN_RE = re.compile(r"[a-z0-9]+")
 
 # Weights. A word in the entry's title is worth more than one buried in an
 # answer, and a multi-word phrase in a listed question is worth more than the
-# words separately.
+# words separately.  Rare words are worth more than generic ones (see
+# ``_token_idf`` below): "preflight" or "password" says far more about the
+# question than "report" or "support".
 _W_TITLE = 3.6
 _W_TAG = 2.6
 _W_QUESTION = 2.0
@@ -122,6 +156,35 @@ _W_PREFIX = 1.1
 _W_PHRASE = 3.4
 _W_CONTEXT = 2.8
 _LENGTH_FLOOR = 4  # queries up to this many words are not length-penalised
+
+# A phrase match over content words is graded by length: a two-word phrase
+# such as "password protected" is real evidence, while a four-word overlap is
+# very strong.  Stopwords are dropped before phrases are built, so a shared
+# "my bank statement is" prefix no longer behaves like a distinctive phrase.
+_PHRASE_BONUS = {2: 0.9, 3: 2.2, 4: 3.0, 5: 3.4}
+
+# Some questions describe a concept that spans two word groups: a document
+# password needs both a password-like word and a document to be about the PDF
+# entry rather than about signing in.  These are deliberately small, reviewed
+# product concepts, not exact question strings.
+_INTENT_RULES: tuple[tuple[str, frozenset[str], frozenset[str], float], ...] = (
+    (
+        "password-pdf",
+        frozenset(
+            "password protected locked encrypted unlock crack forgot forgotten unprotect decrypt protect".split()
+        ),
+        frozenset(
+            "pdf document file statement bank invoice excel spreadsheet word report".split()
+        ),
+        6.0,
+    ),
+    (
+        "where-data-lives",
+        frozenset({"data"}),
+        frozenset({"stop", "billing"}),
+        2.5,
+    ),
+)
 
 # A score at or above HIGH is answered plainly. Between MEDIUM and HIGH the
 # answer is given with an invitation to refine. Below MEDIUM the caller must
@@ -133,10 +196,24 @@ MEDIUM = 3.6
 def normalise(text: str) -> str:
     """Lower-case, keep alphanumerics, apply the synonym table."""
     cleaned = re.sub(r"[^a-z0-9]+", " ", str(text or "").lower())
+    cleaned = " ".join(cleaned.split())
+    for pattern, replacement in PHRASE_SYNONYMS:
+        cleaned = re.sub(pattern, f" {replacement} ", cleaned)
     words: list[str] = []
     for word in cleaned.split():
         words.extend(SYNONYMS.get(word, word).split())
     return " ".join(words)
+
+
+def _singular(word: str) -> str:
+    """A conservative singular form: files -> file, boxes -> box, stories -> story."""
+    if len(word) > 3 and word.endswith("ies"):
+        return word[:-3] + "y"
+    if len(word) > 3 and word.endswith(("sses", "shes", "ches", "xes", "zes")):
+        return word[:-2]
+    if len(word) > 3 and word.endswith("s") and not word.endswith(("ss", "us", "is")):
+        return word[:-1]
+    return word
 
 
 def tokenise(text: str, *, keep_stopwords: bool = False) -> list[str]:
@@ -145,12 +222,7 @@ def tokenise(text: str, *, keep_stopwords: bool = False) -> list[str]:
     for word in normalise(text).split():
         if not keep_stopwords and word in STOPWORDS:
             continue
-        if len(word) > 3 and word.endswith("ies"):
-            word = word[:-3] + "y"
-        elif len(word) > 3 and word.endswith("es") and not word.endswith("ses"):
-            word = word[:-2]
-        elif len(word) > 3 and word.endswith("s") and not word.endswith("ss"):
-            word = word[:-1]
+        word = _singular(word)
         if word and word not in words:
             words.append(word)
     return words
@@ -160,24 +232,27 @@ def token_set(text: str, *, keep_stopwords: bool = False) -> set[str]:
     return set(tokenise(text, keep_stopwords=keep_stopwords))
 
 
-def _phrases(text: str, min_words: int = 4, max_words: int = 6) -> set[str]:
-    """Multi-word phrases, used as a bonus when a listed question matches.
-
-    Phrases shorter than four words are skipped on purpose: ``does it`` or
-    ``can you read`` appear in almost every question and would match nearly
-    every entry, which is exactly how a chatbot ends up confidently wrong.
-    """
-    words = normalise(text).split()
-    found = set()
-    for size in range(min_words, max_words + 1):
-        for index in range(0, max(0, len(words) - size + 1)):
-            found.add(" ".join(words[index : index + size]))
+def _ngrams(tokens: Sequence[str], min_words: int = 2, max_words: int = 5) -> set[str]:
+    found: set[str] = set()
+    for size in range(min_words, min(max_words, len(tokens)) + 1):
+        for index in range(0, len(tokens) - size + 1):
+            found.add(" ".join(tokens[index : index + size]))
     return found
 
 
+def _phrases(text: str, min_words: int = 2, max_words: int = 5) -> set[str]:
+    """Multi-word phrases over content words.
+
+    Stopwords are removed first, so a shared "my bank statement is" opening is
+    not a distinctive phrase; "password protected", "preflight report" and
+    "two computers" are.
+    """
+    return _ngrams(tokenise(text), min_words=min_words, max_words=max_words)
+
+
 _GENERIC_ACTIONS = frozenset(
-    "match check read work use send file do open view see get make run start stop help "
-    "support find show change update delete add book".split()
+    "match check read work use send file do open view see get make run start help "
+    "support find show change update delete add book rename archive paying cancel".split()
 )
 
 
@@ -196,6 +271,7 @@ class Entry:
         "question_tokens",
         "answer_tokens",
         "question_phrases",
+        "all_tokens",
     )
 
     def __init__(self, raw: dict) -> None:
@@ -211,9 +287,17 @@ class Entry:
         self.tag_tokens = token_set(" ".join(self.tags))
         self.question_tokens = token_set(" ".join(self.questions))
         self.answer_tokens = token_set(self.answer)
-        self.question_phrases = set()
+        self.question_phrases = _phrases(self.title)
         for question in self.questions:
             self.question_phrases |= _phrases(question)
+        for tag in self.tags:
+            self.question_phrases |= _phrases(tag)
+        self.all_tokens = (
+            self.title_tokens
+            | self.tag_tokens
+            | self.question_tokens
+            | self.answer_tokens
+        )
 
     def as_dict(self) -> dict:
         return {
@@ -248,6 +332,29 @@ def entries_by_id() -> dict[str, Entry]:
     return {entry.id: entry for entry in load_entries()}
 
 
+@lru_cache(maxsize=4096)
+def _token_idf(token: str) -> float:
+    """How rare a token is across the knowledge base (higher = more specific)."""
+    entries = load_entries()
+    df = sum(1 for entry in entries if token in entry.all_tokens)
+    return math.log((len(entries) + 1) / (df + 0.5))
+
+
+def _rarity(token: str, *, field: str = "title") -> float:
+    """A small boost for specific words, gentler outside titles and tags.
+
+    A word unique to one entry is strong evidence in a title or tag, but a
+    word that happens to appear in one entry's example questions or prose
+    should not outweigh the subject of the question.
+    """
+    idf = _token_idf(token)
+    if field in ("title", "tag"):
+        return max(1.0, 0.82 + 0.25 * idf)
+    if field == "question":
+        return max(1.0, 0.88 + 0.18 * idf)
+    return max(1.0, 0.92 + 0.10 * idf)
+
+
 def get(entry_id: str) -> Entry | None:
     return entries_by_id().get(str(entry_id or ""))
 
@@ -264,6 +371,14 @@ class Match:
         return {"id": self.entry.id, "score": round(self.score, 2), "confidence": self.confidence}
 
 
+def _phrase_bonus(query_phrases: set[str], entry_phrases: set[str]) -> float:
+    shared = query_phrases & entry_phrases
+    if not shared:
+        return 0.0
+    longest = max(len(phrase.split()) for phrase in shared)
+    return _PHRASE_BONUS.get(longest, max(_PHRASE_BONUS.values()))
+
+
 def _score(entry: Entry, tokens: list[str], phrase_text: str, context_id: str | None) -> float:
     if not tokens:
         return 0.0
@@ -271,30 +386,39 @@ def _score(entry: Entry, tokens: list[str], phrase_text: str, context_id: str | 
     strong = False
     strong_tokens: list[str] = []
     for token in tokens:
+        action = token in _GENERIC_ACTIONS
         if token in entry.title_tokens:
-            score += _W_TITLE
+            score += _W_TITLE * _rarity(token, field="title") * (0.45 if action else 1.0)
             strong = True
             strong_tokens.append(token)
         elif token in entry.tag_tokens:
-            score += _W_TAG
+            score += _W_TAG * _rarity(token, field="tag") * (0.45 if action else 1.0)
             strong = True
             strong_tokens.append(token)
         elif token in entry.question_tokens:
-            score += _W_QUESTION
+            score += _W_QUESTION * _rarity(token, field="question") * (0.6 if action else 1.0)
             strong = True
             strong_tokens.append(token)
         elif token in entry.answer_tokens:
-            score += _W_ANSWER
+            score += _W_ANSWER * _rarity(token, field="answer") * (0.6 if action else 1.0)
         elif len(token) >= 5 and any(
             word.startswith(token) or token.startswith(word)
             for word in entry.title_tokens | entry.tag_tokens
         ):
-            score += _W_PREFIX
+            score += _W_PREFIX * _rarity(token, field="title") * (0.45 if action else 1.0)
             strong = True
-    if phrase_text:
-        query_phrases = _phrases(phrase_text)
-        if query_phrases & entry.question_phrases:
-            score += _W_PHRASE
+    query_phrases = _phrases(phrase_text) if phrase_text else set()
+    bonus = _phrase_bonus(query_phrases, entry.question_phrases)
+    if bonus:
+        score += bonus
+        strong = True
+    for entry_id, trigger, context, boost in _INTENT_RULES:
+        if (
+            entry.id == entry_id
+            and any(token in trigger for token in tokens)
+            and any(token in context for token in tokens)
+        ):
+            score += boost
             strong = True
     if context_id and entry.id == context_id:
         score += _W_CONTEXT
