@@ -134,11 +134,17 @@ SYNONYMS = {
     "disabled": "cancel",
     "terminate": "cancel",
     "terminating": "cancel",
-    "filing": "file",
-    "filed": "file",
+    "filing": "efile",
+    "filed": "efile",
     "submitting": "submit",
+    "submits": "submit",
+    "submitted": "submit",
     "preparing": "prepare",
+    "prepared": "prepare",
+    "prepares": "prepare",
     "calculating": "calculate",
+    "calculates": "calculate",
+    "calculated": "calculate",
     "max": "maximum",
     "cap": "limit",
     "memory": "ram",
@@ -148,7 +154,18 @@ SYNONYMS = {
 # before the word-by-word synonym table, so "at once" and "in one go" become
 # the batch-size idea the upload limits entry talks about.
 PHRASE_SYNONYMS = (
+    # A filing verb ("file my gstr 3b", "file gst returns") is different from
+    # the noun "file" in "why is the gstr file truncated".
+    (r"\bfiles?\s+(?=(?:my|our|your|the|a|an|gst|gstr|returns?|return|income|tax|itr|it|them|these|those|nil|all|employee|client)\b)", "efile "),
     (r"\b7\s+zip\b", "7zip"),
+    (r"\bsigned\s+in\b", "sign in"),
+    (r"\bp\s*&\s*l\b", "profit loss"),
+    (r"\bp\s+l\b", "profit loss"),
+    (r"\bp\s+and\s+l\b", "profit loss"),
+    (r"\bpnl\b", "profit loss"),
+    (r"\bpay\s*slips?\b", "salary slip"),
+    (r"\bpayslips?\b", "salary slip"),
+    (r"\bpayroll\s+(?:register|sheet|statement)s?\b", "salary slip"),
     (r"\be invoice\b", "einvoice"),
     (r"\be\s+way\s+bills?\b", "ewaybill"),
     (r"\bat once\b", "batch"),
@@ -192,7 +209,9 @@ _PHRASE_BONUS = {2: 0.9, 3: 2.2, 4: 3.0, 5: 3.4}
 # password needs both a password-like word and a document to be about the PDF
 # entry rather than about signing in.  These are deliberately small, reviewed
 # product concepts, not exact question strings.
-_INTENT_RULES: tuple[tuple[str, frozenset[str], frozenset[str], float], ...] = (
+_INTENT_RULES: tuple[
+    tuple[str, frozenset[str], frozenset[str], float, frozenset[str]], ...
+] = (
     (
         "password-pdf",
         frozenset(
@@ -202,28 +221,153 @@ _INTENT_RULES: tuple[tuple[str, frozenset[str], frozenset[str], float], ...] = (
             "pdf document statement bank invoice excel spreadsheet word report".split()
         ),
         6.0,
+        frozenset(),
     ),
     (
         "where-data-lives",
         frozenset({"data"}),
         frozenset({"stop", "billing"}),
         2.5,
+        frozenset(),
     ),
     (
         "not-accounting-software",
         frozenset(
-            "file submit prepare calculate bookkeeping filing".split()
+            "efile file submit prepare calculate bookkeeping filing".split()
         ),
         frozenset(
             "gst gstn return tax balancesheet balance bookkeeping financial ledger accounting".split()
         ),
         4.0,
+        frozenset(),
+    ),
+    # Filing / submitting a GST or tax return is not something the app does,
+    # even when the return is named as GSTR-1 or GSTR-3B.
+    (
+        "not-accounting-software",
+        frozenset({"efile", "submit"}),
+        frozenset({"gstr", "gst", "gstn", "return", "tax"}),
+        14.0,
+        frozenset(),
+    ),
+    # Preparing or calculating a return: GSTR-9/9C stay with compliance-gaps.
+    (
+        "not-accounting-software",
+        frozenset({"prepare", "calculate"}),
+        frozenset({"gstr", "gst", "gstn", "return", "tax"}),
+        12.0,
+        frozenset({"9", "9c"}),
+    ),
+    # Reading or preparing a profit and loss account / balance sheet is the
+    # accounting-software job the app explicitly does not do.  Named accounting
+    # packages keep their own entries.
+    (
+        "not-accounting-software",
+        frozenset({"read", "prepare", "make", "create", "generate", "calculate", "open"}),
+        frozenset({"profit", "loss", "balancesheet", "financial"}),
+        7.5,
+        frozenset({"sap", "tally", "zoho", "9", "9c"}),
+    ),
+    # Preparing a trial balance (as opposed to reading a SAP trial balance).
+    (
+        "not-accounting-software",
+        frozenset({"prepare", "make", "create", "generate", "calculate"}),
+        frozenset({"trial"}),
+        7.0,
+        frozenset({"sap", "tally", "zoho", "9", "9c"}),
+    ),
+    # A limit on the number of clients is about adding clients, not file size.
+    (
+        "adding-client",
+        frozenset({"client"}),
+        frozenset({"maximum", "limit", "number", "count", "quota"}),
+        8.0,
+        frozenset(),
+    ),
+    # Reaching the 100-file monthly quota, as opposed to the 400-file batch cap.
+    (
+        "plan-and-quota",
+        frozenset({"100", "hit", "reach", "exceed"}),
+        frozenset({"file", "document", "limit", "quota", "100", "month", "plan", "usage"}),
+        5.0,
+        frozenset({"mb", "size", "page", "pages"}),
+    ),
+    # Staying signed in while offline is about the sign-in session length, not
+    # about which features work offline.
+    (
+        "account-signin",
+        frozenset({"sign", "signed", "login"}),
+        frozenset({"offline", "long", "stay", "day", "days", "week", "expire", "duration", "last"}),
+        7.0,
+        frozenset(),
+    ),
+    # Payment-card storage questions are billing/privacy, not credit-card
+    # statement reading.
+    (
+        "billing",
+        frozenset({"card", "payment", "debit", "credit"}),
+        frozenset({"stored", "store", "keep", "kept", "save", "saved", "safe", "secure", "detail", "app", "hold"}),
+        8.0,
+        frozenset(),
+    ),
+    # A PAN/GSTIN rejected or not validating: what the app actually checks.
+    (
+        "checks-and-validators",
+        frozenset({"pan", "gstin", "hsn"}),
+        frozenset(
+            "rejected reject invalid validate validating validation verified verify portal checksum check checks error failing".split()
+        ),
+        8.0,
+        frozenset(),
+    ),
+    # Salary slips / payroll registers have no reader.
+    (
+        "salary-slips-not-read",
+        frozenset({"read", "scan", "upload", "parse", "extract", "open", "support", "handle", "accept"}),
+        frozenset({"salary", "slip"}),
+        8.0,
+        frozenset(),
+    ),
+    # Cancelling a running import is an upload-workflow action.
+    (
+        "uploading-documents",
+        frozenset({"cancel", "stop", "abort"}),
+        frozenset({"upload", "running", "progress", "current", "active"}),
+        5.0,
+        frozenset(),
+    ),
+    # Sending a WhatsApp/email message from the app is a delivery question, not
+    # a request to read or hand over stored data.
+    (
+        "delivery-and-sharing",
+        frozenset({"whatsapp", "email", "sms", "print", "message"}),
+        frozenset({"send", "share", "attach", "deliver", "app", "message", "workbook", "pack", "file", "export"}),
+        5.0,
+        frozenset(),
+    ),
+    # PAN / Aadhaar cards are not read as transaction documents.  Aadhaar is
+    # distinctive on its own; for PAN require "card" so a generic "read credit
+    # card" question never lands here.
+    (
+        "identity-cards",
+        frozenset({"aadhaar", "aadhar"}),
+        frozenset({"read", "scan", "upload", "parse", "extract", "open", "support", "handle", "accept", "card"}),
+        8.0,
+        frozenset(),
+    ),
+    (
+        "identity-cards",
+        frozenset({"pan"}),
+        frozenset({"card"}),
+        8.0,
+        frozenset(),
     ),
     (
         "contact-human",
         frozenset({"account", "sign", "license", "subscription"}),
         frozenset({"desktop", "laptop", "computer", "pc", "device", "machine"}),
         8.0,
+        frozenset(),
     ),
     (
         "cancel-refund-trial",
@@ -234,6 +378,7 @@ _INTENT_RULES: tuple[tuple[str, frozenset[str], frozenset[str], float], ...] = (
             "plan pro starter subscription renewal renew monthly yearly annual trial".split()
         ),
         10.0,
+        frozenset(),
     ),
     (
         "cancel-refund-trial",
@@ -243,6 +388,7 @@ _INTENT_RULES: tuple[tuple[str, frozenset[str], frozenset[str], float], ...] = (
             "billing policy fee fees charge charges".split()
         ),
         10.0,
+        frozenset(),
     ),
 )
 
@@ -473,9 +619,10 @@ def _score(entry: Entry, tokens: list[str], phrase_text: str, context_id: str | 
     if bonus:
         score += bonus
         strong = True
-    for entry_id, trigger, context, boost in _INTENT_RULES:
+    for entry_id, trigger, context, boost, exclude in _INTENT_RULES:
         if (
             entry.id == entry_id
+            and not (exclude and any(token in exclude for token in tokens))
             and any(token in trigger for token in tokens)
             and any(token in context for token in tokens)
         ):
