@@ -50,6 +50,7 @@ from apps.engine.recon_engine import (
     compare_pair,
     match_dataset,
     normalise_rules,
+    normalize_currency,
     public_reason_code,
     rule_summary,
 )
@@ -1312,8 +1313,6 @@ def _unresolved_exposure(session, run_id: int) -> float:
     }
     grouped: dict[Any, list[ReconMatch]] = {}
     for match in matches:
-        if match.id not in open_match_ids:
-            continue
         code = str(match.reason_code or "")
         if code == RELEASED_MATCH_REASON or code.startswith(f"{RELEASED_MATCH_REASON}:"):
             if ":" in code:
@@ -1322,11 +1321,16 @@ def _unresolved_exposure(session, run_id: int) -> float:
                 # Older persisted runs had no parent marker; released rows
                 # from one original match shared its ordinal.
                 key = ("released-legacy", int(match.ordinal or 0))
-        else:
-            key = ("match", match.id)
-        grouped.setdefault(key, []).append(match)
+            # Keep the whole released pair together even after one side's
+            # exception was resolved, so partial resolution cannot switch the
+            # pair's exposure to the other side's (possibly larger) amount.
+            grouped.setdefault(key, []).append(match)
+        elif match.id in open_match_ids:
+            grouped.setdefault(("match", match.id), []).append(match)
     total = 0.0
     for key, group in grouped.items():
+        if not any(item.id in open_match_ids for item in group):
+            continue
         if key[0] in {"released", "released-legacy"}:
             left = sum(abs(_as_float(item.left_amount) or 0.0) for item in group)
             right = sum(abs(_as_float(item.right_amount) or 0.0) for item in group)
@@ -2967,6 +2971,8 @@ def _legacy_status_for_match(match: ReconMatch) -> str:
     left = _json_load(match.left_records_json, [])
     right = _json_load(match.right_records_json, [])
     code = public_reason_code(match.reason_code)
+    if code == "currency_mismatch":
+        return "currency_mismatch"
     if status in UNMATCHED_STATUSES or status == "rejected":
         if left and right:
             return "amount_mismatch" if code in {"amount_mismatch", "total_differs"} else "likely"
@@ -2988,6 +2994,36 @@ def _legacy_status_for_match(match: ReconMatch) -> str:
 
 def _record_tax_field(record: Mapping[str, Any], key: str) -> Any:
     return _as_float(record.get(key))
+
+
+def _legacy_pack_decisions(rows: Sequence[Mapping[str, Any]]) -> dict:
+    """Legacy decision summary, counting currency-mismatch rows too."""
+    from apps.engine import decisions as legacy_decisions
+
+    summary = legacy_decisions.summarize(rows)
+    for row in rows:
+        if row.get("status") != "currency_mismatch":
+            continue
+        if legacy_decisions.needs_decision(row):
+            continue  # already counted by the legacy summariser
+        value = _as_float(row.get("amount_2b"))
+        if value is None:
+            value = _as_float(row.get("amount_books"))
+        value = abs(value or 0.0)
+        counts = summary["counts"]
+        money = summary["money"]
+        counts["exceptions"] = int(counts.get("exceptions") or 0) + 1
+        money["at_stake"] = round(float(money.get("at_stake") or 0.0) + value, 2)
+        decision = str(row.get("decision") or "")
+        bucket = decision if decision in legacy_decisions.DECISIONS else "undecided"
+        counts[bucket] = int(counts.get(bucket) or 0) + 1
+        money[bucket] = round(float(money.get(bucket) or 0.0) + value, 2)
+        if row.get("is_new"):
+            counts["new"] = int(counts.get("new") or 0) + 1
+        code = str(row.get("decision_reason_code") or "")
+        if code:
+            summary["by_reason"][code] = summary["by_reason"].get(code, 0) + 1
+    return summary
 
 
 def latest_pack_recon(period_id: int) -> dict | None:
@@ -3026,11 +3062,16 @@ def latest_pack_recon(period_id: int) -> dict | None:
         )
         rows: list[dict] = []
         counts = {key: 0 for key in LEGACY_COUNT_KEYS}
+        counts.setdefault("currency_mismatch", 0)
+        record_currencies: set[str] = set()
         for match in matches:
             left = _json_load(match.left_records_json, [])
             right = _json_load(match.right_records_json, [])
             left_first = left[0] if left else {}
             right_first = right[0] if right else {}
+            for record in [*left, *right]:
+                if record.get("amount") is not None:
+                    record_currencies.add(normalize_currency(record.get("currency")))
             status = _legacy_status_for_match(match)
             counts[status] = counts.get(status, 0) + 1
             left_amount = _as_float(match.left_amount) if left else None
@@ -3055,7 +3096,10 @@ def latest_pack_recon(period_id: int) -> dict | None:
                 "decision_note": "",
                 "decision_by": (match.decided_by or "") if accepted else "",
                 "decision_at": (_local_iso(match.decided_at) or "") if accepted else "",
-                "needs_decision": legacy_decisions.needs_decision({"status": status}),
+                "needs_decision": (
+                    legacy_decisions.needs_decision({"status": status})
+                    or status == "currency_mismatch"
+                ),
                 "is_new": False,
                 "gstin": str(left_first.get("gstin") or right_first.get("gstin") or ""),
                 "party": str(left_first.get("party") or right_first.get("party") or ""),
@@ -3094,19 +3138,42 @@ def latest_pack_recon(period_id: int) -> dict | None:
         config = normalise_rules(
             _json_load(run.rules_snapshot_json, {}).get("config") or {}
         )
-        return {
+        run_totals = _json_load(run.totals_json, {})
+        mixed_currencies = bool(run_totals.get("mixed_currencies")) or len(
+            record_currencies
+        ) > 1
+        by_currency = run_totals.get("by_currency") or {}
+        if mixed_currencies:
+            legacy_totals_value = {
+                "portal_total": None,
+                "books_total": None,
+                "gap": None,
+                "credit_at_risk": None,
+                "unsupported_credit": None,
+                "same_bill_total": None,
+                "credit_note_total": None,
+                "mixed_currencies": True,
+                "by_currency": by_currency,
+            }
+        else:
+            legacy_totals_value = legacy_totals(rows)
+        payload = {
             "counts": counts,
-            "totals": legacy_totals(rows),
+            "totals": legacy_totals_value,
             "tolerances": {
                 "days": int(config.get("date_tolerance_days") or 0),
                 "amount": float(config.get("amount_tolerance") or 0),
             },
             "rows": rows,
-            "decisions": legacy_decisions.summarize(rows),
+            "decisions": _legacy_pack_decisions(rows),
+            "mixed_currencies": mixed_currencies,
             "run_id": run.id,
             "run_uuid": run.run_uuid,
             "workflow_id": run.workflow_id,
             "workflow_label": run.workflow_label,
         }
+        if mixed_currencies:
+            payload["by_currency"] = by_currency
+        return payload
     finally:
         session.close()

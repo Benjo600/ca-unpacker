@@ -102,6 +102,7 @@ def _row_payload(extracted: ExtractedRow, stored: StoredFile) -> dict | None:
     row["_ca_kind"] = extracted.kind
     row["_ca_page"] = extracted.source_page
     row["_ca_bbox"] = extracted.source_bbox
+    row["_ca_currency"] = stored.currency_override or stored.currency_code
     return row
 
 

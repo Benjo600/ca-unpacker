@@ -59,6 +59,7 @@ COUNT_ORDER = (
     ("amount_mismatch", "Amount differs"),
     ("likely", "Likely the same bill"),
     ("tax_mismatch", "Tax differs"),
+    ("currency_mismatch", "Currency mismatch"),
     ("duplicate", "Duplicate"),
     ("split_merged", "Split or merged"),
     ("credit_note", "Credit notes"),
@@ -130,6 +131,7 @@ UNMATCHED_STATUSES = {
     "amount_mismatch",
     "likely",
     "tax_mismatch",
+    "currency_mismatch",
     "duplicate",
     "split_merged",
     "credit_note",
@@ -186,7 +188,20 @@ def write_master_grid(
                     yield "Unmatched", unmatched_addresses[n], status, ref
 
         evidence_sheet = write_evidence_sheet(book, entries())
-    _write_cover(cover, counts, len(rows), totals, decisions, identity, unmatched, evidence_sheet=evidence_sheet)
+    mixed_currencies = bool(
+        (result or {}).get("mixed_currencies") or totals.get("mixed_currencies")
+    )
+    _write_cover(
+        cover,
+        counts,
+        len(rows),
+        totals,
+        decisions,
+        identity,
+        unmatched,
+        evidence_sheet=evidence_sheet,
+        mixed_currencies=mixed_currencies,
+    )
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     save_workbook(book, path)
@@ -203,6 +218,7 @@ def _write_cover(
     unmatched: list[dict] | None = None,
     *,
     evidence_sheet: str | None = None,
+    mixed_currencies: bool = False,
 ) -> None:
     facts = [
         identity.get("client") or "",
@@ -213,6 +229,8 @@ def _write_cover(
     count_pairs = [(label, int(counts.get(key) or 0)) for key, label in COUNT_ORDER]
     count_pairs.append(("Total rows", row_count))
     def money_value(key: str):
+        if mixed_currencies:
+            return "Not combined (mixed currencies)"
         if not totals or key not in totals:
             return 0.0
         value = totals.get(key)
