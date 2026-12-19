@@ -552,6 +552,279 @@ class OneSidedPackDecisionRegressionTests(_ServiceCase):
         self.assertEqual(after_reopen["decisions"]["counts"]["undecided"], 2)
 
 
+class PairAndMatchedDecisionPresentationRegressionTests(_ServiceCase):
+    def _run(self) -> tuple[int, dict[str, dict]]:
+        from apps.engine.recon_service import get_run_rows
+
+        gstr_file = self.add_file("GSTR-2B_July.json", "gstr_2b")
+        for row in (
+            _gstr_row(
+                invoice_number="ACME/26-27/0142",
+                invoice_value=11800,
+                taxable=10000,
+                igst=1800,
+            ),
+            _gstr_row(
+                gstin="29AABCU9603R1ZX",
+                trade_name="Lakshmi Printers",
+                invoice_number="DIFF/001",
+                invoice_date="22-07-2026",
+                invoice_value=2360,
+                taxable=2000,
+                igst=360,
+            ),
+            _gstr_row(
+                invoice_number="ONLY2B/001",
+                invoice_date="20-07-2026",
+                invoice_value=590,
+                taxable=500,
+                igst=None,
+            ),
+        ):
+            self.add_row(gstr_file, "gstr_2b", row)
+        tally_file = self.add_file("Tally_July.xml", "tally")
+        for row in (
+            _register_row(
+                invoice_number="ACME/26-27/0142",
+                amount=11800,
+                taxable_value=10000,
+                igst=1800,
+            ),
+            _register_row(
+                gstin="29AABCU9603R1ZX",
+                party_name="Lakshmi Printers",
+                invoice_number="DIFF/001",
+                invoice_date="2026-07-22",
+                amount=2400,
+                taxable_value=2000,
+                igst=None,
+            ),
+            _register_row(
+                gstin="27AABCM1234A1Z2",
+                party_name="Mehta Supplies",
+                invoice_number="ONLYBOOKS/9",
+                invoice_date="2026-07-25",
+                amount=3540,
+                taxable_value=3000,
+                igst=None,
+            ),
+        ):
+            self.add_row(tally_file, "tally", row)
+        run = self.run_workflow("gst_2b_purchase_register")
+        rows = get_run_rows(run["id"], {"page_size": 100})["rows"]
+        ids = {}
+        for row in rows:
+            left_refs = [r.get("reference") for r in row.get("left", [])]
+            right_refs = [r.get("reference") for r in row.get("right", [])]
+            refs = set(left_refs + right_refs)
+            if "ACME/26-27/0142" in refs:
+                ids["acme"] = row["id"]
+            if "DIFF/001" in refs:
+                ids["diff"] = row["id"]
+        return run["id"], ids
+
+    @staticmethod
+    def _rows(block: dict) -> list[dict]:
+        return list(block["rows"])
+
+    def test_rejected_pair_released_rows_inherit_rejected_decision_and_reason(self) -> None:
+        from apps.engine.recon_service import latest_pack_recon, reject_match
+        from apps.engine.recon_exports import (
+            write_audit_summary,
+            write_exceptions_workbook,
+        )
+
+        run_id, ids = self._run()
+        reason = "Wrong invoice booked pack rejects pair"
+        reject_match(ids["diff"], reason, "local user")
+        block = latest_pack_recon(self.period["id"])
+        assert block is not None
+        released = [
+            row
+            for row in self._rows(block)
+            if row["status"] in {"portal_only", "books_only"}
+            and "DIFF/001" in (row["invoice_2b"], row["invoice_books"])
+        ]
+        self.assertEqual(len(released), 2)
+        for row in released:
+            self.assertEqual(row["decision"], "rejected")
+            self.assertEqual(row["decision_label"], "Rejected")
+            self.assertEqual(row["decision_reason"], reason)
+            self.assertEqual(row["decision_by"], "local user")
+            self.assertIn("+", row["decision_at"])
+        self.assertEqual(block["decisions"]["counts"]["rejected"], 2)
+        self.assertEqual(block["decisions"]["counts"]["undecided"], 2)
+        self.assertEqual(block["counts"]["matched"], 1)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            exceptions_path = write_exceptions_workbook(
+                Path(tmp) / "Exceptions_Only.xlsx",
+                client_name="Acme",
+                period_label="Jul 2026",
+                recon=block,
+            )
+            book = load_workbook(exceptions_path, data_only=True)
+            try:
+                blob = "\n".join(
+                    " ".join(str(cell) for cell in row if cell is not None)
+                    for row in book["Exceptions"].iter_rows(values_only=True)
+                )
+            finally:
+                book.close()
+            self.assertIn("Rejected", blob)
+            self.assertIn(reason, blob)
+
+            summary_path = write_audit_summary(
+                Path(tmp) / "Summary.xlsx",
+                client_name="Acme",
+                period_label="Jul 2026",
+                recon=block,
+            )
+            book = load_workbook(summary_path, data_only=True)
+            try:
+                pairs = _cover_pairs(book["Summary"])
+                blob = "\n".join(
+                    " ".join(str(cell) for cell in row if cell is not None)
+                    for row in book["Summary"].iter_rows(values_only=True)
+                )
+            finally:
+                book.close()
+            self.assertEqual(int(pairs["Rows rejected"]), 2)
+            self.assertEqual(int(pairs["Still to decide"]), 2)
+            self.assertIn(reason, blob)
+
+    def test_accepting_matched_row_stays_matched_and_clear_releases_undecided(self) -> None:
+        from apps.engine.recon_service import (
+            accept_match,
+            latest_pack_recon,
+            unmatch,
+        )
+        from apps.engine.recon_exports import write_audit_summary
+
+        run_id, ids = self._run()
+        initial = latest_pack_recon(self.period["id"])
+        assert initial is not None
+        initial_exceptions = initial["decisions"]["counts"]["exceptions"]
+        accept_match(ids["acme"], "Matched pack accept", "local user")
+        accepted = latest_pack_recon(self.period["id"])
+        assert accepted is not None
+        acme_row = next(
+            row
+            for row in self._rows(accepted)
+            if row["invoice_2b"] == "ACME/26-27/0142"
+            and row["invoice_books"] == "ACME/26-27/0142"
+        )
+        self.assertEqual(acme_row["status"], "matched")
+        self.assertEqual(acme_row["decision"], "accepted")
+        self.assertEqual(acme_row["decision_label"], "Accepted")
+        self.assertEqual(acme_row["decision_reason"], "Matched pack accept")
+        self.assertEqual(accepted["counts"]["matched"], 1)
+        self.assertEqual(accepted["counts"]["likely"], 0)
+        self.assertEqual(accepted["counts"]["amount_mismatch"], 1)
+        self.assertEqual(accepted["decisions"]["counts"]["exceptions"], initial_exceptions)
+        self.assertEqual(accepted["decisions"]["counts"]["accepted"], 1)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            summary_path = write_audit_summary(
+                Path(tmp) / "Summary.xlsx",
+                client_name="Acme",
+                period_label="Jul 2026",
+                recon=accepted,
+            )
+            book = load_workbook(summary_path, data_only=True)
+            try:
+                blob = "\n".join(
+                    " ".join(str(cell) for cell in row if cell is not None)
+                    for row in book["Summary"].iter_rows(values_only=True)
+                )
+            finally:
+                book.close()
+            self.assertIn("Matched pack accept", blob)
+            self.assertNotIn("Likely (confirm) 1", blob)
+
+        unmatch(ids["acme"], "Decision cleared in the monthly pack.", "local user")
+        cleared = latest_pack_recon(self.period["id"])
+        assert cleared is not None
+        released = [
+            row
+            for row in self._rows(cleared)
+            if row["status"] in {"portal_only", "books_only"}
+            and "ACME/26-27/0142" in (row["invoice_2b"], row["invoice_books"])
+        ]
+        self.assertEqual(len(released), 2)
+        for row in released:
+            self.assertEqual(row["decision"], "")
+            self.assertEqual(row["decision_label"], "Not decided")
+            self.assertEqual(row["decision_reason"], "")
+        self.assertEqual(cleared["decisions"]["counts"]["accepted"], 0)
+        self.assertEqual(cleared["counts"]["matched"], 0)
+
+    def test_matched_row_note_surfaces_as_noted_without_new_exception(self) -> None:
+        from apps.engine.recon_service import add_match_note, latest_pack_recon
+        from apps.engine.recon_exports import (
+            write_audit_summary,
+            write_exceptions_workbook,
+        )
+
+        run_id, ids = self._run()
+        initial = latest_pack_recon(self.period["id"])
+        assert initial is not None
+        note = "Matched pack note text"
+        add_match_note({"match_id": ids["acme"], "note": note}, "local user")
+        noted = latest_pack_recon(self.period["id"])
+        assert noted is not None
+        acme_row = next(
+            row
+            for row in self._rows(noted)
+            if row["invoice_2b"] == "ACME/26-27/0142"
+            and row["invoice_books"] == "ACME/26-27/0142"
+        )
+        self.assertEqual(acme_row["status"], "matched")
+        self.assertEqual(acme_row["decision"], "noted")
+        self.assertEqual(acme_row["decision_label"], "Noted")
+        self.assertEqual(acme_row["decision_reason"], note)
+        self.assertEqual(acme_row["decision_by"], "local user")
+        self.assertIn("+", acme_row["decision_at"])
+        self.assertEqual(noted["counts"]["matched"], 1)
+        self.assertEqual(noted["decisions"]["counts"]["exceptions"], initial["decisions"]["counts"]["exceptions"])
+        self.assertEqual(noted["decisions"]["counts"]["noted"], 1)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            summary_path = write_audit_summary(
+                Path(tmp) / "Summary.xlsx",
+                client_name="Acme",
+                period_label="Jul 2026",
+                recon=noted,
+            )
+            book = load_workbook(summary_path, data_only=True)
+            try:
+                blob = "\n".join(
+                    " ".join(str(cell) for cell in row if cell is not None)
+                    for row in book["Summary"].iter_rows(values_only=True)
+                )
+            finally:
+                book.close()
+            self.assertIn("Noted", blob)
+            self.assertIn(note, blob)
+
+            exceptions_path = write_exceptions_workbook(
+                Path(tmp) / "Exceptions_Only.xlsx",
+                client_name="Acme",
+                period_label="Jul 2026",
+                recon=noted,
+            )
+            book = load_workbook(exceptions_path, data_only=True)
+            try:
+                blob = "\n".join(
+                    " ".join(str(cell) for cell in row if cell is not None)
+                    for row in book["Exceptions"].iter_rows(values_only=True)
+                )
+            finally:
+                book.close()
+            # Clean matched rows remain outside "Exceptions only".
+            self.assertNotIn("ACME/26-27/0142", blob)
+
+
 class CurrencyNormalizerFormRegressionTests(unittest.TestCase):
     def test_common_symbols_and_names(self) -> None:
         from apps.engine.recon_engine import normalize_currency
@@ -564,6 +837,12 @@ class CurrencyNormalizerFormRegressionTests(unittest.TestCase):
             "US Dollar": "USD",
             "US Dollars": "USD",
             "U.S. Dollar": "USD",
+            "Hong Kong Dollar": "HKD",
+            "Hong Kong Dollars": "HKD",
+            "Hong Kong $": "HKD",
+            "Singapore Dollar": "SGD",
+            "Singapore Dollars": "SGD",
+            "Singapore $": "SGD",
             "Canadian Dollar": "CAD",
             "$": "USD",
             "$11,800": "USD",
@@ -609,6 +888,10 @@ class CurrencyNormalizerFormRegressionTests(unittest.TestCase):
             ("$", "USD", "USD"),
             ("Indian Rupees", "INR", "INR"),
             ("₹", "INR", "INR"),
+            ("Hong Kong Dollar", "HKD", "HKD"),
+            ("Hong Kong Dollars", "HKD", "HKD"),
+            ("Singapore Dollar", "SGD", "SGD"),
+            ("Singapore Dollars", "SGD", "SGD"),
         ):
             result = match_records(
                 [row(11800, left_currency)],

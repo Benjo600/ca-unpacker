@@ -2962,7 +2962,15 @@ def review_workload() -> dict:
 
 def _legacy_status_for_match(match: ReconMatch) -> str:
     status = str(match.status or "").lower()
+    code = public_reason_code(match.reason_code)
+    classification = str(match.classification or "").lower()
     if status in {"matched", "manual", "timing_difference", "approved_adjustment"}:
+        return "matched"
+    if status == "accepted" and (
+        code == "values_agree" or classification in {"exact", "strong"}
+    ):
+        # Accepting an already-clean matched row changes only its decision;
+        # it must stay matched, not create a phantom "likely" exception.
         return "matched"
     if status == "duplicate":
         return "duplicate"
@@ -2970,7 +2978,6 @@ def _legacy_status_for_match(match: ReconMatch) -> str:
         return "credit_note"
     left = _json_load(match.left_records_json, [])
     right = _json_load(match.right_records_json, [])
-    code = public_reason_code(match.reason_code)
     if code == "currency_mismatch":
         return "currency_mismatch"
     if status in UNMATCHED_STATUSES or status == "rejected":
@@ -3006,6 +3013,19 @@ def _pack_event_decision(event: ReconAuditEvent, decision: str) -> dict:
     }
 
 
+def _released_parent_match_id(match: ReconMatch) -> int | None:
+    code = str(match.reason_code or "")
+    prefix = f"{RELEASED_MATCH_REASON}:"
+    if not code.startswith(prefix):
+        return None
+    tail = code[len(prefix):].split(":", 1)[0]
+    try:
+        parent_id = int(tail)
+    except (TypeError, ValueError):
+        return None
+    return parent_id if parent_id > 0 else None
+
+
 def _legacy_row_decision(
     match: ReconMatch,
     exceptions: Sequence[ReconException],
@@ -3013,15 +3033,18 @@ def _legacy_row_decision(
 ) -> dict | None:
     """Derive a truthful legacy decision for a match row.
 
-    Matched/accepted matches use the match's own decision.  One-sided rows
-    record decisions on their linked exceptions and audit trail: resolved
-    exceptions mean accepted; a reopen/clear returns the row to undecided; a
-    recorded rejection/note maps to rejected/noted.  Rejected-after-accepted
-    and a manual reopen share the same exception state (reopened); until the
-    bridge records an explicit marker they are shown as undecided rather than
-    guessing.
+    Matched/accepted matches use the match's own decision (and a note on a
+    matched row is surfaced as noted).  One-sided rows record decisions on
+    their linked exceptions and audit trail: resolved exceptions mean
+    accepted; a reopen/clear returns the row to undecided; a rejection/note
+    maps to rejected/noted.  Released rows from a rejected pair inherit the
+    parent rejection, while released rows from an unmatch/clear stay
+    undecided.  Rejected-after-accepted and a manual reopen share the same
+    exception state (reopened); until the bridge records an explicit marker
+    they are shown as undecided rather than guessing.
     """
     status = str(match.status or "").lower()
+    ordered_events = list(events or [])
     if bool(match.decided_by) and (status in MATCHED_STATUSES or status == "accepted"):
         return {
             "decision": "accepted",
@@ -3031,9 +3054,10 @@ def _legacy_row_decision(
             "decision_at": _local_iso(match.decided_at) or "",
         }
     if status in MATCHED_STATUSES:
+        if ordered_events and str(ordered_events[-1].action or "") == "note_added":
+            return _pack_event_decision(ordered_events[-1], "noted")
         return None
     linked = list(exceptions or [])
-    ordered_events = list(events or [])
     if linked and all(
         str(item.status or "").lower() in RESOLVED_EXCEPTION_STATUSES
         for item in linked
@@ -3064,8 +3088,13 @@ def _legacy_row_decision(
     action = str(latest.action or "")
     if action == "note_added":
         return _pack_event_decision(latest, "noted")
-    if action in {"match_rejected", "match_unmatched"}:
+    if action == "match_rejected":
+        # Parent rejection (inherited by both rows released from that pair)
+        # or a direct match rejection: the decision is rejected.
         return _pack_event_decision(latest, "rejected")
+    if action == "match_unmatched":
+        # Undo/clear or an unmatch releases rows back to undecided.
+        return None
     if action in {"match_accepted", "manual_match"}:
         return _pack_event_decision(latest, "accepted")
     if action == "exception_updated":
@@ -3089,7 +3118,10 @@ def _legacy_row_decision(
     return None
 
 
-def _legacy_pack_decisions(rows: Sequence[Mapping[str, Any]]) -> dict:
+def _legacy_pack_decisions(
+    rows: Sequence[Mapping[str, Any]],
+    match_status_by_key: Mapping[str, str] | None = None,
+) -> dict:
     """Legacy decision summary, counting currency-mismatch rows too."""
     from apps.engine import decisions as legacy_decisions
 
@@ -3116,6 +3148,25 @@ def _legacy_pack_decisions(rows: Sequence[Mapping[str, Any]]) -> dict:
         code = str(row.get("decision_reason_code") or "")
         if code:
             summary["by_reason"][code] = summary["by_reason"].get(code, 0) + 1
+    # Decisions can now be recorded on already-matched rows too (the monthly
+    # pack action routes them to the Recon Centre run).  Count those decision
+    # buckets without turning matched rows into exceptions or money at stake.
+    statuses = match_status_by_key or {}
+    for row in rows:
+        if row.get("status") != "matched":
+            continue
+        decision = str(row.get("decision") or "")
+        if decision not in legacy_decisions.DECISIONS:
+            continue
+        source_status = statuses.get(str(row.get("row_key") or ""), "")
+        # A clean matched row accepted in the pack becomes match status
+        # "accepted" and is counted.  A manual/timing/approved match already
+        # had its own decision semantics; don't inflate accepted counts with
+        # the automatic matched-row decision display.
+        if decision == "accepted" and source_status and source_status != "accepted":
+            continue
+        counts = summary["counts"]
+        counts[decision] = int(counts.get(decision) or 0) + 1
     return summary
 
 
@@ -3198,10 +3249,15 @@ def latest_pack_recon(period_id: int) -> dict | None:
                 difference = round(left_amount - right_amount, 2)
             elif match.difference_amount is not None:
                 difference = _as_float(match.difference_amount)
+            decision_events = list(events_by_match.get(int(match.id), []))
+            parent_id = _released_parent_match_id(match)
+            if parent_id is not None:
+                decision_events.extend(events_by_match.get(parent_id, []))
+                decision_events.sort(key=lambda event: int(event.id or 0))
             decision_info = _legacy_row_decision(
                 match,
                 exceptions_by_match.get(int(match.id), []),
-                events_by_match.get(int(match.id), []),
+                decision_events,
             ) or {}
             decision = str(decision_info.get("decision") or "")
             reason_text = str(decision_info.get("decision_reason") or "")
@@ -3254,6 +3310,10 @@ def latest_pack_recon(period_id: int) -> dict | None:
             rows.append(row)
         for row, key in zip(rows, legacy_decisions.row_keys(rows)):
             row["row_key"] = key
+        match_status_by_key = {
+            str(row.get("row_key") or ""): str(match.status or "").lower()
+            for row, match in zip(rows, matches)
+        }
         config = normalise_rules(
             _json_load(run.rules_snapshot_json, {}).get("config") or {}
         )
@@ -3284,7 +3344,7 @@ def latest_pack_recon(period_id: int) -> dict | None:
                 "amount": float(config.get("amount_tolerance") or 0),
             },
             "rows": rows,
-            "decisions": _legacy_pack_decisions(rows),
+            "decisions": _legacy_pack_decisions(rows, match_status_by_key),
             "mixed_currencies": mixed_currencies,
             "run_id": run.id,
             "run_uuid": run.run_uuid,

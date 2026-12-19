@@ -109,6 +109,16 @@ def normalize_currency_value(value: Any) -> str:
         return DOMESTIC_CURRENCY
     words = re.findall(r"[A-Z]+", upper)
     if "$" in raw:
+        if "HONG" in words and "KONG" in words:
+            return "HKD"
+        if "SINGAPORE" in words:
+            return "SGD"
+        if "CANADIAN" in words:
+            return "CAD"
+        if "AUSTRALIAN" in words:
+            return "AUD"
+        if "NEW" in words and "ZEALAND" in words:
+            return "NZD"
         prefix = re.search(r"([A-Z]{2})\s*\$", upper)
         if prefix:
             mapped = _SYMBOL_CURRENCIES.get(prefix.group(1))
@@ -116,6 +126,10 @@ def normalize_currency_value(value: Any) -> str:
                 return mapped
         return "USD"
     if "DOLLAR" in words or "DOLLARS" in words:
+        if "HONG" in words and "KONG" in words:
+            return "HKD"
+        if "SINGAPORE" in words:
+            return "SGD"
         if "CANADIAN" in words:
             return "CAD"
         if "AUSTRALIAN" in words:
