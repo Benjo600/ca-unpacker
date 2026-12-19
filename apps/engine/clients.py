@@ -394,3 +394,16 @@ def delete_client(client_id: int) -> None:
                 pass
     except Exception:  # noqa: BLE001 - best effort cleanup must not fail deletion
         pass
+    # Purge every retained pack version for this client's periods, including
+    # versions whose source folder moved with an output-folder change. Ownership
+    # checks also refuse any leftover copy after the name is reused.
+    try:
+        from apps.engine import safety
+
+        safety.purge_owned_snapshots(
+            period_ids=period_ids,
+            client_ids=[int(cid)],
+            targets=folders,
+        )
+    except (OSError, ValueError):
+        pass

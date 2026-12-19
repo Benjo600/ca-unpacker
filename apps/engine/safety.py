@@ -258,6 +258,93 @@ def _guard_source(path: Path) -> Path:
     return source
 
 
+def _normalise_owner(owner: object) -> tuple[int, int] | None:
+    """Return ``(period_id, client_id)`` for a snapshot owner, or ``None``."""
+    if owner is None:
+        return None
+    if isinstance(owner, dict):
+        raw_period = owner.get("period_id")
+        raw_client = owner.get("client_id")
+    elif isinstance(owner, (tuple, list)) and len(owner) == 2:
+        raw_period, raw_client = owner
+    else:
+        raise ValueError("Snapshot ownership was not valid.")
+    if isinstance(raw_period, bool) or isinstance(raw_client, bool):
+        raise ValueError("Snapshot ownership was not valid.")
+    try:
+        period_id = int(raw_period)
+        client_id = int(raw_client)
+    except (TypeError, ValueError):
+        raise ValueError("Snapshot ownership was not valid.") from None
+    if period_id <= 0 or client_id <= 0:
+        raise ValueError("Snapshot ownership was not valid.")
+    return (period_id, client_id)
+
+
+def _manifest_owner(manifest: dict) -> tuple[int, int] | None:
+    owner = manifest.get("owner")
+    if not isinstance(owner, dict):
+        return None
+    try:
+        return _normalise_owner(owner)
+    except ValueError:
+        return None
+
+
+def _content_summary(folder: Path, manifest: dict) -> dict | None:
+    """Read a snapshot's own pack_summary.json for legacy ownership checks."""
+    item = folder / CONTENT_DIR_NAME / "pack_summary.json"
+    try:
+        _check_ancestors(item)
+        if not item.is_file():
+            return None
+        if _read_format_marker(folder) == VAULT_FORMAT:
+            from apps.engine import private_staging, vault
+
+            with private_staging.TemporaryDirectory("workbook") as tmp:
+                plain = Path(tmp) / "pack_summary.json"
+                vault.decrypt_file(item, plain)
+                data = json.loads(plain.read_text(encoding="utf-8"))
+        else:
+            data = json.loads(item.read_text(encoding="utf-8"))
+    except (OSError, ValueError, UnsafeSafetyPath):
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def _snapshot_matches_owner(folder: Path, manifest: dict, owner: tuple[int, int]) -> bool:
+    """True only when the snapshot is proven to belong to this live owner.
+
+    Snapshots made by the pipeline record the owning period and client ids in
+    their manifest, so a recreated period (new id) or client never matches the
+    previous one even when the friendly folder path is reused. A snapshot from
+    before that metadata existed is accepted only when its own copy of
+    pack_summary.json names the same live period id (and client id, when it
+    recorded one). Anything unproven is refused.
+    """
+    recorded = _manifest_owner(manifest)
+    if recorded is not None:
+        return recorded == owner
+    summary = _content_summary(folder, manifest)
+    if not summary:
+        return False
+    try:
+        summary_period = int(summary.get("period_id"))
+    except (TypeError, ValueError):
+        return False
+    if summary_period != owner[0]:
+        return False
+    raw_client = summary.get("client_id")
+    if raw_client is None:
+        return True
+    if isinstance(raw_client, bool):
+        return False
+    try:
+        return int(raw_client) == owner[1]
+    except (TypeError, ValueError):
+        return False
+
+
 def _parse_created(manifest: dict) -> datetime | None:
     raw = str(manifest.get("created_at") or "")
     if not raw:
@@ -278,12 +365,16 @@ def snapshot(
     now: datetime | None = None,
     purge_first: bool = True,
     encrypt: bool = False,
+    owner: object = None,
 ) -> dict | None:
     """Copy a pack folder into the snapshot area with a small JSON manifest.
 
     Returns ``None`` when there is nothing to protect (missing or empty folder),
-    so callers can snapshot unconditionally before writing.
+    so callers can snapshot unconditionally before writing. ``owner`` records
+    the live ``(period_id, client_id)`` so the version can never be listed or
+    restored by a later period/client that happens to reuse the same folder.
     """
+    expected_owner = _normalise_owner(owner)
     source = Path(path)
     _check_ancestors(source)
     if not source.exists() or not source.is_dir() or _is_empty(source):
@@ -307,6 +398,11 @@ def snapshot(
             "files": names,
             "encrypted": bool(encrypt),
         }
+        if expected_owner is not None:
+            manifest["owner"] = {
+                "period_id": expected_owner[0],
+                "client_id": expected_owner[1],
+            }
         if encrypt:
             for item in content.rglob("*"):
                 if item.is_file():
@@ -323,7 +419,9 @@ def snapshot(
     return manifest
 
 
-def _entries(root: Path) -> list[dict]:
+def _entries(
+    root: Path, *, owner: tuple[int, int] | None = None
+) -> list[dict]:
     entries: list[dict] = []
     if not root.exists():
         return entries
@@ -335,6 +433,8 @@ def _entries(root: Path) -> list[dict]:
         except (OSError, UnsafeSafetyPath):
             continue
         if manifest is None:
+            continue
+        if owner is not None and not _snapshot_matches_owner(folder, manifest, owner):
             continue
         manifest.setdefault("id", folder.name)
         entries.append(manifest)
@@ -353,9 +453,16 @@ def _normalise_target(value: object) -> str:
         return text.casefold()
 
 
-def list_snapshots(target: str | Path | None = None) -> list[dict]:
-    """Newest-first snapshot manifests, optionally only those of one folder."""
-    entries = _entries(snapshots_root())
+def list_snapshots(
+    target: str | Path | None = None, *, owner: object = None
+) -> list[dict]:
+    """Newest-first snapshot manifests, optionally only those of one folder.
+
+    Passing ``owner=(period_id, client_id)`` keeps only snapshots proven to
+    belong to that live period/client, so stale leftovers never surface.
+    """
+    expected_owner = _normalise_owner(owner)
+    entries = _entries(snapshots_root(), owner=expected_owner)
     if target is None:
         return entries
     wanted = _normalise_target(target)
@@ -407,6 +514,68 @@ def purge(
             except OSError:
                 continue
         if created >= cutoff:
+            continue
+        try:
+            shutil.rmtree(folder)
+        except OSError:
+            continue
+        removed.append(folder.name)
+    return removed
+
+
+def purge_owned_snapshots(
+    *,
+    period_ids: object = (),
+    client_ids: object = (),
+    targets: object = (),
+) -> list[str]:
+    """Delete snapshots belonging to removed periods or clients.
+
+    Ownership comes from the manifest's recorded owner and, for snapshots made
+    before owners were recorded, from an exact match on the source folder path.
+    Only direct child folders of the library's snapshot root are removed, so a
+    daily packs-root snapshot or another client/period is never touched.
+    """
+    removed_periods = {int(value) for value in period_ids if value is not None}
+    removed_clients = {int(value) for value in client_ids if value is not None}
+    removed_targets = {
+        normalised
+        for normalised in (_normalise_target(value) for value in targets if value)
+        if normalised
+    }
+    if not (removed_periods or removed_clients or removed_targets):
+        return []
+    root = safety_root() / SNAPSHOTS_DIR_NAME
+    _check_ancestors(root)
+    if not root.is_dir():
+        return []
+    root_resolved = root.resolve()
+    removed: list[str] = []
+    for folder in sorted(root.iterdir()):
+        try:
+            info = _plain_stat(folder)
+            if not stat.S_ISDIR(info.st_mode):
+                continue
+            if folder.resolve().parent != root_resolved:
+                continue
+        except (OSError, UnsafeSafetyPath):
+            continue
+        try:
+            manifest = _read_manifest(folder)
+        except (OSError, UnsafeSafetyPath):
+            manifest = None
+        if manifest is None:
+            continue
+        recorded = _manifest_owner(manifest)
+        matched = bool(
+            recorded is not None
+            and (recorded[0] in removed_periods or recorded[1] in removed_clients)
+        )
+        if not matched and removed_targets:
+            source = _normalise_target(manifest.get("source"))
+            if source and source in removed_targets:
+                matched = True
+        if not matched:
             continue
         try:
             shutil.rmtree(folder)
@@ -612,6 +781,7 @@ def restore_snapshot(
     *,
     now: datetime | None = None,
     protect_current: bool = True,
+    owner: object = None,
 ) -> dict:
     """Roll a pack folder back to a snapshot, transactionally.
 
@@ -621,12 +791,17 @@ def restore_snapshot(
 
     ``protect_current=False`` is for callers that are undoing their own failed
     run: the live folder is then a half-written pack with nothing worth keeping.
+    Passing ``owner`` refuses a snapshot that does not belong to that live
+    period/client before anything on disk is touched.
     """
     ident = _valid_id(snapshot_id)
+    expected_owner = _normalise_owner(owner)
     folder = snapshots_root() / ident
     manifest = _read_manifest(folder)
     if manifest is None:
         raise ValueError("That version was not found.")
+    if expected_owner is not None and not _snapshot_matches_owner(folder, manifest, expected_owner):
+        raise ValueError("That version does not belong to this period.")
     content = folder / CONTENT_DIR_NAME
     if not content.is_dir():
         raise ValueError("That version is incomplete and cannot be restored.")
@@ -636,7 +811,13 @@ def restore_snapshot(
         recover_interrupted_restore(destination)
         previous = (
             # Don't expire the exact version the user picked during the swap.
-            snapshot(destination, reason=f"before-restore:{ident}", now=now, purge_first=False)
+            snapshot(
+                destination,
+                reason=f"before-restore:{ident}",
+                now=now,
+                purge_first=False,
+                owner=expected_owner,
+            )
             if protect_current
             else None
         )

@@ -216,6 +216,18 @@ def delete_period(period_id: int) -> dict:
         report_path(int(period_id)).unlink(missing_ok=True)
     except Exception:  # noqa: BLE001 - stale report cleanup must not fail deletion
         pass
+    # A deleted month must not leave encrypted pack versions behind for a
+    # later period that reuses the same friendly folder name. Ownership
+    # metadata also refuses them if this cleanup cannot remove a locked copy.
+    try:
+        from apps.engine import safety
+
+        safety.purge_owned_snapshots(
+            period_ids=[int(period_id)],
+            targets=[dest] if dest is not None else [],
+        )
+    except (OSError, ValueError):
+        pass
     return {"period_id": period_id, "client_id": client_id, "label": label}
 
 
