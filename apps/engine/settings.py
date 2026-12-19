@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import copy
 import errno
 import hashlib
 import json
@@ -25,6 +26,12 @@ _SAVE_LOCK = threading.RLock()
 _WRITE_RETRY_SECONDS = 2.0
 _WRITE_RETRY_INITIAL_SLEEP = 0.005
 _WRITE_RETRY_MAX_SLEEP = 0.05
+# Last settings payload successfully read or written in this process, keyed by
+# settings path. If an external program holds settings.json exclusively past
+# the retry budget, a writer must never treat the unreadable file as `{}` and
+# overwrite every other key; it reuses this snapshot (or fails visibly when no
+# snapshot exists yet).
+_LAST_GOOD: dict[str, dict] = {}
 
 
 def settings_path() -> Path:
@@ -42,31 +49,60 @@ def _is_transient_file_lock(exc: BaseException) -> bool:
     return False
 
 
-def _read_settings_file(path: Path) -> dict:
-    """Read and parse settings.json, retrying briefly if a handle holds it."""
+def _settings_cache_key(path: Path) -> str:
+    try:
+        return os.path.normcase(str(path.resolve()))
+    except OSError:
+        return os.path.normcase(str(path))
+
+
+def _read_settings_file(path: Path, *, for_write: bool = False) -> dict:
+    """Read and parse settings.json, retrying briefly if a handle holds it.
+
+    A transient lock that outlasts the retry budget falls back to the last
+    successfully read/written snapshot for this path. If there is no snapshot
+    and the caller is about to write, the lock error is raised instead of
+    silently merging the patch into an empty base (which would wipe every
+    other setting). Read-only callers still get the safe empty fallback.
+    """
+    key = _settings_cache_key(path)
     deadline = time.monotonic() + _WRITE_RETRY_SECONDS
     sleep = _WRITE_RETRY_INITIAL_SLEEP
+    last_lock_error: BaseException | None = None
     while True:
         try:
             raw = path.read_text(encoding="utf-8")
             break
         except FileNotFoundError:
+            _LAST_GOOD.pop(key, None)
             return {}
         except (OSError, ValueError) as exc:
             # A briefly locked file (antivirus, backup tool, another handle)
             # gets a short retry. A genuinely half-written or corrupt file is
             # not a lock error: it degrades to "nothing saved yet" so a crash
             # can never be caused by a bad settings file.
-            if _is_transient_file_lock(exc) and time.monotonic() < deadline:
-                time.sleep(sleep)
-                sleep = min(_WRITE_RETRY_MAX_SLEEP, sleep * 1.5)
-                continue
+            if _is_transient_file_lock(exc):
+                last_lock_error = exc
+                if time.monotonic() < deadline:
+                    time.sleep(sleep)
+                    sleep = min(_WRITE_RETRY_MAX_SLEEP, sleep * 1.5)
+                    continue
+                cached = _LAST_GOOD.get(key)
+                if cached is not None:
+                    return copy.deepcopy(cached)
+                if for_write and last_lock_error is not None:
+                    raise last_lock_error
             return {}
     try:
         data = json.loads(raw)
     except (ValueError, TypeError):
+        _LAST_GOOD.pop(key, None)
         return {}
-    return data if isinstance(data, dict) else {}
+    if not isinstance(data, dict):
+        _LAST_GOOD.pop(key, None)
+        return {}
+    _LAST_GOOD[key] = copy.deepcopy(data)
+    return data
 
 
 def load_settings() -> dict:
@@ -98,6 +134,7 @@ def _write_settings_atomic(path: Path, payload: dict) -> None:
                     sleep = min(_WRITE_RETRY_MAX_SLEEP, sleep * 1.5)
                     continue
                 raise
+        _LAST_GOOD[_settings_cache_key(path)] = copy.deepcopy(payload)
     finally:
         try:
             temp.unlink(missing_ok=True)
@@ -109,7 +146,7 @@ def save_settings(data: dict) -> dict:
     init_library()
     path = settings_path()
     with _SAVE_LOCK:
-        current = _read_settings_file(path)
+        current = _read_settings_file(path, for_write=True)
         current.update(data)
         _write_settings_atomic(path, current)
     return current
@@ -126,7 +163,7 @@ def mutate_settings(mutator: Callable[[dict], dict | None]) -> dict:
     init_library()
     path = settings_path()
     with _SAVE_LOCK:
-        current = _read_settings_file(path)
+        current = _read_settings_file(path, for_write=True)
         updated = mutator(dict(current))
         if updated is None:
             return current

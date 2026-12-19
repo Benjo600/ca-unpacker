@@ -209,24 +209,33 @@ def receipt_already_recorded(receipt_id: str | None) -> bool:
 
 
 def record_ingested(
-    file_count: int, today: date | None = None, *, receipt_id: str | None = None
+    file_count: int,
+    today: date | None = None,
+    *,
+    receipt_id: str | None = None,
+    enforce_quota: bool = False,
 ) -> dict:
+    count = int(file_count or 0)
     if _use_supabase():
+        from apps.engine import auth
         from apps.engine.auth import record_usage
 
+        if enforce_quota and count > 0:
+            auth.check_can_ingest(count, today=today)
         if receipt_id:
             record_usage(file_count, receipt_id=receipt_id)
         else:
             record_usage(file_count)
         return get_license_status(today)
-    count = int(file_count or 0)
     if count <= 0:
         return get_license_status(today)
 
     def apply(current: dict) -> dict | None:
         # Receipt check and increment share one locked read-modify-write, so
         # two threads charging at once can never lose one increment, and a
-        # replayed receipt can never be charged twice.
+        # replayed receipt can never be charged twice. The allowance check is
+        # in the same critical section, so two concurrent imports cannot both
+        # pass admission and push the chargeable total over the plan limit.
         applied: list[str] = []
         if receipt_id:
             existing = current.get("license_applied_receipts")
@@ -235,6 +244,9 @@ def record_ingested(
             if receipt_id in applied:
                 return None
         status = _local_license_status(current, today)
+        limit = status["file_limit"]
+        if enforce_quota and limit is not None and status["files_used"] + count > limit:
+            raise ValueError(_QUOTA_MESSAGE)
         updated = dict(current)
         updated.update(
             {
