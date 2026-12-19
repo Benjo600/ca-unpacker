@@ -711,3 +711,206 @@ def test_symlink_only_zip_message_is_not_reported_as_empty(isolated, monkeypatch
     assert "symlink_only.zip" in message
     assert "link.csv" in message and "linked entry" in message
     assert "is empty" not in message.lower()
+
+
+def _period_folder(period_id: int) -> Path:
+    from apps.engine.db import Period
+    from apps.engine.settings import isolated_period_output_dir
+
+    with get_session() as session:
+        period = session.get(Period, period_id)
+    return isolated_period_output_dir(period)
+
+
+def test_refused_concurrent_real_parse_leaves_no_orphan_pack_or_preflight(
+    isolated,
+):
+    from apps.engine import pipeline, preflight
+    from apps.engine.db import DataPack, ExtractedRow
+
+    month = time.strftime("%Y-%m")
+    settings.save_settings(
+        {
+            "license_plan": "starter",
+            "license_month": month,
+            "license_files_used": 95,
+        }
+    )
+    save_firm("Real parse quota firm")
+    periods = [
+        create_period(create_client(f"Real parse client {i}")["id"], "Jul 2026")["id"]
+        for i in range(2)
+    ]
+    folders = []
+    for index in range(2):
+        folder = isolated / f"real-parse-{index}"
+        for file_index in range(4):
+            _write_valid_csv(folder, 900 + index * 10 + file_index)
+        folders.append(folder)
+    jobs = [dump.start_job(period)["id"] for period in periods]
+    barrier = threading.Barrier(2)
+    thread_state = threading.local()
+    original_classify = dump.classify_path
+
+    def synced_classify(path):
+        if not getattr(thread_state, "waited", False):
+            thread_state.waited = True
+            barrier.wait(timeout=15)
+        return original_classify(path)
+
+    dump.classify_path = synced_classify
+    results: dict[int, dict] = {}
+
+    def worker(index: int) -> None:
+        try:
+            report = dump.ingest_paths(jobs[index], [str(folders[index])])
+            results[index] = {"ok": True, "status": report.get("status")}
+        except BaseException as exc:
+            results[index] = {"ok": False, "error": f"{type(exc).__name__}: {exc}"}
+
+    threads = [threading.Thread(target=worker, args=(i,)) for i in range(2)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(120)
+    dump.classify_path = original_classify
+    assert all(not thread.is_alive() for thread in threads)
+    status = license_module.get_license_status()
+    assert status["files_used"] == 99
+    succeeded = [i for i in range(2) if results[i]["ok"]]
+    refused = [i for i in range(2) if not results[i]["ok"]]
+    assert len(succeeded) == 1 and len(refused) == 1
+    winner, loser = succeeded[0], refused[0]
+    assert "100 files" in results[loser]["error"]
+    winner_pack = pipeline.get_period_pack(periods[winner])
+    assert winner_pack and winner_pack["exists"] and winner_pack["outputs"]
+    assert all(Path(item["path"]).is_file() for item in winner_pack["outputs"])
+
+    loser_job = dump.get_job(jobs[loser])
+    assert loser_job["status"] == "failed"
+    assert "100 files" in (loser_job["error_message"] or "")
+    assert dump.list_period_files(periods[loser]) == []
+    loser_pack = pipeline.get_period_pack(periods[loser])
+    assert not loser_pack or (
+        not loser_pack.get("exists") and not loser_pack.get("outputs")
+    )
+    loser_folder = _period_folder(periods[loser])
+    assert not loser_folder.exists() or not list(loser_folder.iterdir())
+    assert preflight.load_report(periods[loser]) is None
+    with get_session() as session:
+        assert session.query(DataPack).filter_by(period_id=periods[loser]).count() == 0
+        assert session.query(ExtractedRow).filter_by(period_id=periods[loser]).count() == 0
+        assert session.query(StoredFile).filter_by(period_id=periods[loser]).count() == 0
+
+
+def test_refused_real_parse_restores_prior_pack_report_and_data(
+    isolated, monkeypatch
+):
+    from apps.engine import pipeline, preflight
+    from apps.engine.db import DataPack
+    from apps.engine.settings import isolated_period_output_dir
+
+    month = time.strftime("%Y-%m")
+    settings.save_settings(
+        {
+            "license_plan": "starter",
+            "license_month": month,
+            "license_files_used": 90,
+        }
+    )
+    save_firm("Prior pack quota firm")
+    client_one = create_client("Prior pack client one")["id"]
+    client_two = create_client("Prior pack client two")["id"]
+    other_period = create_period(client_one, "Jul 2026")["id"]
+    prior_period = create_period(client_two, "Jul 2026")["id"]
+    prior_folder_input = isolated / "prior-pack-input"
+    for index in range(2):
+        _write_valid_csv(prior_folder_input, 950 + index)
+    run = dump.ingest_paths(
+        dump.start_job(prior_period)["id"], [str(prior_folder_input)]
+    )
+    assert run["status"] in {"done", "done_with_warnings"}
+    assert license_module.get_license_status()["files_used"] == 92
+    pack_before = pipeline.get_period_pack(prior_period)
+    assert pack_before and pack_before["exists"] and pack_before["outputs"]
+    prior_folder = _period_folder(prior_period)
+    prior_summary = (prior_folder / "pack_summary.json").read_bytes()
+    prior_report_path = preflight.report_path(prior_period)
+    prior_report = prior_report_path.read_bytes()
+    prior_generation = pack_before["pack_generation"]
+    with get_session() as session:
+        prior_pack_row = session.query(DataPack).filter_by(period_id=prior_period).one()
+        prior_pack_id = prior_pack_row.id
+        prior_pack_created = prior_pack_row.created_at
+
+    settings.save_settings({"license_files_used": 95})
+    new_folders = []
+    for index in range(2):
+        folder = isolated / f"new-concurrent-{index}"
+        for file_index in range(4):
+            _write_valid_csv(folder, 980 + index * 10 + file_index)
+        new_folders.append(folder)
+    periods = [other_period, prior_period]
+    jobs = [dump.start_job(period)["id"] for period in periods]
+
+    barrier = threading.Barrier(2)
+    release_second = threading.Event()
+    thread_state = threading.local()
+    original_classify = dump.classify_path
+
+    def staged_classify(path):
+        if not getattr(thread_state, "waited", False):
+            thread_state.waited = True
+            barrier.wait(timeout=15)
+            if thread_state.index == 1:
+                # Let the first import finish and consume the remaining quota
+                # before the prior-pack period parses and is refused.
+                release_second.wait(timeout=60)
+        return original_classify(path)
+
+    monkeypatch.setattr(dump, "classify_path", staged_classify)
+    results: dict[int, dict] = {}
+
+    def worker(index: int) -> None:
+        thread_state.index = index
+        try:
+            try:
+                report = dump.ingest_paths(jobs[index], [str(new_folders[index])])
+                results[index] = {"ok": True, "status": report.get("status")}
+            except BaseException as exc:
+                results[index] = {"ok": False, "error": f"{type(exc).__name__}: {exc}"}
+        finally:
+            if index == 0:
+                release_second.set()
+
+    threads = [threading.Thread(target=worker, args=(i,)) for i in range(2)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(120)
+    assert all(not thread.is_alive() for thread in threads)
+    assert results[0]["ok"] is True
+    assert results[1]["ok"] is False and "100 files" in results[1]["error"]
+    assert license_module.get_license_status()["files_used"] == 99
+
+    # The refused period keeps only its prior two files and the exact prior
+    # pack, summary, pre-flight report and DataPack row.
+    assert [row["original_name"] for row in dump.list_period_files(prior_period)] == [
+        "statement_950.csv",
+        "statement_951.csv",
+    ]
+    assert (prior_folder / "pack_summary.json").read_bytes() == prior_summary
+    assert prior_report_path.read_bytes() == prior_report
+    summary = __import__("json").loads(prior_summary)
+    assert not any("statement_98" in str(item) for item in summary.get("outputs") or [])
+    pack_after = pipeline.get_period_pack(prior_period)
+    assert pack_after and pack_after["exists"] and pack_after["outputs"]
+    assert pack_after["pack_generation"] == prior_generation
+    assert all(Path(item["path"]).is_file() for item in pack_after["outputs"])
+    with get_session() as session:
+        pack_row = session.query(DataPack).filter_by(period_id=prior_period).one()
+        assert pack_row.id == prior_pack_id
+        assert pack_row.created_at == prior_pack_created
+    other_pack = pipeline.get_period_pack(other_period)
+    assert other_pack and other_pack["exists"] and other_pack["outputs"]
+    assert all(Path(item["path"]).is_file() for item in other_pack["outputs"])

@@ -22,7 +22,15 @@ from typing import TYPE_CHECKING
 
 from apps.engine import archives
 from apps.engine.currency import currency_label, is_known
-from apps.engine.db import Job, Period, StoredFile, get_session, utcnow
+from apps.engine.db import (
+    DataPack,
+    ExtractedRow,
+    Job,
+    Period,
+    StoredFile,
+    get_session,
+    utcnow,
+)
 from apps.engine.license import (
     _QUOTA_MESSAGE,
     assert_can_ingest,
@@ -1855,6 +1863,208 @@ def _discard_refused_job(session, job: Job, job_id: int) -> None:
     session.commit()
 
 
+def _summary_artifact_names(folder: Path) -> set[str]:
+    names: set[str] = set()
+    try:
+        data = json.loads((folder / "pack_summary.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError, TypeError):
+        return names
+    if isinstance(data, dict):
+        for item in data.get("outputs") or []:
+            if isinstance(item, dict):
+                path = str(item.get("path") or "").strip()
+                if path:
+                    names.add(Path(path).name)
+    return names
+
+
+def _clear_app_pack_files(folder: Path, extra_names: set[str]) -> None:
+    from apps.engine.pack.names import ARTEFACT_NAMES
+
+    if not folder.is_dir():
+        return
+    try:
+        entries = list(folder.iterdir())
+    except OSError:
+        return
+    for entry in entries:
+        if not entry.is_file():
+            continue
+        if entry.name in ARTEFACT_NAMES or entry.name in extra_names:
+            try:
+                entry.unlink()
+            except OSError:
+                pass
+
+
+def _capture_pack_rollback(session, period: Period, staging: ExitStack) -> dict:
+    """Remember the period's prior pack so a post-parse refusal can restore it.
+
+    Real parsing publishes a pack, summary, pre-flight report and DataPack row
+    before the final quota check runs. If that check refuses the job, these
+    must not remain as stale derivatives of the discarded files.
+    """
+    from apps.engine import preflight
+    from apps.engine.settings import isolated_period_output_dir
+
+    state: dict = {
+        "period_id": int(period.id),
+        "output_dir": None,
+        "backup_dir": None,
+        "prior_names": set(),
+        "report_path": preflight.report_path(period.id),
+        "report_bytes": None,
+        "datapacks": [],
+    }
+    try:
+        report_path = Path(state["report_path"])
+        if report_path.is_file():
+            state["report_bytes"] = report_path.read_bytes()
+    except OSError:
+        pass
+    try:
+        rows = (
+            session.query(DataPack)
+            .filter(DataPack.period_id == period.id)
+            .order_by(DataPack.id.asc())
+            .all()
+        )
+        state["datapacks"] = [
+            {column.name: getattr(row, column.name) for column in DataPack.__table__.columns}
+            for row in rows
+        ]
+    except Exception:  # noqa: BLE001 - cleanup still removes fresh outputs
+        state["datapacks"] = []
+    try:
+        folder = isolated_period_output_dir(period)
+    except (OSError, ValueError):
+        folder = None
+    state["output_dir"] = folder
+    if folder is None or not folder.is_dir():
+        return state
+    try:
+        names = sorted(entry.name for entry in folder.iterdir() if entry.is_file())
+    except OSError:
+        names = []
+    if not names:
+        return state
+    try:
+        from apps.engine import private_staging
+
+        temp = private_staging.TemporaryDirectory("parse")
+        staging.callback(temp.cleanup)
+        backup = Path(temp.name) / "pack"
+        backup.mkdir(parents=True, exist_ok=True)
+        copied: set[str] = set()
+        for name in names:
+            try:
+                shutil.copy2(folder / name, backup / name)
+                copied.add(name)
+            except OSError:
+                continue
+        if copied:
+            state["backup_dir"] = backup
+            state["prior_names"] = copied
+    except OSError:
+        pass
+    return state
+
+
+def _restore_pack_rollback(session, period_id: int, job_id: int, state: dict | None) -> None:
+    """Remove derivatives written by a refused parsed job or restore the prior pack."""
+    from apps.engine import preflight
+
+    if state is None:
+        return
+    folder = state.get("output_dir")
+    report_path = Path(state.get("report_path") or preflight.report_path(period_id))
+    try:
+        if folder is not None:
+            folder = Path(folder)
+            current_extra = _summary_artifact_names(folder)
+            backup = state.get("backup_dir")
+            if backup is not None:
+                _clear_app_pack_files(
+                    folder, current_extra | set(state.get("prior_names") or ())
+                )
+                try:
+                    folder.mkdir(parents=True, exist_ok=True)
+                    backup = Path(backup)
+                    for item in backup.iterdir():
+                        if item.is_file():
+                            shutil.copy2(item, folder / item.name)
+                except OSError:
+                    pass
+            else:
+                _clear_app_pack_files(folder, current_extra)
+                try:
+                    if folder.is_dir() and not any(folder.iterdir()):
+                        folder.rmdir()
+                except OSError:
+                    pass
+        report_bytes = state.get("report_bytes")
+        if report_bytes is not None:
+            report_path.parent.mkdir(parents=True, exist_ok=True)
+            report_path.write_bytes(report_bytes)
+        else:
+            report_path.unlink(missing_ok=True)
+    except OSError:
+        pass
+    try:
+        session.query(DataPack).filter(DataPack.period_id == period_id).delete(
+            synchronize_session=False
+        )
+        for values in state.get("datapacks") or []:
+            item = dict(values)
+            if item.get("id") is not None and session.get(DataPack, item["id"]) is not None:
+                item.pop("id", None)
+            session.add(DataPack(**item))
+        session.commit()
+    except Exception:  # noqa: BLE001 - cleanup must not hide the quota refusal
+        try:
+            session.rollback()
+        except Exception:
+            pass
+
+
+
+def _discard_refused_parsed_job(
+    session,
+    job: Job,
+    job_id: int,
+    period_id: int,
+    rollback_state: dict | None,
+) -> None:
+    """Undo a refused job's rows/copies and any pack outputs it just wrote."""
+    failed_ids = [
+        row_id
+        for (row_id,) in session.query(StoredFile.id)
+        .filter(StoredFile.job_id == job_id, StoredFile.period_id == period_id)
+        .all()
+    ]
+    if failed_ids:
+        try:
+            from apps.engine.legacy_preview_cache import purge_previews
+
+            purge_previews(failed_ids)
+        except Exception:  # noqa: BLE001 - preview cache is optional cleanup
+            pass
+    _discard_refused_job(session, job, job_id)
+    if failed_ids:
+        try:
+            session.query(ExtractedRow).filter(
+                ExtractedRow.period_id == period_id,
+                ExtractedRow.file_id.in_(failed_ids),
+            ).delete(synchronize_session=False)
+            session.commit()
+        except Exception:  # noqa: BLE001 - pack rollback still removes outputs
+            try:
+                session.rollback()
+            except Exception:
+                pass
+    _restore_pack_rollback(session, period_id, job_id, rollback_state)
+
+
 def _archive_review_message(reports: list[dict]) -> str:
     """One specific, truthful warning line for archives that need attention."""
     parts: list[str] = []
@@ -1900,6 +2110,8 @@ def _ingest_paths_claimed(job_id: int, paths: list[str], zip_selections: dict | 
     copied_count = 0
     quota_deferred = False
     remaining_hint: int | None = None
+    pack_rollback: dict | None = None
+    period_id: int | None = None
     try:
         job = session.get(Job, job_id)
         if job is None:
@@ -1907,6 +2119,7 @@ def _ingest_paths_claimed(job_id: int, paths: list[str], zip_selections: dict | 
         period = session.get(Period, job.period_id)
         if period is None:
             raise ValueError("Period was not found.")
+        period_id = int(period.id)
 
         def check_cancel():
             if job_cancel_requested(job_id):
@@ -2171,7 +2384,11 @@ def _ingest_paths_claimed(job_id: int, paths: list[str], zip_selections: dict | 
 
                 reuse = duplicate_intake_has_current_pack(period_id)
             check_cancel()
-            pack_result = None if reuse else parse_period_banks(period_id, job_id)
+            if reuse:
+                pack_result = None
+            else:
+                pack_rollback = _capture_pack_rollback(session, period, staging)
+                pack_result = parse_period_banks(period_id, job_id)
         except JobCancelled:
             finish_cancelled_job(job_id, usage_session=usage_session)
             raise
@@ -2184,7 +2401,9 @@ def _ingest_paths_claimed(job_id: int, paths: list[str], zip_selections: dict | 
                 # A concurrent import consumed the remaining allowance after
                 # this job was admitted. Refuse cleanly instead of retaining
                 # uncharged overflow rows or exceeding the plan limit.
-                _discard_refused_job(session, job, job_id)
+                _discard_refused_parsed_job(
+                    session, job, job_id, period_id, pack_rollback
+                )
                 raise
             job = session.get(Job, job_id) or job
             job.status = _period_job_status(session, period_id)
@@ -2224,7 +2443,12 @@ def _ingest_paths_claimed(job_id: int, paths: list[str], zip_selections: dict | 
             _charge_stored_rows(session, job_id, usage_session)
         except ValueError as charge_exc:
             if _is_quota_refusal(charge_exc):
-                _discard_job_intake(session, job_id)
+                if period_id is not None:
+                    _discard_refused_parsed_job(
+                        session, job, job_id, period_id, pack_rollback
+                    )
+                else:
+                    _discard_job_intake(session, job_id)
             else:
                 _log.warning("Usage for this import could not be recorded yet.")
         _mark_unfinished_files_failed(session, job_id)
