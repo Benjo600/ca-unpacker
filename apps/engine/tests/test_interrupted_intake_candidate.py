@@ -130,7 +130,10 @@ def test_normal_import_clears_pending_state_and_charges_once(isolated_intake, mo
     from apps.engine.classifier import Classification
 
     monkeypatch.setattr(dump, "parse_period_banks", lambda *_: None)
-    monkeypatch.setattr(dump, "classify_path", lambda _: Classification("unknown", 0.0, "test file"))
+    # A recognised bank statement represents a normal chargeable import.
+    # Classified unsupported/unknown files are not debited (see
+    # test_unsupported_input_allowance.py).
+    monkeypatch.setattr(dump, "classify_path", lambda _: Classification("bank", 0.9, "bank statement"))
     original = dump.start_job(period)["id"]
     dump.ingest_paths(original, [str(source)])
     duplicate = dump.start_job(period)["id"]
