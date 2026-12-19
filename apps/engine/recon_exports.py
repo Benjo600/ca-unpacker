@@ -181,7 +181,12 @@ def _exception_rows(recon: dict) -> list[dict]:
 
 
 def _row_amount(row: dict) -> float:
-    for key in ("amount_diff", "amount_2b", "amount_books"):
+    keys = (
+        ("amount_2b", "amount_books", "amount_diff")
+        if str(row.get("status") or "") == "matched"
+        else ("amount_diff", "amount_2b", "amount_books")
+    )
+    for key in keys:
         value = row.get(key)
         if value is not None:
             try:
@@ -311,7 +316,6 @@ def write_audit_summary(
     export_id: str | None = None,
 ) -> Path:
     rows = _pack_rows(recon)
-    exceptions = _exception_rows(recon)
     counts = (recon or {}).get("counts") or {}
     totals = (recon or {}).get("totals") or {}
     decisions = (recon or {}).get("decisions") or {}
@@ -373,9 +377,11 @@ def write_audit_summary(
         put(sheet, row, col, header)
     style_header(sheet, len(DECISION_HEADERS), row, money_cols=(4,))
     log_start = row + 1
+    # Include decisions recorded on matched rows too (the monthly-pack action
+    # routes Note/Accept to the Recon Centre run even for a clean match).
     decided = [
         item
-        for item in exceptions
+        for item in rows
         if str(item.get("decision") or "") in {"accepted", "rejected", "noted"}
     ]
     for item in decided:
