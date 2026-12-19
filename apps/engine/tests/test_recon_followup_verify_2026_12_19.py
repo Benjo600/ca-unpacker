@@ -243,6 +243,315 @@ class CurrencyOverrideRegressionTests(_ServiceCase):
         self.assertEqual(result["rows"][0]["reason_code"], "currency_differs")
 
 
+class OneSidedPackDecisionRegressionTests(_ServiceCase):
+    def _one_sided_run(self) -> int:
+        gstr_file = self.add_file("GSTR-2B_July.json", "gstr_2b")
+        self.add_row(
+            gstr_file,
+            "gstr_2b",
+            _gstr_row(
+                invoice_number="ACME/26-27/0142",
+                invoice_value=11800,
+                taxable=10000,
+                igst=1800,
+            ),
+        )
+        self.add_row(
+            gstr_file,
+            "gstr_2b",
+            _gstr_row(
+                invoice_number="ONLY2B/001",
+                invoice_date="20-07-2026",
+                invoice_value=590,
+                taxable=500,
+                igst=None,
+            ),
+        )
+        tally_file = self.add_file("Tally_July.xml", "tally")
+        self.add_row(
+            tally_file,
+            "tally",
+            _register_row(
+                invoice_number="ACME/26-27/0142",
+                amount=11800,
+                taxable_value=10000,
+                igst=1800,
+            ),
+        )
+        self.add_row(
+            tally_file,
+            "tally",
+            _register_row(
+                gstin="27AABCM1234A1Z2",
+                party_name="Mehta Supplies",
+                invoice_number="ONLYBOOKS/9",
+                invoice_date="2026-07-25",
+                amount=3540,
+                taxable_value=3000,
+                igst=None,
+            ),
+        )
+        return self.run_workflow("gst_2b_purchase_register")["id"]
+
+    def _rows(self, block: dict) -> dict[str, dict]:
+        by_invoice = {}
+        for row in block["rows"]:
+            ref = row.get("invoice_2b") or row.get("invoice_books")
+            by_invoice[ref] = row
+        return by_invoice
+
+    def _exception_ids(self, run_id: int, match_id: int) -> list[int]:
+        from apps.engine.recon_service import get_exceptions
+
+        return [
+            item["id"]
+            for item in get_exceptions({"run_id": run_id})["exceptions"]
+            if item.get("match_id") == match_id
+        ]
+
+    def _match_id(self, run_id: int, side: str, reference: str) -> int:
+        from apps.engine.recon_service import get_run_rows
+
+        for row in get_run_rows(run_id, {"page_size": 100})["rows"]:
+            if any(
+                record.get("reference") == reference
+                for record in row.get(side, [])
+            ):
+                return row["id"]
+        raise AssertionError(f"no match for {side} {reference}")
+
+    def test_one_sided_reject_and_note_surface_in_pack_and_exports(self) -> None:
+        from apps.engine.recon_service import (
+            add_exception_note,
+            add_match_note,
+            latest_pack_recon,
+            update_exception,
+        )
+        from apps.engine.recon_exports import (
+            write_audit_summary,
+            write_exceptions_workbook,
+        )
+
+        run_id = self._one_sided_run()
+        initial = latest_pack_recon(self.period["id"])
+        assert initial is not None
+        initial_rows = self._rows(initial)
+        self.assertEqual(initial_rows["ONLY2B/001"]["decision"], "")
+        self.assertEqual(initial_rows["ONLYBOOKS/9"]["decision"], "")
+        self.assertEqual(initial["decisions"]["counts"]["undecided"], 2)
+
+        only2b_match = self._match_id(run_id, "left", "ONLY2B/001")
+        reject_reason = "Something else Wrong invoice"
+        update_exception(
+            {
+                "id": self._exception_ids(run_id, only2b_match)[0],
+                "status": "open",
+                "reason": reject_reason,
+            },
+            "local user",
+        )
+        after_reject = latest_pack_recon(self.period["id"])
+        assert after_reject is not None
+        rows = self._rows(after_reject)
+        self.assertEqual(rows["ONLY2B/001"]["decision"], "rejected")
+        self.assertEqual(rows["ONLY2B/001"]["decision_label"], "Rejected")
+        self.assertEqual(rows["ONLY2B/001"]["decision_reason"], reject_reason)
+        self.assertEqual(rows["ONLY2B/001"]["decision_by"], "local user")
+        self.assertIn("+", rows["ONLY2B/001"]["decision_at"])
+        self.assertEqual(rows["ONLYBOOKS/9"]["decision"], "")
+        self.assertEqual(after_reject["decisions"]["counts"]["rejected"], 1)
+        self.assertEqual(after_reject["decisions"]["counts"]["undecided"], 1)
+        self.assertEqual(after_reject["decisions"]["money"]["rejected"], 590.0)
+        self.assertEqual(after_reject["decisions"]["money"]["undecided"], 3540.0)
+
+        onlybooks_match = self._match_id(run_id, "right", "ONLYBOOKS/9")
+        onlybooks_exceptions = self._exception_ids(run_id, onlybooks_match)
+        self.assertEqual(len(onlybooks_exceptions), 2)
+        note_reason = "Supplier has not filed Chase supplier note"
+        add_match_note({"match_id": onlybooks_match, "note": note_reason}, "local user")
+        add_exception_note(
+            {"exception_id": onlybooks_exceptions[0], "note": note_reason},
+            "local user",
+        )
+        after_note = latest_pack_recon(self.period["id"])
+        assert after_note is not None
+        rows = self._rows(after_note)
+        self.assertEqual(rows["ONLYBOOKS/9"]["decision"], "noted")
+        self.assertEqual(rows["ONLYBOOKS/9"]["decision_label"], "Noted")
+        self.assertEqual(rows["ONLYBOOKS/9"]["decision_reason"], note_reason)
+        self.assertEqual(rows["ONLYBOOKS/9"]["decision_by"], "local user")
+        self.assertIn("+", rows["ONLYBOOKS/9"]["decision_at"])
+        self.assertEqual(rows["ONLY2B/001"]["decision"], "rejected")
+        self.assertEqual(after_note["decisions"]["counts"]["rejected"], 1)
+        self.assertEqual(after_note["decisions"]["counts"]["noted"], 1)
+        self.assertEqual(after_note["decisions"]["counts"]["undecided"], 0)
+        self.assertEqual(after_note["decisions"]["money"]["noted"], 3540.0)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            exceptions_path = write_exceptions_workbook(
+                Path(tmp) / "Exceptions_Only.xlsx",
+                client_name="Acme",
+                period_label="Jul 2026",
+                recon=after_note,
+            )
+            book = load_workbook(exceptions_path, data_only=True)
+            try:
+                blob = "\n".join(
+                    " ".join(str(cell) for cell in row if cell is not None)
+                    for row in book["Exceptions"].iter_rows(values_only=True)
+                )
+            finally:
+                book.close()
+            self.assertIn("Rejected", blob)
+            self.assertIn(reject_reason, blob)
+            self.assertIn("Noted", blob)
+            self.assertIn(note_reason, blob)
+            self.assertNotIn("Not decided", blob)
+
+            summary_path = write_audit_summary(
+                Path(tmp) / "Reconciliation_Summary.xlsx",
+                client_name="Acme",
+                period_label="Jul 2026",
+                recon=after_note,
+            )
+            book = load_workbook(summary_path, data_only=True)
+            try:
+                summary_blob = "\n".join(
+                    " ".join(str(cell) for cell in row if cell is not None)
+                    for row in book["Summary"].iter_rows(values_only=True)
+                )
+            finally:
+                book.close()
+            self.assertIn("Rows rejected", summary_blob)
+            self.assertIn("Rows noted", summary_blob)
+            self.assertIn(reject_reason, summary_blob)
+            self.assertIn(note_reason, summary_blob)
+
+    def test_one_sided_resolved_is_accepted_and_clear_or_reopen_is_undecided(self) -> None:
+        from apps.engine.recon_exports import (
+            write_audit_summary,
+            write_exceptions_workbook,
+        )
+        from apps.engine.recon_service import (
+            get_exceptions,
+            latest_pack_recon,
+            update_exception,
+        )
+
+        run_id = self._one_sided_run()
+        match_id = self._match_id(run_id, "right", "ONLYBOOKS/9")
+        exception_ids = self._exception_ids(run_id, match_id)
+        accept_reason = "Something else Accepted in the monthly pack"
+        for exception_id in exception_ids:
+            update_exception(
+                {
+                    "id": exception_id,
+                    "status": "resolved",
+                    "reason": accept_reason,
+                },
+                "local user",
+            )
+        accepted = latest_pack_recon(self.period["id"])
+        assert accepted is not None
+        rows = self._rows(accepted)
+        self.assertEqual(rows["ONLYBOOKS/9"]["decision"], "accepted")
+        self.assertEqual(rows["ONLYBOOKS/9"]["decision_label"], "Accepted")
+        self.assertEqual(rows["ONLYBOOKS/9"]["decision_reason"], accept_reason)
+        self.assertEqual(rows["ONLYBOOKS/9"]["decision_by"], "local user")
+        self.assertIn("+", rows["ONLYBOOKS/9"]["decision_at"])
+        self.assertEqual(accepted["decisions"]["counts"]["accepted"], 1)
+        self.assertEqual(accepted["decisions"]["counts"]["undecided"], 1)
+        self.assertEqual(accepted["decisions"]["money"]["accepted"], 3540.0)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            exceptions_path = write_exceptions_workbook(
+                Path(tmp) / "Exceptions_Only.xlsx",
+                client_name="Acme",
+                period_label="Jul 2026",
+                recon=accepted,
+            )
+            book = load_workbook(exceptions_path, data_only=True)
+            try:
+                blob = "\n".join(
+                    " ".join(str(cell) for cell in row if cell is not None)
+                    for row in book["Exceptions"].iter_rows(values_only=True)
+                )
+            finally:
+                book.close()
+            self.assertIn("ONLYBOOKS/9", blob)
+            self.assertIn("Accepted", blob)
+            self.assertIn(accept_reason, blob)
+
+            summary_path = write_audit_summary(
+                Path(tmp) / "Summary.xlsx",
+                client_name="Acme",
+                period_label="Jul 2026",
+                recon=accepted,
+            )
+            book = load_workbook(summary_path, data_only=True)
+            try:
+                summary_blob = "\n".join(
+                    " ".join(str(cell) for cell in row if cell is not None)
+                    for row in book["Summary"].iter_rows(values_only=True)
+                )
+            finally:
+                book.close()
+            self.assertIn("Accepted", summary_blob)
+            self.assertIn(accept_reason, summary_blob)
+
+        for exception_id in exception_ids:
+            update_exception(
+                {
+                    "id": exception_id,
+                    "status": "reopened",
+                    "reason": "Decision cleared in the monthly pack.",
+                },
+                "local user",
+            )
+        cleared = latest_pack_recon(self.period["id"])
+        assert cleared is not None
+        rows = self._rows(cleared)
+        self.assertEqual(rows["ONLYBOOKS/9"]["decision"], "")
+        self.assertEqual(rows["ONLYBOOKS/9"]["decision_label"], "Not decided")
+        self.assertEqual(rows["ONLYBOOKS/9"]["decision_reason"], "")
+        self.assertEqual(cleared["decisions"]["counts"]["accepted"], 0)
+        self.assertEqual(cleared["decisions"]["counts"]["rejected"], 0)
+        self.assertEqual(cleared["decisions"]["counts"]["undecided"], 2)
+
+        # A manual Recon Centre reopen after acceptance is also undecided,
+        # not falsely labelled rejected.
+        for exception_id in exception_ids:
+            update_exception(
+                {
+                    "id": exception_id,
+                    "status": "resolved",
+                    "reason": accept_reason,
+                },
+                "local user",
+            )
+        reopened_current = get_exceptions({"run_id": run_id})["exceptions"]
+        first = next(
+            item for item in reopened_current if item["id"] == exception_ids[0]
+        )
+        self.assertEqual(first["status"], "resolved")
+        update_exception(
+            {
+                "id": exception_ids[0],
+                "status": "reopened",
+                "reason": "Rechecking supplier documents",
+            },
+            "reviewer@firm.in",
+        )
+        after_reopen = latest_pack_recon(self.period["id"])
+        assert after_reopen is not None
+        rows = self._rows(after_reopen)
+        self.assertEqual(rows["ONLYBOOKS/9"]["decision"], "")
+        self.assertEqual(rows["ONLYBOOKS/9"]["decision_label"], "Not decided")
+        self.assertEqual(after_reopen["decisions"]["counts"]["accepted"], 0)
+        self.assertEqual(after_reopen["decisions"]["counts"]["rejected"], 0)
+        self.assertEqual(after_reopen["decisions"]["counts"]["undecided"], 2)
+
+
 class CurrencyNormalizerFormRegressionTests(unittest.TestCase):
     def test_common_symbols_and_names(self) -> None:
         from apps.engine.recon_engine import normalize_currency
