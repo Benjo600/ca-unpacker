@@ -319,5 +319,102 @@ class ManualMatchComparisonTests(_ServiceCase):
         self.assertIs(fields["Party"]["matched"], True)
 
 
+class ManualMatchExplanationTests(_ServiceCase):
+    def test_manual_match_explanation_joins_reason_punctuation_cleanly(self) -> None:
+        from apps.engine.db import ReconMatch, get_session
+        from apps.engine.recon_service import get_match_detail, get_run_rows, manual_match
+
+        invoice_file = self.add_file("Tax_Invoice_Acme.pdf", "invoice")
+        register_file = self.add_file("Tally_Daybook.xml", "tally")
+        cases = [
+            ("Verified against signed invoice.", "Verified against signed invoice."),
+            ("Verified against signed invoice!", "Verified against signed invoice!"),
+            ("Verified against signed invoice?", "Verified against signed invoice?"),
+            ("Verified against signed invoice", "Verified against signed invoice."),
+        ]
+        for index, _ in enumerate(cases, start=1):
+            self.add_row(
+                invoice_file,
+                "invoice",
+                _invoice_row(
+                    invoice_number=f"ACME/26-27/{index:04d}",
+                    supplier_name="Acme Traders",
+                    invoice_date="2026-07-12",
+                    invoice_value=11800,
+                    taxable_value=10000,
+                    igst=1800,
+                ),
+            )
+            self.add_row(
+                register_file,
+                "tally",
+                _register_row(
+                    invoice_number=f"PUR-{index}",
+                    party_name=f"Vendor {index}",
+                    invoice_date="2026-07-12",
+                    amount=2000 + index * 100,
+                    taxable_value=1700 + index * 85,
+                    igst=306 + index * 15,
+                    voucher_type="Purchase",
+                    source="Tally_Daybook.xml",
+                ),
+            )
+        run = self.run_workflow("invoices_purchase_register")
+        self.assertTrue(run["available"])
+        rows = get_run_rows(run["id"], {"page_size": 100})["rows"]
+
+        for index, (reason, expected_reason) in enumerate(cases, start=1):
+            with self.subTest(reason=reason):
+                left = next(
+                    row
+                    for row in rows
+                    if any(
+                        record.get("reference") == f"ACME/26-27/{index:04d}"
+                        for record in row.get("left", [])
+                    )
+                )
+                right = next(
+                    row
+                    for row in rows
+                    if any(
+                        record.get("reference") == f"PUR-{index}"
+                        for record in row.get("right", [])
+                    )
+                )
+                matched = manual_match(
+                    {
+                        "run_id": run["id"],
+                        "left_ids": [left["left"][0]["row_id"]],
+                        "right_ids": [right["right"][0]["row_id"]],
+                        "reason": reason,
+                    },
+                    "partner@firm.in",
+                )
+                expected_explanation = (
+                    f"Manually matched by partner@firm.in. Reason: {expected_reason} "
+                    "Source values were not modified."
+                )
+                self.assertEqual(matched["explanation"], expected_explanation)
+                self.assertEqual(matched["decision_reason"], reason)
+                self.assertNotIn("..", matched["explanation"])
+
+                session = get_session()
+                try:
+                    stored = session.get(ReconMatch, matched["id"])
+                    self.assertIsNotNone(stored)
+                    self.assertEqual(stored.explanation, expected_explanation)
+                    self.assertEqual(stored.decision_reason, reason)
+                finally:
+                    session.close()
+
+                detail = get_match_detail(matched["id"])
+                self.assertEqual(detail["match"]["explanation"], expected_explanation)
+                self.assertEqual(detail["match"]["decision_reason"], reason)
+                audit = next(
+                    event for event in detail["audit"] if event["action"] == "manual_match"
+                )
+                self.assertEqual(audit["reason"], reason)
+
+
 if __name__ == "__main__":
     unittest.main()
