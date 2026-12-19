@@ -146,6 +146,8 @@ const previewPaneEl = document.getElementById("preview-pane");
 const previewBodyEl = document.getElementById("preview-body");
 const previewFootEl = document.getElementById("preview-foot");
 const previewTitleEl = document.getElementById("preview-title");
+
+
 const previewMetaEl = document.getElementById("preview-meta");
 const unlockModal = document.getElementById("unlock-modal");
 const unlockFilenameEl = document.getElementById("unlock-filename");
@@ -4678,7 +4680,7 @@ function openFilePreview(file, page = 1, reviewButton = null) {
   previewFormatted = true;
   previewSheet = "";
   previewFit = true;
-  previewTitleEl.textContent = file.original_name || file.filename || "File";
+  setPreviewTitle(file.original_name || file.filename || "File");
   previewMetaEl.textContent = "";
   previewPaneEl.classList.remove("hidden");
   document.getElementById("preview-external")?.classList.toggle("hidden", Boolean(file.evidenceSource));
@@ -4706,6 +4708,12 @@ function closeFilePreview() {
     // A live refresh can replace the button while the preview is open.
     reviewPreviewButtons().find((button) => button.dataset.reviewFileId === fileId)?.focus();
   }
+}
+
+
+function setPreviewTitle(name) {
+  previewTitleEl.textContent = name;
+  previewTitleEl.title = name;
 }
 
 function renderPreviewLoading() {
@@ -4746,7 +4754,7 @@ async function loadFilePreview() {
     renderPreviewError((result && result.error) || "Could not open this file.");
     return;
   }
-  if (result.name) previewTitleEl.textContent = result.name;
+  if (result.name) setPreviewTitle(result.name);
   previewMetaEl.textContent = previewMetaText(result);
   renderPreviewResult(result);
 }

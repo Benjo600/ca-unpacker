@@ -1890,13 +1890,18 @@ button.danger:hover { background: #6e1f1f; }
   font-size: 19px;
   font-weight: 600;
   line-height: 1.25;
-  word-break: break-word;
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
 }
 
 .preview-meta {
   margin: 6px 0 0;
   color: var(--mute);
   font-size: 12px;
+  overflow-wrap: anywhere;
 }
 
 .preview-head-actions {
