@@ -551,6 +551,241 @@ class OneSidedPackDecisionRegressionTests(_ServiceCase):
         self.assertEqual(after_reopen["decisions"]["counts"]["rejected"], 0)
         self.assertEqual(after_reopen["decisions"]["counts"]["undecided"], 2)
 
+    def test_record_pack_marker_contract_and_marker_overrides(self) -> None:
+        from apps.engine.recon_exports import (
+            write_audit_summary,
+            write_exceptions_workbook,
+        )
+        from apps.engine.recon_service import (
+            get_exceptions,
+            get_run,
+            get_run_rows,
+            latest_pack_recon,
+            record_pack_marker,
+            update_exception,
+        )
+
+        run_id = self._one_sided_run()
+        match_id = self._match_id(run_id, "left", "ONLY2B/001")
+        before = get_run(run_id)
+        before_counts = dict(before["counts"])
+        before_totals = {
+            key: before["totals"].get(key)
+            for key in (
+                "unresolved_amount",
+                "records_processed",
+                "matched_records",
+                "open_exceptions",
+                "total_exceptions",
+            )
+        }
+
+        accepted_result = record_pack_marker(
+            {
+                "match_id": match_id,
+                "action": "pack_decision_accepted",
+            },
+            "partner@firm.in",
+        )
+        self.assertEqual(
+            accepted_result,
+            {
+                "ok": True,
+                "match_id": match_id,
+                "action": "pack_decision_accepted",
+            },
+        )
+        after_marker = get_run(run_id)
+        self.assertEqual(after_marker["counts"], before_counts)
+        self.assertEqual(
+            {
+                key: after_marker["totals"].get(key)
+                for key in before_totals
+            },
+            before_totals,
+        )
+        run_row = next(
+            row
+            for row in get_run_rows(run_id, {"page_size": 100})["rows"]
+            if row["id"] == match_id
+        )
+        self.assertEqual(run_row["status"], "unmatched")
+
+        accepted = latest_pack_recon(self.period["id"])
+        assert accepted is not None
+        rows = self._rows(accepted)
+        self.assertEqual(rows["ONLY2B/001"]["decision"], "accepted")
+        self.assertEqual(rows["ONLY2B/001"]["decision_label"], "Accepted")
+        self.assertEqual(
+            rows["ONLY2B/001"]["decision_reason"],
+            "Accepted in the monthly pack.",
+        )
+        self.assertEqual(rows["ONLY2B/001"]["decision_by"], "partner@firm.in")
+        self.assertIn("+", rows["ONLY2B/001"]["decision_at"])
+        self.assertEqual(accepted["decisions"]["counts"]["accepted"], 1)
+        self.assertEqual(accepted["decisions"]["counts"]["undecided"], 1)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            exceptions_path = write_exceptions_workbook(
+                Path(tmp) / "Exceptions_Only.xlsx",
+                client_name="Acme",
+                period_label="Jul 2026",
+                recon=accepted,
+            )
+            book = load_workbook(exceptions_path, data_only=True)
+            try:
+                blob = "\n".join(
+                    " ".join(str(cell) for cell in row if cell is not None)
+                    for row in book["Exceptions"].iter_rows(values_only=True)
+                )
+            finally:
+                book.close()
+            self.assertIn("ONLY2B/001", blob)
+            self.assertIn("Accepted in the monthly pack.", blob)
+
+            summary_path = write_audit_summary(
+                Path(tmp) / "Summary.xlsx",
+                client_name="Acme",
+                period_label="Jul 2026",
+                recon=accepted,
+            )
+            book = load_workbook(summary_path, data_only=True)
+            try:
+                summary_blob = "\n".join(
+                    " ".join(str(cell) for cell in row if cell is not None)
+                    for row in book["Summary"].iter_rows(values_only=True)
+                )
+            finally:
+                book.close()
+            self.assertIn("Accepted in the monthly pack.", summary_blob)
+
+        # A reject marker after an accepted marker overrides the earlier
+        # marker even though the exception is still open.
+        rejected_result = record_pack_marker(
+            {
+                "match_id": match_id,
+                "action": "pack_decision_rejected",
+                "reason": "Marker rejected after accept",
+            },
+            "partner@firm.in",
+        )
+        self.assertEqual(rejected_result["action"], "pack_decision_rejected")
+        rejected = latest_pack_recon(self.period["id"])
+        assert rejected is not None
+        rows = self._rows(rejected)
+        self.assertEqual(rows["ONLY2B/001"]["decision"], "rejected")
+        self.assertEqual(rows["ONLY2B/001"]["decision_label"], "Rejected")
+        self.assertEqual(
+            rows["ONLY2B/001"]["decision_reason"],
+            "Marker rejected after accept",
+        )
+        self.assertEqual(rejected["decisions"]["counts"]["rejected"], 1)
+        self.assertEqual(rejected["decisions"]["counts"]["accepted"], 0)
+
+        # Default rejected reason applies when no reason is supplied.
+        record_pack_marker(
+            {"match_id": match_id, "action": "pack_decision_rejected"},
+            "partner@firm.in",
+        )
+        default_rejected = latest_pack_recon(self.period["id"])
+        assert default_rejected is not None
+        self.assertEqual(
+            self._rows(default_rejected)["ONLY2B/001"]["decision_reason"],
+            "Rejected in the monthly pack.",
+        )
+
+        # A cleared marker overrides resolved/open state and returns undecided.
+        cleared_result = record_pack_marker(
+            {
+                "match_id": match_id,
+                "action": "pack_decision_cleared",
+            },
+            "partner@firm.in",
+        )
+        self.assertEqual(cleared_result["action"], "pack_decision_cleared")
+        cleared = latest_pack_recon(self.period["id"])
+        assert cleared is not None
+        rows = self._rows(cleared)
+        self.assertEqual(rows["ONLY2B/001"]["decision"], "")
+        self.assertEqual(rows["ONLY2B/001"]["decision_label"], "Not decided")
+        self.assertEqual(rows["ONLY2B/001"]["decision_reason"], "")
+        self.assertEqual(cleared["decisions"]["counts"]["rejected"], 0)
+        self.assertEqual(cleared["decisions"]["counts"]["undecided"], 2)
+
+        # A newer ordinary audit event after a marker wins over that marker.
+        record_pack_marker(
+            {
+                "match_id": match_id,
+                "action": "pack_decision_accepted",
+                "reason": "Marker accepted before resolve",
+            },
+            "partner@firm.in",
+        )
+        open_exception = next(
+            item
+            for item in get_exceptions({"run_id": run_id})["exceptions"]
+            if item["match_id"] == match_id and item["status"] in {"open", "reopened"}
+        )
+        update_exception(
+            {
+                "id": open_exception["id"],
+                "status": "resolved",
+                "reason": "Ordinary resolve after marker",
+            },
+            "reviewer@firm.in",
+        )
+        after_resolve = latest_pack_recon(self.period["id"])
+        assert after_resolve is not None
+        row = self._rows(after_resolve)["ONLY2B/001"]
+        self.assertEqual(row["decision"], "accepted")
+        self.assertEqual(row["decision_reason"], "Ordinary resolve after marker")
+        self.assertEqual(row["decision_by"], "reviewer@firm.in")
+
+        # A later cleared marker overrides that resolved state again.
+        record_pack_marker(
+            {
+                "match_id": match_id,
+                "action": "pack_decision_cleared",
+                "reason": "Marker cleared after resolve",
+            },
+            "partner@firm.in",
+        )
+        after_clear = latest_pack_recon(self.period["id"])
+        assert after_clear is not None
+        row = self._rows(after_clear)["ONLY2B/001"]
+        self.assertEqual(row["decision"], "")
+        self.assertEqual(row["decision_reason"], "")
+        self.assertEqual(after_clear["decisions"]["counts"]["accepted"], 0)
+
+    def test_record_pack_marker_validates_action_and_live_match(self) -> None:
+        from apps.engine.recon_service import get_run, record_pack_marker
+
+        run_id = self._one_sided_run()
+        match_id = self._match_id(run_id, "left", "ONLY2B/001")
+        before = get_run(run_id)
+        with self.assertRaises(ValueError):
+            record_pack_marker(
+                {"match_id": match_id, "action": "not_a_marker", "reason": "x"},
+                "partner@firm.in",
+            )
+        with self.assertRaises(ValueError):
+            record_pack_marker(
+                {"action": "pack_decision_cleared", "reason": "x"},
+                "partner@firm.in",
+            )
+        with self.assertRaises(ValueError):
+            record_pack_marker(
+                {
+                    "match_id": 999999,
+                    "action": "pack_decision_accepted",
+                    "reason": "x",
+                },
+                "partner@firm.in",
+            )
+        after = get_run(run_id)
+        self.assertEqual(after["audit_count"], before["audit_count"])
+        self.assertEqual(after["counts"], before["counts"])
+
 
 class PairAndMatchedDecisionPresentationRegressionTests(_ServiceCase):
     def _run(self) -> tuple[int, dict[str, dict]]:

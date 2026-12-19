@@ -82,6 +82,25 @@ UNMATCHED_STATUSES = {"unmatched"}
 DUPLICATE_STATUSES = {"duplicate"}
 REVERSAL_STATUSES = {"reversal_candidate"}
 
+PACK_MARKER_ACCEPTED = "pack_decision_accepted"
+PACK_MARKER_REJECTED = "pack_decision_rejected"
+PACK_MARKER_CLEARED = "pack_decision_cleared"
+PACK_MARKER_ACTIONS = (
+    PACK_MARKER_ACCEPTED,
+    PACK_MARKER_REJECTED,
+    PACK_MARKER_CLEARED,
+)
+_PACK_MARKER_DECISIONS = {
+    PACK_MARKER_ACCEPTED: "accepted",
+    PACK_MARKER_REJECTED: "rejected",
+    PACK_MARKER_CLEARED: None,
+}
+_PACK_MARKER_DEFAULT_REASONS = {
+    PACK_MARKER_ACCEPTED: "Accepted in the monthly pack.",
+    PACK_MARKER_REJECTED: "Rejected in the monthly pack.",
+    PACK_MARKER_CLEARED: "Decision cleared in the monthly pack.",
+}
+
 _EXECUTION_LOCK = threading.RLock()
 _RUN_THREADS: set[threading.Thread] = set()
 _RUN_THREADS_LOCK = threading.Lock()
@@ -2771,6 +2790,52 @@ def add_exception_note(payload: Mapping[str, Any], actor: str | None = None) -> 
         session.close()
 
 
+def record_pack_marker(payload: Mapping[str, Any], actor: str | None = None) -> dict:
+    """Record a presentation marker for a monthly-pack decision transition.
+
+    Markers exist for rare transitions that ordinary exception statuses cannot
+    distinguish (for example reject-after-accepted on a one-sided row, or
+    clearing a noted/rejected one-sided row).  They write an audit event only:
+    match status, run counts and completion status are not changed.
+    """
+    payload = payload if isinstance(payload, Mapping) else {}
+    action = str(payload.get("action") or "").strip()
+    if action not in _PACK_MARKER_DECISIONS:
+        raise ValueError("That reconciliation marker action is not available.")
+    match_id = _as_int(payload.get("match_id"))
+    if not match_id:
+        raise ValueError("Choose a reconciliation row.")
+    reason = str(payload.get("reason") or "").strip()
+    if not reason:
+        reason = _PACK_MARKER_DEFAULT_REASONS[action]
+    reason = reason[:1000]
+    session = get_session()
+    try:
+        match = _get_live_detail(session, ReconMatch, match_id)
+        if match is None:
+            raise ValueError("That reconciliation row was not found.")
+        run = _get_live_run(session, match.run_id)
+        if run is None:
+            raise ValueError("That reconciliation run was not found.")
+        saved_match_id = int(match.id)
+        status_snapshot = match.status
+        _audit(
+            session,
+            run.id,
+            action,
+            actor=_actor(actor),
+            match_id=saved_match_id,
+            previous_status=status_snapshot,
+            new_status=status_snapshot,
+            reason=reason,
+        )
+        match.updated_at = _now()
+        session.commit()
+        return {"ok": True, "match_id": saved_match_id, "action": action}
+    finally:
+        session.close()
+
+
 def add_match_note(payload: Mapping[str, Any], actor: str | None = None) -> dict:
     match_id = _as_int(payload.get("match_id") or payload.get("id"))
     note = str(payload.get("note") or payload.get("reason") or "").strip()
@@ -3044,7 +3109,17 @@ def _legacy_row_decision(
     they are shown as undecided rather than guessing.
     """
     status = str(match.status or "").lower()
-    ordered_events = list(events or [])
+    ordered_events = sorted(
+        list(events or []),
+        key=lambda event: int(event.id or 0),
+    )
+    if ordered_events:
+        latest_action = str(ordered_events[-1].action or "")
+        if latest_action in _PACK_MARKER_DECISIONS:
+            marker_decision = _PACK_MARKER_DECISIONS[latest_action]
+            if marker_decision is None:
+                return None
+            return _pack_event_decision(ordered_events[-1], marker_decision)
     if bool(match.decided_by) and (status in MATCHED_STATUSES or status == "accepted"):
         return {
             "decision": "accepted",
