@@ -884,9 +884,15 @@ def _parse_period_locked(period_id: int, job_id: int | None = None) -> dict | No
             raise OSError(destination_error or "The output folder is not available.")
 
         live_dir = dest_dir
-        # Keep the earlier version as a user-selectable snapshot.
+        # Keep the earlier version as a user-selectable snapshot, stamped with
+        # its live period/client so a later same-named period cannot claim it.
         try:
-            safety.snapshot(live_dir, reason="before-rewrite", encrypt=True)
+            safety.snapshot(
+                live_dir,
+                reason="before-rewrite",
+                encrypt=True,
+                owner={"period_id": int(period_id), "client_id": int(period.client_id)},
+            )
         except OSError as exc:
             raise RuntimeError(
                 "Packing stopped before it started: this PC could not keep a copy of the "
@@ -2137,9 +2143,34 @@ def _period_output_folder(period_id: int) -> Path:
         session.close()
 
 
+def _period_snapshot_scope(period_id: int) -> tuple[int, int, Path]:
+    """Resolve the live period, client and pack folder for snapshot checks."""
+    try:
+        key = int(period_id)
+    except (TypeError, ValueError):
+        raise ValueError("Period was not found.") from None
+    if key <= 0:
+        raise ValueError("Period was not found.")
+    session = get_session()
+    try:
+        period = session.get(Period, key)
+        if period is None or session.get(Client, period.client_id) is None:
+            raise ValueError("Period was not found.")
+        dest_dir = isolated_period_output_dir(period)
+        return int(period.id), int(period.client_id), dest_dir
+    finally:
+        session.close()
+
+
 def list_pack_versions(period_id: int) -> list[dict]:
-    """Previous versions of this period's pack folder, newest first."""
-    return safety.list_snapshots(target=_period_output_folder(period_id))
+    """Previous versions of this period's pack folder, newest first.
+
+    Only versions proven to belong to this live period and client are listed,
+    so a deleted period's snapshots never surface after the same name is
+    created again under a new id.
+    """
+    pid, cid, dest_dir = _period_snapshot_scope(period_id)
+    return safety.list_snapshots(target=dest_dir, owner=(pid, cid))
 
 
 def restore_pack_version(period_id: int, snapshot_id: str) -> dict:
@@ -2148,13 +2179,15 @@ def restore_pack_version(period_id: int, snapshot_id: str) -> dict:
     if not lock.acquire(blocking=False):
         raise ValueError("This pack is still being rebuilt. Wait for it to finish before restoring.")
     try:
-        dest_dir = _period_output_folder(period_id)
-        with get_session() as session:
-            _recover_period_output(session, period_id, dest_dir)
-        if not any(version.get("id") == snapshot_id for version in safety.list_snapshots(target=dest_dir)):
+        pid, cid, dest_dir = _period_snapshot_scope(period_id)
+        owner = (pid, cid)
+        versions = safety.list_snapshots(target=dest_dir, owner=owner)
+        if not any(version.get("id") == snapshot_id for version in versions):
             raise ValueError("That version does not belong to this period.")
-        result = safety.restore_snapshot(snapshot_id, dest_dir)
-        result["versions"] = safety.list_snapshots(target=dest_dir)
+        with get_session() as session:
+            _recover_period_output(session, pid, dest_dir)
+        result = safety.restore_snapshot(snapshot_id, dest_dir, owner=owner)
+        result["versions"] = safety.list_snapshots(target=dest_dir, owner=owner)
         return result
     finally:
         lock.release()
