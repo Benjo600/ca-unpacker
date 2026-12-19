@@ -30,7 +30,7 @@ from apps.desktop.integrity_gate import (
     verification_refusal,
 )
 from apps.desktop.protocol import ensure_registered
-from apps.engine import updates
+from apps.engine import export_notice, updates
 from apps.engine.clients import (
     create_client,
     delete_client,
@@ -1073,6 +1073,133 @@ def _profile_extras(profile_json: str | None) -> dict:
     return parsed if isinstance(parsed, dict) else {}
 
 
+def _output_writes_outside_library() -> bool:
+    """True when a chosen output folder sends packs outside the app library."""
+    root = get_output_root()
+    if root is None:
+        return False
+    try:
+        return not export_notice._inside_library(root)
+    except OSError:
+        return True
+
+
+def _pack_export_warning_required() -> bool:
+    """The first external pack write shows the notice until it is acknowledged."""
+    return _output_writes_outside_library() and not is_export_warning_acknowledged()
+
+
+_RECON_META_KEYS = frozenset(
+    {"workflow_id", "name", "client_id", "is_default", "notes", "config"}
+)
+
+
+def _strict_json_value(value) -> None:
+    """Refuse values standard JSON cannot store (NaN, infinity, odd objects)."""
+    try:
+        json.dumps(value, allow_nan=False)
+    except (TypeError, ValueError, OverflowError, RecursionError):
+        raise ValueError(
+            "Reconciliation rules must use plain text, true/false and finite numbers."
+        ) from None
+
+
+def _reject_unknown_keys(mapping: dict, allowed: set[str]) -> None:
+    if any(not isinstance(key, str) or key not in allowed for key in mapping):
+        raise ValueError("That reconciliation rule setting is not recognised.")
+
+
+_RECON_NUMERIC_KEYS = (
+    "amount_tolerance",
+    "date_tolerance_days",
+    "reference_date_tolerance_days",
+    "bank_date_tolerance_days",
+    "fuzzy_date_tolerance_days",
+    "review_threshold",
+    "auto_accept_threshold",
+    "max_allocation_items",
+)
+
+
+def _reject_non_finite_rule_strings(config: dict) -> None:
+    """Numeric strings such as 'NaN'/'Infinity' must not become floats later."""
+    values = [config.get(key) for key in _RECON_NUMERIC_KEYS if key in config]
+    weights = config.get("weights")
+    if isinstance(weights, dict):
+        values.extend(weights.values())
+    for value in values:
+        if not isinstance(value, str):
+            continue
+        try:
+            number = float(value.strip())
+        except (TypeError, ValueError):
+            continue
+        if not math.isfinite(number):
+            raise ValueError(
+                "Reconciliation rules must use plain text, true/false and finite numbers."
+            )
+
+
+def _clean_recon_payload(payload) -> dict:
+    if payload is None:
+        payload = {}
+    if not isinstance(payload, dict):
+        raise ValueError("Choose valid reconciliation rules.")
+    from apps.engine.recon_engine import DEFAULT_RULES, normalise_rules
+
+    rule_keys = set(DEFAULT_RULES)
+    weight_keys = set(DEFAULT_RULES.get("weights") or {})
+    clean: dict = {}
+    if "config" in payload:
+        _reject_unknown_keys(payload, set(_RECON_META_KEYS))
+        config = payload.get("config")
+        if config is None:
+            config = {}
+        if not isinstance(config, dict):
+            raise ValueError("Choose valid reconciliation rules.")
+        _reject_unknown_keys(config, rule_keys)
+        if config.get("weights") is not None:
+            weights = config.get("weights")
+            if not isinstance(weights, dict):
+                raise ValueError("Choose valid reconciliation weights.")
+            _reject_unknown_keys(weights, weight_keys)
+        _reject_non_finite_rule_strings(config)
+        copied = {
+            key: value
+            for key, value in payload.items()
+            if key not in ("config",) and key in _RECON_META_KEYS
+        }
+        copied["config"] = dict(config) if config else normalise_rules(DEFAULT_RULES)
+        clean = copied
+    else:
+        _reject_unknown_keys(payload, set(_RECON_META_KEYS) | rule_keys)
+        config = {key: value for key, value in payload.items() if key in rule_keys}
+        if config.get("weights") is not None:
+            weights = config.get("weights")
+            if not isinstance(weights, dict):
+                raise ValueError("Choose valid reconciliation weights.")
+            _reject_unknown_keys(weights, weight_keys)
+        _reject_non_finite_rule_strings(config)
+        clean = {key: value for key, value in payload.items() if key in _RECON_META_KEYS}
+        clean.pop("config", None)
+        clean["config"] = dict(config) if config else normalise_rules(DEFAULT_RULES)
+    _strict_json_value(clean)
+    return clean
+
+
+def _json_safe(value):
+    """Return a strict-JSON-safe copy (legacy rows may still hold NaN)."""
+    if isinstance(value, float):
+        return value if math.isfinite(value) else None
+    if isinstance(value, dict):
+        return {str(key): _json_safe(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple, set)):
+        return [_json_safe(item) for item in value]
+    if value is None or isinstance(value, (str, int, bool)):
+        return value
+    return str(value)
+
+
 def _support_payload(payload: dict | None, allowed: tuple[str, ...]) -> dict:
     """Reject anything the chat did not ask for, so the bridge stays narrow."""
     if payload is None:
@@ -1658,11 +1785,20 @@ class DesktopApi:
         summary = str(body.get("summary") or "").strip() or support_assistant.escalation_summary(
             transcript
         )
+        summary = summary[:1500]
+        if body.get("consent") is not True:
+            return {
+                "ok": False,
+                "submitted": False,
+                "reference": "",
+                "error": "Consent is required to send this request.",
+                "summary": summary,
+            }
         result = support_remote.submit_support_request(
             summary=summary,
             transcript=transcript,
             email=email,
-            consent=bool(body.get("consent")),
+            consent=True,
         )
         return {
             "ok": bool(result.get("ok")),
@@ -1986,16 +2122,24 @@ class DesktopApi:
 
     def get_recon_rules(self, workflow_id: str = "") -> dict:
         try:
-            return {"ok": True, **recon_rule_sets(str(workflow_id or "") or None)}
+            return _json_safe(
+                {"ok": True, **recon_rule_sets(str(workflow_id or "") or None)}
+            )
+        except (ValueError, TypeError, OverflowError):
+            return {"ok": False, "error": "Could not load reconciliation rules."}
         except Exception:
             return {"ok": False, "error": "Could not load reconciliation rules."}
 
     def save_recon_rules(self, payload: dict | None = None) -> dict:
         try:
-            result = recon_save_rule_set(payload or {}, self._actor())
-            return {"ok": True, "ruleset": result}
-        except ValueError as exc:
-            return {"ok": False, "error": str(exc)}
+            clean_payload = _clean_recon_payload(payload)
+            result = recon_save_rule_set(clean_payload, self._actor())
+            return _json_safe({"ok": True, "ruleset": result})
+        except (ValueError, TypeError, OverflowError) as exc:
+            return {
+                "ok": False,
+                "error": str(exc) or "Could not save the reconciliation rule set.",
+            }
         except Exception:
             return {"ok": False, "error": "Could not save the reconciliation rule set."}
 
@@ -2369,6 +2513,8 @@ class DesktopApi:
         key = _clean_bridge_id(client_id)
         if key is None:
             return {"ok": False, "error": "Client was not found."}
+        if not isinstance(profile, dict):
+            return {"ok": False, "error": "Choose a client profile before saving."}
         try:
             client = update_client_profile(key, profile)
             return {"ok": True, "client": client, "clients": _clients_payload()}
@@ -2642,7 +2788,40 @@ class DesktopApi:
 
     @staticmethod
     def _normalise_path(path: str) -> str:
-        return os.path.normcase(os.path.abspath(str(path)))
+        """Return the real, resolved path used for provenance comparisons.
+
+        Text-only normalisation would let a junction or symlink inside a
+        granted folder point at an outside file while still looking like a
+        child of the grant.  Resolve every existing component (including
+        reparse points) and refuse a broken link instead of guessing.
+        """
+        text = export_notice.strip_extended_prefix(str(path))
+        if not text or "\x00" in text:
+            raise ValueError("Invalid path.")
+        absolute = os.path.abspath(text)
+        try:
+            resolved = os.path.realpath(absolute, strict=True)
+        except OSError:
+            # The path may simply not exist yet (for example a missing folder
+            # the picker remembers).  Walk up to the first existing component;
+            # if that is a reparse point or symlink, the link is broken.
+            probe = absolute
+            while True:
+                if os.path.lexists(probe):
+                    info = os.lstat(probe)
+                    attributes = getattr(info, "st_file_attributes", 0)
+                    if os.path.islink(probe) or (
+                        attributes
+                        & getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0)
+                    ):
+                        raise
+                    break
+                parent = os.path.dirname(probe)
+                if parent == probe:
+                    break
+                probe = parent
+            resolved = os.path.realpath(absolute, strict=False)
+        return os.path.normcase(os.path.abspath(resolved))
 
     def _grant_paths(self, paths) -> None:
         for path in paths or []:
@@ -2689,7 +2868,7 @@ class DesktopApi:
 
     def _export_warning_refusal(self) -> dict | None:
         """Stop the first external pack write until the sharing notice is accepted."""
-        if not pack_export_warning_required():
+        if not _pack_export_warning_required():
             return None
         return {
             "ok": False,
@@ -2772,9 +2951,9 @@ class DesktopApi:
         try:
             return {
                 "ok": True,
-                "required": pack_export_warning_required(),
+                "required": _pack_export_warning_required(),
                 "acknowledged": is_export_warning_acknowledged(),
-                "outside_library": output_writes_outside_library(),
+                "outside_library": _output_writes_outside_library(),
                 "guidance": list(EXPORT_SHARING_GUIDANCE),
             }
         except Exception:
@@ -2785,7 +2964,7 @@ class DesktopApi:
             from apps.engine import export_notice
 
             export_notice.acknowledge(include_external_pack_warning=True)
-            return {"ok": True, "required": pack_export_warning_required()}
+            return {"ok": True, "required": _pack_export_warning_required()}
         except Exception:
             return {"ok": False, "error": "Could not save the export notice acknowledgement."}
 
@@ -3029,10 +3208,12 @@ class DesktopApi:
         key = _clean_bridge_id(file_id)
         if key is None:
             return {"ok": False, "error": "That file was not found."}
+        if code is not None and not isinstance(code, str):
+            return {"ok": False, "error": "Choose a currency code from the list."}
         try:
             row = set_file_currency(key, code or None)
             return {"ok": True, "file": row}
-        except ValueError as exc:
+        except (TypeError, ValueError) as exc:
             return {"ok": False, "error": str(exc)}
 
     def remove_period_file(self, file_id: int) -> dict:
@@ -3365,9 +3546,14 @@ class DesktopApi:
         return {"ok": True, "profession_key": value}
 
     def set_snapshot_retention(self, days: int) -> dict:
+        if type(days) is not int:
+            return {
+                "ok": False,
+                "error": "Choose how many days to keep previous versions.",
+            }
         try:
             value = set_snapshot_retention_days(days)
-        except ValueError as exc:
+        except (ValueError, TypeError, OverflowError) as exc:
             return {"ok": False, "error": str(exc)}
         return {"ok": True, "snapshot_retention_days": value}
 
@@ -3924,7 +4110,9 @@ def _install_crash_hooks() -> None:
 
 
 def _admit_job(period_id: int, fn) -> dict:
-    if not _job_threads_lock.acquire(blocking=False):
+    # Admission only covers job creation and thread registration; a second
+    # click arriving in that tiny window should wait for it, not fail.
+    if not _job_threads_lock.acquire(timeout=5.0):
         raise ValueError("The workspace is changing. Wait a moment and try again.")
     try:
         job = start_job(period_id)
