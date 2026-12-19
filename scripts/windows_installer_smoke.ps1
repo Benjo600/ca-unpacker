@@ -3,6 +3,7 @@ param(
     [string]$InstallerPath = "dist\CAUnpacker-Setup.exe",
     [string]$InstallDir = (Join-Path $env:LOCALAPPDATA "Programs\CA Unpacker"),
     [string]$ExpectedVersion = "",
+    [ValidatePattern('\A[0-9a-fA-F]{64}\z')][string]$ExpectedInstallerSha256,
     [int]$UninstallTimeoutSeconds = 90
 )
 
@@ -33,6 +34,31 @@ if (-not (Test-Path -LiteralPath $InstallerPath -PathType Leaf)) {
     throw "Installer not found: $InstallerPath"
 }
 $installer = (Resolve-Path -LiteralPath $InstallerPath).Path
+$installerSha256 = (Get-FileHash -LiteralPath $installer -Algorithm SHA256).Hash
+if ($ExpectedInstallerSha256 -and $installerSha256 -ne $ExpectedInstallerSha256) {
+    throw "Installer SHA-256 does not match the expected candidate. No installer was started."
+}
+Write-Host "Installer SHA-256: $installerSha256"
+$InstallDir = [System.IO.Path]::GetFullPath($InstallDir)
+
+# Inno Setup identifies an installed copy by AppId, even if it lives in a
+# different folder. Never change its registration or uninstall it from a smoke run.
+$uninstallKey = 'SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\{8F3C2E11-9B4A-4D6E-A1C8-CA00UNPACK01}_is1'
+foreach ($hive in @([Microsoft.Win32.RegistryHive]::CurrentUser, [Microsoft.Win32.RegistryHive]::LocalMachine)) {
+    foreach ($view in @([Microsoft.Win32.RegistryView]::Registry32, [Microsoft.Win32.RegistryView]::Registry64)) {
+        $base = [Microsoft.Win32.RegistryKey]::OpenBaseKey($hive, $view)
+        try {
+            $registered = $base.OpenSubKey($uninstallKey)
+            if ($null -ne $registered) {
+                $registered.Dispose()
+                throw "Refusing to run on a Windows profile with an existing CA Unpacker registration ($hive, $view). Use an isolated Windows VM."
+            }
+        }
+        finally {
+            $base.Dispose()
+        }
+    }
+}
 
 if (Test-Path -LiteralPath $InstallDir) {
     throw "Refusing to test over an existing install folder: $InstallDir"
@@ -42,7 +68,10 @@ Write-Host "Installing unsigned candidate silently: $installer"
 Invoke-InstallerProcess -FilePath $installer -Arguments @(
     "/VERYSILENT",
     "/SUPPRESSMSGBOXES",
-    "/NORESTART"
+    "/NORESTART",
+    "/CURRENTUSER",
+    "/NOICONS",
+    ('/DIR="' + $InstallDir + '"')
 ) -What "Silent install"
 
 foreach ($relative in @("CAUnpacker.exe", "CAUnpackerUpdater.exe", "integrity\manifest.json")) {
@@ -143,7 +172,6 @@ if (Test-Path -LiteralPath $InstallDir) {
         $names = ($remaining | ForEach-Object { $_.FullName }) -join ", "
         throw "Install folder still contains files after uninstall: $names"
     }
-    Remove-Item -LiteralPath $InstallDir -Recurse -Force -ErrorAction SilentlyContinue
 }
 
 if (Test-Path -LiteralPath $InstallDir) {
