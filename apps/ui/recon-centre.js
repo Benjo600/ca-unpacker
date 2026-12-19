@@ -242,6 +242,18 @@
       .replace(/\b\w/g, (letter) => letter.toUpperCase());
   }
 
+  // Reasons typed with their own full stop ("...matches amount and date.")
+  // used to become "date.. Source values..." when the engine appended its
+  // closing sentence. Collapse only doubled end punctuation before a space or
+  // the end, leaving ordinary ellipses alone.
+  function tidyExplanation(value) {
+    return String(value || "")
+      .replace(/(?<!\.)\.\.(?!\.)(?=\s|$)/g, ".")
+      .replace(/\.{4,}(?=\s|$)/g, "...")
+      .replace(/([!?])\.(?=\s|$)/g, "$1")
+      .replace(/([!?])\1+(?=\s|$)/g, "$1");
+  }
+
   function statusLabel(status) {
     return STATUS_LABEL[status] || labelize(status);
   }
@@ -1817,16 +1829,22 @@
       drawer: true,
       wide: true,
     });
+    const classificationText = labelize(match.classification);
+    const statusText = statusLabel(match.status);
     const header = node("div", { class: "rc-drawer-summary" },
-      pill(labelize(match.classification), STATUS_TONE[match.classification] || "muted"),
-      statusPill(match.status),
+      pill(classificationText, STATUS_TONE[match.classification] || "muted"),
+      // Classification and status are often the same word (UNMATCHED or
+      // MANUAL); show the second pill only when it adds information.
+      statusText && statusText.toLowerCase() !== classificationText.toLowerCase()
+        ? statusPill(match.status)
+        : null,
       node("span", { class: "rc-confidence rc-confidence-inline" },
         node("span", { class: "rc-subtle", text: "Confidence" }),
         node("div", { class: "rc-confidence-bar" }, node("span", { style: { width: `${match.confidence}%` } })),
         node("strong", { class: "rc-mono", text: `${match.confidence}` })
       )
     );
-    const explanation = node("p", { class: "rc-explanation", text: match.explanation || "" });
+    const explanation = node("p", { class: "rc-explanation", text: tidyExplanation(match.explanation) });
     const actions = node("div", { class: "rc-drawer-actions" });
     if (
       match.left.length &&
@@ -1974,7 +1992,7 @@
           node("td", {}, pill(labelize(attempt.status), STATUS_TONE[attempt.status] || "muted")),
           node("td", { text: labelize(attempt.classification) }),
           node("td", { class: "rc-num", text: String(attempt.confidence) }),
-          node("td", { class: "rc-wrap", text: attempt.explanation || "" }),
+          node("td", { class: "rc-wrap", text: tidyExplanation(attempt.explanation) }),
           node("td", { class: "rc-wrap", text: [attempt.decided_by, attempt.decision_reason].filter(Boolean).join(" · ") || "—" })
         ));
       }
@@ -2297,7 +2315,7 @@
     modal.footer.append(modalButton("Cancel", "ui-btn-secondary", () => modal.close()), submit);
     modal.body.append(
       node("div", { class: "rc-manual-fixed" },
-        node("span", { class: "rc-eyebrow", text: "Fixed records" }),
+        node("span", { class: "rc-eyebrow", text: "Fixed record ID(s)" }),
         node("span", { class: "rc-mono", text: [...leftIds, ...rightIds].join(", ") || "Choose a counterpart below" })
       ),
       node("p", { class: "rc-subtle", text: "Select the records that represent the same transaction. When several records are selected, an allocation is required." }),
@@ -2653,7 +2671,7 @@
         pill(labelize(exception.severity), exception.severity === "high" ? "bad" : "warn"),
         node("span", { class: "rc-subtle", text: `${fmtMoney(exception.amount, exception.currency)} · ${exception.assigned_to || "Unassigned"}` })
       ),
-      node("p", { class: "rc-explanation", text: exception.description || "" }),
+      node("p", { class: "rc-explanation", text: tidyExplanation(exception.description) }),
       actions,
       node("div", { class: "rc-drawer-metrics" },
         metricCard("Client", run.client_name || "—", run.period_label || ""),

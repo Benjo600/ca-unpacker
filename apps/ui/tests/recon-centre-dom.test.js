@@ -414,6 +414,8 @@ async function testManualMatchClosesDrawerAndUpdatesWorkbench() {
   assert.ok(overlays()[0].classList.contains("rc-modal-overlay"), "only the Manual match modal remains");
   const modal = overlays()[0];
   assert.ok(modal.textContent.includes("Manual match"));
+  assert.ok(modal.textContent.includes("Fixed record ID(s)"), "the fixed value is labelled as a record ID, not a count of ten");
+  assert.equal(modal.textContent.includes("Fixed records"), false, "the misleading 'Fixed records 10' label is gone");
 
   const checkbox = all(modal, (el) => el.tagName === "INPUT" && el.type === undefined)[0]
     || all(modal, (el) => el.tagName === "INPUT" && el.getAttribute("type") === "checkbox")[0];
@@ -659,6 +661,59 @@ async function testWorkbenchTableSemantics() {
   assert.ok(td, "source cell keeps the file name in its tooltip");
 }
 
+async function testInvestigateDrawerShowsStatusOnceAndTidiesExplanation() {
+  // Unmatched: classification and status are both "unmatched"; show one pill.
+  const plain = buildHarness();
+  await waitForRun(plain.win);
+  const plainRow = all(doc.getElementById("recon-centre"), (el) => el.tagName === "TR" && el.textContent.includes("PUR-88"))[0];
+  await openDrawerFor(plainRow);
+  let pills = all(overlays()[0], (el) => el.classList.contains("rc-pill"));
+  assert.equal(pills.filter((pill) => pill.textContent.toUpperCase() === "UNMATCHED").length, 1, "UNMATCHED is not printed twice");
+
+  // Manual: same duplicate risk, plus the reason already ended in a full stop.
+  const acme = {
+    row_id: 10, reference: "ACME/26-27/0142", party: "Acme Traders", date: "2026-07-12",
+    amount: 11800, currency: "INR", file_id: 11, file_name: "Tax_Invoice_Acme.pdf",
+    source_page: 1, source_bbox: "", direction: "debit", document_type: "INV",
+  };
+  const pur = {
+    row_id: 8, reference: "PUR-88", party: "Acme Traders", date: "2026-07-12",
+    amount: 11800, currency: "INR", file_id: 12, file_name: "Tally_Daybook.xml",
+    source_page: 1, source_bbox: "", direction: "debit", document_type: "",
+  };
+  const manual = buildHarness({
+    async get_recon_match() {
+      return {
+        ok: true,
+        match: {
+          id: 3, classification: "manual", status: "manual", match_type: "manual",
+          confidence: 100, left: [acme], right: [pur], left_amount: 11800,
+          right_amount: 11800, difference_amount: 0, differences: { date_days: 0 },
+          currency: "INR",
+          explanation:
+            "Manually matched by local user. Reason: Same invoice ACME/26-27/0142; the reference is unclear... but the amount and date agree.. Source values were not modified.",
+          matched_fields: [], tolerances: [], exception_categories: [],
+          candidates: [], allocations: [],
+        },
+        run: {
+          workflow_label: "Purchase Invoices vs Purchase Register",
+          client_name: "Sunrise Traders LLP", period_label: "Dec 2026",
+        },
+        exceptions: [], previous_attempts: [], audit: [],
+      };
+    },
+  });
+  await waitForRun(manual.win);
+  const manualRow = all(doc.getElementById("recon-centre"), (el) => el.tagName === "TR" && el.textContent.includes("Acme Traders"))[0];
+  await openDrawerFor(manualRow);
+  const drawer = overlays()[0];
+  pills = all(drawer, (el) => el.classList.contains("rc-pill"));
+  assert.equal(pills.filter((pill) => pill.textContent.toUpperCase() === "MANUAL").length, 1, "MANUAL is not printed twice");
+  assert.equal(drawer.textContent.includes("agree.. Source"), false, "doubled full stop from the reason sentence is removed");
+  assert.ok(drawer.textContent.includes("agree. Source values were not modified."), "the closing sentence still reads normally");
+  assert.ok(drawer.textContent.includes("unclear... but"), "a deliberate ellipsis is preserved");
+}
+
 async function run() {
   await testEscClosesOnlyTopLayer();
   await testNoteRefreshReplacesDrawer();
@@ -669,6 +724,7 @@ async function run() {
   await testEscapeDuringAcknowledgementDoesNotStrandConsent();
   await testFailedAcknowledgementAfterEscapeAttemptCanCancel();
   await testWorkbenchTableSemantics();
+  await testInvestigateDrawerShowsStatusOnceAndTidiesExplanation();
   console.log("recon-centre layers, drawer refresh, export consent and table semantics passed");
 }
 

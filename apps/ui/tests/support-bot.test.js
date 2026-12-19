@@ -104,6 +104,39 @@ assert.match(
   "the typing line actually hides when the attribute is set"
 );
 
+// ---- the panel's own layout keeps the composer inside the window ---------
+// The suggestions list used to be unconstrained and pushed the privacy note
+// and composer below the window edge on first open and after New. Every
+// region is now part of one bounded column and each scrolling region can
+// shrink; the privacy text wraps instead of clipping.
+function cssRule(source, selector) {
+  const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const match = source.match(new RegExp("(?:^|\\n)" + escaped + "\\s*\\{([^}]*)\\}"));
+  return match ? match[1] : "";
+}
+const chatPanelCss = cssRule(botCss, ".chat-panel");
+assert.match(chatPanelCss, /display:\s*flex/, "panel is a flex column");
+assert.match(chatPanelCss, /flex-direction:\s*column/, "panel stacks its regions");
+assert.match(chatPanelCss, /max-height:\s*min\(460px,\s*calc\(100vh - 24px\)\)/, "panel is bounded by the viewport");
+assert.match(chatPanelCss, /overflow:\s*hidden/, "panel never paints its children outside its sheet");
+assert.match(cssRule(botCss, ".chat-head"), /flex:\s*0 0 auto/, "header stays in view");
+const chatMessagesCss = cssRule(botCss, ".chat-messages");
+assert.match(chatMessagesCss, /flex:\s*1 1 auto/, "messages take the leftover height");
+assert.match(chatMessagesCss, /min-height:\s*0/, "messages can shrink and scroll");
+assert.match(chatMessagesCss, /overflow-y:\s*auto/, "messages scroll inside their region");
+const chatSuggestionsCss = cssRule(botCss, ".chat-suggestions");
+assert.match(chatSuggestionsCss, /flex:\s*0 1 auto/, "suggestions can give way to messages");
+assert.match(chatSuggestionsCss, /min-height:\s*0/, "suggestions can shrink");
+assert.match(chatSuggestionsCss, /max-height:\s*min\(168px,\s*32vh\)/, "suggestions have a bounded height");
+assert.match(chatSuggestionsCss, /overflow-y:\s*auto/, "suggestions scroll inside their own region");
+assert.match(cssRule(botCss, ".chat-suggestions:empty"), /display:\s*none/, "empty suggestion strip takes no space");
+const chatPrivacyCss = cssRule(botCss, ".chat-privacy");
+assert.match(chatPrivacyCss, /flex:\s*0 0 auto/, "privacy note stays in view");
+assert.match(chatPrivacyCss, /overflow-wrap:\s*anywhere/, "privacy sentence wraps instead of clipping horizontally");
+assert.match(cssRule(botCss, ".chat-privacy label > span"), /min-width:\s*0/, "privacy text can shrink inside the label");
+assert.match(cssRule(botCss, ".chat-composer"), /flex:\s*0 0 auto/, "composer stays in view");
+assert.match(cssRule(botCss, ".chat-composer textarea"), /min-width:\s*0/, "composer textarea can shrink");
+
 // ---- minimal DOM so the widget itself can be driven in node --------------
 
 function classListFor(element) {
@@ -185,6 +218,18 @@ function makeElement(tag) {
     },
   };
   element.classList = classListFor(element);
+  // `clearNode` empties a node by setting innerHTML; the stand-in must drop
+  // its children there too, otherwise a refreshed list looks duplicated.
+  Object.defineProperty(element, "innerHTML", {
+    configurable: true,
+    get() {
+      return element._innerHTML || "";
+    },
+    set(value) {
+      element._innerHTML = String(value);
+      if (!value) element.children = [];
+    },
+  });
   return element;
 }
 
@@ -501,6 +546,57 @@ async function main() {
       assert.match(line.textContent, /treat it as not sent/i);
       assert.doesNotMatch(line.textContent, /Request saved/);
       assert.equal(send.disabled, false);
+    }
+  );
+
+  // Welcome suggestions are direct children of the one scrolling region, and
+  // New restores the fresh welcome plus a focused, enabled composer.
+  await withFakeChat(
+    {
+      support_bot_open: async () => ({
+        ok: true,
+        conversation_id: "s1",
+        messages: [],
+        welcome: { text: "Welcome", suggestions: ["First prompt?", "Second prompt?"] },
+      }),
+      support_bot_new_conversation: async () => ({
+        conversation_id: "s2",
+        welcome: { text: "Fresh welcome", suggestions: ["Again one?", "Again two?"] },
+      }),
+      support_bot_set_consent: () => {},
+    },
+    async ({ ids }) => {
+      const bot = init({});
+      await bot.open();
+      const firstChips = ids["chat-suggestions"].children;
+      assert.equal(firstChips.length, 2, "welcome shows every suggestion");
+      assert.ok(
+        firstChips.every((chip) => chip.tagName === "BUTTON" && chip.className === "chat-chip"),
+        "chips are appended directly to the suggestion region"
+      );
+      assert.equal(
+        firstChips.some((chip) => String(chip.className).includes("chat-suggestions")),
+        false,
+        "no nested suggestion row doubles the region"
+      );
+      assert.equal(ids["chat-input"].disabled, false, "composer is ready on first open");
+      const focusedBefore = ids["chat-input"].focused || 0;
+      bot.newConversation();
+      await new Promise((resolve) => setImmediate(resolve));
+      const freshChips = ids["chat-suggestions"].children;
+      assert.equal(freshChips.length, 2, "New restores the suggestion chips");
+      assert.equal(freshChips[0].tagName, "BUTTON");
+      assert.equal(freshChips[0].textContent, "Again one?");
+      assert.equal(ids["chat-input"].disabled, false, "New leaves the composer usable");
+      assert.ok(
+        (ids["chat-input"].focused || 0) > focusedBefore,
+        "New returns focus to the composer"
+      );
+      assert.equal(
+        ids["chat-messages"].children.some((node) => String(node.textContent).includes("Fresh welcome")),
+        true,
+        "New shows the fresh welcome message"
+      );
     }
   );
 }

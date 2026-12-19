@@ -400,18 +400,22 @@
    in the source cells' tooltips and in the Investigate drawer), which buys
    Status, Exception and Investigate enough room to stay whole. */
 .rc-workbench-table { min-width: 760px; }
-.rc-workbench-table th:nth-child(1) { width: 10%; }   /* Status */
-.rc-workbench-table th:nth-child(2) { width: 7.5%; }  /* Confidence */
-.rc-workbench-table th:nth-child(3) { width: 13.5%; } /* Source A */
-.rc-workbench-table th:nth-child(4) { width: 13.5%; } /* Source B */
-.rc-workbench-table th:nth-child(5) { width: 8.5%; }  /* Party / counterparty */
-.rc-workbench-table th:nth-child(6) { width: 9%; }    /* Amount A */
-.rc-workbench-table th:nth-child(7) { width: 9%; }    /* Amount B */
-.rc-workbench-table th:nth-child(8) { width: 9%; }    /* Difference */
-.rc-workbench-table th:nth-child(9) { width: 11%; }   /* Exception */
+/* The percentages are tuned for the ~830px sheet a 1680px window leaves at
+   150% scaling. Confidence and Party / counterparty have to fit their whole
+   header words at the compact 8px tracking, and the amount columns keep their
+   gutters so a value never touches the next column. */
+.rc-workbench-table th:nth-child(1) { width: 9.3%; }   /* Status */
+.rc-workbench-table th:nth-child(2) { width: 9%; }    /* Confidence */
+.rc-workbench-table th:nth-child(3) { width: 13.6%; } /* Source A */
+.rc-workbench-table th:nth-child(4) { width: 13.6%; } /* Source B */
+.rc-workbench-table th:nth-child(5) { width: 9.8%; }  /* Party / counterparty */
+.rc-workbench-table th:nth-child(6) { width: 8.7%; }  /* Amount A */
+.rc-workbench-table th:nth-child(7) { width: 8.7%; }  /* Amount B */
+.rc-workbench-table th:nth-child(8) { width: 8.7%; }  /* Difference */
+.rc-workbench-table th:nth-child(9) { width: 10.6%; } /* Exception */
 .rc-workbench-table th:nth-child(10),
 .rc-workbench-table td:nth-child(10) { display: none; } /* Source evidence */
-.rc-workbench-table th:nth-child(11) { width: 9%; }   /* Investigate */
+.rc-workbench-table th:nth-child(11) { width: 8%; }   /* Investigate */
 
 @media (min-width: 1501px) {
   .rc-workbench-table { min-width: 1060px; }
@@ -434,15 +438,18 @@
    ("Unmatched transaction") and Assigned ("Unassigned") on whole words at the
    same 820px sheet width instead of snapping them mid-word. */
 .rc-exception-table { min-width: 740px; }
-.rc-exception-table th:nth-child(1) { width: 4%; }     /* ID */
-.rc-exception-table th:nth-child(2) { width: 11.5%; }  /* Category */
-.rc-exception-table th:nth-child(3) { width: 19.5%; }  /* Exception */
-.rc-exception-table th:nth-child(4) { width: 16%; }    /* Client / period / type */
-.rc-exception-table th:nth-child(5) { width: 10%; }    /* Amount */
-.rc-exception-table th:nth-child(6) { width: 12%; }    /* Status */
-.rc-exception-table th:nth-child(7) { width: 8%; }     /* Severity */
-.rc-exception-table th:nth-child(8) { width: 9.5%; }   /* Assigned */
-.rc-exception-table th:nth-child(9) { width: 9.5%; }   /* Investigate */
+/* Exception description gets the room it needs; status, severity and the
+   action are compact pills/links that were leaving long explanations in a
+   narrow strip while their own columns sat mostly empty. */
+.rc-exception-table th:nth-child(1) { width: 3%; }     /* ID */
+.rc-exception-table th:nth-child(2) { width: 10%; }    /* Category */
+.rc-exception-table th:nth-child(3) { width: 28.2%; }  /* Exception */
+.rc-exception-table th:nth-child(4) { width: 14.5%; }  /* Client / period / type */
+.rc-exception-table th:nth-child(5) { width: 9.8%; }   /* Amount */
+.rc-exception-table th:nth-child(6) { width: 9.2%; }   /* Status */
+.rc-exception-table th:nth-child(7) { width: 7.5%; }   /* Severity */
+.rc-exception-table th:nth-child(8) { width: 9.2%; }   /* Assigned */
+.rc-exception-table th:nth-child(9) { width: 8.6%; }   /* Investigate */
 
 /* Run history: twelve columns. The compact type scale, tight gutters and
    measured percentages keep every header whole (RULES, MATCHED, UNMATCHED,
@@ -464,10 +471,10 @@
 .rc-run-history-table th:nth-child(6) { width: 4.5%; }  /* Rules */
 .rc-run-history-table th:nth-child(7) { width: 6%; }    /* Records */
 .rc-run-history-table th:nth-child(8) { width: 6.5%; }  /* Matched */
-.rc-run-history-table th:nth-child(9) { width: 7%; }    /* Unmatched */
+.rc-run-history-table th:nth-child(9) { width: 7.7%; }  /* Unmatched */
 .rc-run-history-table th:nth-child(10) { width: 7.5%; } /* Exceptions */
 .rc-run-history-table th:nth-child(11) { width: 9.5%; } /* Created */
-.rc-run-history-table th:nth-child(12) { width: 15%; }  /* Open / Audit / Export */
+.rc-run-history-table th:nth-child(12) { width: 14.3%; } /* Open / Audit / Export */
 
 .rc-panel-runs .rc-table th:nth-child(1) { width: 10%; }  /* Run */
 .rc-panel-runs .rc-table th:nth-child(2) { width: 22%; }  /* Client / period / type */
@@ -904,16 +911,22 @@
    the ten visible columns fit the normal desktop window. Figures keep their
    full value: an unusually large amount wraps instead of sliding into the next
    column. */
-.rc-workbench-table th { padding: 6px 4px; font-size: 8px; letter-spacing: 0.02em; }
-.rc-workbench-table td { padding: 6px 4px; font-size: 11px; }
+/* `html[data-skin="studio"] th` (in studio.css, loaded later) outranks a
+   single-class `.rc-…-table th` and forced 9.5px / 0.10em tracking on these
+   dense registers, which is what clipped CONFIDENCE and COUNTERPARTY at the
+   normal window width. Two classes on the selector keep the compact 8px
+   values in both the studio and paper skins. */
+.rc-table.rc-workbench-table th { padding: 6px 4px; font-size: 8px; letter-spacing: 0.02em; font-weight: 700; color: var(--mute); }
+.rc-workbench-table td { padding: 6px 5px; font-size: 11px; }
 .rc-workbench-table td.rc-num { white-space: normal; overflow-wrap: anywhere; font-size: 10px; letter-spacing: -0.01em; }
 .rc-workbench-table td .rc-mono { font-size: 10.5px; }
 .rc-workbench-table td .rc-subtle { font-size: 10.5px; line-height: 1.35; }
 .rc-workbench-table .rc-link-btn { font-size: 10px; }
-.rc-exception-table th { padding: 6px 6px; font-size: 8px; letter-spacing: 0.02em; }
+.rc-table.rc-exception-table th { padding: 6px 6px; font-size: 8px; letter-spacing: 0.02em; font-weight: 700; color: var(--mute); }
 .rc-exception-table td { padding: 6px 6px; font-size: 11.5px; }
 .rc-exception-table td.rc-num { white-space: normal; overflow-wrap: anywhere; font-size: 11px; }
-.rc-exception-table .rc-link-btn { font-size: 10.5px; }
+.rc-exception-table .rc-link-btn { font-size: 10px; }
+.rc-table.rc-run-history-table th { font-weight: 700; color: var(--mute); }
 
 .rc-confidence {
   display: flex;

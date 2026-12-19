@@ -62,10 +62,13 @@
      and never grows tall enough to cover the table headings or the composer
      underneath it. */
   width: min(320px, calc(100vw - 24px));
-  /* Height follows the content up to the cap. A fixed height clipped the last
-     line of the privacy note under the composer at short window heights. */
+  /* One bounded sheet: the header, scrolling messages, scrollable suggestion
+     chips, privacy note and composer all share the same height. The composer
+     and the note under it never get pushed below the window edge, on first
+     open or after New, while the chip list scrolls inside its own region. */
   height: auto;
-  max-height: min(440px, calc(100vh - 96px));
+  max-height: min(460px, calc(100vh - 24px));
+  overflow: hidden;
   background: var(--paper);
   border: 1px solid var(--ink);
   border-top: 6px solid var(--tab);
@@ -107,8 +110,10 @@
 }
 
 .chat-messages {
-  flex: 1;
+  flex: 1 1 auto;
+  min-height: 0;
   overflow-y: auto;
+  overscroll-behavior: contain;
   padding: 12px 14px;
   display: flex;
   flex-direction: column;
@@ -183,16 +188,34 @@
 
 .chat-chip:hover { background: var(--surface-hover); }
 
+/* Chips live in their own bounded scroller: ten welcome prompts used to make
+   this block ~315px tall and shove the privacy note and composer out of the
+   window. It now gives way to the conversation above and the composer below. */
 .chat-suggestions {
+  flex: 0 1 auto;
+  min-height: 0;
+  max-height: min(168px, 32vh);
   display: flex;
   flex-wrap: wrap;
+  align-content: flex-start;
   gap: 6px;
-  padding: 0 14px 8px;
+  padding: 2px 14px 8px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+
+.chat-suggestions:empty {
+  display: none;
 }
 
 .chat-suggestions .chat-chip {
+  flex: 0 0 auto;
+  max-width: 100%;
   border-color: var(--tab);
   color: var(--tab);
+  text-align: left;
+  white-space: normal;
 }
 
 .chat-escalate {
@@ -236,6 +259,7 @@
 }
 
 .chat-typing {
+  flex: 0 0 auto;
   display: inline-flex;
   align-items: center;
   gap: 8px;
@@ -272,35 +296,47 @@
   flex: 0 0 auto;
   align-items: flex-end;
   gap: 8px;
+  min-width: 0;
   padding: 10px 14px 12px;
   border-top: 1px solid var(--line);
 }
 
 .chat-composer textarea {
-  flex: 1;
+  flex: 1 1 auto;
+  min-width: 0;
   resize: none;
   font-size: var(--font-size-sm);
   min-height: 38px;
   max-height: 110px;
 }
 
-.chat-composer button { margin-top: 0; }
+.chat-composer button { flex: 0 0 auto; margin-top: 0; }
 
 .chat-privacy {
   flex: 0 0 auto;
+  min-width: 0;
   padding: 0 14px 10px;
   font-size: 10px;
+  line-height: 1.4;
   color: var(--mute);
+  overflow-wrap: anywhere;
 }
 
 .chat-privacy label {
   display: flex;
   align-items: flex-start;
   gap: 6px;
+  min-width: 0;
   cursor: pointer;
 }
 
-.chat-privacy input { width: auto; margin-top: 1px; }
+.chat-privacy label > span {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.chat-privacy input { flex: 0 0 auto; width: auto; margin-top: 1px; }
 
 /* Small screens: the panel becomes the whole sheet. */
 @media (max-width: 720px) {

@@ -97,4 +97,36 @@ assert.ok(legacy.length > 100, "legacy recon export function found");
 assert.match(legacy, /guardExportWrite\(\(\)\s*=>\s*fn\(periodId\)\)/, "legacy recon export asks for consent through the shared guard");
 assert.match(legacy, /result\.cancelled/, "cancelling the sharing notice is handled quietly");
 
+assert.match(cssBlock(".rc-workbench-table"), /min-width/, "workbench block exists");
+assert.match(cssBlock(".rc-table.rc-workbench-table th"), /font-size:\s*8px/, "workbench header metric rule exists");
+
+// The studio skin's `html[data-skin="studio"] th` rule outranks a single-class
+// table selector and forced 9.5px / 0.10em tracking on these dense registers,
+// clipping CONFIDENCE and COUNTERPARTY at the normal window width. The dense
+// table rules must carry two classes so the compact 8px sizes actually win.
+const studioCss = fs.readFileSync(path.join(__dirname, "../skin/studio.css"), "utf8");
+assert.match(studioCss, /html\[data-skin="studio"\]\s+th\s*\{[^}]*font-size:\s*9\.5px/, "studio th rule is the cascade this guards against");
+for (const selector of [".rc-table.rc-workbench-table th", ".rc-table.rc-exception-table th", ".rc-table.rc-run-history-table th"]) {
+  const block = cssBlock(selector);
+  assert.match(block, /font-size:\s*8px/, selector + " keeps its 8px header size in the studio skin");
+  assert.match(block, /letter-spacing:\s*0\.02em/, selector + " keeps its compact tracking");
+}
+
+// Column shares at the normal ~830px sheet: Confidence and Party need room
+// for whole header words; amounts keep their gutter; Exception gets the widest
+// block after the two source columns, and Investigate stays whole.
+assert.ok(baseWidths[1] >= 8.5, "Confidence fits its whole header, got " + baseWidths[1] + "%");
+assert.ok(baseWidths[2] >= 13.4 && baseWidths[3] >= 13.4, "Source A/B keep reference room");
+assert.ok(baseWidths[4] >= 9.5, "Party / counterparty fits its whole header, got " + baseWidths[4] + "%");
+assert.ok(baseWidths[5] >= 8.5 && baseWidths[6] >= 8.5 && baseWidths[7] >= 8.5, "amount columns keep a readable share");
+assert.ok(baseWidths[8] >= 10, "Exception gets room for its pill");
+assert.ok(baseWidths[9] >= 8, "Investigate stays whole, got " + baseWidths[9] + "%");
+assert.match(cssBlock(".rc-workbench-table td"), /padding:\s*6px 5px/, "workbench cells keep a gutter between values");
+
+const exceptionWidths = nthWidths(".rc-exception-table", 9);
+assert.ok(exceptionWidths[2] >= 27, "Exception description gets the widest data column, got " + exceptionWidths[2] + "%");
+assert.ok(exceptionWidths[5] <= 10, "Status column stays compact");
+assert.ok(exceptionWidths[6] <= 8, "Severity column stays compact");
+assert.ok(exceptionWidths[8] >= 8, "Investigate stays whole in Exception Centre, got " + exceptionWidths[8] + "%");
+
 console.log("recon table layout: workbench/exception/history widths, scroll regions and legacy export guard passed");
