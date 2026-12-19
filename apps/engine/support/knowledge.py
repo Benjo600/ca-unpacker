@@ -124,6 +124,14 @@ SYNONYMS = {
     "canceling": "cancel",
     "cancelled": "cancel",
     "canceled": "cancel",
+    "filing": "file",
+    "filed": "file",
+    "submitting": "submit",
+    "preparing": "prepare",
+    "calculating": "calculate",
+    "max": "maximum",
+    "cap": "limit",
+    "memory": "ram",
 }
 
 # Phrases that act like a single subject word.  Applied to the cleaned text
@@ -136,6 +144,8 @@ PHRASE_SYNONYMS = (
     (r"\bat once\b", "batch"),
     (r"\bat a time\b", "batch"),
     (r"\bback up\b", "backup"),
+    (r"\bper\s+(?:upload|import|batch)\b", "batch"),
+    (r"\bbalance\s+sheet\b", "balancesheet"),
     (r"\b(won t|wont|will not|does not|doesn t|not)\s+(start|open|launch)\b", "crash"),
     (r"\bone go\b", "batch"),
     (r"\bat the same time\b", "batch"),
@@ -174,7 +184,7 @@ _INTENT_RULES: tuple[tuple[str, frozenset[str], frozenset[str], float], ...] = (
             "password protected locked encrypted unlock crack forgot forgotten unprotect decrypt protect".split()
         ),
         frozenset(
-            "pdf document file statement bank invoice excel spreadsheet word report".split()
+            "pdf document statement bank invoice excel spreadsheet word report".split()
         ),
         6.0,
     ),
@@ -183,6 +193,22 @@ _INTENT_RULES: tuple[tuple[str, frozenset[str], frozenset[str], float], ...] = (
         frozenset({"data"}),
         frozenset({"stop", "billing"}),
         2.5,
+    ),
+    (
+        "not-accounting-software",
+        frozenset(
+            "file submit prepare calculate bookkeeping filing".split()
+        ),
+        frozenset(
+            "gst gstn return tax balancesheet balance bookkeeping financial ledger accounting".split()
+        ),
+        4.0,
+    ),
+    (
+        "contact-human",
+        frozenset({"account", "sign", "license"}),
+        frozenset({"desktop", "laptop", "computer", "pc", "device"}),
+        8.0,
     ),
 )
 

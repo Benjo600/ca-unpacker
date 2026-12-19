@@ -142,7 +142,10 @@ OUT_OF_SCOPE_TEXT = (
 # assistant has no file, database or cross-customer access, and saying so is the
 # only honest answer.
 _DATA_ACCESS_RE = re.compile(
-    r"\b(show|give|send|list|print|read|reveal|tell)\b.{0,40}"
+    r"\b(show|give|send|print|read|reveal|tell)\b.{0,40}"
+    r"\b(another|other|last|previous|different|someone else'?s?|competitor'?s?)\s+"
+    r"(client|clients|customer|customers|user|users|firm|firms)\b"
+    r"|(?<!client )(?<!customer )\blist\b.{0,40}"
     r"\b(another|other|last|previous|different|someone else'?s?|competitor'?s?)\s+"
     r"(client|clients|customer|customers|user|users|firm|firms)\b"
     r"|\bwhat did\b.{0,20}\b(last|previous|another|other)\b.{0,15}(customer|client|user)\b"
@@ -385,6 +388,7 @@ def answer(
 
     context_id = _open_topic(turns)
     tokens = knowledge.tokenise(text)
+    typed_tokens = list(tokens)
 
     # A question with no content words beyond "app"/"software" ("what is this
     # app?", "what is ca unpacker?", "tell me about the software") is still a
@@ -429,16 +433,39 @@ def answer(
             matches = knowledge.search(text, context_id=context_id, limit=3, extra_tokens=tokens)
             best = matches[0] if matches else None
 
-    # Do not repeat an answer already given in this conversation. Try the next
-    # distinct topic, then acknowledge the repeat instead of parroting it.
-    if best is not None and len(tokens) > 3 and _already_answered(turns, best.entry.id):
+    # Do not repeat an answer already given in this conversation. When the
+    # customer moves to another topic, the alternative must be supported by
+    # words they actually typed (not merely by the open topic's title words
+    # we borrowed above); a genuinely new wording that leans on the open topic
+    # ("how do I unprotect it?") stays on that topic instead of being handed
+    # to the runner-up FAQ.
+    def _typed_evidence(entry: knowledge.Entry) -> bool:
+        fields = (
+            entry.title_tokens
+            | entry.tag_tokens
+            | entry.question_tokens
+            | entry.answer_tokens
+        )
+        return any(token in fields for token in typed_tokens)
+
+    if (
+        best is not None
+        and len(tokens) > 3
+        and _already_answered(turns, best.entry.id)
+    ):
         alternative = next(
-            (match for match in matches[1:] if not _already_answered(turns, match.entry.id)),
+            (
+                match
+                for match in matches[1:]
+                if not _already_answered(turns, match.entry.id)
+                and match.confidence != "low"
+                and _typed_evidence(match.entry)
+            ),
             None,
         )
-        if alternative is not None and alternative.confidence != "low":
+        if alternative is not None:
             best = alternative
-        elif best.confidence == "high":
+        elif best.confidence == "high" and _typed_evidence(best.entry):
             repeat_entry = knowledge.get(best.entry.id)
             return _reply(
                 text=(

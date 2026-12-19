@@ -239,7 +239,11 @@
         "gzip",
         "gz",
         "compressed",
-        "extract"
+        "extract",
+        "encrypted archive",
+        "encrypted zip",
+        "password protected zip",
+        "locked archive"
       ],
       "questions": [
         "can I upload a zip file",
@@ -799,7 +803,13 @@
         "match",
         "2b vs books",
         "tolerance",
-        "exceptions"
+        "exceptions",
+        "investigation note",
+        "exception note",
+        "note",
+        "investigate",
+        "investigate button",
+        "investigation"
       ],
       "questions": [
         "how does reconciliation work",
@@ -842,7 +852,10 @@
         "pdf report",
         "csv",
         "client",
-        "source file"
+        "source file",
+        "reconciliation export",
+        "reconciliation exports",
+        "outside library"
       ],
       "questions": [
         "how do I download the results",
@@ -1327,7 +1340,10 @@
         "two devices",
         "one account",
         "manual",
-        "another computer"
+        "another computer",
+        "login",
+        "share",
+        "share one account"
       ],
       "questions": [
         "can I talk to a human",
@@ -1454,7 +1470,8 @@
         "bookkeeping",
         "ledger",
         "gst filing",
-        "tally replacement"
+        "tally replacement",
+        "balance sheet"
       ],
       "questions": [
         "is this accounting software",
@@ -1511,7 +1528,13 @@
         "users",
         "sharing",
         "multi-user",
-        "staff"
+        "staff",
+        "share",
+        "library",
+        "colleague",
+        "partner",
+        "client list",
+        "another user"
       ],
       "questions": [
         "can my whole firm use it",
@@ -1604,7 +1627,14 @@
         "laptop",
         "chrome extension",
         "web version",
-        "browser"
+        "browser",
+        "android",
+        "iphone",
+        "ipad",
+        "ios",
+        "tablet",
+        "linux",
+        "ram"
       ],
       "questions": [
         "does it work on mac",
