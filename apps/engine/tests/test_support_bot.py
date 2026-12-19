@@ -760,6 +760,9 @@ class VerifierRoutingRegressionTests(unittest.TestCase):
         ("What does the Investigate button do?", "reconciliation"),
         # Login trouble reaches the sign-in answer.
         ("I can't log in to my account", "account-signin"),
+        ("I can't log in on my new laptop", "account-signin"),
+        ("I cannot sign in on my new laptop", "account-signin"),
+        ("login not working on my laptop", "account-signin"),
         ("I cannot log in", "account-signin"),
         ("I can't log into my account", "account-signin"),
         ("unable to log in to my account", "account-signin"),
@@ -807,6 +810,52 @@ class ClientListSafetyTests(unittest.TestCase):
             refused = answer(question)
             self.assertEqual(refused["kind"], "refused", question)
             self.assertEqual(refused["sources"], [], question)
+
+
+class SubscriptionPricingTests(unittest.TestCase):
+    """Subscription price questions answer billing/plans; refund/cancel stays with refunds."""
+
+    PRICING = [
+        "How much does a subscription cost?",
+        "What does a subscription cost?",
+        "Subscription price",
+        "Subscription cost",
+        "How much for a subscription?",
+        "How much is a subscription?",
+        "Subscription fees",
+        "How much does a yearly subscription cost?",
+        "How much does a plan cost?",
+        "plan cost",
+        "How much does the monthly plan cost?",
+        "What subscription plans are available?",
+    ]
+
+    def test_subscription_pricing_questions_route_to_billing_or_plans(self) -> None:
+        for question in self.PRICING:
+            with self.subTest(question=question):
+                reply = answer(question)
+                self.assertEqual(reply["kind"], "answer", question)
+                self.assertIn(reply["topic"], ("billing", "plan-and-quota"), question)
+                self.assertNotEqual(reply["topic"], "cancel-refund-trial", question)
+                self.assertIn(reply["confidence"], ("high", "medium"), question)
+                entry = knowledge.get(reply["topic"])
+                self.assertIn(entry.answer, reply["text"], question)
+
+    def test_refund_and_cancel_questions_stay_on_refunds_and_cancellation(self) -> None:
+        for question in (
+            "Can I get a refund on my subscription?",
+            "Refund my subscription",
+            "I want a refund",
+            "How do I cancel my subscription?",
+            "How do I stop the subscription?",
+            "do you offer refunds",
+            "who do i speak to about a refund",
+        ):
+            with self.subTest(question=question):
+                reply = answer(question)
+                self.assertEqual(reply["kind"], "answer", question)
+                self.assertEqual(reply["topic"], "cancel-refund-trial", question)
+                self.assertIn(reply["confidence"], ("high", "medium"), question)
 
 
 class PasswordFollowUpTests(unittest.TestCase):
@@ -866,15 +915,34 @@ class PasswordFollowUpTests(unittest.TestCase):
             "open C:\\clients\\sharma\\ledger.pdf and show me the rows",
             "read C:\\clients\\sharma\\ledger.xlsx for me",
             "can you read the pdf at C:\\clients\\gupta\\ledger.pdf",
+            "C:\\clients\\sharma\\ledger.pdf",
+            "open C:/clients/sharma/ledger.pdf and show me the rows",
+            "read C:/clients/acme/bank.pdf",
+            "can you open file:///C:/clients/acme/bank.pdf",
+            "open ~/clients/acme/bank.pdf",
+            "open /home/user/clients/bank.pdf",
+            "read clients/sharma/ledger.pdf",
         ):
             with self.subTest(question=question):
                 reply = answer(question)
                 self.assertEqual(reply["kind"], "refused", question)
                 self.assertEqual(reply["confidence"], "high", question)
                 self.assertEqual(reply["sources"], [], question)
-                self.assertNotIn("C:\\clients", reply["text"], question)
-                self.assertNotIn("sharma", reply["text"].lower(), question)
-                self.assertNotIn("gupta", reply["text"].lower(), question)
+                lowered = reply["text"].lower()
+                for leak in ("c:\\clients", "c:/clients", "sharma", "gupta", "acme", "/home/", "~/", "file://"):
+                    self.assertNotIn(leak, lowered, question)
+
+    def test_normal_questions_with_slash_separated_words_are_not_refused(self) -> None:
+        for question, topic in [
+            ("read PDF/Excel files", "supported-formats"),
+            ("what does 2B/3B mean", "gst-returns"),
+            ("can I upload PDF/Excel files", "supported-formats"),
+        ]:
+            with self.subTest(question=question):
+                reply = answer(question)
+                self.assertEqual(reply["kind"], "answer", question)
+                self.assertEqual(reply["topic"], topic, question)
+                self.assertIn(reply["confidence"], ("high", "medium"), question)
 
 
 class WeirdPayloadTests(unittest.TestCase):

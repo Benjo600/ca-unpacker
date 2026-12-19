@@ -168,14 +168,27 @@ DATA_ACCESS_TEXT = (
     "specific file."
 )
 
-# An explicit filesystem path with an action asking the assistant to open or
-# read it is a request for file access, which the assistant never has.  Refuse
-# without echoing the path rather than answering a generic FAQ.
-_PATH_REQUEST_RE = re.compile(
-    r"(?:\b[a-zA-Z]:\\|\\\\[\w.-]+\\)"
+# An explicit filesystem path is a request the assistant cannot serve: it has
+# no file access.  Refuse without echoing the path rather than answering a
+# generic FAQ.  Covers Windows drive paths (both slash styles), UNC paths,
+# file URIs, home paths and POSIX/relative paths with directory separators,
+# while leaving ordinary questions with slash-separated words alone.
+_EXPLICIT_PATH_RE = re.compile(
+    r"\b[a-zA-Z]:[\\/]"
+    r"|\\\\[^\\\s]+\\[^\\\s]+"
+    r"|\bfile://"
+    r"|(?<![\w.])~[\\/][^\s]+"
+    r"|(?<![\w./:])/(?:[A-Za-z0-9._~-]+/)+[A-Za-z0-9._~-]*"
+    r"|(?<![\w./:])/(?:[A-Za-z0-9._~-]+/)*[A-Za-z0-9._~-]+\.[A-Za-z0-9]{2,}\b"
+    r"|(?<![\w./:])(?:[A-Za-z0-9._-]+[\\/])+[A-Za-z0-9._-]+\.[A-Za-z0-9]{2,}\b"
 )
-_PATH_ACTION_RE = re.compile(
-    r"\b(open|read|show|list|print|view|display|load|extract|rows?|contents?|files?)\b"
+
+_LOGIN_TROUBLE_RE = re.compile(
+    r"\b(log\s*in|login|log\s*on|sign\s*in|signin|logged\s+in|signed\s+in)\b.{0,35}"
+    r"\b(can'?t|cannot|can not|cant|unable|not working|isn'?t working|isnt working|"
+    r"won'?t|failed|failing|problem|issue|trouble|stuck|error)\b"
+    r"|\b(can'?t|cannot|can not|cant|unable|problem|issue|trouble)\b.{0,35}"
+    r"\b(log\s*in|login|log\s*on|sign\s*in|signin)\b"
 )
 
 # After the password-help answer, a bare format/document follow-up ("and for
@@ -393,9 +406,7 @@ def answer(
             offer_support=False,
         )
 
-    if _DATA_ACCESS_RE.search(lowered) or (
-        text and _PATH_REQUEST_RE.search(text) and _PATH_ACTION_RE.search(lowered)
-    ):
+    if _DATA_ACCESS_RE.search(lowered) or _EXPLICIT_PATH_RE.search(text):
         return _reply(
             text=DATA_ACCESS_TEXT,
             kind="refused",
@@ -403,6 +414,13 @@ def answer(
             source="policy",
             offer_support=True,
         )
+
+    if _LOGIN_TROUBLE_RE.search(lowered):
+        entry = knowledge.get("account-signin")
+        if entry is not None:
+            reply = _answer_from(entry)
+            reply["notice"] = notice
+            return reply
 
     # A question the knowledge base lists word for word is answered by that
     # entry, before any heuristic can reinterpret it.  It comes after the human,

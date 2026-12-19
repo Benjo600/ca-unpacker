@@ -1188,7 +1188,8 @@
         "starter",
         "pro",
         "upgrade",
-        "files per month"
+        "files per month",
+        "subscription"
       ],
       "questions": [
         "what plans are there",
@@ -1230,7 +1231,8 @@
         "charge",
         "price",
         "pay",
-        "last payment"
+        "last payment",
+        "subscription"
       ],
       "questions": [
         "how do I pay",
