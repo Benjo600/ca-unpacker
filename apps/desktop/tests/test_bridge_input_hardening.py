@@ -340,6 +340,145 @@ def test_ui_location_and_folder_answers_are_bounded_and_strict_json(api):
     assert api.get_folder_answers(cid)["answers"]["scheme"] == "composition"
 
 
+def test_ui_location_19_digit_string_rejected_and_poisoned_legacy_cleared(api):
+    created = api.create_client("Location edge client")
+    assert created["ok"] is True, created
+    cid = created["client"]["id"]
+
+    too_big = api.save_ui_location({"pane": "a", "clientId": "9" * 19})
+    assert too_big["ok"] is False and too_big["error"]
+    assert settings.get_ui_location() is None
+    at_limit = api.save_ui_location({"pane": "dump", "clientId": 2**63 - 1})
+    assert at_limit["ok"] is True
+    close_limit = api.save_ui_location({"pane": "dump", "clientId": str(2**63 - 1)})
+    assert close_limit["ok"] is True
+    assert settings.get_ui_location()["clientId"] == 2**63 - 1
+    valid = api.save_ui_location({"pane": "dump", "clientId": cid, "periodId": ""})
+    assert valid["ok"] is True
+    assert settings.get_ui_location() == {"pane": "dump", "clientId": cid, "periodId": 0}
+    assert api.get_state()["ui_last_nav"] == {"pane": "dump", "clientId": cid, "periodId": 0}
+
+    # A pointer written by an older build or hand edit must be cleared rather
+    # than crashing get_state on every launch.
+    for poisoned in (
+        {"pane": "a", "clientId": "9" * 19},
+        {"pane": "a", "clientId": 10**30},
+        {"pane": "a", "clientId": float("inf")},
+        {"pane": "a", "clientId": "1e5"},
+        {"pane": "a", "clientId": True},
+    ):
+        settings.save_settings({"ui_last_nav": poisoned})
+        state = api.get_state()
+        _strict_json(state)
+        assert state["ui_last_nav"] is None, poisoned
+        assert settings.get_ui_location() is None, poisoned
+
+    assert api.save_ui_location({"pane": "reports"})["ok"] is True
+    assert api.get_state()["ui_last_nav"] == {"pane": "reports"}
+
+
+def test_malformed_id_matrix_on_legacy_extraction_recon_and_import_endpoints(api):
+    _workspace()
+
+    class FakeId:
+        def __init__(self, value):
+            self.value = value
+
+        def __int__(self):
+            return self.value
+
+    class BoomInt:
+        def __int__(self):
+            raise RuntimeError("boom in __int__")
+
+    bad_ids = (
+        "abc", None, "", "12x", "1.5", 0, -1, True, False, float("nan"),
+        float("inf"), float("-inf"), 10**40, "9" * 30, [1], {"id": 1},
+        b"1", FakeId(1), BoomInt(), "1_0",
+    )
+    methods = [
+        ("get_extracted_record", lambda value: api.get_extracted_record(value)),
+        ("open_source_file", lambda value: api.open_source_file(value)),
+        ("get_source_crop", lambda value: api.get_source_crop(value, 1)),
+        ("set_recon_decision", lambda value: api.set_recon_decision(value, "rk", "accepted", "other", "")),
+        ("clear_recon_decision", lambda value: api.clear_recon_decision(value, "rk")),
+        ("start_recon_run", lambda value: api.start_recon_run(value, "gst_2b_invoices")),
+        ("run_reconciliation", lambda value: api.run_reconciliation(value, "gst_2b_invoices")),
+        ("check_interrupted_import", lambda value: api.check_interrupted_import(value)),
+        ("get_file_preview", lambda value: api.get_file_preview(value, 1)),
+        ("get_evidence_source_preview", lambda value: api.get_evidence_source_preview(
+            value, 1, "a" * 64
+        )),
+        ("get_job", lambda value: api.get_job(value)),
+        ("cancel_job", lambda value: api.cancel_job(value)),
+    ]
+    raw_markers = (
+        "invalid literal for int",
+        "int() argument",
+        "unsupported operand",
+        "python int too large",
+        "cannot convert float infinity",
+        "overflow",
+        "boom in",
+    )
+    for name, method in methods:
+        for value in bad_ids:
+            result = method(value)
+            assert isinstance(result, dict), (name, value, result)
+            assert result.get("ok") is False, (name, value, result)
+            error = result.get("error")
+            assert isinstance(error, str) and error.strip(), (name, value, result)
+            lowered = error.lower()
+            assert not any(marker in lowered for marker in raw_markers), (name, value, error)
+
+    for page in ("abc", float("inf"), float("-inf"), float("nan"), True, b"1", 10**40, "9" * 30):
+        result = api.get_source_crop(1, page)
+        assert result.get("ok") is False and result.get("error"), (page, result)
+    for bbox in (123, ["1,2,3,4"], {"box": "1"}, "x" * 500):
+        result = api.get_source_crop(1, 1, bbox)
+        assert result.get("ok") is False and result.get("error"), (bbox, result)
+
+
+def test_folder_answers_strip_unknown_and_sanitize_legacy_values(api):
+    created = api.create_client("Answers sanitation client")
+    assert created["ok"] is True, created
+    cid = created["client"]["id"]
+
+    saved = api.save_folder_answers(
+        cid,
+        {"scheme": "evil", "unknown": "kept?", "cash": "yes", "entity": "company"},
+        "another_pack",
+    )
+    assert saved["ok"] is True, saved
+    loaded = api.get_folder_answers(cid)
+    _strict_json(loaded)
+    assert loaded["answers"] == {"entity": "company"}
+    assert "unknown" not in loaded["answers"]
+    assert "evil" not in str(loaded)
+    assert "kept?" not in str(loaded)
+
+    # A legacy/hand-edited profile can still carry NaN and junk; reads must
+    # sanitize it so strict JSON holds and junk is never returned.
+    from apps.engine.db import Client, get_session
+
+    session = get_session()
+    try:
+        row = session.get(Client, cid)
+        row.profile_json = (
+            '{"pack_answers": {"scheme": NaN, "entity": "company", '
+            '"cash": "yes", "junk": "JUNK_MARKER"}, "pack_key": "micro_proprietor"}'
+        )
+        session.commit()
+    finally:
+        session.close()
+    legacy = api.get_folder_answers(cid)
+    _strict_json(legacy)
+    assert legacy["ok"] is True
+    assert legacy["answers"] == {"entity": "company"}
+    assert "JUNK_MARKER" not in str(legacy)
+    assert legacy["pack_key"] == "micro_proprietor"
+
+
 def test_deleting_clients_and_periods_removes_empty_pack_folders_and_preflight(api):
     from apps.engine.library import get_library_path
     from apps.engine.preflight import report_path
