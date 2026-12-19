@@ -165,6 +165,101 @@ def test_engine_outside_library_check_strips_extended_length_prefix(isolated):
     assert settings.pack_export_warning_required() is False
 
 
+def test_output_folder_switch_during_inflight_import_never_writes_unconsented_external_pack(
+    isolated, monkeypatch
+):
+    from apps.desktop import app as desktop_app
+    from apps.engine import pipeline, preflight
+
+    license_module.activate_key("PRO-TEST", network_available=False)
+    save_firm("Switch Firm")
+    client_id = create_client("Switch Client")["id"]
+    period_id = create_period(client_id, "Jul 2026")["id"]
+    folder = isolated / "switch-batch"
+    for index in range(4):
+        _write_valid_csv(folder, 10 + index)
+    external = isolated / "switch-external"
+
+    api = desktop_app.DesktopApi()
+    api._grant_paths([str(folder)])
+    assert api.get_export_warning_status()["required"] is False
+    started = threading.Event()
+    original_classify = dump.classify_path
+
+    def slow_classify(path):
+        started.set()
+        time.sleep(0.4)
+        return original_classify(path)
+
+    monkeypatch.setattr(dump, "classify_path", slow_classify)
+    started_dump = api.start_dump(period_id, [str(folder)])
+    assert started_dump.get("ok") is True, started_dump
+    assert started.wait(10)
+    switched = api.set_output_folder(str(external))
+    assert switched.get("ok") is True
+    status = api.get_export_warning_status()
+    assert status["required"] is True
+    assert status["acknowledged"] is False
+    assert status["outside_library"] is True
+
+    job = _wait_terminal(started_dump["job_id"], timeout=60)
+    time.sleep(0.2)
+    assert job["status"] == "failed", job
+    message = job["error_message"] or ""
+    assert "export notice" in message.lower() and "acknowledged" in message.lower(), message
+    assert "output folder cannot be written" not in message.lower(), message
+    assert [p for p in external.rglob("*") if p.is_file()] == []
+    rows = dump.list_period_files(period_id)
+    assert len(rows) == 4
+    assert all(row["storage_key"] for row in rows)
+    copies = [p for p in files_root().rglob("*") if p.is_file()]
+    assert len(copies) == 4
+    with get_session() as session:
+        charged = session.query(StoredFile).filter_by(period_id=period_id).filter(
+            StoredFile.usage_recorded_at.is_not(None)
+        ).count()
+        assert charged == 4
+        assert session.query(DataPack).filter_by(period_id=period_id).count() == 0
+        assert session.query(Job).filter_by(id=job["id"]).one().status == "failed"
+    assert license_module.get_license_status()["files_used"] == 4
+    assert preflight.load_report(period_id) is None
+    assert not [p for p in get_library_path().rglob("*.xlsx") if p.is_file()]
+    assert api.get_export_notice()["pending"] is False
+    journal_root = get_library_path() / dump._ROLLBACK_JOURNAL_ROOT
+    assert not journal_root.exists() or not any(journal_root.iterdir())
+
+    # Switching back in-library allows a retry pack without re-charging.
+    in_library = get_library_path() / "packs"
+    assert api.set_output_folder(str(in_library))["ok"] is True
+    assert api.get_export_warning_status()["required"] is False
+    retried = api.reparse_period(period_id)
+    assert retried.get("ok") is True, retried
+    retry_job = _wait_terminal(retried["job_id"], timeout=60)
+    assert retry_job["status"] in {"done", "done_with_warnings"}, retry_job
+    pack = pipeline.get_period_pack(period_id)
+    assert pack and pack["exists"] and pack["outputs"]
+    assert all(Path(item["path"]).is_file() for item in pack["outputs"])
+    assert all(get_library_path() in Path(item["path"]).parents for item in pack["outputs"])
+    assert license_module.get_license_status()["files_used"] == 4
+    assert [p for p in external.rglob("*") if p.is_file()] == []
+
+    # An external folder still requires the notice; once acknowledged the same
+    # retry succeeds there and nothing is charged twice.
+    assert api.set_output_folder(str(external))["ok"] is True
+    refused = api.reparse_period(period_id)
+    assert refused.get("ok") is False and refused.get("export_warning_required") is True
+    assert [p for p in external.rglob("*") if p.is_file()] == []
+    assert api.acknowledge_export_warning()["ok"] is True
+    retried = api.reparse_period(period_id)
+    assert retried.get("ok") is True, retried
+    retry_job = _wait_terminal(retried["job_id"], timeout=60)
+    assert retry_job["status"] in {"done", "done_with_warnings"}, retry_job
+    written = sorted(p.name for p in external.rglob("*") if p.is_file())
+    assert "pack_summary.json" in written
+    assert any(name.endswith(".xlsx") for name in written)
+    assert license_module.get_license_status()["files_used"] == 4
+
+
 def test_in_library_resume_still_works_without_export_acknowledgement(isolated, monkeypatch):
     license_module.activate_key("PRO-TEST", network_available=False)
     init = _new_period("In Library Client")

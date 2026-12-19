@@ -671,6 +671,34 @@ def _mark_interrupted(session, job: Job) -> None:
 
 _JOB_ADMISSION = RLock()
 _RUNNING_JOBS: set[int] = set()
+# Whether an external, unacknowledged output folder was already chosen when
+# each active job was admitted. The bridge refuses that folder before starting
+# a job, but a trusted direct-engine caller may still write there (the notice
+# never blocks an engine pack). A folder switched to external/unacknowledged
+# *after* admission must not be used silently by the already-running job.
+_JOB_CONSENT_AT_ADMISSION: dict[int, bool] = {}
+
+
+def _record_job_consent_at_admission(job_id: int) -> None:
+    try:
+        from apps.engine.settings import pack_export_warning_required
+
+        required = bool(pack_export_warning_required())
+    except Exception:  # noqa: BLE001 - admission must not fail on a settings read
+        required = False
+    with _JOB_ADMISSION:
+        _JOB_CONSENT_AT_ADMISSION[int(job_id)] = required
+        while len(_JOB_CONSENT_AT_ADMISSION) > 2000:
+            oldest = next(iter(_JOB_CONSENT_AT_ADMISSION))
+            _JOB_CONSENT_AT_ADMISSION.pop(oldest, None)
+
+
+def _job_consent_required_at_admission(job_id) -> bool | None:
+    key = _parse_id(job_id)
+    if key is None:
+        return None
+    with _JOB_ADMISSION:
+        return _JOB_CONSENT_AT_ADMISSION.get(key)
 
 
 @contextmanager
@@ -688,6 +716,7 @@ def _claim_job(job_id: int):
     finally:
         with _JOB_ADMISSION:
             _RUNNING_JOBS.discard(job_id)
+            _JOB_CONSENT_AT_ADMISSION.pop(job_id, None)
 
 
 def reconcile_interrupted_work(grace_minutes: int = 0) -> int:
@@ -813,6 +842,7 @@ def _start_job_locked(period_id: int) -> dict:
         session.add(job)
         session.commit()
         session.refresh(job)
+        _record_job_consent_at_admission(job.id)
         return {"id": job.id, "period_id": job.period_id, "status": job.status}
     finally:
         session.close()
@@ -1227,6 +1257,15 @@ _PENDING_USAGE_LOCK = threading.RLock()
 
 def _is_quota_refusal(exc: BaseException) -> bool:
     return isinstance(exc, ValueError) and str(exc).strip() == _QUOTA_MESSAGE.strip()
+
+
+def _is_export_consent_refusal(exc: BaseException) -> bool:
+    try:
+        from apps.engine.settings import ExportConsentRequired
+
+        return isinstance(exc, ExportConsentRequired)
+    except Exception:  # noqa: BLE001 - fall through to ordinary failure handling
+        return False
 
 
 def _job_usage_receipt_id(job_id: int) -> str:
@@ -1655,7 +1694,12 @@ def _resume_job_claimed(job_id: int) -> dict:
                 else:
                     _log.warning("Usage for this resumed import could not be recorded yet.")
         try:
-            _restore_pack_rollback(session, period.id, job_id)
+            if _is_export_consent_refusal(exc):
+                # Nothing was written to the pack folder; keep any earlier
+                # pack untouched and drop the now-unneeded rollback backup.
+                _delete_rollback_journal(job_id)
+            else:
+                _restore_pack_rollback(session, period.id, job_id)
         except Exception:  # noqa: BLE001 - startup recovery can retry the journal
             pass
         _mark_unfinished_files_failed(session, job_id)
@@ -2710,7 +2754,7 @@ def _ingest_paths_claimed(job_id: int, paths: list[str], zip_selections: dict | 
             if already_present and not to_copy:
                 from apps.engine.pipeline import duplicate_intake_has_current_pack
 
-                reuse = duplicate_intake_has_current_pack(period_id)
+                reuse = duplicate_intake_has_current_pack(period_id, job_id=job_id)
             check_cancel()
             if reuse:
                 pack_result = None
@@ -2794,7 +2838,14 @@ def _ingest_paths_claimed(job_id: int, paths: list[str], zip_selections: dict | 
                 _log.warning("Usage for this import could not be recorded yet.")
         if period_id is not None:
             try:
-                _restore_pack_rollback(session, period_id, job_id)
+                if _is_export_consent_refusal(exc):
+                    # The parser refused before writing any pack output, so
+                    # the prior pack is already intact; only the backup journal
+                    # needs dropping (including an external backup that must
+                    # not be restored without consent).
+                    _delete_rollback_journal(job_id)
+                else:
+                    _restore_pack_rollback(session, period_id, job_id)
             except Exception:  # noqa: BLE001 - recovery can retry the journal
                 pass
         _mark_unfinished_files_failed(session, job_id)

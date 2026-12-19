@@ -43,7 +43,12 @@ from apps.engine.preflight import (
     run_preflight,
     save_report,
 )
-from apps.engine.settings import isolated_period_output_dir
+from apps.engine.settings import (
+    EXPORT_CONSENT_PACK_MESSAGE,
+    ExportConsentRequired,
+    isolated_period_output_dir,
+    pack_export_warning_required,
+)
 from apps.engine.row_approvals import (
     apply_decisions, approval_version, bank_export_view, decisions_for, exportable_bank_row,
     is_inferred, row_key,
@@ -395,6 +400,23 @@ def pack_cover_identity(client, period) -> dict:
 
 def parse_period_banks(period_id: int, job_id: int | None = None) -> dict | None:
     return parse_period(period_id, job_id)
+
+
+def _export_consent_blocks_job(job_id: int | None) -> bool:
+    """True when this parse would newly write to an unconsented external root.
+
+    Direct engine callers that already chose an external, unacknowledged folder
+    before admitting the job keep the existing engine contract (the notice is
+    recorded after the write); a folder that became external/unacknowledged
+    after admission is refused before any pack output is written.
+    """
+    if not pack_export_warning_required():
+        return False
+    if job_id is None:
+        return False
+    from apps.engine import dump as dump_module
+
+    return dump_module._job_consent_required_at_admission(job_id) is not True
 
 
 # Process-local write coordination. Bounded striped locks avoid a permanent
@@ -834,12 +856,24 @@ def _parse_period_locked(period_id: int, job_id: int | None = None) -> dict | No
             sales_rows, direction="sales", client_gstin=client_gstin
         )
         gstr_2b = flag_register_rows(gstr_2b, direction="purchase", client_gstin=client_gstin)
+        def guard_export_consent() -> None:
+            # The bridge checks consent at admission, but an import already
+            # running resolves its output folder later. Re-check the current
+            # root immediately before any pack file, preflight workbook or
+            # folder swap is written.
+            if _export_consent_blocks_job(job_id):
+                raise ExportConsentRequired(EXPORT_CONSENT_PACK_MESSAGE)
+
         dest_dir: Path | None = None
         destination_error: str | None = None
+        guard_export_consent()
         try:
             dest_dir = isolated_period_output_dir(period)
             _recover_period_output(session, period_id, dest_dir)
             dest_dir = isolated_period_output_dir(period, create=True)
+            guard_export_consent()
+        except ExportConsentRequired:
+            raise
         except (OSError, ValueError) as exc:
             destination_error = str(exc)
 
@@ -874,6 +908,8 @@ def _parse_period_locked(period_id: int, job_id: int | None = None) -> dict | No
                 "SAP reports": sap_source_refs,
             },
         )
+        if not report.blocking:
+            guard_export_consent()
         save_report(period_id, report)
         if report.blocking:
             session.commit()
@@ -902,6 +938,7 @@ def _parse_period_locked(period_id: int, job_id: int | None = None) -> dict | No
         committing = False
         export_context = ExitStack()
         try:
+            guard_export_consent()
             generation = _generation(generated)
             dest_dir = safety.begin_pack_publish(live_dir, generation)
             export_scope = export_context.enter_context(workbook_export_scope(dest_dir))
@@ -1324,6 +1361,9 @@ def _parse_period_locked(period_id: int, job_id: int | None = None) -> dict | No
             return _attach_preflight(
                 pack_dict(pack, live_dir / "pack_summary.json", summary), summary, report
             )
+        except ExportConsentRequired:
+            session.rollback()
+            raise
         except Exception as exc:
             session.rollback()
             try:
@@ -1992,7 +2032,7 @@ def _duplicate_reuse_signature(session, period, client, files, has_recon, *, cov
     return hashlib.sha256(json.dumps(inputs, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 
 
-def duplicate_intake_has_current_pack(period_id: int) -> bool:
+def duplicate_intake_has_current_pack(period_id: int, job_id: int | None = None) -> bool:
     """Skip rebuild only when the existing publication proves it is current."""
     lock = _pack_lock(period_id)
     if not lock.acquire(blocking=False):
@@ -2001,6 +2041,8 @@ def duplicate_intake_has_current_pack(period_id: int) -> bool:
         with get_session() as session:
             period = session.get(Period, period_id)
             if period is None:
+                return False
+            if _export_consent_blocks_job(job_id):
                 return False
             target = isolated_period_output_dir(period)
             pack = _recover_period_output(session, period_id, target)
