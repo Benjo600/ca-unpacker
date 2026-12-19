@@ -380,6 +380,21 @@
           </button>
         </div>
       </div>
+      <!-- The onboarding guide lives in the workspace flow, above the panes,
+           never as a floating card over the form it is asking the person to
+           fill in. Hidden on setup and after it is dismissed or finished. -->
+      <aside id="guide" class="guide hidden" aria-live="polite">
+        <div class="guide-copy">
+          <p class="eyebrow">How to use</p>
+          <p class="guide-kicker" id="guide-kicker">Step 1 of 5</p>
+          <h2 id="guide-title">Add a client</h2>
+          <p class="lede" id="guide-copy">Type the legal name, then click Add client. GSTIN is optional.</p>
+        </div>
+        <ol class="howto" id="guide-list"></ol>
+        <div class="drop-actions">
+          <button type="button" class="ghost" id="guide-skip">Skip for now</button>
+        </div>
+      </aside>
       <div class="desk-panes">
     <main class="sheet" id="pane-clients">
       <header class="sheet-head">
@@ -893,17 +908,6 @@
       </div>
     </div>
   </div>
-
-  <aside id="guide" class="guide hidden" aria-live="polite">
-    <p class="eyebrow">How to use</p>
-    <p class="guide-kicker" id="guide-kicker">Step 1 of 5</p>
-    <h2 id="guide-title">Add a client</h2>
-    <p class="lede" id="guide-copy">Type the legal name, then click Add client. GSTIN is optional.</p>
-    <ol class="howto" id="guide-list"></ol>
-    <div class="drop-actions">
-      <button type="button" class="ghost" id="guide-skip">Skip for now</button>
-    </div>
-  </aside>
 
   <dialog id="glossary-dialog" class="modal-card" aria-labelledby="glossary-title">
     <div class="glossary-head">

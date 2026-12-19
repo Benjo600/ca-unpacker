@@ -206,7 +206,7 @@
 .rc-input { min-width: 140px; }
 .rc-field .rc-input { width: 100%; }
 .rc-input-small { width: 105px; min-width: 105px; }
-.rc-search { min-width: 270px; flex: 1 1 270px; }
+.rc-search { min-width: 220px; flex: 1 1 220px; }
 .rc-textarea {
   width: 100%;
   resize: vertical;
@@ -351,9 +351,22 @@
 
 .rc-table-wrap {
   min-width: 0;
+  max-width: 100%;
   overflow-x: auto;
   border: 1px solid var(--line);
   background: var(--surface-field);
+  /* A visible scrollbar when a narrow window really needs one, instead of a
+     near-invisible hairline the card edge hides. */
+  scrollbar-color: var(--mute) var(--surface-head);
+  scrollbar-width: thin;
+}
+.rc-table-wrap:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.rc-table-wrap::-webkit-scrollbar { width: 11px; height: 11px; }
+.rc-table-wrap::-webkit-scrollbar-track { background: var(--surface-head); }
+.rc-table-wrap::-webkit-scrollbar-thumb {
+  border: 2px solid var(--surface-head);
+  border-radius: 999px;
+  background: var(--mute);
 }
 .rc-table-tall { max-height: 620px; overflow: auto; }
 
@@ -364,16 +377,16 @@
   background: var(--surface-field);
   font-size: 12px;
 }
-.rc-panel-runs .rc-table { min-width: 780px; }
+.rc-panel-runs .rc-table { min-width: 700px; }
 .rc-panel-exceptions .rc-table { min-width: 460px; }
 
 /* Pinned column widths. The working tables carry 9-12 columns of financial
    data, so they use `table-layout: fixed`: the percentages below are the
-   contract. Without it the browser squeezes whichever column it likes down to
-   one character ("GST / R-2B / vs / Purc / hase") and lets the last column —
-   the action link — hang past the scroll container. Each table keeps a floor
-   so its figures stay readable; below that floor the table scrolls inside
-   `.rc-table-wrap`, never across the page. */
+   contract. The floors are sized for a 150%-scaled 1920px screen where the
+   desktop window (1662 physical px) leaves roughly 820 CSS px for the sheet:
+   every important column is visible without sideways scrolling at that size,
+   and below the floor the table scrolls inside `.rc-table-wrap`, never across
+   the page or under the card edge. */
 .rc-workbench-table,
 .rc-exception-table,
 .rc-run-history-table,
@@ -382,66 +395,79 @@
   table-layout: fixed;
 }
 
-.rc-workbench-table { min-width: 960px; }
-.rc-workbench-table th:nth-child(1) { width: 9%; }    /* Status */
-.rc-workbench-table th:nth-child(2) { width: 9%; }    /* Confidence */
-.rc-workbench-table th:nth-child(3) { width: 10.25%; } /* Source A */
-.rc-workbench-table th:nth-child(4) { width: 10.25%; } /* Source B */
-.rc-workbench-table th:nth-child(5) { width: 9.5%; }  /* Party / counterparty */
-.rc-workbench-table th:nth-child(6) { width: 9.5%; }  /* Amount A */
-.rc-workbench-table th:nth-child(7) { width: 9.5%; }  /* Amount B */
-.rc-workbench-table th:nth-child(8) { width: 9.5%; }  /* Difference */
-.rc-workbench-table th:nth-child(9) { width: 8.5%; }  /* Exception */
-.rc-workbench-table th:nth-child(10) { width: 7.5%; } /* Source evidence */
-.rc-workbench-table th:nth-child(11) { width: 7.5%; } /* Investigate */
+/* Workbench: ten visible columns at normal widths. The separate "Source
+   evidence" file-name column is folded away below 1501px (its file names stay
+   in the source cells' tooltips and in the Investigate drawer), which buys
+   Status, Exception and Investigate enough room to stay whole. */
+.rc-workbench-table { min-width: 760px; }
+.rc-workbench-table th:nth-child(1) { width: 10%; }   /* Status */
+.rc-workbench-table th:nth-child(2) { width: 7.5%; }  /* Confidence */
+.rc-workbench-table th:nth-child(3) { width: 13.5%; } /* Source A */
+.rc-workbench-table th:nth-child(4) { width: 13.5%; } /* Source B */
+.rc-workbench-table th:nth-child(5) { width: 8.5%; }  /* Party / counterparty */
+.rc-workbench-table th:nth-child(6) { width: 9%; }    /* Amount A */
+.rc-workbench-table th:nth-child(7) { width: 9%; }    /* Amount B */
+.rc-workbench-table th:nth-child(8) { width: 9%; }    /* Difference */
+.rc-workbench-table th:nth-child(9) { width: 11%; }   /* Exception */
+.rc-workbench-table th:nth-child(10),
+.rc-workbench-table td:nth-child(10) { display: none; } /* Source evidence */
+.rc-workbench-table th:nth-child(11) { width: 9%; }   /* Investigate */
 
-/* The exception queue is nine columns wide. The floor is the width at which a
-   1366px laptop (at 125% scaling) still shows every column without scrolling
-   inside the panel; below it the table scrolls in `.rc-table-wrap`, never
-   across the page. The percentages are measured, not guessed: Amount holds a
-   ₹1,23,456.78 figure, Client holds "Nov 2026 · FY 2026-27" on one line,
-   Severity holds the MEDIUM pill, and Investigate holds its link unbroken. */
-.rc-exception-table { min-width: 770px; }
-.rc-exception-table th:nth-child(1) { width: 5%; }    /* ID */
-.rc-exception-table th:nth-child(2) { width: 9.5%; }  /* Category */
-.rc-exception-table th:nth-child(3) { width: 13.4%; } /* Exception */
-.rc-exception-table th:nth-child(4) { width: 16.4%; } /* Client / period / type */
-.rc-exception-table th:nth-child(5) { width: 14.5%; } /* Amount */
-.rc-exception-table th:nth-child(6) { width: 13.7%; } /* Status */
-.rc-exception-table th:nth-child(7) { width: 9%; }    /* Severity */
-.rc-exception-table th:nth-child(8) { width: 9.5%; }  /* Assigned */
-.rc-exception-table th:nth-child(9) { width: 9%; }    /* Investigate */
+@media (min-width: 1501px) {
+  .rc-workbench-table { min-width: 1060px; }
+  .rc-workbench-table th:nth-child(10),
+  .rc-workbench-table td:nth-child(10) { display: table-cell; }
+  .rc-workbench-table th:nth-child(1) { width: 7.5%; }
+  .rc-workbench-table th:nth-child(2) { width: 7%; }
+  .rc-workbench-table th:nth-child(3) { width: 12.5%; }
+  .rc-workbench-table th:nth-child(4) { width: 12.5%; }
+  .rc-workbench-table th:nth-child(5) { width: 9%; }
+  .rc-workbench-table th:nth-child(6) { width: 9%; }
+  .rc-workbench-table th:nth-child(7) { width: 9%; }
+  .rc-workbench-table th:nth-child(8) { width: 8.5%; }
+  .rc-workbench-table th:nth-child(9) { width: 9%; }
+  .rc-workbench-table th:nth-child(10) { width: 8%; }
+  .rc-workbench-table th:nth-child(11) { width: 8%; }
+}
 
-.rc-run-history-table { min-width: 960px; }
-/* Twelve columns need a tighter header than the other tables: at 9.5px with the
-   full tracking "MATCHED" alone is wider than its column. */
-.rc-table.rc-run-history-table th { font-size: 9px; letter-spacing: 0.05em; }
-/* Twelve columns also need tighter gutters: 2px off each side of each cell
-   returns 48px to the figures without moving a single hairline. */
+/* The exception queue is nine columns wide. 740px keeps the Category pill
+   ("Unmatched transaction") and Assigned ("Unassigned") on whole words at the
+   same 820px sheet width instead of snapping them mid-word. */
+.rc-exception-table { min-width: 740px; }
+.rc-exception-table th:nth-child(1) { width: 4%; }     /* ID */
+.rc-exception-table th:nth-child(2) { width: 11.5%; }  /* Category */
+.rc-exception-table th:nth-child(3) { width: 19.5%; }  /* Exception */
+.rc-exception-table th:nth-child(4) { width: 16%; }    /* Client / period / type */
+.rc-exception-table th:nth-child(5) { width: 10%; }    /* Amount */
+.rc-exception-table th:nth-child(6) { width: 12%; }    /* Status */
+.rc-exception-table th:nth-child(7) { width: 8%; }     /* Severity */
+.rc-exception-table th:nth-child(8) { width: 9.5%; }   /* Assigned */
+.rc-exception-table th:nth-child(9) { width: 9.5%; }   /* Investigate */
+
+/* Run history: twelve columns. The compact type scale, tight gutters and
+   measured percentages keep every header whole (RULES, MATCHED, UNMATCHED,
+   EXCEPTIONS), the Run id unbroken, Created on two lines and the three row
+   actions visible without horizontal scrolling at the same 820px sheet. */
+.rc-run-history-table { min-width: 760px; }
+.rc-table.rc-run-history-table th { font-size: 8px; letter-spacing: 0.02em; }
 .rc-table.rc-run-history-table th,
-.rc-table.rc-run-history-table td { padding-left: 6px; padding-right: 6px; }
-/* Status and Created used to take 11% and 9%, which forced the status pill
-   onto three lines and the timestamp onto three more — a 79px row of
-   whitespace. They now own the width their content actually needs (the pill
-   breaks only between words, the stamp is date over time). Type must stay
-   wide enough for "Purchase Invoices" on two lines: at 6.7% it wrapped to
-   four and made the row tall again. The single-word headers (RULES, MATCHED,
-   UNMATCHED, EXCEPTIONS) set the floor: with `table-layout: fixed` a header
-   narrower than its own word is painted over by the next cell, which is what
-   turned "RULES" into "RULE:" and "EXCEPTIONS" into "EXCEPTION". 960px keeps
-   every one of them whole and still fits a 1366px laptop. */
-.rc-run-history-table th:nth-child(1) { width: 3%; }    /* compare */
-.rc-run-history-table th:nth-child(2) { width: 7%; }    /* Run */
-.rc-run-history-table th:nth-child(3) { width: 13%; }   /* Client / period */
-.rc-run-history-table th:nth-child(4) { width: 9%; }    /* Type */
-.rc-run-history-table th:nth-child(5) { width: 13%; }   /* Status */
+.rc-table.rc-run-history-table td { padding-left: 3px; padding-right: 3px; }
+.rc-run-history-table td { font-size: 11px; }
+.rc-run-history-table td.rc-num { font-size: 10px; }
+.rc-run-history-table td .rc-mono { font-size: 10.5px; }
+.rc-run-history-table .rc-link-btn { margin-left: 6px; font-size: 10.5px; }
+.rc-run-history-table th:nth-child(1) { width: 3.5%; }  /* compare */
+.rc-run-history-table th:nth-child(2) { width: 7.5%; }  /* Run */
+.rc-run-history-table th:nth-child(3) { width: 12.5%; } /* Client / period */
+.rc-run-history-table th:nth-child(4) { width: 9.5%; }  /* Type */
+.rc-run-history-table th:nth-child(5) { width: 11%; }   /* Status */
 .rc-run-history-table th:nth-child(6) { width: 4.5%; }  /* Rules */
 .rc-run-history-table th:nth-child(7) { width: 6%; }    /* Records */
-.rc-run-history-table th:nth-child(8) { width: 6%; }    /* Matched */
-.rc-run-history-table th:nth-child(9) { width: 7.5%; }  /* Unmatched */
-.rc-run-history-table th:nth-child(10) { width: 8%; }   /* Exceptions */
-.rc-run-history-table th:nth-child(11) { width: 9%; }   /* Created */
-.rc-run-history-table th:nth-child(12) { width: 14%; }  /* Open / Audit / Export */
+.rc-run-history-table th:nth-child(8) { width: 6.5%; }  /* Matched */
+.rc-run-history-table th:nth-child(9) { width: 7%; }    /* Unmatched */
+.rc-run-history-table th:nth-child(10) { width: 7.5%; } /* Exceptions */
+.rc-run-history-table th:nth-child(11) { width: 9.5%; } /* Created */
+.rc-run-history-table th:nth-child(12) { width: 15%; }  /* Open / Audit / Export */
 
 .rc-panel-runs .rc-table th:nth-child(1) { width: 10%; }  /* Run */
 .rc-panel-runs .rc-table th:nth-child(2) { width: 22%; }  /* Client / period / type */
@@ -517,6 +543,16 @@
 /* A status pill may be two words ("Reversal candidates"). Inside a pinned
    column it wraps onto a second line rather than spilling into the next cell. */
 .rc-table td .rc-pill { white-space: normal; }
+/* The three dense registers use the tighter pill so two-word badges wrap
+   between words instead of running into the next column. */
+.rc-workbench-table .rc-pill,
+.rc-exception-table .rc-pill,
+.rc-run-history-table .rc-pill {
+  max-width: 100%;
+  padding: 2px 5px;
+  font-size: 8.5px;
+  letter-spacing: 0.02em;
+}
 .rc-table-compact th,
 .rc-table-compact td { padding: 5px 7px; }
 
@@ -861,10 +897,23 @@
   background: var(--surface-card);
 }
 
-.rc-workbench-panel { padding: 0; border: 0; background: transparent; }
+.rc-workbench-panel { min-width: 0; padding: 0; border: 0; background: transparent; }
 .rc-workbench-panel .rc-table-wrap { max-height: 610px; }
 .rc-workbench-table th { position: sticky; top: 0; }
-.rc-workbench-table td { font-size: 11.5px; }
+/* Tighter cell gutters, header tracking and type in the workbench are what let
+   the ten visible columns fit the normal desktop window. Figures keep their
+   full value: an unusually large amount wraps instead of sliding into the next
+   column. */
+.rc-workbench-table th { padding: 6px 4px; font-size: 8px; letter-spacing: 0.02em; }
+.rc-workbench-table td { padding: 6px 4px; font-size: 11px; }
+.rc-workbench-table td.rc-num { white-space: normal; overflow-wrap: anywhere; font-size: 10px; letter-spacing: -0.01em; }
+.rc-workbench-table td .rc-mono { font-size: 10.5px; }
+.rc-workbench-table td .rc-subtle { font-size: 10.5px; line-height: 1.35; }
+.rc-workbench-table .rc-link-btn { font-size: 10px; }
+.rc-exception-table th { padding: 6px 6px; font-size: 8px; letter-spacing: 0.02em; }
+.rc-exception-table td { padding: 6px 6px; font-size: 11.5px; }
+.rc-exception-table td.rc-num { white-space: normal; overflow-wrap: anywhere; font-size: 11px; }
+.rc-exception-table .rc-link-btn { font-size: 10.5px; }
 
 .rc-confidence {
   display: flex;
@@ -876,6 +925,7 @@
 .rc-confidence-bar {
   flex: 1 1 auto;
   width: 54px;
+  min-width: 18px;
   height: 4px;
   background: var(--surface-head);
   overflow: hidden;
@@ -1330,6 +1380,12 @@ body.rc-modal-open .rc-toast {
 }
 
 /* Responsive */
+
+@media (max-width: 1280px) {
+  /* Give the dense registers a little more horizontal room on the normal
+     desktop window, where 150% display scaling leaves about 820 CSS px. */
+  .recon-sheet { padding: 20px 18px 38px; }
+}
 
 @media (max-width: 1500px) {
   .rc-metrics { grid-template-columns: repeat(4, minmax(0, 1fr)); }
