@@ -1654,7 +1654,7 @@ function renderFiles(files) {
 function setOutputLabel(path) {
   const label = document.getElementById("output-label");
   const field = document.getElementById("output-path");
-  if (field && path) field.value = path;
+  if (field) field.value = path || "";
   if (label) label.textContent = path ? path : "No output folder";
 }
 
