@@ -1,0 +1,238 @@
+"""Regressions for accuracy stress findings (2026-12-19): F1, F2, F4."""
+
+from __future__ import annotations
+
+import os
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+from openpyxl import load_workbook
+
+ROOT = Path(__file__).resolve().parents[3]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+FIXTURES = Path(__file__).resolve().parent / "fixtures" / "stress2_accuracy"
+BIG = FIXTURES / "Tax_Invoice_Big_30_lines.pdf"
+HIGH = FIXTURES / "Tax_Invoice_HighValue_lakh.pdf"
+TALLY_BUSY = FIXTURES / "Tally_Daybook_busy.xml"
+TALLY_XML = FIXTURES / "Tally_Daybook.xml"
+ZOHO_40 = FIXTURES / "Zoho_Books_40rows.csv"
+ZOHO_1 = FIXTURES / "Zoho_Books_Invoices.csv"
+
+LAWYER_PROFILE = {
+    "profession_key": "lawyer",
+    "entity_type": "proprietorship",
+    "gst_registered": True,
+}
+
+
+def _sheet_rows(path: str | Path, sheet_name: str) -> list[dict]:
+    book = load_workbook(path)
+    sheet = book[sheet_name]
+    headers = [cell.value for cell in sheet[1]]
+    rows = [
+        dict(zip(headers, values))
+        for values in sheet.iter_rows(min_row=2, values_only=True)
+    ]
+    book.close()
+    return rows
+
+
+class AccuracyStressRegressionTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory(prefix="caunpacker_accuracy_stress_")
+        self._old_local = os.environ.get("LOCALAPPDATA")
+        os.environ["LOCALAPPDATA"] = self._tmp.name
+        from apps.engine.db import reset_engine
+
+        reset_engine()
+
+    def tearDown(self) -> None:
+        from apps.engine.db import reset_engine
+
+        reset_engine()
+        if self._old_local is None:
+            os.environ.pop("LOCALAPPDATA", None)
+        else:
+            os.environ["LOCALAPPDATA"] = self._old_local
+        self._tmp.cleanup()
+
+    def _import(
+        self,
+        paths: list[Path],
+        *,
+        profile: dict | None = None,
+        period_name: str = "Jul 2026",
+        client_gstin: str = "29AABCR9603R1ZM",
+    ) -> dict:
+        from apps.engine.clients import create_client
+        from apps.engine.dump import ingest_paths, start_job
+        from apps.engine.firm import save_firm
+        from apps.engine.periods import create_period
+        from apps.engine.pipeline import get_period_pack
+
+        save_firm("Accuracy test firm")
+        kwargs = {"gstin": client_gstin}
+        if profile is not None:
+            kwargs["profile"] = profile
+        client = create_client("Accuracy Client", **kwargs)
+        period = create_period(client["id"], period_name)
+        job = start_job(period["id"])
+        result = ingest_paths(job["id"], [str(path) for path in paths])
+        self.assertEqual(result.get("status"), "done", result)
+        pack = get_period_pack(period["id"])
+        self.assertIsNotNone(pack)
+        return pack
+
+    def test_f1_big_invoice_line_items_reconcile_and_do_not_inflate_treatment(self) -> None:
+        pack = self._import([BIG, HIGH, TALLY_BUSY], profile=LAWYER_PROFILE)
+        self.assertFalse(pack.get("blocked"), pack.get("error"))
+        outputs = {item["key"]: item for item in pack["outputs"]}
+        self.assertIn("purchase", outputs)
+
+        invoices = {
+            row["Invoice no"]: row for row in _sheet_rows(outputs["purchase"]["path"], "Invoices")
+        }
+        big_invoice = invoices["BIG/26-27/0030"]
+        self.assertEqual(big_invoice["Supplier"], "Mehta Exports Pvt Ltd")
+        self.assertAlmostEqual(big_invoice["Invoice value"], 110585.0, places=2)
+        self.assertAlmostEqual(big_invoice["Taxable"], 93716.10, places=2)
+
+        line_rows = _sheet_rows(outputs["purchase"]["path"], "Line items")
+        big_items = [row for row in line_rows if row["Invoice no"] == "BIG/26-27/0030"]
+        self.assertEqual(len(big_items), 30)
+
+        first = big_items[0]
+        self.assertEqual(first["Description"], "Design sprint block 1")
+        self.assertEqual(first["HSN"], "998314")
+        self.assertEqual(first["Qty"], 1.0)
+        self.assertAlmostEqual(first["Rate"], 1137.37, places=2)
+        self.assertAlmostEqual(first["Taxable"], 1137.37, places=2)
+        self.assertAlmostEqual(first["Tax"], 204.73, places=2)
+        self.assertAlmostEqual(first["Amount"], 1342.10, places=2)
+
+        last = big_items[-1]
+        self.assertEqual(last["Description"], "Design sprint block 30")
+        self.assertEqual(last["HSN"], "998314")
+        self.assertEqual(last["Qty"], 1.0)
+        self.assertAlmostEqual(last["Rate"], 5110.37, places=2)
+        self.assertAlmostEqual(last["Taxable"], 5110.37, places=2)
+        self.assertAlmostEqual(last["Amount"], 6030.24, places=2)
+
+        self.assertEqual([row["Qty"] for row in big_items], [1.0] * 30)
+        self.assertEqual({row["HSN"] for row in big_items}, {"998314"})
+        for row in big_items:
+            self.assertNotIn("item_layout_uncertain", str(row["Flags"] or ""))
+        self.assertAlmostEqual(
+            sum(row["Taxable"] for row in big_items), 93716.10, places=2
+        )
+        self.assertAlmostEqual(
+            sum(row["Amount"] for row in big_items), 110585.10, places=2
+        )
+
+        treatment = pack["treatment"]
+        self.assertEqual(treatment["unmapped"]["count"], 31)
+        self.assertAlmostEqual(treatment["unmapped"]["amount"], 3060585.10, places=2)
+        for head in treatment["expense_heads"]:
+            self.assertLess(head["amount"], 3000000.0, head)
+
+    def test_f2_high_value_invoice_has_no_supplier_name_from_item_line(self) -> None:
+        pack = self._import([BIG, HIGH, TALLY_BUSY], profile=LAWYER_PROFILE)
+        outputs = {item["key"]: item for item in pack["outputs"]}
+        invoices = {
+            row["Invoice no"]: row for row in _sheet_rows(outputs["purchase"]["path"], "Invoices")
+        }
+        high = invoices["HIGH/26-27/0001"]
+        self.assertIsNone(high["Supplier"])
+        self.assertEqual(high["Supplier GSTIN"], "27AAPFU0939F1ZV")
+        self.assertIn("supplier_missing", str(high["Flags"] or ""))
+        self.assertNotIn("Enterprise", str(high))
+        self.assertNotIn("retainer", str(high))
+        self.assertAlmostEqual(high["Invoice value"], 2950000.0, places=2)
+
+        # The item itself is still read correctly; it just must never become
+        # the supplier name.
+        lines = _sheet_rows(outputs["purchase"]["path"], "Line items")
+        item = next(row for row in lines if row["Invoice no"] == "HIGH/26-27/0001")
+        self.assertEqual(item["Description"], "Enterprise retainer")
+        self.assertEqual(item["HSN"], "998314")
+        self.assertEqual(item["Qty"], 1.0)
+        self.assertAlmostEqual(item["Taxable"], 2500000.0, places=2)
+        self.assertAlmostEqual(item["Amount"], 2950000.0, places=2)
+
+        checks = (pack.get("file_review") or {}).get("checks") or []
+        identity = next(check for check in checks if check.get("area") == "Supplier identity")
+        detail = identity["detail"].lower()
+        self.assertIn("27aapfu0939f1zv", detail)
+        self.assertIn("acme traders", detail)
+        self.assertIn("mehta exports pvt ltd", detail)
+        self.assertNotIn("enterprise", detail)
+        self.assertNotIn("retainer", detail)
+        self.assertEqual(identity["observed"]["name_count"], 2)
+
+    def test_f4_zoho_book_rows_carry_source_identity_and_amounts(self) -> None:
+        pack = self._import([ZOHO_40, ZOHO_1, TALLY_XML], period_name="Aug 2026")
+        self.assertFalse(pack.get("blocked"), pack.get("error"))
+        outputs = {item["key"]: item for item in pack["outputs"]}
+        self.assertIn("books", outputs)
+        self.assertIn("sales", outputs)
+
+        books = _sheet_rows(outputs["books"]["path"], "Books")
+        self.assertEqual(len(books), 42)
+        zoho_rows = [row for row in books if "zoho" in str(row["Source"] or "").lower()]
+        self.assertEqual(len(zoho_rows), 41)
+        for row in zoho_rows:
+            self.assertEqual(row["Type"], "Sales")
+            self.assertEqual(row["Number"], row["Invoice no"])
+            self.assertTrue(row["Number"])
+            self.assertIsNotNone(row["Date"])
+            self.assertTrue(row["Party"])
+            self.assertEqual(row["GSTIN"], "27AAPFU0939F1ZV")
+            self.assertAlmostEqual(row["Amount"], row["Invoice value"], places=2)
+            self.assertGreater(row["Amount"], 0)
+
+        by_source_number = {(row["Source"], row["Number"]): row for row in zoho_rows}
+        self.assertIn(("Zoho_Books_40rows.csv", "INV-204"), by_source_number)
+        self.assertIn(("Zoho_Books_Invoices.csv", "INV-204"), by_source_number)
+        self.assertEqual(by_source_number[("Zoho_Books_40rows.csv", "INV-201")]["Party"], "North Retail, Andheri")
+        self.assertEqual(by_source_number[("Zoho_Books_40rows.csv", "INV-201")]["Amount"], 607.0)
+        self.assertEqual(by_source_number[("Zoho_Books_40rows.csv", "INV-204")]["Party"], "South Spices, Warje")
+        self.assertEqual(by_source_number[("Zoho_Books_40rows.csv", "INV-204")]["Amount"], 658.0)
+        self.assertEqual(by_source_number[("Zoho_Books_Invoices.csv", "INV-204")]["Party"], "North Retail")
+        self.assertEqual(by_source_number[("Zoho_Books_Invoices.csv", "INV-204")]["Amount"], 5900.0)
+        self.assertAlmostEqual(sum(row["Amount"] for row in zoho_rows), 43440.0, places=2)
+        self.assertAlmostEqual(
+            sum(row["Invoice value"] for row in zoho_rows), 43440.0, places=2
+        )
+
+        tally_rows = [row for row in books if str(row["Source"] or "") == "Tally_Daybook.xml"]
+        self.assertEqual(len(tally_rows), 1)
+        tally = tally_rows[0]
+        self.assertEqual(tally["Type"], "Purchase")
+        self.assertEqual(tally["Number"], "PUR-88")
+        self.assertEqual(tally["Party"], "Acme Traders")
+        self.assertIsNotNone(tally["Date"])
+        self.assertAlmostEqual(tally["Amount"], 11800.0, places=2)
+        self.assertEqual(tally["Invoice no"], "PUR-88")
+        self.assertAlmostEqual(tally["Invoice value"], 11800.0, places=2)
+        self.assertAlmostEqual(sum(row["Amount"] for row in books), 55240.0, places=2)
+
+        sales = _sheet_rows(outputs["sales"]["path"], "Sales register")
+        self.assertEqual(len(sales), 41)
+        self.assertAlmostEqual(
+            sum(row["Invoice value"] for row in sales), 43440.0, places=2
+        )
+        self.assertEqual({row["Invoice no"] for row in sales}, {number for _source, number in by_source_number})
+        for row in sales:
+            self.assertTrue(row["Party"])
+            self.assertEqual(row["Party GSTIN"], "27AAPFU0939F1ZV")
+            self.assertIsNotNone(row["Date"])
+            book_row = by_source_number[(row["Source"], row["Invoice no"])]
+            self.assertAlmostEqual(row["Invoice value"], book_row["Amount"], places=2)
+
+
+if __name__ == "__main__":
+    unittest.main()
