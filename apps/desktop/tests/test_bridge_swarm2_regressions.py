@@ -109,8 +109,9 @@ def test_get_recon_rules_sanitises_legacy_poisoned_row(bridge_env):
     _strict_json(result)
     config = result["rulesets"][0]["config"]
     assert config["amount_tolerance"] == 0.5
-    assert config["x"] is None
-    assert result["rulesets"][0]["config_json"]["x"] is None
+    # Unknown/poisoned rule keys are dropped rather than passed through.
+    assert "x" not in config
+    assert "x" not in result["rulesets"][0]["config_json"]
 
 
 def test_snapshot_retention_accepts_only_real_ints_in_range(bridge_env):
