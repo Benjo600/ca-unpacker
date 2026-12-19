@@ -1061,6 +1061,9 @@ def _positional_values(tokens: list[_Token], header: _Header, text: str) -> _Val
                 if money is None:
                     continue
                 result.values[column.field] = money
+            if any(_HSN_TOKEN_RE.match(token.text) for token in body):
+                result.uncertain = True
+                result.notes.append("hsn-like value in numeric column")
             if hsn_token is not None:
                 result.hsn = hsn_token.text
             for token in tokens:
@@ -1084,6 +1087,9 @@ def _positional_values(tokens: list[_Token], header: _Header, text: str) -> _Val
                 if money is None:
                     continue
                 result.values[column.field] = money
+            if any(_HSN_TOKEN_RE.match(token.text) for token in body):
+                result.uncertain = True
+                result.notes.append("hsn-like value in numeric column")
             if hsn_token is not None:
                 result.hsn = hsn_token.text
             for token in tokens:
@@ -1122,6 +1128,9 @@ def _positional_values(tokens: list[_Token], header: _Header, text: str) -> _Val
             result.uncertain = True
             result.notes.append("unmapped amount")
             continue
+        if is_hsn:
+            result.uncertain = True
+            result.notes.append("hsn-like value in numeric column")
         if target.field in result.values and result.values[target.field] != money:
             result.uncertain = True
             result.notes.append("duplicate column value")
@@ -1291,6 +1300,10 @@ def _sequential_values(tokens: list[_Token], header: _Header, text: str) -> _Val
 
     for field_name, value in zip(numeric_fields, values):
         result.values[field_name] = value
+    used_positions = numeric_positions[len(numeric_positions) - len(values):]
+    if any(_HSN_TOKEN_RE.match(texts[index]) for index, _value in used_positions):
+        result.uncertain = True
+        result.notes.append("hsn-like value in numeric column")
 
     start_index = numeric_positions[consumed][0] if consumed < len(numeric_positions) else len(texts)
     description_tokens = [
@@ -1584,6 +1597,7 @@ _UNRELIABLE_LAYOUT_NOTES = {
     "duplicate column value",
     "unmapped amount",
     "column count mismatch",
+    "hsn-like value in numeric column",
 }
 _TRUST_ANCHOR_FIELDS = ("rate", "gross", "discount", "sgst", "cgst", "igst", "cess", "tax")
 
@@ -1663,6 +1677,7 @@ def _item_from_values(
         qty = rate = gross = discount = None
         taxable = sgst = cgst = igst = cess = generic_tax = tax = amount = None
         sgst_rate = cgst_rate = igst_rate = combined_rate = None
+        flags.append("item_values_withheld")
     notes = list(values.notes)
     return {
         "invoice_number": None,
