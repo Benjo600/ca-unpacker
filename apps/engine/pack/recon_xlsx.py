@@ -7,6 +7,7 @@ from openpyxl import Workbook
 from openpyxl.utils import get_column_letter
 
 from apps.engine.private_workbook import save_workbook
+from apps.engine.recon_exports import format_decision_stamp
 from apps.engine.pack.source_evidence_xlsx import write_evidence_sheet
 from apps.engine.pack.formatting import (
     guard_sheet_capacity,
@@ -307,15 +308,21 @@ def _write_table(sheet, rows: list[dict], identity: dict | None = None) -> None:
     style_header(sheet, len(GRID_HEADERS), 1, money_cols=MONEY_COLS)
     flagged: list[int] = []
     for row in rows:
+        raw_values = [
+            "; ".join(row.get("source_2b_all") or []) or row.get(key)
+            if key == "source_2b"
+            else row.get(key)
+            for key in GRID_KEYS
+        ]
         values = [
-            _date_cell(value) if index in DATE_COLS else value
-            for index, value in enumerate(
-                (
-                    "; ".join(row.get("source_2b_all") or []) or row.get(key)
-                    if key == "source_2b" else row.get(key)
-                    for key in GRID_KEYS
-                ), start=1
+            _date_cell(value)
+            if index in DATE_COLS
+            else (
+                format_decision_stamp(value)
+                if GRID_KEYS[index - 1] == "decision_at"
+                else value
             )
+            for index, value in enumerate(raw_values, start=1)
         ]
         append_row(sheet, values)
         if str(row.get("status") or "") in FLAG_STATUSES:

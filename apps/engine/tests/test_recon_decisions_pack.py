@@ -195,14 +195,30 @@ class ReconDecisionsPackTests(unittest.TestCase):
             ]
             for row in range(2, sheet.max_row + 1)
         }
+        from apps.engine.recon_exports import format_decision_stamp
+
         self.assertEqual(
             values["books_only"],
-            ["Accepted", "Rate difference agreed", "Supplier confirmed the rate", "Benny", "2026-11-03T10:15:00"],
+            [
+                "Accepted",
+                "Rate difference agreed",
+                "Supplier confirmed the rate",
+                "Benny",
+                format_decision_stamp("2026-11-03T10:15:00"),
+            ],
         )
         self.assertEqual(
             values["amount_mismatch"],
-            ["Rejected", "Rate difference not agreed", "Credit note expected", "Benny", "2026-11-03T10:20:00"],
+            [
+                "Rejected",
+                "Rate difference not agreed",
+                "Credit note expected",
+                "Benny",
+                format_decision_stamp("2026-11-03T10:20:00"),
+            ],
         )
+        self.assertNotIn("T", values["books_only"][4])
+        self.assertRegex(values["books_only"][4], r"^\d{2}-\d{2}-\d{4} \d{2}:\d{2}$")
         self.assertEqual(values["portal_only"], ["Not decided", "", "", "", ""])
 
     def test_cover_shows_decision_counts_block(self) -> None:

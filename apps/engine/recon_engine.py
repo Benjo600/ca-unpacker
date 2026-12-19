@@ -20,6 +20,7 @@ Design rules
 from __future__ import annotations
 
 import itertools
+import math
 import re
 from dataclasses import dataclass, field, replace
 from datetime import date
@@ -374,30 +375,133 @@ def _tax_total(row: Mapping[str, Any]) -> Decimal | None:
     return sum(parts, ZERO) if parts else None
 
 
-def _normalise_rule_number(value: Any, default: float) -> float:
+def _validate_finite_rule_values(value: Any, seen: set[int] | None = None) -> None:
+    """Reject NaN and infinities anywhere in a caller's rule payload."""
+
+    if value is None or isinstance(value, bool):
+        return
+    if isinstance(value, float):
+        if not math.isfinite(value):
+            raise ValueError("Rule settings must use finite numbers only.")
+        return
+    if isinstance(value, Decimal):
+        if not value.is_finite():
+            raise ValueError("Rule settings must use finite numbers only.")
+        return
+    if isinstance(value, Mapping):
+        if seen is None:
+            seen = set()
+        marker = id(value)
+        if marker in seen:
+            raise ValueError("Rule settings must be a plain mapping of rule values.")
+        seen.add(marker)
+        try:
+            for key, item in value.items():
+                _validate_finite_rule_values(item, seen)
+        finally:
+            seen.discard(marker)
+        return
+    if isinstance(value, (list, tuple, set, frozenset)):
+        if seen is None:
+            seen = set()
+        marker = id(value)
+        if marker in seen:
+            raise ValueError("Rule settings must not contain circular values.")
+        seen.add(marker)
+        try:
+            for item in value:
+                _validate_finite_rule_values(item, seen)
+        finally:
+            seen.discard(marker)
+
+
+def _finite_rule_copy(value: Any, seen: set[int] | None = None) -> Any:
+    """Sanitise stored legacy rule data: non-finite values become None."""
+
+    if value is None or isinstance(value, bool):
+        return value
+    if isinstance(value, float):
+        return value if math.isfinite(value) else None
+    if isinstance(value, Decimal):
+        return float(value) if value.is_finite() else None
+    if isinstance(value, str):
+        text = value.strip()
+        if text:
+            try:
+                parsed = float(text)
+            except ValueError:
+                return value
+            if not math.isfinite(parsed):
+                return None
+        return value
+    if isinstance(value, Mapping):
+        if seen is None:
+            seen = set()
+        marker = id(value)
+        if marker in seen:
+            return {}
+        seen.add(marker)
+        try:
+            return {
+                str(key): _finite_rule_copy(item, seen)
+                for key, item in value.items()
+            }
+        finally:
+            seen.discard(marker)
+    if isinstance(value, (list, tuple, set, frozenset)):
+        if seen is None:
+            seen = set()
+        marker = id(value)
+        if marker in seen:
+            return []
+        seen.add(marker)
+        try:
+            return [_finite_rule_copy(item, seen) for item in value]
+        finally:
+            seen.discard(marker)
+    return value
+
+
+def _normalise_rule_number(value: Any, default: float, *, strict: bool = True) -> float:
     try:
-        return float(value)
+        number = float(value)
     except (TypeError, ValueError):
         return float(default)
+    if not math.isfinite(number):
+        if strict:
+            raise ValueError("Rule settings must use finite numbers only.")
+        return float(default)
+    return number
 
 
-def normalise_rules(config: Mapping[str, Any] | None) -> dict[str, Any]:
-    """Return a complete, validated rule snapshot with safe bounds."""
-
-    source = dict(DEFAULT_RULES)
-    incoming = dict(config or {})
+def _normalise_rules(config: Mapping[str, Any] | None, *, strict: bool) -> dict[str, Any]:
+    if config is not None and not isinstance(config, Mapping):
+        raise ValueError("Rule settings must be a mapping of rule values.")
+    incoming_raw: Any = config or {}
+    if strict:
+        _validate_finite_rule_values(incoming_raw)
+        incoming: Mapping[str, Any] = incoming_raw
+    else:
+        copied = _finite_rule_copy(incoming_raw)
+        if not isinstance(copied, Mapping):
+            copied = {}
+        incoming = copied
+    # Only the documented rule fields and weights are accepted.  Unknown keys
+    # (payload wrappers, typos, injected settings) are never persisted.
+    source = {key: value for key, value in DEFAULT_RULES.items() if key != "weights"}
+    for key in DEFAULT_RULES:
+        if key != "weights" and key in incoming:
+            source[key] = incoming[key]
     weights = dict(DEFAULT_RULES["weights"])
-    if isinstance(incoming.get("weights"), Mapping):
-        weights.update(
-            {
-                str(key): _normalise_rule_number(value, weights.get(key, 0))
-                for key, value in incoming["weights"].items()
-                if key in weights
-            }
-        )
-    source.update({key: value for key, value in incoming.items() if key != "weights"})
+    raw_weights = incoming.get("weights")
+    if isinstance(raw_weights, Mapping):
+        for key in weights:
+            if key in raw_weights:
+                weights[key] = _normalise_rule_number(
+                    raw_weights[key], weights[key], strict=strict
+                )
     source["weights"] = weights
-    for key, label in (
+    for key, _label in (
         ("amount_tolerance", 0.0),
         ("date_tolerance_days", 0.0),
         ("reference_date_tolerance_days", 0.0),
@@ -407,7 +511,9 @@ def normalise_rules(config: Mapping[str, Any] | None) -> dict[str, Any]:
         ("auto_accept_threshold", 0.0),
         ("max_allocation_items", 2.0),
     ):
-        value = _normalise_rule_number(source.get(key), DEFAULT_RULES[key])
+        value = _normalise_rule_number(
+            source.get(key), DEFAULT_RULES[key], strict=strict
+        )
         source[key] = value
     source["amount_tolerance"] = max(0.0, source["amount_tolerance"])
     for key in (
@@ -435,10 +541,31 @@ def normalise_rules(config: Mapping[str, Any] | None) -> dict[str, Any]:
     ):
         source[key] = bool(source.get(key, DEFAULT_RULES[key]))
     total_weight = sum(max(0.0, float(value)) for value in weights.values())
-    if total_weight <= 0:
+    if total_weight <= 0 or not math.isfinite(total_weight):
         weights = dict(DEFAULT_RULES["weights"])
     source["weights"] = weights
     return source
+
+
+def normalise_rules(config: Mapping[str, Any] | None) -> dict[str, Any]:
+    """Return a complete, validated rule snapshot with safe bounds.
+
+    Non-finite numbers anywhere in the payload raise a plain ``ValueError``;
+    unknown keys are dropped rather than stored.
+    """
+
+    return _normalise_rules(config, strict=True)
+
+
+def sanitise_rules(config: Mapping[str, Any] | None) -> dict[str, Any]:
+    """Read a stored rule snapshot without ever returning or raising on poison.
+
+    Older libraries may contain raw ``NaN``/``Infinity`` values or unknown keys
+    written before rule validation tightened.  They are sanitised to safe
+    defaults while valid known values are kept.
+    """
+
+    return _normalise_rules(config, strict=False)
 
 
 def rule_summary(config: Mapping[str, Any] | None) -> list[str]:
@@ -2213,6 +2340,7 @@ def _summarise(
     unmatched_records = 0
     proposed_records = 0
     duplicate_records = 0
+    reversal_records = 0
     matched_amount = ZERO
     unresolved_amount = ZERO
     debit_total = ZERO
@@ -2238,7 +2366,8 @@ def _summarise(
             undirected_total += amount
             undirected_records += 1
     for proposal in proposals:
-        counts[proposal.classification] = counts.get(proposal.classification, 0) + 1
+        # One bucket per proposal: counts are a status histogram, so the
+        # buckets (excluding total) always add up to the number of rows.
         if proposal.status == "matched":
             counts["matched"] += 1
             matched_records += len(proposal.left) + len(proposal.right)
@@ -2251,17 +2380,25 @@ def _summarise(
                 amount = sum((record.amount or ZERO for record in proposal.right), ZERO)
             unresolved_amount += amount.copy_abs()
         elif proposal.status == "duplicate":
+            counts["duplicate"] += 1
             duplicate_records += len(proposal.left) + len(proposal.right)
             amount = sum((record.amount or ZERO for record in proposal.left + proposal.right), ZERO)
             unresolved_amount += amount.copy_abs()
         elif proposal.status == "reversal_candidate":
-            proposed_records += len(proposal.left) + len(proposal.right)
+            counts["reversal_candidate"] += 1
+            reversal_records += len(proposal.left) + len(proposal.right)
             amount = sum((record.amount or ZERO for record in proposal.left), ZERO)
             unresolved_amount += amount.copy_abs()
         elif proposal.status == "unmatched":
+            counts["unmatched"] += 1
             unmatched_records += len(proposal.left) + len(proposal.right)
             amount = sum((record.amount or ZERO for record in proposal.left + proposal.right), ZERO)
             unresolved_amount += amount.copy_abs()
+        else:
+            # Unexpected future statuses stay visible in their own bucket.
+            key = str(proposal.status or "unknown")
+            if key not in {"total"}:
+                counts[key] = counts.get(key, 0) + 1
     # Never add unlike units. Keep an explicit unknown bucket when only
     # one side declares a currency, and never infer an exchange rate.
     currencies: dict[str, dict[str, Decimal]] = {}
@@ -2314,6 +2451,7 @@ def _summarise(
             "unmatched_records": unmatched_records,
             "proposed_records": proposed_records,
             "duplicate_records": duplicate_records,
+            "reversal_records": reversal_records,
         },
     }
 
