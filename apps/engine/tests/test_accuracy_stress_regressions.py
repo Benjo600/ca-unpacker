@@ -17,7 +17,22 @@ if str(ROOT) not in sys.path:
 FIXTURES = Path(__file__).resolve().parent / "fixtures" / "stress2_accuracy"
 BIG = FIXTURES / "Tax_Invoice_Big_30_lines.pdf"
 HIGH = FIXTURES / "Tax_Invoice_HighValue_lakh.pdf"
+VAR_A = FIXTURES / "VarA_QtyNumericDesc.pdf"
+VAR_B = FIXTURES / "VarB_NoNameTraders.pdf"
+VAR_C = FIXTURES / "VarC_YearDescQty2.pdf"
+VAR_D = FIXTURES / "VarD_MissingAmount.pdf"
 VAR_E = FIXTURES / "VarE_GarbageHsnRow.pdf"
+VAR_F = FIXTURES / "VarF_4digitHsn.pdf"
+VAR_G = FIXTURES / "VarG_HsnInMoney.pdf"
+VAR_H = FIXTURES / "VarH_8digitHsn.pdf"
+VAR_I = FIXTURES / "VarI_WeirdQty.pdf"
+VAR_J = FIXTURES / "VarJ_ProfMalformed.pdf"
+VAR_K = FIXTURES / "VarK_ProfValid.pdf"
+VAR_L = FIXTURES / "VarL_LongDescHsn.pdf"
+WHOLE_1 = FIXTURES / "Whole1_Consulting.pdf"
+WHOLE_2 = FIXTURES / "Whole2_Retainer.pdf"
+WHOLE_3 = FIXTURES / "Whole3_Small.pdf"
+WHOLE_4 = FIXTURES / "Whole4_Decimal.pdf"
 TALLY_BUSY = FIXTURES / "Tally_Daybook_busy.xml"
 TALLY_XML = FIXTURES / "Tally_Daybook.xml"
 ZOHO_40 = FIXTURES / "Zoho_Books_40rows.csv"
@@ -206,6 +221,155 @@ class AccuracyStressRegressionTests(unittest.TestCase):
         self.assertTrue(all("Mystery" not in str(sample) for sample in samples))
         for head in treatment["expense_heads"]:
             self.assertNotIn("Mystery", str(head))
+
+    def test_valid_whole_rupee_packed_rows_are_not_withheld(self) -> None:
+        pack = self._import(
+            [WHOLE_1, WHOLE_2, WHOLE_3, WHOLE_4, VAR_L, VAR_K],
+            profile=LAWYER_PROFILE,
+        )
+        self.assertFalse(pack.get("blocked"), pack.get("error"))
+        outputs = {item["key"]: item for item in pack["outputs"]}
+        lines = _sheet_rows(outputs["purchase"]["path"], "Line items")
+        expected = {
+            "WHOLE/26-27/0001": ("Consulting", 1.0, 5000.0, 5000.0, 900.0, 5900.0),
+            "WHOLE/26-27/0002": ("Annual retainer", 1.0, 100000.0, 100000.0, 18000.0, 118000.0),
+            "WHOLE/26-27/0003": ("Stationery", 1.0, 500.0, 500.0, 90.0, 590.0),
+            "WHOLE/26-27/0004": ("Consulting", 1.0, 5000.0, 5000.0, 900.0, 5900.0),
+            "VARL/26-27/0012": (
+                "Enterprise 2026 support block 12",
+                2.0,
+                1500.0,
+                3000.0,
+                540.0,
+                3540.0,
+            ),
+            "VARK/26-27/0011": ("Professional fees", 1.0, 10000.0, 10000.0, 1800.0, 11800.0),
+        }
+        for invoice_no, (description, qty, rate, taxable, tax, amount) in expected.items():
+            row = next(item for item in lines if item["Invoice no"] == invoice_no)
+            self.assertEqual(row["Description"], description, invoice_no)
+            self.assertEqual(row["HSN"], "998314", invoice_no)
+            self.assertEqual(row["Qty"], qty, invoice_no)
+            self.assertAlmostEqual(row["Rate"], rate, places=2, msg=invoice_no)
+            self.assertAlmostEqual(row["Taxable"], taxable, places=2, msg=invoice_no)
+            self.assertAlmostEqual(row["Tax"], tax, places=2, msg=invoice_no)
+            self.assertAlmostEqual(row["Amount"], amount, places=2, msg=invoice_no)
+            flags = str(row["Flags"] or "")
+            self.assertNotIn("item_layout_uncertain", flags, invoice_no)
+            self.assertNotIn("item_values_withheld", flags, invoice_no)
+
+        treatment = pack["treatment"]
+        counted = sum(head["count"] for head in treatment["expense_heads"])
+        counted += treatment["unmapped"]["count"]
+        total = sum(head["amount"] for head in treatment["expense_heads"])
+        total += treatment["unmapped"]["amount"]
+        self.assertEqual(counted, 6)
+        self.assertAlmostEqual(total, 145730.0, places=2)
+
+    def test_earlier_valid_and_missing_field_variants_still_parse(self) -> None:
+        pack = self._import([VAR_A, VAR_B, VAR_C, VAR_D], profile=LAWYER_PROFILE)
+        outputs = {item["key"]: item for item in pack["outputs"]}
+        lines = _sheet_rows(outputs["purchase"]["path"], "Line items")
+        by_invoice: dict[str, list[dict]] = {}
+        for row in lines:
+            by_invoice.setdefault(row["Invoice no"], []).append(row)
+
+        var_a = by_invoice["VAR/26-27/0001"]
+        self.assertEqual(
+            [(row["Description"], row["Qty"], row["Amount"]) for row in var_a],
+            [
+                ("Enterprise supplies block 12", 2.0, 2360.0),
+                ("Cloud seat licence 998", 3.0, 1770.0),
+                ("Support retainer", 4.0, 1180.0),
+            ],
+        )
+        self.assertTrue(all(not str(row["Flags"] or "") for row in var_a))
+
+        var_b = by_invoice["HIGH2/26-27/0002"][0]
+        self.assertAlmostEqual(var_b["Amount"], 2950000.0, places=2)
+        self.assertFalse(str(var_b["Flags"] or ""))
+        invoices = {
+            row["Invoice no"]: row for row in _sheet_rows(outputs["purchase"]["path"], "Invoices")
+        }
+        self.assertIsNone(invoices["HIGH2/26-27/0002"]["Supplier"])
+        self.assertIn("supplier_missing", str(invoices["HIGH2/26-27/0002"]["Flags"] or ""))
+
+        var_c = by_invoice["VAR/26-27/0003"][0]
+        self.assertEqual(var_c["Description"], "Annual plan 2026")
+        self.assertEqual(var_c["Qty"], 2.0)
+        self.assertAlmostEqual(var_c["Amount"], 2360.0, places=2)
+        self.assertFalse(str(var_c["Flags"] or ""))
+
+        var_d = by_invoice["MALFORM/26-27/0004"][0]
+        self.assertEqual(var_d["Description"], "Mystery item")
+        self.assertEqual(var_d["Qty"], 1.0)
+        self.assertIsNone(var_d["Rate"])
+        self.assertAlmostEqual(var_d["Taxable"], 1000.0, places=2)
+        self.assertAlmostEqual(var_d["Amount"], 1000.0, places=2)
+        flags_d = str(var_d["Flags"] or "")
+        self.assertIn("item_layout_uncertain", flags_d)
+        self.assertNotIn("item_values_withheld", flags_d)
+
+        treatment = pack["treatment"]
+        self.assertEqual(treatment["unmapped"]["count"], 6)
+        self.assertAlmostEqual(treatment["unmapped"]["amount"], 2958670.0, places=2)
+
+    def test_all_malformed_hsn_like_variants_withheld_and_excluded_from_treatment(self) -> None:
+        pack = self._import(
+            [VAR_E, VAR_F, VAR_G, VAR_H, VAR_I, VAR_J, VAR_K],
+            profile=LAWYER_PROFILE,
+        )
+        self.assertFalse(pack.get("blocked"), pack.get("error"))
+        outputs = {item["key"]: item for item in pack["outputs"]}
+        lines = _sheet_rows(outputs["purchase"]["path"], "Line items")
+        malformed = {
+            "GARBAGE/26-27/0005": "Mystery",
+            "VARF/26-27/0006": "Mystery",
+            "VARG/26-27/0007": "Gadget",
+            "VARH/26-27/0008": "Mystery",
+            "VARI/26-27/0009": "Gadget",
+            "VARJ/26-27/0010": "Professional fees",
+        }
+        numeric_columns = (
+            "Qty",
+            "Rate",
+            "Gross",
+            "Discount",
+            "Taxable",
+            "CGST",
+            "SGST",
+            "IGST",
+            "Tax",
+            "Tax rate %",
+            "Amount",
+        )
+        for invoice_no, description in malformed.items():
+            row = next(item for item in lines if item["Invoice no"] == invoice_no)
+            self.assertEqual(row["Description"], description, invoice_no)
+            for column in numeric_columns:
+                self.assertIsNone(row[column], f"{invoice_no} {column}")
+            flags = str(row["Flags"] or "")
+            self.assertIn("item_layout_uncertain", flags, invoice_no)
+            self.assertIn("item_values_withheld", flags, invoice_no)
+
+        valid = next(item for item in lines if item["Invoice no"] == "VARK/26-27/0011")
+        self.assertAlmostEqual(valid["Amount"], 11800.0, places=2)
+        self.assertFalse(str(valid["Flags"] or ""))
+
+        treatment = pack["treatment"]
+        counted = sum(head["count"] for head in treatment["expense_heads"])
+        counted += treatment["unmapped"]["count"]
+        total = sum(head["amount"] for head in treatment["expense_heads"])
+        total += treatment["unmapped"]["amount"]
+        self.assertEqual(counted, 1)
+        self.assertAlmostEqual(total, 11800.0, places=2)
+        samples = []
+        for head in treatment["expense_heads"]:
+            samples.extend(head.get("samples") or [])
+        samples.extend(treatment["unmapped"].get("samples") or [])
+        for sample in samples:
+            self.assertNotIn(str(sample.get("party", "")), {"Mystery", "Gadget"})
+            self.assertIn(sample.get("amount"), (None, 11800.0))
 
     def test_treatment_expense_heads_skip_withheld_rows_but_keep_usable_uncertain(self) -> None:
         from apps.engine.treatment import evaluate_treatment

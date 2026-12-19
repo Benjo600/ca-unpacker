@@ -313,6 +313,10 @@ class _Values:
     # True when a competing in-order reading explained the row's columns and
     # replaced an incomplete/contradictory positional reading.
     recovered: bool = False
+    # Numeric columns whose raw token is a bare 4-8 digit integer (the same
+    # shape as an HSN/SAC code). Whether that is suspicious is decided from the
+    # row's column semantics and arithmetic, not from the digits alone.
+    hsn_like_fields: dict[str, str] = field(default_factory=dict)
 
 
 # ---------------------------------------------------------------------------
@@ -1006,16 +1010,27 @@ def _packed_money_run(
     choosing the candidate whose following values fill the numeric columns.
     ``None`` when the values are column-separated (visible gaps) or there is no
     run of at least two.
+
+    Only the trailing run of tightly spaced money-like tokens is the data
+    part.  Numeric words earlier in a longer description (e.g. "Enterprise
+    2026 support block 12") are separated by ordinary words and stay in the
+    description rather than breaking the run.
     """
-    money_tokens = [token for token in tokens if _money(token.text) is not None]
-    if len(money_tokens) < 2:
-        return None
     # Ordinary word spacing is a few points; real column gaps are several
     # times that.  Six points separates the two reliably across font sizes.
     tolerance = 6.0
-    for previous, nxt in zip(money_tokens, money_tokens[1:]):
-        if nxt.x0 - previous.x1 > tolerance:
-            return None
+    run: list[_Token] = []
+    previous: _Token | None = None
+    for token in reversed(tokens):
+        if _money(token.text) is None:
+            break
+        if previous is not None and previous.x0 - token.x1 > tolerance:
+            break
+        run.append(token)
+        previous = token
+    money_tokens = list(reversed(run))
+    if len(money_tokens) < 2:
+        return None
     candidates = [
         index for index, token in enumerate(money_tokens) if _HSN_TOKEN_RE.match(token.text)
     ]
@@ -1061,9 +1076,8 @@ def _positional_values(tokens: list[_Token], header: _Header, text: str) -> _Val
                 if money is None:
                     continue
                 result.values[column.field] = money
-            if any(_HSN_TOKEN_RE.match(token.text) for token in body):
-                result.uncertain = True
-                result.notes.append("hsn-like value in numeric column")
+                if _HSN_TOKEN_RE.match(token.text):
+                    result.hsn_like_fields[column.field] = token.text
             if hsn_token is not None:
                 result.hsn = hsn_token.text
             for token in tokens:
@@ -1087,9 +1101,8 @@ def _positional_values(tokens: list[_Token], header: _Header, text: str) -> _Val
                 if money is None:
                     continue
                 result.values[column.field] = money
-            if any(_HSN_TOKEN_RE.match(token.text) for token in body):
-                result.uncertain = True
-                result.notes.append("hsn-like value in numeric column")
+                if _HSN_TOKEN_RE.match(token.text):
+                    result.hsn_like_fields[column.field] = token.text
             if hsn_token is not None:
                 result.hsn = hsn_token.text
             for token in tokens:
@@ -1129,8 +1142,7 @@ def _positional_values(tokens: list[_Token], header: _Header, text: str) -> _Val
             result.notes.append("unmapped amount")
             continue
         if is_hsn:
-            result.uncertain = True
-            result.notes.append("hsn-like value in numeric column")
+            result.hsn_like_fields[target.field] = token.text
         if target.field in result.values and result.values[target.field] != money:
             result.uncertain = True
             result.notes.append("duplicate column value")
@@ -1214,6 +1226,8 @@ def _reconcile_positional_with_sequence(
             merged.notes.append("positional reading failed row math; used in-order columns")
             merged.uncertain = True
             merged.recovered = True
+            merged.hsn_like_fields.update(values.hsn_like_fields)
+            merged.hsn_like_fields.update(candidate.hsn_like_fields)
             return merged
         return values
     missing = [field for field in numeric_fields if field not in values.values]
@@ -1243,6 +1257,8 @@ def _reconcile_positional_with_sequence(
         )
     merged.uncertain = values.uncertain or bool(conflicts) or bool(dropped)
     merged.recovered = True
+    merged.hsn_like_fields.update(values.hsn_like_fields)
+    merged.hsn_like_fields.update(candidate.hsn_like_fields)
     return merged
 
 
@@ -1298,12 +1314,13 @@ def _sequential_values(tokens: list[_Token], header: _Header, text: str) -> _Val
     else:
         consumed = len(numeric_positions) - len(values)
 
-    for field_name, value in zip(numeric_fields, values):
-        result.values[field_name] = value
     used_positions = numeric_positions[len(numeric_positions) - len(values):]
-    if any(_HSN_TOKEN_RE.match(texts[index]) for index, _value in used_positions):
-        result.uncertain = True
-        result.notes.append("hsn-like value in numeric column")
+    for field_name, value, (index, _position_value) in zip(
+        numeric_fields, values, used_positions
+    ):
+        result.values[field_name] = value
+        if _HSN_TOKEN_RE.match(texts[index]):
+            result.hsn_like_fields[field_name] = texts[index]
 
     start_index = numeric_positions[consumed][0] if consumed < len(numeric_positions) else len(texts)
     description_tokens = [
@@ -1597,17 +1614,77 @@ _UNRELIABLE_LAYOUT_NOTES = {
     "duplicate column value",
     "unmapped amount",
     "column count mismatch",
-    "hsn-like value in numeric column",
 }
 _TRUST_ANCHOR_FIELDS = ("rate", "gross", "discount", "sgst", "cgst", "igst", "cess", "tax")
+_HSN_NUMERIC_NOTE = "hsn-like value in numeric column"
+
+
+def _hsn_like_layout_issue(values: _Values) -> str | None:
+    """Decide from column semantics whether HSN-shaped integers are suspicious.
+
+    A bare 4-8 digit integer can be a perfectly good whole-rupee amount or a
+    quantity.  It is treated as a mis-mapped HSN/SAC code when it sits in the
+    quantity column without a supporting rate calculation, or when the row's
+    own arithmetic (qty * rate = taxable, and amount = taxable + tax on a GST
+    slab) does not support the numbers.
+    """
+    if not values.hsn_like_fields:
+        return None
+    data = values.values
+    qty = _decimal(data.get("qty"))
+    rate = _decimal(data.get("rate"))
+    taxable = _decimal(data.get("taxable"))
+    gross = _decimal(data.get("gross"))
+    discount = _decimal(data.get("discount"))
+    amount = _decimal(data.get("total"))
+    if amount is None:
+        amount = _decimal(data.get("amount"))
+    tolerance = Decimal("0.05")
+
+    if "qty" in values.hsn_like_fields:
+        if qty is None or rate is None or taxable is None:
+            return _HSN_NUMERIC_NOTE
+        expected = qty * rate
+        if gross is not None:
+            expected = gross
+        if discount is not None:
+            expected -= abs(discount)
+        if abs(expected - taxable) > tolerance:
+            return _HSN_NUMERIC_NOTE
+
+    if (
+        qty is not None
+        and rate is not None
+        and taxable is not None
+        and gross is None
+        and discount is None
+        and abs(qty * rate - taxable) > tolerance
+    ):
+        return _HSN_NUMERIC_NOTE
+
+    if amount is not None and taxable is not None:
+        if amount < taxable - tolerance and gross is None and discount is None:
+            return _HSN_NUMERIC_NOTE
+        derived_tax = amount - taxable
+        if derived_tax > tolerance:
+            slab = implied_tax_rate(taxable, derived_tax)
+            if slab is None or slab == 0:
+                return _HSN_NUMERIC_NOTE
+        elif derived_tax > tolerance and taxable <= 0:
+            return _HSN_NUMERIC_NOTE
+    return None
 
 
 def _values_unreliable(values: _Values) -> bool:
-    """True when an uncertain row has no reliable basis for its money cells."""
-    if not values.uncertain or values.recovered:
+    """True when a row has no reliable basis for its numeric/money cells."""
+    if _hsn_like_layout_issue(values) is not None:
+        return True
+    if not values.uncertain:
         return False
     if any(note in _UNRELIABLE_LAYOUT_NOTES for note in values.notes):
         return True
+    if values.recovered:
+        return False
     # One out-of-table amount alone, with no rate/gross/discount/tax split to
     # anchor the row, is exactly the shape a mis-columned row takes.
     return not any(name in values.values for name in _TRUST_ANCHOR_FIELDS)
@@ -1649,8 +1726,9 @@ def _item_from_values(
         elif discount > 0 and gross - discount >= 0:
             taxable = gross - discount
 
+    layout_issue = _hsn_like_layout_issue(values)
     flags = []
-    if values.uncertain:
+    if values.uncertain or layout_issue is not None:
         flags.append("item_layout_uncertain")
     if not values.description:
         flags.append("description_missing")
@@ -1679,6 +1757,8 @@ def _item_from_values(
         sgst_rate = cgst_rate = igst_rate = combined_rate = None
         flags.append("item_values_withheld")
     notes = list(values.notes)
+    if layout_issue is not None and layout_issue not in notes:
+        notes.append(layout_issue)
     return {
         "invoice_number": None,
         "description": description[:500],
