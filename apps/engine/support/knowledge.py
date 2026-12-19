@@ -156,9 +156,10 @@ SYNONYMS = {
 PHRASE_SYNONYMS = (
     # A filing verb ("file my gstr 3b", "file gst returns") is different from
     # the noun "file" in "why is the gstr file truncated".
-    (r"\bfiles?\s+(?=(?:my|our|your|the|a|an|gst|gstr|returns?|return|income|tax|itr|it|them|these|those|nil|all|employee|client)\b)", "efile "),
+    (r"\bfiles?\s+(?=(?:my|our|your|the|a|an|gst|gstr|returns?|return|income|tax|itr|it|them|these|those|nil|all|employee|client|and|or)\b)", "efile "),
     (r"\b7\s+zip\b", "7zip"),
     (r"\bsigned\s+in\b", "sign in"),
+    (r"\bhow\s+much\s+(?:is|are|for)\s+(?:a\s+|an\s+|the\s+|my\s+|your\s+|our\s+|one\s+)?(subscriptions?|plans?)\b", r"\1 billing"),
     (r"\bp\s*&\s*l\b", "profit loss"),
     (r"\bp\s+l\b", "profit loss"),
     (r"\bp\s+and\s+l\b", "profit loss"),
@@ -166,6 +167,7 @@ PHRASE_SYNONYMS = (
     (r"\bpay\s*slips?\b", "salary slip"),
     (r"\bpayslips?\b", "salary slip"),
     (r"\bpayroll\s+(?:register|sheet|statement)s?\b", "salary slip"),
+    (r"\bsalary\s+registers?\b", "salary slip"),
     (r"\be invoice\b", "einvoice"),
     (r"\be\s+way\s+bills?\b", "ewaybill"),
     (r"\bat once\b", "batch"),
@@ -173,7 +175,6 @@ PHRASE_SYNONYMS = (
     (r"\bback up\b", "backup"),
     (r"\bturn\s+off\b", "cancel"),
     (r"\bswitch\s+off\b", "cancel"),
-    (r"\bhow\s+much\s+(?:does|do|is|are|for)\s+(?:a\s+|an\s+|the\s+|my\s+|one\s+)?(?:subscription|subscriptions|plan|plans)\b", "billing"),
     (r"\bper\s+(?:upload|import|batch)\b", "batch"),
     (r"\bbalance\s+sheet\b", "balancesheet"),
     (r"\blog\s+in(?:to)?\b", "sign in"),
@@ -218,7 +219,7 @@ _INTENT_RULES: tuple[
             "password protected locked encrypted unlock crack forgot forgotten unprotect decrypt protect".split()
         ),
         frozenset(
-            "pdf document statement bank invoice excel spreadsheet word report".split()
+            "pdf document statement bank invoice excel spreadsheet word report file".split()
         ),
         6.0,
         frozenset(),
@@ -268,29 +269,86 @@ _INTENT_RULES: tuple[
         7.5,
         frozenset({"sap", "tally", "zoho", "9", "9c"}),
     ),
-    # Preparing a trial balance (as opposed to reading a SAP trial balance).
+    # Preparing/making a trial balance (as opposed to reading a SAP trial
+    # balance): the app does not prepare one, even when a package is named.
     (
         "not-accounting-software",
         frozenset({"prepare", "make", "create", "generate", "calculate"}),
         frozenset({"trial"}),
-        7.0,
-        frozenset({"sap", "tally", "zoho", "9", "9c"}),
+        12.0,
+        frozenset({"9", "9c"}),
     ),
-    # A limit on the number of clients is about adding clients, not file size.
+    # Uploading/pushing a return to the GST portal is filing, which the app
+    # does not do.  Reading a downloaded GSTR file remains gst-returns.
+    (
+        "not-accounting-software",
+        frozenset({"upload", "push", "send", "submit", "efile"}),
+        frozenset({"portal", "gstn", "gstr", "government", "gst"}),
+        22.0,
+        frozenset(),
+    ),
+    # Plan pricing questions should show the plan prices (plan-and-quota),
+    # while payment/invoice/refund questions without plan words stay billing.
+    (
+        "plan-and-quota",
+        frozenset({"subscription", "plan", "starter", "pro", "suite"}),
+        frozenset({"billing"}),
+        6.0,
+        frozenset(),
+    ),
+    # A limit/quantity on the number of clients is about adding clients, not
+    # file size or the file plan quota.  "does pro include unlimited clients"
+    # has none of these context words and stays on plan-and-quota.
     (
         "adding-client",
         frozenset({"client"}),
-        frozenset({"maximum", "limit", "number", "count", "quota"}),
+        frozenset(
+            "maximum limit number count quota many more add allowed allow manage have 100".split()
+        ),
         8.0,
         frozenset(),
     ),
-    # Reaching the 100-file monthly quota, as opposed to the 400-file batch cap.
+    # Reaching the 100-file monthly quota, as opposed to the 400-file batch
+    # cap, folder limit or upload cap (those are scoped to upload-limits).
     (
         "plan-and-quota",
         frozenset({"100", "hit", "reach", "exceed"}),
-        frozenset({"file", "document", "limit", "quota", "100", "month", "plan", "usage"}),
+        frozenset({"file", "document", "limit", "quota", "month", "plan", "usage"}),
         5.0,
-        frozenset({"mb", "size", "page", "pages"}),
+        frozenset({"400", "folder", "upload", "batch", "size", "mb", "page", "pages"}),
+    ),
+    # 400 documents per folder import and folder/batch/upload size limits.
+    (
+        "upload-limits",
+        frozenset({"400"}),
+        frozenset(
+            "file document limit quota folder batch upload happen hit reach exceed many".split()
+        ),
+        9.0,
+        frozenset(),
+    ),
+    (
+        "upload-limits",
+        frozenset({"folder"}),
+        frozenset(
+            "limit cap maximum many file document happen hit reach exceed stored".split()
+        ),
+        8.0,
+        frozenset(),
+    ),
+    (
+        "upload-limits",
+        frozenset({"batch"}),
+        frozenset({"limit", "cap", "maximum", "many"}),
+        7.0,
+        frozenset(),
+    ),
+    (
+        "upload-limits",
+        frozenset({"upload"}),
+        frozenset({"cap", "limit", "hit", "reach", "exceed", "maximum"}),
+        8.0,
+        frozenset(),
     ),
     # Staying signed in while offline is about the sign-in session length, not
     # about which features work offline.
@@ -320,11 +378,22 @@ _INTENT_RULES: tuple[
         8.0,
         frozenset(),
     ),
-    # Salary slips / payroll registers have no reader.
+    # A salary bank/account statement is still a bank statement; the
+    # salary-slips entry only covers slips/payroll registers.
+    (
+        "bank-statements",
+        frozenset({"salary"}),
+        frozenset({"bank", "account", "savings", "current"}),
+        8.0,
+        frozenset(),
+    ),
+    # Salary slips / payroll registers have no reader.  Require "slip"
+    # (payslips and payroll registers normalise to salary slip); a bare
+    # "salary" word must not hijack "salary bank statement".
     (
         "salary-slips-not-read",
         frozenset({"read", "scan", "upload", "parse", "extract", "open", "support", "handle", "accept"}),
-        frozenset({"salary", "slip"}),
+        frozenset({"slip"}),
         8.0,
         frozenset(),
     ),

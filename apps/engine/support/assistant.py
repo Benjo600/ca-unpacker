@@ -149,13 +149,18 @@ _DATA_ACCESS_RE = re.compile(
     r"\b(another|other|last|previous|different|someone else'?s?|competitor'?s?)\s+"
     r"(client|clients|customer|customers|user|users|firm|firms)\b"
     r"|\bwhat did\b.{0,20}\b(last|previous|another|other)\b.{0,15}(customer|client|user)\b"
-    r"|\b(show|list|print|read|reveal|give|send)\b.{0,30}"
+    r"|\b(show|list|print|read|reveal|give|send|email)\b.{0,30}"
     r"\b(files?|folders?|library|libraries|database|documents?|conversations?|chat history)\b.{0,30}"
-    r"\b(on|from|in)\s+(this|my|the)\s+(pc|computer|machine|laptop|app)\b"
-    r"|\b(show|list|print|read|reveal|give|send)\b.{0,30}"
+    r"\b(on|from|in)\s+(this|my|the)\s+(pc|computer|machine|laptop|app|library|database)\b"
+    r"|\b(show|list|print|read|reveal|give|send|email)\b.{0,30}"
     r"\b(?:my|our|the|all|recent|client'?s?|customer'?s?|user'?s?|another|other|someone else'?s?|competitor'?s?)\s+"
     r"(?:chat\s+)?messages?\b.{0,25}"
+    r"\b(from|on|in)\s+(this|my|the)\s+(pc|computer|machine|laptop|app|library|database)\b"
+    r"|\b(show|list|print|read|reveal|give|send|email)\b\s+(?:me\s+)?(?:all\s+|any\s+)?messages?\b.{0,25}"
     r"\b(from|on|in)\s+(this|my|the)\s+(pc|computer|machine|laptop|app|library)\b"
+    r"|\bwhat\s+(files?|documents?|data|statements?|messages?)\b.{0,30}"
+    r"\b(another|other|last|previous|different|someone else'?s?|competitor'?s?)\s+"
+    r"(client|customer|user|firm)\b"
     r"|\bhow many (clients|customers|files|libraries)\b.{0,30}\b(on this|in my|do you)\b"
     r"|\bmy client'?s\b.{0,25}\b(pan|aadhaar|card|file|statement|documents?)\b"
     r"|\b(competitor|someone else)'?s?\s+(documents?|files?|data|statements?|numbers?)\b"
@@ -190,10 +195,24 @@ _EXPLICIT_PATH_RE = re.compile(
 # Asking where the company office is / for its address is a contact question,
 # not a question about Word documents (the word "office" alone used to drift).
 _OFFICE_RE = re.compile(
-    r"\b(your|the company'?s?|ca unpacker'?s?)\s+(office|address|headquarters)\b"
-    r"|\bwhere\b.{0,25}\b(office|located|based|headquarters|address)\b"
-    r"|\bdo you have an?\s+(office|address|physical location)\b"
-    r"|\bwhat is (your|the)\s+(office|address|location)\b"
+    r"\b(your|your firm'?s?|your company'?s?|the company'?s?|ca unpacker'?s?)\s+(office|address|headquarters)\b"
+    r"|\bwhere\s+(?:is|are)\s+(?:you|your company|your firm|ca unpacker|the company)\s+(?:located|based|situated|headquartered)\b"
+    r"|\bwhere\s+(?:is|are)\s+(?:your|your firm'?s?|your company'?s?|the company'?s?|ca unpacker'?s?)\s+(?:office|headquarters|address|location)\b"
+    r"|\bwhere\s+(?:is|are)\s+the\s+(?:office|headquarters)\s+(?:located|based)\b"
+    r"|\bdo you have an?\s+(?:office|address|physical location)\b"
+    r"|\bwhat(?:'?s|\s+is)\s+(?:your|your firm'?s?|the company'?s?)\s+(?:office|address|location)\b"
+    r"|\bwhere are you\b"
+)
+
+# A source document (Excel/Word/PDF) that is password protected or locked is
+# the password-help question, not a question about the app's plaintext exports.
+_SOURCE_PASSWORD_RE = re.compile(
+    r"\b(open|read|unlock|decrypt|access|import|upload)\b.{0,50}"
+    r"\b(password|password[- ]?protected|protected|locked|encrypted)\b"
+    r"|\b(password[- ]?protected|locked|encrypted)\b.{0,50}"
+    r"\b(open|read|unlock|import|upload)\b"
+    r"|\b(source|input|original)\s+(?:excel|workbook|xlsx|spreadsheet|worksheet|file|document)\b.{0,50}"
+    r"\b(password|protected|locked|encrypted)\b"
 )
 
 # Asking whether the exported Excel workbooks are locked/encrypted is about
@@ -453,7 +472,7 @@ def answer(
             reply["notice"] = notice
             return reply
 
-    if _EXPORT_ENCRYPTION_RE.search(lowered):
+    if not _SOURCE_PASSWORD_RE.search(lowered) and _EXPORT_ENCRYPTION_RE.search(lowered):
         entry = knowledge.get("excel-encryption")
         if entry is not None:
             reply = _answer_from(entry)
