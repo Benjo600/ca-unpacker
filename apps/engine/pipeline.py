@@ -2102,6 +2102,13 @@ def _get_period_pack_locked(period_id: int) -> dict | None:
                 return _attach_preflight(payload, summary, None)
             return _attach_preflight(payload, summary, report)
         payload = pack_dict(pack, summary_path, summary)
+        # Prefer the latest completed Recon Centre run when one exists so the
+        # month's desk block and legacy Exceptions/Summary exports reflect the
+        # decisions the operator actually worked, not only the older engine.
+        from apps.engine.recon_service import latest_pack_recon
+        latest_recon = latest_pack_recon(period_id)
+        if latest_recon is not None:
+            payload["recon"] = latest_recon
         client = session.get(Client, period.client_id)
         if _profile_review_is_stale(summary, client):
             # Keep the saved review data readable for history and existing API callers.

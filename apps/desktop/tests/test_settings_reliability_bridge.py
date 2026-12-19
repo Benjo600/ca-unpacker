@@ -59,7 +59,7 @@ def test_bridge_settings_concurrency_and_import_usage_never_fail_or_drop_charges
                 results = [
                     api.set_guide_dismissed(bool((step + seed) % 2)),
                     api.save_ui_location(
-                        {"pane": "dump", "clientId": client_id, "periodId": period, "step": step}
+                        {"pane": "dump", "clientId": client_id, "periodId": period}
                     ),
                     api.set_snapshot_retention(3 + ((step + seed) % 5)),
                 ]
