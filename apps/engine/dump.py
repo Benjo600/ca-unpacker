@@ -9,6 +9,8 @@ import os
 import re
 import shutil
 import stat
+import threading
+import time
 import uuid
 from contextlib import ExitStack, contextmanager
 from threading import RLock
@@ -29,7 +31,7 @@ from apps.engine.license import (
     record_ingested,
 )
 from apps.engine.kinds import KIND_LABELS, KINDS
-from apps.engine.library import files_root, resolve_storage_key
+from apps.engine.library import files_root, get_library_path, resolve_storage_key
 from apps.engine.outcomes import (
     derive_job_status,
     failed_file_outcome,
@@ -584,7 +586,20 @@ def finish_cancelled_job(job_id: int, *, usage_session=None) -> None:
         # Charge only the files already copied before the cancel, and record
         # the charge before the terminal "cancelled" status is committed.
         # The deterministic per-job receipt keeps a retry from charging twice.
-        _charge_stored_rows(session, job.id, usage_session)
+        try:
+            _charge_stored_rows(session, job.id, usage_session)
+        except ValueError as exc:
+            if not _is_quota_refusal(exc):
+                raise
+            # Concurrent imports consumed the allowance: do not keep or charge
+            # files that would push the plan limit over; refuse this cancel.
+            _discard_job_intake(session, job.id)
+            job = session.get(Job, key) or job
+            job.status = "failed"
+            job.error_message = _QUOTA_MESSAGE
+            job.finished_at = utcnow()
+            session.commit()
+            return
         if job.status != "cancel_requested":
             return
         session.query(StoredFile).filter(
@@ -1193,6 +1208,12 @@ def _counts_toward_allowance(row: StoredFile) -> bool:
 
 
 _USAGE_PENDING_JOBS = "usage_pending_job_ids"
+_USAGE_PENDING_MARKER = "usage-pending-jobs.json"
+_PENDING_USAGE_LOCK = threading.RLock()
+
+
+def _is_quota_refusal(exc: BaseException) -> bool:
+    return isinstance(exc, ValueError) and str(exc).strip() == _QUOTA_MESSAGE.strip()
 
 
 def _job_usage_receipt_id(job_id: int) -> str:
@@ -1216,7 +1237,11 @@ def _record_job_usage_count(count: int, receipt_id: str, usage_session) -> None:
     from apps.engine import auth
 
     if usage_session is None:
-        if _accepts_keyword(record_ingested, "receipt_id"):
+        if _accepts_keyword(record_ingested, "enforce_quota"):
+            record_ingested(
+                count, receipt_id=receipt_id, enforce_quota=True
+            )
+        elif _accepts_keyword(record_ingested, "receipt_id"):
             record_ingested(count, receipt_id=receipt_id)
         else:
             record_ingested(count)
@@ -1226,20 +1251,86 @@ def _record_job_usage_count(count: int, receipt_id: str, usage_session) -> None:
         auth.record_usage(count, import_session=usage_session)
 
 
+def _usage_pending_marker_path() -> Path:
+    return get_library_path() / _USAGE_PENDING_MARKER
+
+
+def _read_usage_pending_marker() -> list[int]:
+    path = _usage_pending_marker_path()
+    try:
+        raw = path.read_text(encoding="utf-8")
+        data = json.loads(raw)
+    except (OSError, ValueError, TypeError):
+        return []
+    if isinstance(data, dict):
+        data = data.get("jobs")
+    if not isinstance(data, list):
+        return []
+    return [value for value in data if type(value) is int and value > 0]
+
+
+def _update_usage_pending_marker(mutate) -> None:
+    """Atomically update the sidecar marker, independent of settings.json."""
+    with _PENDING_USAGE_LOCK:
+        current = _read_usage_pending_marker()
+        updated = mutate(list(current))
+        if updated == current:
+            return
+        path = _usage_pending_marker_path()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        temp = path.with_name(
+            f"{path.name}.{os.getpid()}.{threading.get_ident()}.tmp"
+        )
+        try:
+            with temp.open("w", encoding="utf-8") as handle:
+                json.dump(updated, handle, indent=2)
+                handle.flush()
+                os.fsync(handle.fileno())
+            for attempt in range(20):
+                try:
+                    os.replace(temp, path)
+                    break
+                except PermissionError:
+                    if attempt == 19:
+                        raise
+                    time.sleep(0.01)
+        finally:
+            try:
+                temp.unlink(missing_ok=True)
+            except OSError:
+                pass
+
+
 def _pending_usage_job_ids() -> list[int]:
+    ids = _read_usage_pending_marker()
     try:
         from apps.engine.settings import load_settings
 
         raw = load_settings().get(_USAGE_PENDING_JOBS)
     except Exception:  # noqa: BLE001 - a broken settings read has no pending list
-        return []
-    if not isinstance(raw, list):
-        return []
-    return [value for value in raw if type(value) is int and value > 0]
+        raw = []
+    if isinstance(raw, list):
+        for value in raw:
+            if type(value) is int and value > 0 and value not in ids:
+                ids.append(value)
+    return ids
 
 
 def _remember_pending_usage_job(job_id: int) -> None:
-    """Persist a job whose charge failed so startup reconciliation can retry."""
+    """Persist a job whose charge failed so startup reconciliation can retry.
+
+    The sidecar file is written first and does not depend on settings.json, so
+    even a persistent settings-store outage cannot lose the retry marker.
+    """
+    try:
+        def add(current: list[int]) -> list[int]:
+            ids = [value for value in current if value != job_id]
+            ids.append(job_id)
+            return ids[-2000:]
+
+        _update_usage_pending_marker(add)
+    except Exception as exc:  # noqa: BLE001 - try the settings copy as fallback
+        _log.warning("Could not write the pending usage marker (%s)", type(exc).__name__)
     try:
         from apps.engine.settings import mutate_settings
 
@@ -1257,6 +1348,13 @@ def _remember_pending_usage_job(job_id: int) -> None:
 
 
 def _forget_pending_usage_job(job_id: int) -> None:
+    try:
+        def remove(current: list[int]) -> list[int]:
+            return [value for value in current if value != job_id]
+
+        _update_usage_pending_marker(remove)
+    except Exception as exc:  # noqa: BLE001 - keep settings cleanup as fallback
+        _log.warning("Could not clear the pending usage marker (%s)", type(exc).__name__)
     try:
         from apps.engine.settings import mutate_settings
 
@@ -1300,6 +1398,14 @@ def _charge_stored_rows(session, job_id: int, usage_session=None) -> int | None:
     receipt_id = _job_usage_receipt_id(job_id)
     try:
         _record_job_usage_count(count, receipt_id, usage_session)
+    except ValueError as exc:
+        if _is_quota_refusal(exc):
+            # The allowance was consumed since admission: the caller must
+            # refuse/discard these rows rather than retain uncharged overflow.
+            raise
+        _log.warning("Usage for this import could not be recorded yet.")
+        _remember_pending_usage_job(job_id)
+        return None
     except Exception:  # noqa: BLE001 - the import stands; retry durably later
         _log.warning("Usage for this import could not be recorded yet.")
         _remember_pending_usage_job(job_id)
@@ -1478,12 +1584,14 @@ def _resume_job_claimed(job_id: int) -> dict:
             try:
                 if not receipt_already_recorded(_job_usage_receipt_id(job_id)):
                     assert_can_ingest(len(uncharged))
-            except ValueError:
+                _charge_stored_rows(session, job_id, usage_session)
+            except ValueError as exc:
                 # Do not silently charge past the allowance on a recovered
-                # batch; fail this recovery and leave the caller to report it.
-                charge_blocked = True
+                # batch; discard the overflow rows and fail this recovery.
+                if _is_quota_refusal(exc):
+                    charge_blocked = True
+                    _discard_job_intake(session, job_id)
                 raise
-            _charge_stored_rows(session, job_id, usage_session)
 
         session.expire_all()
         job = session.get(Job, job_id)
@@ -1520,7 +1628,13 @@ def _resume_job_claimed(job_id: int) -> dict:
         except Exception:
             pass
         if not charge_blocked:
-            _charge_stored_rows(session, job_id, usage_session)
+            try:
+                _charge_stored_rows(session, job_id, usage_session)
+            except ValueError as charge_exc:
+                if _is_quota_refusal(charge_exc):
+                    _discard_job_intake(session, job_id)
+                else:
+                    _log.warning("Usage for this resumed import could not be recorded yet.")
         _mark_unfinished_files_failed(session, job_id)
         fail_job(job_id, _user_job_error(exc))
         _clear_resume_plan_for_job(job_id)
@@ -1723,6 +1837,21 @@ def _discard_job_intake(session, job_id: int) -> None:
             except (OSError, ValueError):
                 continue
         session.delete(row)
+    session.commit()
+
+
+def _discard_refused_job(session, job: Job, job_id: int) -> None:
+    """Remove a refused job's copies/rows and reset its intake counters."""
+    _discard_job_intake(session, job_id)
+    try:
+        session.expire(job)
+        session.refresh(job)
+    except Exception:  # noqa: BLE001 - job row still exists after delete commit
+        pass
+    job.intake_accepted_count = 0
+    job.intake_duplicate_count = 0
+    job.intake_duplicate_names_json = "[]"
+    job.intake_skipped_names_json = "[]"
     session.commit()
 
 
@@ -2030,14 +2159,7 @@ def _ingest_paths_claimed(job_id: int, paths: list[str], zip_selections: dict | 
                 # The chargeable files do not fit after all: remove every
                 # copy/row from this refused job so it stays "No files were
                 # imported" and nothing is charged.
-                _discard_job_intake(session, job_id)
-                session.expire(job)
-                session.refresh(job)
-                job.intake_accepted_count = 0
-                job.intake_duplicate_count = 0
-                job.intake_duplicate_names_json = "[]"
-                job.intake_skipped_names_json = "[]"
-                session.commit()
+                _discard_refused_job(session, job, job_id)
                 raise
         job.status = "parsing"
         session.commit()
@@ -2056,7 +2178,14 @@ def _ingest_paths_claimed(job_id: int, paths: list[str], zip_selections: dict | 
         job = session.get(Job, job_id)
         if job is not None:
             # Record the charge before the terminal status becomes visible.
-            _charge_stored_rows(session, job_id, usage_session)
+            try:
+                _charge_stored_rows(session, job_id, usage_session)
+            except ValueError:
+                # A concurrent import consumed the remaining allowance after
+                # this job was admitted. Refuse cleanly instead of retaining
+                # uncharged overflow rows or exceeding the plan limit.
+                _discard_refused_job(session, job, job_id)
+                raise
             job = session.get(Job, job_id) or job
             job.status = _period_job_status(session, period_id)
             job.error_message = _job_error_message(pack_result, job.status)
@@ -2091,7 +2220,13 @@ def _ingest_paths_claimed(job_id: int, paths: list[str], zip_selections: dict | 
             session.rollback()
         except Exception:
             pass
-        _charge_stored_rows(session, job_id, usage_session)
+        try:
+            _charge_stored_rows(session, job_id, usage_session)
+        except ValueError as charge_exc:
+            if _is_quota_refusal(charge_exc):
+                _discard_job_intake(session, job_id)
+            else:
+                _log.warning("Usage for this import could not be recorded yet.")
         _mark_unfinished_files_failed(session, job_id)
         fail_job(job_id, _user_job_error(exc))
         _clear_resume_plan_for_job(job_id)

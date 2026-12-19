@@ -435,3 +435,279 @@ def test_dump_helpers_turn_malformed_ids_into_plain_results(isolated):
         dump.reparse_period("abc")
     with pytest.raises(ValueError, match="Job was not found"):
         dump.reparse_period(period, "abc")
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows exclusive-handle settings lock")
+def test_settings_lock_timeout_never_wipes_existing_settings(isolated, monkeypatch):
+    import ctypes
+    import time
+
+    monkeypatch.setattr(settings, "_WRITE_RETRY_SECONDS", 0.2)
+    monkeypatch.setattr(settings, "_WRITE_RETRY_INITIAL_SLEEP", 0.01)
+    monkeypatch.setattr(settings, "_WRITE_RETRY_MAX_SLEEP", 0.02)
+    month = time.strftime("%Y-%m")
+    settings.save_settings(
+        {
+            "license_plan": "pro",
+            "license_key": "PRO-TEST",
+            "keep_this_key": "must-survive",
+            "license_files_used": 10,
+            "license_month": month,
+            "ui_location": {"pane": "dump"},
+        }
+    )
+    path = settings.settings_path()
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.CreateFileW.argtypes = [
+        ctypes.c_wchar_p,
+        ctypes.c_uint32,
+        ctypes.c_uint32,
+        ctypes.c_void_p,
+        ctypes.c_uint32,
+        ctypes.c_uint32,
+        ctypes.c_void_p,
+    ]
+    kernel32.CreateFileW.restype = ctypes.c_void_p
+    kernel32.CloseHandle.argtypes = [ctypes.c_void_p]
+
+    def while_exclusively_locked(seconds, action):
+        ready = threading.Event()
+
+        def hold() -> None:
+            handle = kernel32.CreateFileW(str(path), 0xC0000000, 0, None, 3, 0x80, None)
+            ready.set()
+            time.sleep(seconds)
+            if handle not in (0, None, ctypes.c_void_p(-1).value):
+                kernel32.CloseHandle(handle)
+
+        thread = threading.Thread(target=hold)
+        thread.start()
+        assert ready.wait(5)
+        try:
+            return action()
+        finally:
+            thread.join(5)
+
+    # Lock outlasts the read retry but releases during the write retry: the
+    # cached snapshot must be the base, never {}.
+    saved = while_exclusively_locked(
+        0.3, lambda: settings.save_settings({"new_patch": "added-during-lock"})
+    )
+    assert saved["new_patch"] == "added-during-lock"
+    on_disk = settings.load_settings()
+    assert on_disk["license_plan"] == "pro"
+    assert on_disk["license_key"] == "PRO-TEST"
+    assert on_disk["keep_this_key"] == "must-survive"
+    assert on_disk["license_files_used"] == 10
+    assert on_disk["ui_location"] == {"pane": "dump"}
+    assert on_disk["new_patch"] == "added-during-lock"
+
+    status = while_exclusively_locked(
+        0.3, lambda: license_module.record_ingested(7, receipt_id="lock-receipt")
+    )
+    assert status["plan"] == "pro"
+    assert status["files_used"] == 17
+    on_disk = settings.load_settings()
+    assert on_disk["license_plan"] == "pro"
+    assert on_disk["keep_this_key"] == "must-survive"
+    assert on_disk["license_files_used"] == 17
+    assert on_disk["ui_location"] == {"pane": "dump"}
+
+    # A lock held longer than both retry budgets fails visibly and leaves every
+    # existing key untouched (no partial overwrite and no plan/usage reset).
+    before = settings.load_settings()
+    with pytest.raises(PermissionError):
+        while_exclusively_locked(
+            0.6, lambda: settings.save_settings({"must_not_land": True})
+        )
+    assert settings.load_settings() == before
+
+    with pytest.raises(PermissionError):
+        while_exclusively_locked(
+            1.1, lambda: license_module.record_ingested(3, receipt_id="never-landed")
+        )
+    assert settings.load_settings() == before
+
+    # Even with no in-memory snapshot, a write must fail instead of clobbering.
+    settings._LAST_GOOD.clear()
+    with pytest.raises(PermissionError):
+        while_exclusively_locked(
+            0.6, lambda: settings.save_settings({"must_not_land_either": True})
+        )
+    assert settings.load_settings() == before
+
+
+def test_charge_failure_survives_unwritable_settings_in_fresh_recovery(
+    isolated, monkeypatch
+):
+    license_module.activate_key("PRO-TEST", network_available=False)
+    monkeypatch.setattr(dump, "parse_period_banks", lambda *_: None)
+    period = _period()
+    source = _write_valid_csv(isolated / "marker-batch", 501)
+    real_write = settings._write_settings_atomic
+
+    def fail_write(path, payload):
+        raise PermissionError("simulated persistent settings write failure")
+
+    monkeypatch.setattr(settings, "_write_settings_atomic", fail_write)
+    job_id = dump.start_job(period)["id"]
+    result = dump.ingest_paths(job_id, [str(source)])
+    assert result["status"] in {"done", "done_with_warnings"}
+    assert license_module.get_license_status()["files_used"] == 0
+    assert job_id in dump._pending_usage_job_ids()
+    # The sidecar marker, not settings.json, is what carries the retry across
+    # a restart when settings writes were failing for the whole import.
+    assert dump._usage_pending_marker_path().is_file()
+
+    monkeypatch.setattr(settings, "_write_settings_atomic", real_write)
+    reset_engine()  # fresh process/engine state
+    dump.reconcile_interrupted_work()
+    assert license_module.get_license_status()["files_used"] == 1
+    assert dump._pending_usage_job_ids() == []
+    with get_session() as session:
+        row = session.query(StoredFile).filter_by(period_id=period).one()
+        assert row.usage_recorded_at is not None
+    dump.reconcile_interrupted_work()
+    dump.reconcile_unrecorded_usage()
+    assert license_module.get_license_status()["files_used"] == 1
+
+
+def test_legacy_uncharged_rows_are_not_retroactively_charged(isolated, monkeypatch):
+    license_module.activate_key("PRO-TEST", network_available=False)
+    monkeypatch.setattr(dump, "parse_period_banks", lambda *_: None)
+    period = _period()
+    source = _write_valid_csv(isolated / "legacy-batch", 601)
+    body = source.read_bytes()
+    digest = hashlib.sha256(body).hexdigest()
+    with get_session() as session:
+        job = Job(
+            client_id=create_client("Legacy client")["id"],
+            period_id=period,
+            status="done_with_warnings",
+        )
+        session.add(job)
+        session.flush()
+        key = f"{job.client_id}/{period}/deadbeef_legacy.csv"
+        dest = files_root() / key
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.write_bytes(body)
+        session.add(
+            StoredFile(
+                job_id=job.id,
+                period_id=period,
+                original_name="legacy.csv",
+                size=len(body),
+                storage_key=key,
+                content_sha256=digest,
+                detected_kind="bank",
+                classify_reason="bank statement",
+                parse_outcome="processed",
+                usage_recorded_at=None,
+            )
+        )
+        session.commit()
+    assert dump._pending_usage_job_ids() == []
+    dump.reconcile_interrupted_work()
+    dump.reconcile_unrecorded_usage()
+    assert license_module.get_license_status()["files_used"] == 0
+    with get_session() as session:
+        row = session.query(StoredFile).filter_by(period_id=period).one()
+        assert row.usage_recorded_at is None
+
+
+def test_concurrent_imports_cannot_exceed_starter_allowance(isolated, monkeypatch):
+    monkeypatch.setattr(dump, "parse_period_banks", lambda *_: None)
+    month = time.strftime("%Y-%m")
+    settings.save_settings(
+        {
+            "license_plan": "starter",
+            "license_month": month,
+            "license_files_used": 95,
+        }
+    )
+    save_firm("Concurrent quota firm")
+    client_one = create_client("Concurrent quota one")["id"]
+    client_two = create_client("Concurrent quota two")["id"]
+    periods = [
+        create_period(client_one, "Jul 2026")["id"],
+        create_period(client_two, "Jul 2026")["id"],
+    ]
+    folders = []
+    for index in range(2):
+        folder = isolated / f"concurrent-{index}"
+        for file_index in range(4):
+            _write_valid_csv(folder, 700 + index * 10 + file_index)
+        folders.append(folder)
+
+    jobs = [dump.start_job(period)["id"] for period in periods]
+    barrier = threading.Barrier(2)
+    thread_state = threading.local()
+    original_classify = dump.classify_path
+
+    def synced_classify(path):
+        if not getattr(thread_state, "waited", False):
+            thread_state.waited = True
+            barrier.wait(timeout=15)
+        return original_classify(path)
+
+    monkeypatch.setattr(dump, "classify_path", synced_classify)
+    results: dict[int, dict] = {}
+    errors: list[BaseException] = []
+
+    def worker(index: int) -> None:
+        try:
+            try:
+                report = dump.ingest_paths(jobs[index], [str(folders[index])])
+                results[index] = {
+                    "ok": True,
+                    "status": report.get("status"),
+                }
+            except BaseException as exc:
+                results[index] = {
+                    "ok": False,
+                    "error": f"{type(exc).__name__}: {exc}",
+                }
+        except BaseException as exc:  # pragma: no cover - reported below
+            errors.append(exc)
+
+    threads = [threading.Thread(target=worker, args=(i,)) for i in range(2)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(60)
+    assert all(not thread.is_alive() for thread in threads)
+    assert errors == []
+    status = license_module.get_license_status()
+    assert status["files_used"] == 99
+    assert status["files_used"] <= status["file_limit"] == 100
+    succeeded = [i for i in range(2) if results[i]["ok"]]
+    refused = [i for i in range(2) if not results[i]["ok"]]
+    assert len(succeeded) == 1 and len(refused) == 1
+    winner = succeeded[0]
+    loser = refused[0]
+    assert results[winner]["status"] in {"done", "done_with_warnings"}
+    assert "100 files" in results[loser]["error"]
+    winner_job = dump.get_job(jobs[winner])
+    loser_job = dump.get_job(jobs[loser])
+    assert winner_job["status"] in {"done", "done_with_warnings"}
+    assert loser_job["status"] == "failed"
+    assert "100 files" in (loser_job["error_message"] or "")
+    assert len(dump.list_period_files(periods[winner])) == 4
+    assert dump.list_period_files(periods[loser]) == []
+    copied = [path for path in files_root().rglob("*") if path.is_file()]
+    assert len(copied) == 4
+
+
+def test_symlink_only_zip_message_is_not_reported_as_empty(isolated, monkeypatch):
+    monkeypatch.setattr(dump, "parse_period_banks", lambda *_: None)
+    period = _period()
+    archive = isolated / "symlink_only.zip"
+    with zipfile.ZipFile(archive, "w") as bundle:
+        info = zipfile.ZipInfo("link.csv")
+        info.external_attr = 0o120777 << 16
+        bundle.writestr(info, b"target")
+    job = dump.ingest_paths(dump.start_job(period)["id"], [str(archive)])
+    message = job["error_message"] or ""
+    assert "symlink_only.zip" in message
+    assert "link.csv" in message and "linked entry" in message
+    assert "is empty" not in message.lower()

@@ -297,6 +297,9 @@ def _expand_zip(archive: Path, destination: Path, check_cancel=None, selection=N
                     directories += 1
                     continue
                 if stat.S_ISLNK(info.external_attr >> 16):
+                    result.skipped.append(
+                        f"skipped {info.filename}: it is a linked entry, not a regular file"
+                    )
                     continue
                 if len(result.paths) >= MAX_ARCHIVE_ENTRIES:
                     result.skipped.append(
